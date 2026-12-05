@@ -25,14 +25,14 @@
     ],
     "elevation": {
       "source": "terrarium",
-      "exaggeration": 2.3,
+      "exaggeration": 4,
       "reliefHeightKm": 26
     },
     "lighting": {
       "sunAzimuthDeg": 315,
-      "sunAltitudeDeg": 38,
+      "sunAltitudeDeg": 30,
       "shadowSoftness": 0.45,
-      "ambientOcclusion": 0.55
+      "ambientOcclusion": 0.65
     },
     "stylePreset": "mappie-classic-dark",
     "rivers": {

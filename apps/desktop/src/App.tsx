@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MapPieEngine, type EngineStatus, type GeoJsonFeatureCollection } from "@mappie/engine";
+import { MapPieEngine, type EngineStatus, type GeoJsonFeatureCollection, type WaterGeoPack } from "@mappie/engine";
 import {
   computeProjectTimeline,
   createChinaStarterProject,
@@ -34,6 +34,23 @@ import {
 } from "./tauri-bridge";
 
 type SampleKey = "starter" | "xinhai";
+type QualityPreset = "z5" | "z6" | "z7";
+
+const QUALITY_CONFIG: Record<QualityPreset, { label: string; zoom: number; width: number; height: number }> = {
+  z5: { label: "z5 快速", zoom: 5, width: 1024, height: 640 },
+  z6: { label: "z6 3K", zoom: 6, width: 2560, height: 1600 },
+  z7: { label: "z7 影视 4K", zoom: 7, width: 4096, height: 2560 },
+};
+
+let waterPackPromise: Promise<WaterGeoPack | null> | null = null;
+function loadAsiaWaterPack(): Promise<WaterGeoPack | null> {
+  if (!waterPackPromise) {
+    waterPackPromise = fetch("/geodata/asia-water.json")
+      .then((r) => (r.ok ? (r.json() as Promise<WaterGeoPack>) : null))
+      .catch(() => null);
+  }
+  return waterPackPromise;
+}
 
 const STYLE_PRESETS: Array<{ id: StylePreset; name: string; desc: string; swatch: string }> = [
   { id: "mappie-classic-dark", name: "经典历史暗调", desc: "深海蓝 + 暖棕高程，地图饼主频道质感", swatch: "from-[#1d3147] via-[#756a54] to-[#d6cfc2]" },
@@ -65,29 +82,44 @@ export default function App() {
   const [stylePreset, setStylePreset] = useState<StylePreset>("mappie-classic-dark");
   const [showCollisions, setShowCollisions] = useState(true);
   const [sunAzimuth, setSunAzimuth] = useState(315);
-  const [sunAltitude, setSunAltitude] = useState(36);
-  const [exaggeration, setExaggeration] = useState(2.4);
+  const [sunAltitude, setSunAltitude] = useState(30);
+  const [exaggeration, setExaggeration] = useState(4.0);
   const [reliefHeightKm, setReliefHeightKm] = useState(28);
   const [shadowSoftness, setShadowSoftness] = useState(0.45);
-  const [ambientOcclusion, setAmbientOcclusion] = useState(0.58);
+  const [ambientOcclusion, setAmbientOcclusion] = useState(0.65);
+  const [qualityPreset, setQualityPreset] = useState<QualityPreset>("z7");
+  const qualityRef = useRef<QualityPreset>("z7");
+  const geoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
+  const projectRef = useRef<MappieProject>(project);
   const [encoderLabel, setEncoderLabel] = useState("探测中...");
   const [exportProgress, setExportProgress] = useState<string | null>(null);
 
   const timeline = useMemo(() => computeProjectTimeline(project), [project]);
 
   const applyProjectToEngine = useCallback(
-    async (nextProject: MappieProject, geoJson: GeoJsonFeatureCollection | null) => {
+    async (nextProject: MappieProject, geoJson: GeoJsonFeatureCollection | null, qOverride?: QualityPreset) => {
       const engine = engineRef.current;
       if (!engine) return;
+      const q = qOverride ?? qualityRef.current;
+      qualityRef.current = q;
+      geoJsonRef.current = geoJson;
+      const cfg = QUALITY_CONFIG[q];
+
       setReady(false);
-      setLoadingMsg("正在加载 Terrarium 高程瓦片并构建 TSL 3D 地形...");
+      setLoadingMsg(`正在加载 Natural Earth 水系与 Terrarium ${cfg.label} 高程瓦片...`);
+      const waterGeo = await loadAsiaWaterPack();
       const grid = await engine.loadProject(nextProject, geoJson, {
         isTauri: isTauriRuntime(),
-        gridWidth: 1024,
-        gridHeight: 640,
-        zoom: 5,
+        gridWidth: cfg.width,
+        gridHeight: cfg.height,
+        zoom: cfg.zoom,
+        waterGeo,
+        onProgress: (loaded, total) => {
+          setLoadingMsg(`正在加载 Terrarium 高程瓦片 (${loaded}/${total})...`);
+        },
       });
       setProject(nextProject);
+      projectRef.current = nextProject;
       setRenderMode(nextProject.meta.renderMode);
       setStylePreset(nextProject.map.stylePreset);
       setSunAzimuth(nextProject.map.lighting.sunAzimuthDeg);
@@ -149,11 +181,22 @@ export default function App() {
           return engine.getStatus();
         },
         resize: (w: number, h: number) => engine.resize(w, h),
+        setOverlayVisible: (v: boolean) => engine.setOverlayVisible(v),
+        setManualCamera: (override: Parameters<MapPieEngine["setManualCamera"]>[0]) => {
+          engine.setManualCamera(override);
+          return engine.getStatus();
+        },
+        setQuality: async (q: QualityPreset) => {
+          setQualityPreset(q);
+          await applyProjectToEngine(projectRef.current, geoJsonRef.current, q);
+          return engine.getStatus();
+        },
         setParams: (patch: Parameters<MapPieEngine["setProjectParams"]>[0]) => {
           engine.setProjectParams(patch);
           return engine.getStatus();
         },
         renderAt: (tSec: number) => engine.renderAt(tSec),
+        renderCurrent: () => engine.renderCurrent(),
         capturePNG: () => engine.capturePNGDataUrl(),
         captureRGBABase64: () => {
           const rgba = engine.captureCompositeRGBA();
@@ -588,6 +631,27 @@ export default function App() {
           </div>
 
           <div className="my-4 border-t border-white/10" />
+
+          <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
+            <Mountain className="h-3.5 w-3.5 text-[#3f9a8c]" /> 地形精度
+          </div>
+          <div className="mb-4 grid grid-cols-3 gap-1 rounded-md border border-white/10 bg-[#0d1218] p-1 text-[11px]">
+            {(["z5", "z6", "z7"] as QualityPreset[]).map((q) => (
+              <button
+                key={q}
+                onClick={async () => {
+                  if (q === qualityPreset) return;
+                  setQualityPreset(q);
+                  await applyProjectToEngine(project, geoJsonRef.current, q);
+                }}
+                className={`rounded px-1.5 py-1 font-mono transition ${
+                  qualityPreset === q ? "bg-[#3f9a8c] font-semibold text-[#0b1218]" : "text-[#94a3b8] hover:text-white"
+                }`}
+              >
+                {QUALITY_CONFIG[q].label}
+              </button>
+            ))}
+          </div>
 
           <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
             <Sun className="h-3.5 w-3.5 text-[#e8c87a]" /> 实时 3D 地形光照（TSL 零重渲）

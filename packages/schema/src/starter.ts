@@ -25,14 +25,14 @@ export function createChinaStarterProject(): MappieProject {
       bounds: [73.0, 18.0, 135.0, 54.0],
       elevation: {
         source: "terrarium",
-        exaggeration: 2.4,
+        exaggeration: 4.0,
         reliefHeightKm: 28.0,
       },
       lighting: {
         sunAzimuthDeg: 315,
-        sunAltitudeDeg: 36,
+        sunAltitudeDeg: 30,
         shadowSoftness: 0.45,
-        ambientOcclusion: 0.58,
+        ambientOcclusion: 0.65,
       },
       stylePreset: "mappie-classic-dark",
       rivers: { enabled: true, minScaleRank: 7 },

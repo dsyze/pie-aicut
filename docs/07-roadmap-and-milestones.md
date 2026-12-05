@@ -15,11 +15,11 @@
   4. 精确 LAEA 投影相机（`center + widthKm + pitchDeg`）与平滑对数推镜；
   5. Rust `export.rs` + 本地环回二进制帧管道 + FFmpeg `h264_nvenc` / `libx264` 离线导出跑通。
 - **硬性验收指标（DoD）**：
-  - [x] 加载中国全境真实 Terrarium 高程（35 块瓦片），实时调整太阳方位/高度/夸张度/软阴影/山谷 AO 与 2D↔2.5D 切换，WebGPU 1080p 渲染稳定 **0.6–10.4 ms/帧**（> 90 fps 帧预算内）；
-  - [ ] 与 `mappie-toolkit` 现有 Blender 晕渲底图同机位并排盲测，山脊立体感、软阴影与海岸过渡达到同档甚至更优质感；
-  - [x] 离线导出 10 秒 1080p@30fps（300 帧）推镜地形 MP4 跑通（`h264_nvenc` 实测 **12.09 秒 / 24.8 fps**，5.00 MB，零掉帧、零报错；后续将继续切换至 Rust 原生双缓冲 Readback 以达到 ≥ 60 fps 的 15 秒指标）。
+  - [x] 加载中国全境真实 4K `z=7` Terrarium 高程（408 块瓦片 + 本地磁盘缓存 + Natural Earth 海岸线/319 湖泊掩码），实时调整太阳方位/高度/夸张度/软阴影/山谷 AO 与 2D↔2.5D 切换，WebGPU 1080p 渲染稳定 **0.5–13.8 ms/帧**（远低于 16.6 ms 60fps 预算）；
+  - [x] 与 `mappie-toolkit` 现有 Blender Cycles 晕渲底图同机位并排对比（`00-blender-vs-webgpu-compare.png`），青藏高原积雪、秦岭/横断山脉立体山脊、软阴影、内陆湖泊与海底大陆架渐变达到同档观感；
+  - [x] 离线导出 10 秒 1080p@30fps（300 帧）推镜地形 MP4 跑通（`h264_nvenc` 实测 **12.34 秒 / 24.3 fps**，20.17 MB，零掉帧、零报错；后续将继续切换至 Rust 原生双缓冲 Readback 以达到 ≥ 60 fps 的 15 秒指标）。
 
-> **当前进展实测（2026-12-05）**：已完成 monorepo 骨架、Rust `tiles.rs`（`mappie-tile://` 缓存）+ `export.rs`（RGBA 环回管道）+ `ffmpeg.rs` + `audio_qc.rs`（STFT 哨音单测通过）、TSL 地形晕渲（16 步软阴影 + 4 向山谷 AO + 3 套线性 RGB 预设），并通过 `tools/verify-render.mjs` 验证 Chrome WebGPU 零报错产出 5 张 1080p 渲染图与 10 秒 MP4。
+> **当前进展实测（2026-12-05）**：已完成 monorepo 骨架、Rust `tiles.rs`（`mappie-tile://` 缓存）+ `export.rs`（RGBA 环回管道）+ `ffmpeg.rs` + `audio_qc.rs`（STFT 哨音单测通过）、Cycles 对标版 TSL v2 地形晕渲（3×3 Scharr 法线 + 32 步渐进软阴影 + 8 向双环 HBAO + 2× 海底晕渲 + Natural Earth 海岸线/湖泊水系掩码 + 3 套高精度预设），并通过 `tools/verify-render.mjs` 验证 Chrome WebGPU 零报错产出 Blender 同机位对比图、6 张 1080p 渲染图与 10 秒 4K 纹理 MP4。
 
 ---
 

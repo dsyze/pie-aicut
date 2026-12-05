@@ -146,6 +146,7 @@ async function main() {
   const userDataDir = mkdtempSync(join(tmpdir(), "mappie-verify-"));
   let chromeProc = null;
   let cdp = null;
+  let pngServer = null;
 
   try {
     await waitForHttp(previewUrl, 20000);
@@ -185,6 +186,38 @@ async function main() {
     });
 
     const consoleErrors = [];
+    cdp.ws.addEventListener("close", (ev) => {
+      console.error("CDP WebSocket closed unexpectedly!", ev.code, ev.reason);
+    });
+    chromeProc.on("exit", (code, sig) => {
+      console.error("Chrome exited:", code, sig);
+    });
+    chromeProc.stderr.on("data", (d) => {
+      const s = String(d).trim();
+      if (s && (s.includes("ERROR") || s.includes("FATAL") || s.includes("GPU"))) {
+        console.error("[chrome]", s);
+      }
+    });
+
+    // Small HTTP receiver for PNG screenshots so large 4K-detailed PNGs don't overflow CDP WebSocket
+    pngServer = http.createServer((req, res) => {
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST,OPTIONS", "Access-Control-Allow-Headers": "*" });
+        res.end();
+        return;
+      }
+      const u = new URL(req.url, "http://127.0.0.1");
+      const name = u.searchParams.get("name") || "shot.png";
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        writeFileSync(join(outDir, name), Buffer.concat(chunks));
+        res.writeHead(200, { "Access-Control-Allow-Origin": "*" });
+        res.end("ok");
+      });
+    });
+    await new Promise((res) => pngServer.listen(0, "127.0.0.1", res));
+    const pngPort = pngServer.address().port;
     cdp.ws.addEventListener("message", (ev) => {
       const m = JSON.parse(String(ev.data));
       if (m.method === "Runtime.exceptionThrown") {
@@ -194,8 +227,8 @@ async function main() {
       }
     });
 
-    // Wait for engine & Terrarium DEM tiles
-    const deadline = Date.now() + 45000;
+    // Wait for engine & Terrarium DEM tiles (z=7 408 tiles may take ~20-40s on cold cache)
+    const deadline = Date.now() + 120000;
     let readyStatus = null;
     while (Date.now() < deadline) {
       const ok = await cdp.evalJS(`Boolean(window.__mappieDebug && window.__mappieDebug.waitForReady())`);
@@ -209,28 +242,97 @@ async function main() {
     await cdp.evalJS(`window.__mappieDebug.resize(1920, 1080)`);
     console.log("Engine ready:", readyStatus);
 
+    // Screenshot 6: Pure East Asia Basemap (no overlays) for Blender Cycles side-by-side comparison
+    console.log("Rendering & saving Screenshot 6 (clean basemap)...");
+    const cleanBasemapPath = join(outDir, "06-webgpu-basemap-clean.png");
+    const s6 = await cdp.evalJS(`new Promise((resolve, reject) => {
+      window.__mappieDebug.setOverlayVisible(false);
+      window.__mappieDebug.setParams({ renderMode: '2d', stylePreset: 'mappie-classic-dark', sunAzimuthDeg: 315, sunAltitudeDeg: 30, exaggeration: 4.0, shadowSoftness: 0.45, ambientOcclusion: 0.65 });
+      window.__mappieDebug.setManualCamera({ center: [104, 35], widthKm: 5200, pitchDeg: 0 });
+      const status = window.__mappieDebug.renderAt(0);
+      const wgCanvas = document.querySelector('canvas');
+      const c = document.createElement('canvas');
+      c.width = 1920; c.height = 1080;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(wgCanvas, 0, 0, 1920, 1080);
+      c.toBlob(async (b) => {
+        try {
+          await fetch('http://127.0.0.1:${pngPort}/save?name=06-webgpu-basemap-clean.png', { method: 'POST', body: b });
+          resolve(status);
+        } catch (e) { reject(e); }
+      }, 'image/png');
+    })`);
+    console.log("Saved 06-webgpu-basemap-clean.png:", s6);
+    await cdp.evalJS(`(() => { window.__mappieDebug.setManualCamera(null); window.__mappieDebug.setOverlayVisible(true); return true; })()`);
+
+    const blenderRefPath = "E:\\mappie-toolkit\\examples\\xinhai-revolution\\public\\basemap_half.jpg";
+    if (existsSync(blenderRefPath)) {
+      const comparePath = join(outDir, "00-blender-vs-webgpu-compare.png");
+      execFileSync(
+        "ffmpeg",
+        [
+          "-y",
+          "-i",
+          blenderRefPath,
+          "-i",
+          cleanBasemapPath,
+          "-filter_complex",
+          [
+            "[0:v]crop=iw*0.6842:ih*0.6094:iw*0.1579:ih*0.2185,scale=960:540:flags=lanczos[bl_macro]",
+            "[1:v]scale=960:540:flags=lanczos[wg_macro]",
+            "[bl_macro][wg_macro]hstack=inputs=2[top]",
+            "[0:v]crop=iw*0.6842:ih*0.6094:iw*0.1579:ih*0.2185,crop=iw*0.36:ih*0.36:iw*0.32:ih*0.30,scale=960:540:flags=lanczos[bl_zoom]",
+            "[1:v]crop=iw*0.36:ih*0.36:iw*0.32:ih*0.30,scale=960:540:flags=lanczos[wg_zoom]",
+            "[bl_zoom][wg_zoom]hstack=inputs=2[bot]",
+            "[top][bot]vstack=inputs=2[out]",
+          ].join(";"),
+          "-map",
+          "[out]",
+          "-frames:v",
+          "1",
+          comparePath,
+        ],
+        { stdio: "ignore" },
+      );
+      console.log("Saved 00-blender-vs-webgpu-compare.png");
+    }
+
+    const saveShotViaHttp = (name) =>
+      cdp.evalJS(`new Promise((resolve, reject) => {
+        window.__mappieDebug.renderCurrent();
+        const wgCanvas = document.querySelector('canvas');
+        const ovCanvas = document.querySelectorAll('canvas')[1];
+        const c = document.createElement('canvas');
+        c.width = 1920; c.height = 1080;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(wgCanvas, 0, 0, 1920, 1080);
+        if (ovCanvas && ovCanvas.style.display !== 'none') ctx.drawImage(ovCanvas, 0, 0, 1920, 1080);
+        c.toBlob(async (b) => {
+          try {
+            await fetch('http://127.0.0.1:${pngPort}/save?name=' + encodeURIComponent('${name}'), { method: 'POST', body: b });
+            resolve(b.size);
+          } catch (e) { reject(e); }
+        }, 'image/png');
+      })`);
+
     // Screenshot 1: 2D Classic Dark (t=5.5s, animated routes + cities)
-    const s1 = await cdp.evalJS(`(() => { window.__mappieDebug.setParams({ renderMode: '2d', stylePreset: 'mappie-classic-dark', sunAzimuthDeg: 315, sunAltitudeDeg: 36 }); return window.__mappieDebug.renderAt(5.5); })()`);
-    const png1 = await cdp.evalJS(`window.__mappieDebug.capturePNG()`);
-    saveDataUrlPng(png1, join(outDir, "01-china-2d-classic.png"));
+    const s1 = await cdp.evalJS(`(() => { window.__mappieDebug.setParams({ renderMode: '2d', stylePreset: 'mappie-classic-dark', sunAzimuthDeg: 315, sunAltitudeDeg: 30, exaggeration: 4.0 }); return window.__mappieDebug.renderAt(5.5); })()`);
+    await saveShotViaHttp("01-china-2d-classic.png");
     console.log("Saved 01-china-2d-classic.png:", s1);
 
     // Screenshot 2: 2.5D Sculpted Relief Mode (t=11.0s)
-    const s2 = await cdp.evalJS(`(() => { window.__mappieDebug.setParams({ renderMode: '2.5d', stylePreset: 'mappie-classic-dark', reliefHeightKm: 42, exaggeration: 3.0 }); return window.__mappieDebug.renderAt(11.0); })()`);
-    const png2 = await cdp.evalJS(`window.__mappieDebug.capturePNG()`);
-    saveDataUrlPng(png2, join(outDir, "02-china-25d-relief.png"));
+    const s2 = await cdp.evalJS(`(() => { window.__mappieDebug.setParams({ renderMode: '2.5d', stylePreset: 'mappie-classic-dark', reliefHeightKm: 42, exaggeration: 4.2 }); return window.__mappieDebug.renderAt(11.0); })()`);
+    await saveShotViaHttp("02-china-25d-relief.png");
     console.log("Saved 02-china-25d-relief.png:", s2);
 
     // Screenshot 3: Parchment Antique Style Preset (2D, different sun angle)
-    const s3 = await cdp.evalJS(`(() => { window.__mappieDebug.setParams({ renderMode: '2d', stylePreset: 'parchment-antique', sunAzimuthDeg: 245, sunAltitudeDeg: 30, exaggeration: 2.6 }); return window.__mappieDebug.renderAt(2.5); })()`);
-    const png3 = await cdp.evalJS(`window.__mappieDebug.capturePNG()`);
-    saveDataUrlPng(png3, join(outDir, "03-china-parchment.png"));
+    const s3 = await cdp.evalJS(`(() => { window.__mappieDebug.setParams({ renderMode: '2d', stylePreset: 'parchment-antique', sunAzimuthDeg: 245, sunAltitudeDeg: 30, exaggeration: 3.6 }); return window.__mappieDebug.renderAt(2.5); })()`);
+    await saveShotViaHttp("03-china-parchment.png");
     console.log("Saved 03-china-parchment.png:", s3);
 
     // Screenshot 4: Real Imported 39-Scene Xinhai Revolution Benchmark (S26 ~ 545s)
     const s4 = await cdp.evalJS(`(async () => { await window.__mappieDebug.loadSample('xinhai'); window.__mappieDebug.resize(1920, 1080); window.__mappieDebug.setParams({ renderMode: '2d', stylePreset: 'mappie-classic-dark' }); return window.__mappieDebug.renderAt(545.0); })()`);
-    const png4 = await cdp.evalJS(`window.__mappieDebug.capturePNG()`);
-    saveDataUrlPng(png4, join(outDir, "04-xinhai-imported.png"));
+    await saveShotViaHttp("04-xinhai-imported.png");
     console.log("Saved 04-xinhai-imported.png:", s4);
 
     // Capture full Workbench UI screenshot via CDP Page.captureScreenshot at natural container aspect (Xinhai t=545s)
@@ -361,6 +463,7 @@ async function main() {
     if (consoleErrors.length > 0) console.log("Errors:", consoleErrors);
     console.log("ffprobe:\n" + probe.trim());
   } finally {
+    pngServer?.close();
     cdp?.close();
     killTree(chromeProc);
     killTree(viteProc);

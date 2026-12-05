@@ -324,8 +324,8 @@ export function convertXinhaiProject(sourceDir: string): ImportResult {
     map: {
       projection: { type: "laea", lon0: 104.0, lat0: 35.0 },
       bounds: [73.0, 18.0, 135.0, 54.0],
-      elevation: { source: "terrarium", exaggeration: 2.3, reliefHeightKm: 26.0 },
-      lighting: { sunAzimuthDeg: 315, sunAltitudeDeg: 38, shadowSoftness: 0.45, ambientOcclusion: 0.55 },
+      elevation: { source: "terrarium", exaggeration: 4.0, reliefHeightKm: 26.0 },
+      lighting: { sunAzimuthDeg: 315, sunAltitudeDeg: 30, shadowSoftness: 0.45, ambientOcclusion: 0.65 },
       stylePreset: "mappie-classic-dark",
       rivers: { enabled: true, minScaleRank: 7 },
       inset: { enabled: true, preset: "south-china-sea", position: "bottom-left", linkedRegionId: "zl" },

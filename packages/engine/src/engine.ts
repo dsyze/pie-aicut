@@ -21,7 +21,7 @@ import {
   Vector3,
   WebGPURenderer,
 } from "three/webgpu";
-import { buildLaeaElevationGrid, type ElevationGrid } from "./elevation.js";
+import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
 import { renderOverlay2D, type ActiveRouteState } from "./overlay-canvas.js";
 import { createTerrainShader, type TerrainUniformHandle } from "./terrain-shader.js";
 import { TerritoryLayerManager, type GeoJsonFeatureCollection } from "./territory-layer.js";
@@ -69,6 +69,7 @@ export class MapPieEngine {
   private manualOverride: ManualCameraOverride | null = null;
   private showCollisions = true;
   private showSafeZone = false;
+  private overlayVisible = true;
   private lastCollisions: CollisionPair[] = [];
   private lastRenderMs = 0;
 
@@ -131,7 +132,15 @@ export class MapPieEngine {
   async loadProject(
     project: MappieProject,
     territoriesGeoJson?: GeoJsonFeatureCollection | null,
-    opts?: { isTauri?: boolean; gridWidth?: number; gridHeight?: number; zoom?: number },
+    opts?: {
+      isTauri?: boolean;
+      gridWidth?: number;
+      gridHeight?: number;
+      zoom?: number;
+      waterGeo?: WaterGeoPack | null;
+      drawRivers?: boolean;
+      onProgress?: (loaded: number, total: number) => void;
+    },
   ): Promise<ElevationGrid> {
     this.project = project;
     this.timeline = computeProjectTimeline(project);
@@ -141,10 +150,13 @@ export class MapPieEngine {
       boundsLonLat: project.map.bounds,
       lon0: project.map.projection.lon0,
       lat0: project.map.projection.lat0,
-      gridWidth: opts?.gridWidth ?? 1024,
-      gridHeight: opts?.gridHeight ?? 640,
-      zoom: opts?.zoom ?? 5,
+      gridWidth: opts?.gridWidth ?? 4096,
+      gridHeight: opts?.gridHeight ?? 2560,
+      zoom: opts?.zoom ?? 7,
       isTauri: opts?.isTauri,
+      waterGeo: opts?.waterGeo,
+      drawRivers: opts?.drawRivers ?? project.map.rivers.enabled,
+      onProgress: opts?.onProgress,
     });
     this.elevGrid = grid;
 
@@ -161,7 +173,7 @@ export class MapPieEngine {
     const cy = (grid.boundsKm.minY + grid.boundsKm.maxY) * 0.5;
 
     const is25D = project.meta.renderMode === "2.5d";
-    const geo = new PlaneGeometry(spanX, spanY, 220, 140);
+    const geo = new PlaneGeometry(spanX, spanY, 512, 320);
     geo.rotateX(-Math.PI / 2);
 
     this.terrainShader = createTerrainShader(
@@ -455,6 +467,11 @@ export class MapPieEngine {
     };
   }
 
+  setOverlayVisible(visible: boolean): void {
+    this.overlayVisible = visible;
+    this.overlayCanvas.style.display = visible ? "block" : "none";
+  }
+
   /**
    * Synchronously render current view + composite WebGPU & Overlay2D into raw RGBA bytes.
    */
@@ -465,7 +482,9 @@ export class MapPieEngine {
     this.renderCurrent();
     this.compositeCtx.clearRect(0, 0, this.width, this.height);
     this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
-    this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
+    if (this.overlayVisible) {
+      this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
+    }
     return this.compositeCtx.getImageData(0, 0, this.width, this.height).data;
   }
 
