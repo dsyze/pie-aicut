@@ -1,0 +1,186 @@
+# 04 · 开放工程规范（`project.mappie.json` v1）
+
+`project.mappie.json` 是 MapPie Studio 最核心的架构枢纽：
+- **桌面 GUI 编辑器**本质上是它的可视化读写器；
+- **WebGPU 渲染引擎**本质上是它的纯函数求值器；
+- **AI Agent（Claude / Gemini / Codex）**可以直接按本 Schema 生成一份完整初稿工程，用户拖进软件 60fps 精修后 2 分钟出片。
+
+---
+
+## 1. 工程文件夹结构（`.mappie` 目录约定）
+
+每个视频项目是一个普通文件夹（可直接纳入 Git 管理，无黑盒私有二进制工程格式）：
+
+```text
+my-xinhai-project/
+├── project.mappie.json      # 唯一主工程清单（v1 JSON Schema 校验）
+├── geo/
+│   ├── territories.geojson  # 疆域 / 行省多边形（带稳定 regionId）
+│   ├── overlays.geojson     # 省界描金、铁路、运河等叠加线面
+│   └── inset.geojson        # 可选附图框矢量（如南海诸岛）
+├── media/
+│   └── photos/              # 画中画历史照片与来源元数据 (photo-sources.json)
+└── audio/
+    ├── voiceover/           # 按场次命名的旁白音频 (S01.mp3 ...)
+    └── bgm/                 # 背景音乐
+```
+
+---
+
+## 2. `project.mappie.json` 核心结构（v1 草案）
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "meta": {
+    "id": "xinhai-revolution",
+    "title": "辛亥革命：从武昌到清帝退位（1911–1912）",
+    "fps": 30,
+    "aspect": "16:9",            // "16:9" | "9:16" | "4:3" | "3:4"
+    "resolution": [1920, 1080],
+    "renderMode": "2d"           // "2d" | "2.5d"
+  },
+
+  // 1. 唯一地理参照与实时地形光影（取代 basemap.meta.json + Blender 渲染参数）
+  "map": {
+    "projection": {
+      "type": "laea",
+      "lon0": 104.0,
+      "lat0": 35.0
+    },
+    "bounds": [73.0, 18.0, 135.0, 54.0],
+    "elevation": {
+      "source": "terrarium",     // "terrarium" | "copernicus-local"
+      "exaggeration": 2.2,
+      "reliefHeightKm": 18.0     // 仅 2.5d 模式启用立体置换
+    },
+    "lighting": {
+      "sunAzimuthDeg": 315,
+      "sunAltitudeDeg": 38,
+      "shadowSoftness": 0.45,
+      "ambientOcclusion": 0.55
+    },
+    "stylePreset": "mappie-classic-dark",
+    "rivers": { "enabled": true, "minScaleRank": 7 },
+    "inset": {
+      "enabled": true,
+      "preset": "south-china-sea",
+      "position": "bottom-left",
+      "linkedRegionId": "zhili"  // 自动跟随主图某区域当前势力颜色
+    }
+  },
+
+  // 2. 阵营色板
+  "factions": {
+    "qg":  { "name": "清朝", "fill": "#8a7f68", "stroke": "#c4b89c", "legend": true },
+    "gm":  { "name": "革命方（宣布独立各省）", "fill": "#3f9a8c", "stroke": "#86d0c2", "legend": true },
+    "pq":  { "name": "清帝退位以后", "fill": "#cfc8ba", "stroke": "#e6e0d4", "legend": false },
+    "jpl": { "name": "日本统治（台湾）", "fill": "#b85c6b", "stroke": "#d88a96", "legend": true }
+  },
+
+  // 3. 实体库（全部采用真实经纬度，不绑定像素尺寸）
+  "places": [
+    { "id": "wuchang", "name": "武昌", "lon": 114.30, "lat": 30.55, "tier": "major" },
+    { "id": "nanjing", "name": "南京", "lon": 118.80, "lat": 32.05, "tier": "major" }
+  ],
+  "routes": [
+    {
+      "id": "a15_hankou",
+      "kind": "attack",          // "attack" | "retreat" | "dashed" | "railway"
+      "faction": "qj",
+      "waypoints": [[114.20, 31.10], [114.28, 30.58]],
+      "widthPx": 5.5
+    }
+  ],
+  "media": [
+    {
+      "id": "S03-P01",
+      "file": "media/photos/S03-P01.jpg",
+      "caption": "孙中山（1905）",
+      "license": "Public domain",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Sun_Yat_Sen_in_1905.png"
+    }
+  ],
+
+  // 4. 场次与时间轴（支持按秒或按旁白字幕关键词自动绑定！）
+  "scenes": [
+    {
+      "id": "S01",
+      "yearLabel": "1911",
+      "dateLabel": "1911年10月10日",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "audio/voiceover/S01.mp3",
+        "durationSec": 17.16,
+        "narration": "一九一一年十月十日晚上，武昌城里...",
+        "captions": [
+          { "text": "一九一一年十月十日晚上", "start": 0.0, "end": 2.1 }
+        ]
+      },
+      // 相机关键帧（支持多段平滑推拉）
+      "camera": [
+        { "at": { "pct": 0.0 }, "center": [114.30, 30.55], "widthKm": 220, "pitchDeg": 0 },
+        { "at": { "pct": 1.0 }, "center": [114.30, 30.55], "widthKm": 160, "pitchDeg": 0, "ease": "easeInOutCubic" }
+      ],
+      // 疆域归属切换（支持直接绑到字幕关键词！）
+      "territoryChanges": [
+        { "regionId": "hb", "toFaction": "gm", "at": { "keyword": "占领武昌" }, "durationSec": 0.8, "mode": "ripple" }
+      ],
+      // 路线绘制事件
+      "routeEvents": [
+        { "routeId": "a15_hankou", "from": { "keyword": "攻向楚望台" }, "to": { "keyword": "占领武昌" } }
+      ],
+      // 显示的点位、名牌与画中画
+      "visiblePlaces": ["wuchang", "hankou", "hanyang"],
+      "overlays": [],
+      "pip": []
+    }
+  ],
+
+  // 5. 全局音频混音配置
+  "audio": {
+    "bgm": {
+      "file": "audio/bgm/Kevin MacLeod - Crusade - Heavy Industry.mp3",
+      "loop": true,
+      "duckGain": 0.32,
+      "openGain": 0.65,
+      "fadeSec": 0.6
+    },
+    "targetLufs": -14.0,
+    "truePeakDb": -1.5
+  }
+}
+```
+
+---
+
+## 3. 时间锚点解析机制（`TimeAnchor`）
+
+为了保留 `mappie-toolkit` 中极受好评的“换配音后动画自动重新对齐”能力，工程内所有动画事件的触发时刻均支持 3 种写法：
+
+```ts
+export type TimeAnchor =
+  | { sec: number }                          // 场内绝对秒数
+  | { pct: number }                          // 场内相对比例 [0, 1]
+  | { keyword: string; offsetSec?: number }; // 绑定本场旁白字幕中首次出现该关键词的时间戳
+```
+
+每次加载或替换旁白 `captions` 时，引擎自动把所有 `{ keyword }` 解析为精确秒数；如果关键词未命中，编辑器时间轴上立即弹出黄色告警，点击可直接重新点选字幕词句。
+
+---
+
+## 4. `mappie-toolkit` 一键导入器映射（以 `071 辛亥革命` 为黄金基准）
+
+`@mappie/importers` 将提供命令行与界面双入口，将 `E:\mappie-toolkit\examples\xinhai-revolution` 无损转换为 `project.mappie.json`：
+
+| `mappie-toolkit` 源文件 | 映射目标 |
+|---|---|
+| `build/basemap.meta.json` | `map.projection` + `map.bounds` |
+| `data/zones.geojson` + `regions-seeds.geojson` | `geo/territories.geojson`（保留 22 行省与种子点坐标） |
+| `data/places.geojson` | `places[]` |
+| `data/routes.geojson` | `routes[]` + `scenes[].routeEvents` |
+| `src/data/areas.json` / `inset.json` | `geo/overlays.geojson` + `map.inset` |
+| `src/data/voiceover.json` + `public/voiceover/*.mp3` | `scenes[].voice` + `audio/voiceover/` |
+| `src/story.ts`（镜头、势力色、画中画、年份） | `factions` + `scenes[].camera` / `territoryChanges` / `pip` |
+| `photo-sources.json` + `public/media/*.jpg` | `media[]` + `media/photos/` |
