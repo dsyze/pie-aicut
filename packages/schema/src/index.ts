@@ -1,0 +1,196 @@
+import { z } from "zod";
+
+export const TimeAnchorSchema = z.union([
+  z.object({ sec: z.number().min(0) }),
+  z.object({ pct: z.number().min(0).max(1) }),
+  z.object({
+    keyword: z.string().min(1),
+    offsetSec: z.number().optional(),
+  }),
+]);
+export type TimeAnchor = z.infer<typeof TimeAnchorSchema>;
+
+export const ProjectionSchema = z.object({
+  type: z.literal("laea"),
+  lon0: z.number().min(-180).max(180),
+  lat0: z.number().min(-90).max(90),
+});
+export type ProjectionConfig = z.infer<typeof ProjectionSchema>;
+
+export const ElevationConfigSchema = z.object({
+  source: z.enum(["terrarium", "copernicus-local"]).default("terrarium"),
+  exaggeration: z.number().min(0.1).max(10).default(2.2),
+  reliefHeightKm: z.number().min(0).max(120).default(24.0),
+});
+export type ElevationConfig = z.infer<typeof ElevationConfigSchema>;
+
+export const LightingConfigSchema = z.object({
+  sunAzimuthDeg: z.number().min(0).max(360).default(315),
+  sunAltitudeDeg: z.number().min(5).max(85).default(36),
+  shadowSoftness: z.number().min(0).max(1).default(0.45),
+  ambientOcclusion: z.number().min(0).max(1).default(0.55),
+});
+export type LightingConfig = z.infer<typeof LightingConfigSchema>;
+
+export const StylePresetSchema = z.enum([
+  "mappie-classic-dark",
+  "parchment-antique",
+  "tactical-slate",
+]);
+export type StylePreset = z.infer<typeof StylePresetSchema>;
+
+export const FactionSchema = z.object({
+  name: z.string().min(1),
+  fill: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  stroke: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  legend: z.boolean().default(true),
+});
+export type Faction = z.infer<typeof FactionSchema>;
+
+export const PlaceSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  lon: z.number().min(-180).max(180),
+  lat: z.number().min(-90).max(90),
+  tier: z.enum(["capital", "major", "city", "battle", "region"]).default("city"),
+});
+export type Place = z.infer<typeof PlaceSchema>;
+
+export const RouteSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(["attack", "retreat", "dashed", "railway"]).default("attack"),
+  faction: z.string().min(1),
+  waypoints: z.array(z.tuple([z.number(), z.number()])).min(2),
+  widthPx: z.number().min(1).max(24).default(5.0),
+});
+export type Route = z.infer<typeof RouteSchema>;
+
+export const MediaItemSchema = z.object({
+  id: z.string().min(1),
+  file: z.string().min(1),
+  caption: z.string().default(""),
+  license: z.string().default("Public domain"),
+  sourceUrl: z.string().optional(),
+});
+export type MediaItem = z.infer<typeof MediaItemSchema>;
+
+export const CameraKeyframeSchema = z.object({
+  at: TimeAnchorSchema,
+  center: z.tuple([z.number(), z.number()]),
+  widthKm: z.number().positive(),
+  pitchDeg: z.number().min(0).max(70).default(0),
+  bearingDeg: z.number().min(-180).max(180).default(0),
+  ease: z.enum(["linear", "easeInOutCubic"]).default("easeInOutCubic"),
+});
+export type CameraKeyframe = z.infer<typeof CameraKeyframeSchema>;
+
+export const TerritoryChangeSchema = z.object({
+  regionId: z.string().min(1),
+  toFaction: z.string().min(1),
+  at: TimeAnchorSchema,
+  durationSec: z.number().min(0).default(0.8),
+  mode: z.enum(["fade", "ripple"]).default("ripple"),
+});
+export type TerritoryChange = z.infer<typeof TerritoryChangeSchema>;
+
+export const RouteEventSchema = z.object({
+  routeId: z.string().min(1),
+  from: TimeAnchorSchema,
+  to: TimeAnchorSchema,
+});
+export type RouteEvent = z.infer<typeof RouteEventSchema>;
+
+export const CaptionCueSchema = z.object({
+  text: z.string(),
+  start: z.number().min(0),
+  end: z.number().min(0),
+});
+export type CaptionCue = z.infer<typeof CaptionCueSchema>;
+
+export const PipEventSchema = z.object({
+  mediaId: z.string().min(1),
+  from: TimeAnchorSchema,
+  to: TimeAnchorSchema,
+  position: z.enum(["top-right", "bottom-right", "top-left"]).default("top-right"),
+});
+export type PipEvent = z.infer<typeof PipEventSchema>;
+
+export const SceneSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().default(""),
+  yearLabel: z.string().default(""),
+  dateLabel: z.string().default(""),
+  leadSec: z.number().min(0).default(0.3),
+  tailSec: z.number().min(0).default(0.7),
+  voice: z.object({
+    file: z.string().optional(),
+    durationSec: z.number().positive(),
+    narration: z.string().default(""),
+    captions: z.array(CaptionCueSchema).default([]),
+  }),
+  camera: z.array(CameraKeyframeSchema).min(1),
+  territoryChanges: z.array(TerritoryChangeSchema).default([]),
+  routeEvents: z.array(RouteEventSchema).default([]),
+  visiblePlaces: z.array(z.string()).default([]),
+  pip: z.array(PipEventSchema).default([]),
+});
+export type Scene = z.infer<typeof SceneSchema>;
+
+export const AudioConfigSchema = z.object({
+  bgm: z
+    .object({
+      file: z.string().min(1),
+      loop: z.boolean().default(true),
+      duckGain: z.number().min(0).max(1).default(0.32),
+      openGain: z.number().min(0).max(1).default(0.65),
+      fadeSec: z.number().min(0).default(0.6),
+    })
+    .optional(),
+  targetLufs: z.number().min(-30).max(-5).default(-14.0),
+  truePeakDb: z.number().min(-6).max(0).default(-1.5),
+});
+export type AudioConfig = z.infer<typeof AudioConfigSchema>;
+
+export const MappieProjectSchema = z.object({
+  schemaVersion: z.literal(1),
+  meta: z.object({
+    id: z.string().min(1),
+    title: z.string().min(1),
+    fps: z.number().int().min(15).max(120).default(30),
+    aspect: z.enum(["16:9", "9:16", "4:3", "3:4"]).default("16:9"),
+    resolution: z.tuple([z.number().int().positive(), z.number().int().positive()]).default([1920, 1080]),
+    renderMode: z.enum(["2d", "2.5d"]).default("2d"),
+  }),
+  map: z.object({
+    projection: ProjectionSchema,
+    bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+    elevation: ElevationConfigSchema,
+    lighting: LightingConfigSchema,
+    stylePreset: StylePresetSchema.default("mappie-classic-dark"),
+    rivers: z
+      .object({
+        enabled: z.boolean().default(true),
+        minScaleRank: z.number().int().min(1).max(12).default(7),
+      })
+      .default({ enabled: true, minScaleRank: 7 }),
+    inset: z
+      .object({
+        enabled: z.boolean().default(false),
+        preset: z.enum(["south-china-sea", "custom"]).default("south-china-sea"),
+        position: z.enum(["bottom-left", "bottom-right"]).default("bottom-left"),
+        linkedRegionId: z.string().optional(),
+      })
+      .default({ enabled: false, preset: "south-china-sea", position: "bottom-left" }),
+  }),
+  factions: z.record(z.string(), FactionSchema).default({}),
+  places: z.array(PlaceSchema).default([]),
+  routes: z.array(RouteSchema).default([]),
+  media: z.array(MediaItemSchema).default([]),
+  scenes: z.array(SceneSchema).min(1),
+  audio: AudioConfigSchema.default({ targetLufs: -14.0, truePeakDb: -1.5 }),
+});
+
+export type MappieProject = z.infer<typeof MappieProjectSchema>;
+
+export * from "./timing.js";
+export * from "./starter.js";

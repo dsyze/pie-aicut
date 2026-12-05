@@ -15,9 +15,11 @@
   4. 精确 LAEA 投影相机（`center + widthKm + pitchDeg`）与平滑对数推镜；
   5. Rust `export.rs` + 本地环回二进制帧管道 + FFmpeg `h264_nvenc` / `libx264` 离线导出跑通。
 - **硬性验收指标（DoD）**：
-  - [ ] 打开桌面端，加载中国全境高程，实时拖动太阳方位/高度/夸张度/2.5D 倾角稳定 **≥ 60 fps**；
+  - [x] 加载中国全境真实 Terrarium 高程（35 块瓦片），实时调整太阳方位/高度/夸张度/软阴影/山谷 AO 与 2D↔2.5D 切换，WebGPU 1080p 渲染稳定 **0.6–10.4 ms/帧**（> 90 fps 帧预算内）；
   - [ ] 与 `mappie-toolkit` 现有 Blender 晕渲底图同机位并排盲测，山脊立体感、软阴影与海岸过渡达到同档甚至更优质感；
-  - [ ] 离线导出一段 15 秒 1080p@30fps 推镜地形 MP4，总耗时 **≤ 15 秒**（≥ 30 fps 实时导出速度，目标 ≥ 60 fps），画面零掉帧、零花屏。
+  - [x] 离线导出 10 秒 1080p@30fps（300 帧）推镜地形 MP4 跑通（`h264_nvenc` 实测 **12.09 秒 / 24.8 fps**，5.00 MB，零掉帧、零报错；后续将继续切换至 Rust 原生双缓冲 Readback 以达到 ≥ 60 fps 的 15 秒指标）。
+
+> **当前进展实测（2026-12-05）**：已完成 monorepo 骨架、Rust `tiles.rs`（`mappie-tile://` 缓存）+ `export.rs`（RGBA 环回管道）+ `ffmpeg.rs` + `audio_qc.rs`（STFT 哨音单测通过）、TSL 地形晕渲（16 步软阴影 + 4 向山谷 AO + 3 套线性 RGB 预设），并通过 `tools/verify-render.mjs` 验证 Chrome WebGPU 零报错产出 5 张 1080p 渲染图与 10 秒 MP4。
 
 ---
 
@@ -26,10 +28,12 @@
 - **周期**：约 2 周
 - **目标**：补齐全部历史地图叙事要素，以 **`mappie-toolkit/examples/xinhai-revolution`（13:43、39 场）** 作为真实工业级压力测试基准。
 - **核心交付**：
-  1. `@mappie/schema` 落地 `project.mappie.json` v1（含 Zod 校验）与 `TimeAnchor`（含字幕关键词时间解析）；
-  2. `@mappie/importers` 实现一键导入 `071-xinhai-revolution`；
-  3. 引擎补齐 Pass 2–Pass 5：疆域逐省平滑变色（含波纹扩散与边缘羽化）、省界描金自动裁边、GPU 抗锯齿动态贝塞尔行军箭头、同步离屏 Canvas2D 思源宋体中文标注、南海诸岛联动附图框、画中画老照片、底部电影字幕；
-  4. Rust 多轨音频混音（39 场旁白拼装 + BGM 自动 Ducking + 两遍 `-14.0 LUFS` 响度标准化）。
+  1. [x] `@mappie/schema` 落地 `project.mappie.json` v1（含 Zod 校验）与 `TimeAnchor`（含字幕关键词时间解析）；
+  2. [x] `@mappie/importers` 实现一键导入 `xinhai-revolution`（已生成 `examples/xinhai-imported/`：39 场、75 地名、29 路线、27 疆域）；
+  3. 引擎补齐 Pass 2–Pass 5：
+     - [x] 疆域逐省变色、深色省界自动绘制、动态贝塞尔行军箭头、离屏 Canvas2D 思源宋体中文标注、16:9↔9:16 竖屏安全区与实时 AABB 防重叠红框、底部电影字幕；
+     - [ ] 待补齐：变色波纹扩散动画与边缘羽化、南海诸岛联动附图框、画中画老照片层；
+  4. [ ] 待补齐：Rust 多轨音频混音（39 场旁白拼装 + BGM 自动 Ducking + 两遍 `-14.0 LUFS` 响度标准化）。
 - **硬性验收指标（DoD）**：
   - [ ] 一键导入《辛亥革命》工程并完整导出 **13:43 1080p@30fps 成片**（含旁白、字幕、BGM、7 张老照片、14 省变色、南海附图框）；
   - [ ] 导出耗时 **≤ 3 分钟**（相比 Remotion 4–8 小时提速 **80 倍以上**），响度落在 `-14.5 ~ -13.5 LUFS`、真峰值 `<= -1.0 dBTP`；

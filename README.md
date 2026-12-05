@@ -4,17 +4,67 @@
 >
 > A native, open-source WebGPU desktop editor for creating documentary-grade historical map animations with real elevation data, 60fps real-time 3D hillshade lighting, and hardware-accelerated video export.
 
-**当前阶段**：📐 架构与产品深度设计定案阶段（`docs/` 已完成，即将启动 Milestone 1 技术原型）。
+**当前阶段**：🚀 **Milestone 1 已基本成型 + Milestone 2 核心内核跑通**（Three.js WebGPU + TSL 实时晕渲、Terrarium 真实高程缓存、LAEA 精准投影、2D↔2.5D 浮雕切换、3 种风格预设、Tauri v2 + Rust FFmpeg/音频 QC 后端、39 场《辛亥革命》工程一键导入与全透明省级变色全部可运行）。
 
 ---
 
 ## 为什么做 MapPie Studio？
 
 在开源了基于 Python + Blender + Remotion 的命令行工具包 [mappie-toolkit](https://github.com/dsyze/mappie-toolkit) 后，我们希望进一步解决两个根本痛点：
-1. **彻底降低创作者门槛**：不再要求安装 Python / GDAL / Blender / Node.js，打开轻量桌面客户端即可用鼠标点城市、拉行军箭头、涂省份、打运镜关键帧。
-2. **数量级的渲染速度与光影自由度**：用 **Three.js `WebGPURenderer` + TSL** 在 GPU 上实时计算多方向 3D 地形晕渲、软阴影与分层设色（60fps 实时调光，一键切换 2D 平面 ↔ 2.5D 立体浮雕），配合 Rust + FFmpeg 硬件编码将 13 分钟 1080p 成片导出从 **数小时压至 2–3 分钟**。
+1. **彻底降低创作者门槛**：不再要求安装 Python / GDAL / Blender / Node.js，打开轻量桌面客户端即可用鼠标交互看地形、切风格、预览时间轴与防重叠告警。
+2. **数量级的渲染速度与光影自由度**：用 **Three.js `WebGPURenderer` + TSL** 在 GPU 上实时计算多方向 3D 地形晕渲、高度场软阴影、山谷 AO 与分层设色（实测 1080p 单帧耗时仅 **0.6–10.4 ms**，一键切换 2D 平面 ↔ 2.5D 立体浮雕），配合 Rust + FFmpeg `h264_nvenc` / `libx264` 硬件编码实现高速导出。
 
-同时，MapPie Studio 采用完全开放、AI 友好的 **`project.mappie.json`** 工程格式——既支持创作者可视化精修，也支持 AI Agent 直接生成初稿工程，并可一键导入 `mappie-toolkit` 现有项目（以 13 分钟《辛亥革命》为官方验证基准）。
+同时，MapPie Studio 采用完全开放、AI 友好的 **`project.mappie.json`** 工程格式——既支持创作者可视化精修，也支持 AI Agent 直接生成初稿工程，并可一键导入 `mappie-toolkit` 现有项目（已内置导入后的 39 场[《辛亥革命》基准工程](examples/xinhai-imported/project.mappie.json)）。
+
+---
+
+## 实测基准（RTX / Chrome WebGPU + FFmpeg `h264_nvenc`）
+
+通过 [tools/verify-render.mjs](tools/verify-render.mjs) 在真实 Headless Chrome WebGPU 环境下执行无头视觉验收与 1080p 视频导出压测：
+- **单帧渲染延迟**：`0.6 – 10.4 ms/帧`（1920×1080，含 35 块实时 AWS Terrarium 瓦片重投影地形、16 步 TSL 高度场软阴影与 27 省透明矢量着色，控制台 0 报错）。
+- **10 秒（300 帧）1920×1080@30fps MP4 导出**：通过并行 HTTP 管道直推 FFmpeg `h264_nvenc`，耗时 **12.09 秒（24.8 fps，文件体积 5.00 MB）**——仅首版网页读回架构即已达到接近实时导出速度，相比 Remotion 提升数十倍（后续将迁移至 Rust 原生双缓冲 Readback，目标进一步冲刺 ≥ 60 fps）。
+
+---
+
+## 工作区结构
+
+| 包 / 目录 | 职责 |
+|---|---|
+| `packages/schema` | `@mappie/schema`：Zod v1 `project.mappie.json` 规范、时间轴与字幕关键词锚点解析、默认演示工程 |
+| `packages/geo` | `@mappie/geo`：球面 LAEA 正反算、Terrarium 高程编解码、Catmull-Rom 路线插值、对数推镜与 AABB 碰撞检测 |
+| `packages/engine` | `@mappie/engine`：Three.js `WebGPURenderer` + TSL 地形着色器、2D 疆域变色与省界层、Hi-DPI 标绘叠加层 |
+| `packages/importers` | `@mappie/importers`：从 `mappie-toolkit` 工程一键转换为 `project.mappie.json` + 精简版 GeoJSON |
+| `apps/desktop` | `@mappie/desktop`：React 19 + Tailwind v4 四区工作台 UI + Tauri v2 Rust 后端（高程缓存、FFmpeg 管道、STFT 哨音质检） |
+| `examples/xinhai-imported` | 直接可加载的 39 场《辛亥革命》导入工程基准（75 个可视地点、29 条路线、27 个疆域多边形） |
+
+---
+
+## 快速开始
+
+需要 **Node.js ≥ 20**、**pnpm ≥ 9**、**Rust Toolchain**（运行 Tauri 桌面壳时），以及本地 **`ffmpeg` / `ffprobe`**。
+
+```powershell
+# 1. 安装依赖
+pnpm install
+
+# 2. 运行类型检查与全仓单元测试（TS + Rust）
+pnpm typecheck
+pnpm test
+pnpm desktop:test
+
+# 3. 从本地 mappie-toolkit 同步重导《辛亥革命》基准工程（可选，仓库已自带）
+pnpm import:xinhai
+
+# 4. 启动 Web 工作台开发预览（http://localhost:5176）
+pnpm --filter @mappie/desktop dev
+
+# 5. 启动完整 Tauri v2 原生桌面端
+pnpm desktop:dev
+
+# 6. 运行自动化 WebGPU 截图验收与 10s 1080p MP4 导出基准
+pnpm --filter @mappie/desktop build
+node tools/verify-render.mjs
+```
 
 ---
 

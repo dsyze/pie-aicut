@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MapPie Studio",
+  "version": "0.1.0",
+  "identifier": "io.mappie.studio",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:5176",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "MapPie Studio — WebGPU Historical Map Video Editor",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' blob: data: mappie-tile: http://mappie-tile.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mappie-tile: http://mappie-tile.localhost https://s3.amazonaws.com; connect-src 'self' http://127.0.0.1:* mappie-tile: http://mappie-tile.localhost https://s3.amazonaws.com;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}

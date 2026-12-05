@@ -1,0 +1,24 @@
+{
+  "name": "@mappie/engine",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mappie/geo": "workspace:*",
+    "@mappie/schema": "workspace:*",
+    "earcut": "^3.0.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/earcut": "^3.0.0",
+    "@types/three": "^0.187.0"
+  }
+}

@@ -1,0 +1,6404 @@
+{
+  "schemaVersion": 1,
+  "meta": {
+    "id": "xinhai-revolution-imported",
+    "title": "辛亥革命全景：从武昌起义到清帝退位（1911–1912）",
+    "fps": 30,
+    "aspect": "16:9",
+    "resolution": [
+      1920,
+      1080
+    ],
+    "renderMode": "2d"
+  },
+  "map": {
+    "projection": {
+      "type": "laea",
+      "lon0": 104,
+      "lat0": 35
+    },
+    "bounds": [
+      73,
+      18,
+      135,
+      54
+    ],
+    "elevation": {
+      "source": "terrarium",
+      "exaggeration": 2.3,
+      "reliefHeightKm": 26
+    },
+    "lighting": {
+      "sunAzimuthDeg": 315,
+      "sunAltitudeDeg": 38,
+      "shadowSoftness": 0.45,
+      "ambientOcclusion": 0.55
+    },
+    "stylePreset": "mappie-classic-dark",
+    "rivers": {
+      "enabled": true,
+      "minScaleRank": 7
+    },
+    "inset": {
+      "enabled": true,
+      "preset": "south-china-sea",
+      "position": "bottom-left",
+      "linkedRegionId": "zl"
+    }
+  },
+  "factions": {
+    "qg": {
+      "name": "清朝",
+      "fill": "#b9ae99",
+      "stroke": "#e6d9b8",
+      "legend": true
+    },
+    "qj": {
+      "name": "清军 · 北洋军",
+      "fill": "#8a7f68",
+      "stroke": "#c4b89c",
+      "legend": true
+    },
+    "gm": {
+      "name": "革命方（宣布独立各省）",
+      "fill": "#3f9a8c",
+      "stroke": "#86d0c2",
+      "legend": true
+    },
+    "pq": {
+      "name": "清帝退位以后",
+      "fill": "#cfc8ba",
+      "stroke": "#e6e0d4",
+      "legend": false
+    },
+    "jpl": {
+      "name": "日本统治（台湾）",
+      "fill": "#d9508a",
+      "stroke": "#f090b8",
+      "legend": true
+    },
+    "ru": {
+      "name": "俄国",
+      "fill": "#6a9be0",
+      "legend": false
+    },
+    "nb": {
+      "name": "邻国",
+      "fill": "#6f7d86",
+      "legend": false
+    }
+  },
+  "places": [
+    {
+      "id": "wuchang",
+      "name": "武昌",
+      "lon": 114.31,
+      "lat": 30.55,
+      "tier": "capital"
+    },
+    {
+      "id": "hankou",
+      "name": "汉口",
+      "lon": 114.28,
+      "lat": 30.6,
+      "tier": "major"
+    },
+    {
+      "id": "hanyang",
+      "name": "汉阳",
+      "lon": 114.25,
+      "lat": 30.555,
+      "tier": "major"
+    },
+    {
+      "id": "chuwangtai",
+      "name": "楚望台",
+      "lon": 114.305,
+      "lat": 30.528,
+      "tier": "battle"
+    },
+    {
+      "id": "baoshanli",
+      "name": "宝善里",
+      "lon": 114.295,
+      "lat": 30.597,
+      "tier": "battle"
+    },
+    {
+      "id": "liujiamiao",
+      "name": "刘家庙",
+      "lon": 114.335,
+      "lat": 30.645,
+      "tier": "battle"
+    },
+    {
+      "id": "dazhimen",
+      "name": "大智门",
+      "lon": 114.29,
+      "lat": 30.618,
+      "tier": "battle"
+    },
+    {
+      "id": "arsenal",
+      "name": "汉阳兵工厂",
+      "lon": 114.255,
+      "lat": 30.565,
+      "tier": "battle"
+    },
+    {
+      "id": "xiaogan",
+      "name": "孝感",
+      "lon": 113.92,
+      "lat": 30.92,
+      "tier": "city"
+    },
+    {
+      "id": "xinyang",
+      "name": "信阳",
+      "lon": 114.07,
+      "lat": 32.13,
+      "tier": "city"
+    },
+    {
+      "id": "zhangde",
+      "name": "彰德",
+      "lon": 114.35,
+      "lat": 36.1,
+      "tier": "city"
+    },
+    {
+      "id": "beijing",
+      "name": "北京",
+      "lon": 116.4,
+      "lat": 39.9,
+      "tier": "capital"
+    },
+    {
+      "id": "tianjin",
+      "name": "天津",
+      "lon": 117.2,
+      "lat": 39.13,
+      "tier": "major"
+    },
+    {
+      "id": "baoding",
+      "name": "保定",
+      "lon": 115.46,
+      "lat": 38.87,
+      "tier": "city"
+    },
+    {
+      "id": "luanzhou",
+      "name": "滦州",
+      "lon": 118.7,
+      "lat": 39.74,
+      "tier": "city"
+    },
+    {
+      "id": "shijiazhuang",
+      "name": "石家庄",
+      "lon": 114.51,
+      "lat": 38.04,
+      "tier": "city"
+    },
+    {
+      "id": "jinan",
+      "name": "济南",
+      "lon": 117,
+      "lat": 36.67,
+      "tier": "major"
+    },
+    {
+      "id": "taiyuan",
+      "name": "太原",
+      "lon": 112.55,
+      "lat": 37.87,
+      "tier": "major"
+    },
+    {
+      "id": "xian",
+      "name": "西安",
+      "lon": 108.94,
+      "lat": 34.27,
+      "tier": "major"
+    },
+    {
+      "id": "xuzhou",
+      "name": "徐州",
+      "lon": 117.18,
+      "lat": 34.26,
+      "tier": "city"
+    },
+    {
+      "id": "changsha",
+      "name": "长沙",
+      "lon": 112.94,
+      "lat": 28.23,
+      "tier": "major"
+    },
+    {
+      "id": "jiujiang",
+      "name": "九江",
+      "lon": 116,
+      "lat": 29.71,
+      "tier": "city"
+    },
+    {
+      "id": "nanchang",
+      "name": "南昌",
+      "lon": 115.89,
+      "lat": 28.68,
+      "tier": "major"
+    },
+    {
+      "id": "kunming",
+      "name": "昆明",
+      "lon": 102.71,
+      "lat": 25.04,
+      "tier": "major"
+    },
+    {
+      "id": "guiyang",
+      "name": "贵阳",
+      "lon": 106.71,
+      "lat": 26.58,
+      "tier": "major"
+    },
+    {
+      "id": "shanghai",
+      "name": "上海",
+      "lon": 121.47,
+      "lat": 31.23,
+      "tier": "major"
+    },
+    {
+      "id": "hangzhou",
+      "name": "杭州",
+      "lon": 120.16,
+      "lat": 30.27,
+      "tier": "major"
+    },
+    {
+      "id": "suzhou",
+      "name": "苏州",
+      "lon": 120.62,
+      "lat": 31.3,
+      "tier": "major"
+    },
+    {
+      "id": "nanjing",
+      "name": "南京",
+      "lon": 118.78,
+      "lat": 32.06,
+      "tier": "major"
+    },
+    {
+      "id": "zhenjiang",
+      "name": "镇江",
+      "lon": 119.45,
+      "lat": 32.2,
+      "tier": "city"
+    },
+    {
+      "id": "tianbao",
+      "name": "天堡城",
+      "lon": 118.86,
+      "lat": 32.07,
+      "tier": "battle"
+    },
+    {
+      "id": "guilin",
+      "name": "桂林",
+      "lon": 110.29,
+      "lat": 25.27,
+      "tier": "major"
+    },
+    {
+      "id": "anqing",
+      "name": "安庆",
+      "lon": 117.05,
+      "lat": 30.53,
+      "tier": "major"
+    },
+    {
+      "id": "guangzhou",
+      "name": "广州",
+      "lon": 113.26,
+      "lat": 23.13,
+      "tier": "major"
+    },
+    {
+      "id": "huanghuagang",
+      "name": "黄花岗",
+      "lon": 113.29,
+      "lat": 23.15,
+      "tier": "battle"
+    },
+    {
+      "id": "fuzhou",
+      "name": "福州",
+      "lon": 119.3,
+      "lat": 26.08,
+      "tier": "major"
+    },
+    {
+      "id": "chongqing",
+      "name": "重庆",
+      "lon": 106.55,
+      "lat": 29.56,
+      "tier": "major"
+    },
+    {
+      "id": "chengdu",
+      "name": "成都",
+      "lon": 104.07,
+      "lat": 30.67,
+      "tier": "major"
+    },
+    {
+      "id": "yichang",
+      "name": "宜昌",
+      "lon": 111.29,
+      "lat": 30.69,
+      "tier": "city"
+    },
+    {
+      "id": "pingxiang",
+      "name": "萍乡",
+      "lon": 113.85,
+      "lat": 27.62,
+      "tier": "city"
+    },
+    {
+      "id": "liuyang",
+      "name": "浏阳",
+      "lon": 113.63,
+      "lat": 28.15,
+      "tier": "city"
+    },
+    {
+      "id": "liling",
+      "name": "醴陵",
+      "lon": 113.5,
+      "lat": 27.65,
+      "tier": "city"
+    },
+    {
+      "id": "zhennanguan",
+      "name": "镇南关",
+      "lon": 106.76,
+      "lat": 22.02,
+      "tier": "battle"
+    },
+    {
+      "id": "huanggang",
+      "name": "黄冈",
+      "lon": 117,
+      "lat": 23.68,
+      "tier": "city"
+    },
+    {
+      "id": "qinzhou",
+      "name": "钦州",
+      "lon": 108.65,
+      "lat": 21.95,
+      "tier": "city"
+    },
+    {
+      "id": "hekou",
+      "name": "河口",
+      "lon": 103.95,
+      "lat": 22.52,
+      "tier": "city"
+    },
+    {
+      "id": "kulun",
+      "name": "库伦",
+      "lon": 106.92,
+      "lat": 47.92,
+      "tier": "city"
+    },
+    {
+      "id": "lhasa",
+      "name": "拉萨",
+      "lon": 91.13,
+      "lat": 29.65,
+      "tier": "city"
+    },
+    {
+      "id": "yili",
+      "name": "伊犁",
+      "lon": 81.3,
+      "lat": 43.92,
+      "tier": "city"
+    },
+    {
+      "id": "dihua",
+      "name": "迪化",
+      "lon": 87.6,
+      "lat": 43.8,
+      "tier": "city"
+    },
+    {
+      "id": "tokyo",
+      "name": "东京",
+      "lon": 139.69,
+      "lat": 35.69,
+      "tier": "city"
+    },
+    {
+      "id": "prov_hb",
+      "name": "湖北",
+      "lon": 112.3,
+      "lat": 31.6,
+      "tier": "region"
+    },
+    {
+      "id": "prov_hun",
+      "name": "湖南",
+      "lon": 111.7,
+      "lat": 28.200000000000003,
+      "tier": "region"
+    },
+    {
+      "id": "prov_shx",
+      "name": "陕西",
+      "lon": 108.9,
+      "lat": 35.6,
+      "tier": "region"
+    },
+    {
+      "id": "prov_jx",
+      "name": "江西",
+      "lon": 115.8,
+      "lat": 28.200000000000003,
+      "tier": "region"
+    },
+    {
+      "id": "prov_sx",
+      "name": "山西",
+      "lon": 112.3,
+      "lat": 38.2,
+      "tier": "region"
+    },
+    {
+      "id": "prov_yn",
+      "name": "云南",
+      "lon": 101.5,
+      "lat": 25.400000000000002,
+      "tier": "region"
+    },
+    {
+      "id": "prov_gz",
+      "name": "贵州",
+      "lon": 106.7,
+      "lat": 27.400000000000002,
+      "tier": "region"
+    },
+    {
+      "id": "prov_zj",
+      "name": "浙江",
+      "lon": 120.1,
+      "lat": 29.8,
+      "tier": "region"
+    },
+    {
+      "id": "prov_js",
+      "name": "江苏",
+      "lon": 119.5,
+      "lat": 33.6,
+      "tier": "region"
+    },
+    {
+      "id": "prov_gx",
+      "name": "广西",
+      "lon": 108.8,
+      "lat": 24.400000000000002,
+      "tier": "region"
+    },
+    {
+      "id": "prov_ah",
+      "name": "安徽",
+      "lon": 117.2,
+      "lat": 32.4,
+      "tier": "region"
+    },
+    {
+      "id": "prov_gd",
+      "name": "广东",
+      "lon": 113.4,
+      "lat": 24,
+      "tier": "region"
+    },
+    {
+      "id": "prov_fj",
+      "name": "福建",
+      "lon": 118.2,
+      "lat": 26.700000000000003,
+      "tier": "region"
+    },
+    {
+      "id": "prov_sd",
+      "name": "山东",
+      "lon": 118,
+      "lat": 36.9,
+      "tier": "region"
+    },
+    {
+      "id": "prov_sc",
+      "name": "四川",
+      "lon": 104,
+      "lat": 31,
+      "tier": "region"
+    },
+    {
+      "id": "prov_zl",
+      "name": "直隶",
+      "lon": 115.5,
+      "lat": 39.2,
+      "tier": "region"
+    },
+    {
+      "id": "prov_hn",
+      "name": "河南",
+      "lon": 113.6,
+      "lat": 34.6,
+      "tier": "region"
+    },
+    {
+      "id": "prov_gs",
+      "name": "甘肃",
+      "lon": 103.8,
+      "lat": 36.800000000000004,
+      "tier": "region"
+    },
+    {
+      "id": "prov_xj",
+      "name": "新疆",
+      "lon": 85,
+      "lat": 42.1,
+      "tier": "region"
+    },
+    {
+      "id": "prov_ft",
+      "name": "奉天",
+      "lon": 122.8,
+      "lat": 42.2,
+      "tier": "region"
+    },
+    {
+      "id": "prov_jl",
+      "name": "吉林",
+      "lon": 126,
+      "lat": 44.2,
+      "tier": "region"
+    },
+    {
+      "id": "prov_hl",
+      "name": "黑龙江",
+      "lon": 127.5,
+      "lat": 48.1,
+      "tier": "region"
+    },
+    {
+      "id": "mongolia",
+      "name": "外蒙古",
+      "lon": 103,
+      "lat": 46.6,
+      "tier": "region"
+    },
+    {
+      "id": "tibet",
+      "name": "西 藏",
+      "lon": 88,
+      "lat": 31.8,
+      "tier": "region"
+    }
+  ],
+  "routes": [
+    {
+      "id": "a01",
+      "kind": "attack",
+      "faction": "gm",
+      "waypoints": [
+        [
+          114.325,
+          30.548
+        ],
+        [
+          114.315,
+          30.538
+        ],
+        [
+          114.305,
+          30.528
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_03",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          139.69,
+          35.69
+        ],
+        [
+          132,
+          33
+        ],
+        [
+          124,
+          28
+        ],
+        [
+          118,
+          24.5
+        ],
+        [
+          113.6,
+          23.4
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "rail_06a",
+      "kind": "railway",
+      "faction": "gold",
+      "waypoints": [
+        [
+          104.07,
+          30.67
+        ],
+        [
+          105.6,
+          30.4
+        ],
+        [
+          106.55,
+          29.56
+        ],
+        [
+          108.4,
+          30.8
+        ],
+        [
+          111.29,
+          30.69
+        ],
+        [
+          112.5,
+          30.4
+        ],
+        [
+          114.28,
+          30.6
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "rail_06b",
+      "kind": "railway",
+      "faction": "gold",
+      "waypoints": [
+        [
+          114.31,
+          30.55
+        ],
+        [
+          113.6,
+          29.4
+        ],
+        [
+          112.94,
+          28.23
+        ],
+        [
+          112.9,
+          26.9
+        ],
+        [
+          113,
+          25
+        ],
+        [
+          113.26,
+          23.13
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_08",
+      "kind": "dashed",
+      "faction": "qj",
+      "waypoints": [
+        [
+          114.31,
+          30.55
+        ],
+        [
+          113.3,
+          30.4
+        ],
+        [
+          111.29,
+          30.69
+        ],
+        [
+          109.5,
+          30.9
+        ],
+        [
+          106.55,
+          29.56
+        ],
+        [
+          105.5,
+          30.2
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a10",
+      "kind": "attack",
+      "faction": "gm",
+      "waypoints": [
+        [
+          114.325,
+          30.548
+        ],
+        [
+          114.315,
+          30.538
+        ],
+        [
+          114.305,
+          30.528
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a10b",
+      "kind": "attack",
+      "faction": "gm",
+      "waypoints": [
+        [
+          114.305,
+          30.528
+        ],
+        [
+          114.3,
+          30.542
+        ],
+        [
+          114.301,
+          30.551
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_11",
+      "kind": "dashed",
+      "faction": "qj",
+      "waypoints": [
+        [
+          114.303,
+          30.56
+        ],
+        [
+          114.303,
+          30.566
+        ],
+        [
+          114.302,
+          30.571
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_11b",
+      "kind": "dashed",
+      "faction": "qj",
+      "waypoints": [
+        [
+          114.33,
+          30.57
+        ],
+        [
+          114.335,
+          30.59
+        ],
+        [
+          114.34,
+          30.61
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_12a",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          114.31,
+          30.55
+        ],
+        [
+          116,
+          31.8
+        ],
+        [
+          118.78,
+          32.06
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_12b",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          114.31,
+          30.55
+        ],
+        [
+          112.9,
+          29.2
+        ],
+        [
+          112.94,
+          28.23
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_12c",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          114.31,
+          30.55
+        ],
+        [
+          112,
+          32.5
+        ],
+        [
+          108.94,
+          34.27
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_12d",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          114.31,
+          30.55
+        ],
+        [
+          115.4,
+          29.4
+        ],
+        [
+          115.89,
+          28.68
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "rail_14",
+      "kind": "railway",
+      "faction": "gold",
+      "waypoints": [
+        [
+          116.4,
+          39.9
+        ],
+        [
+          115.46,
+          38.87
+        ],
+        [
+          114.51,
+          38.04
+        ],
+        [
+          114.35,
+          36.1
+        ],
+        [
+          114,
+          34.75
+        ],
+        [
+          114.07,
+          32.13
+        ],
+        [
+          113.92,
+          30.92
+        ],
+        [
+          114.28,
+          30.6
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a15",
+      "kind": "attack",
+      "faction": "qj",
+      "waypoints": [
+        [
+          113.92,
+          30.92
+        ],
+        [
+          114.1,
+          30.78
+        ],
+        [
+          114.335,
+          30.645
+        ],
+        [
+          114.29,
+          30.618
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a16",
+      "kind": "attack",
+      "faction": "gm",
+      "waypoints": [
+        [
+          116.5,
+          30.2
+        ],
+        [
+          115.4,
+          30.3
+        ],
+        [
+          114.6,
+          30.5
+        ],
+        [
+          114.31,
+          30.55
+        ],
+        [
+          114.25,
+          30.555
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a17a",
+      "kind": "attack",
+      "faction": "gm",
+      "waypoints": [
+        [
+          114.25,
+          30.555
+        ],
+        [
+          114.27,
+          30.585
+        ],
+        [
+          114.28,
+          30.605
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a17b",
+      "kind": "attack",
+      "faction": "qj",
+      "waypoints": [
+        [
+          114.13,
+          30.625
+        ],
+        [
+          114.14,
+          30.6
+        ],
+        [
+          114.15,
+          30.59
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_17",
+      "kind": "dashed",
+      "faction": "gm",
+      "waypoints": [
+        [
+          114.25,
+          30.555
+        ],
+        [
+          114.31,
+          30.55
+        ],
+        [
+          115,
+          30.6
+        ],
+        [
+          116.2,
+          30.9
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_18",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          114.1,
+          30.53
+        ],
+        [
+          114.25,
+          30.575
+        ],
+        [
+          114.33,
+          30.6
+        ],
+        [
+          114.45,
+          30.66
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a25a",
+      "kind": "attack",
+      "faction": "gm",
+      "waypoints": [
+        [
+          119.45,
+          32.2
+        ],
+        [
+          119.2,
+          32.18
+        ],
+        [
+          118.96,
+          32.13
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "a25b",
+      "kind": "attack",
+      "faction": "gm",
+      "waypoints": [
+        [
+          119.2,
+          31.8
+        ],
+        [
+          119,
+          31.92
+        ],
+        [
+          118.82,
+          32
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_25",
+      "kind": "dashed",
+      "faction": "qj",
+      "waypoints": [
+        [
+          118.78,
+          32.06
+        ],
+        [
+          118.4,
+          32.6
+        ],
+        [
+          117.9,
+          33.4
+        ],
+        [
+          117.18,
+          34.26
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_28",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          116.4,
+          39.9
+        ],
+        [
+          117.6,
+          36.5
+        ],
+        [
+          119.5,
+          33.5
+        ],
+        [
+          121.47,
+          31.23
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_29",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          127.5,
+          28.5
+        ],
+        [
+          124.5,
+          30
+        ],
+        [
+          122.5,
+          30.9
+        ],
+        [
+          121.47,
+          31.23
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_32",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          113.9,
+          31.2
+        ],
+        [
+          114.5,
+          34
+        ],
+        [
+          115.6,
+          37.5
+        ],
+        [
+          116.4,
+          39.9
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_34",
+      "kind": "dashed",
+      "faction": "qg",
+      "waypoints": [
+        [
+          91.13,
+          29.65
+        ],
+        [
+          90,
+          28.5
+        ],
+        [
+          89,
+          27.4
+        ],
+        [
+          88.4,
+          26.4
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "line_37",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          118.78,
+          32.06
+        ],
+        [
+          117.6,
+          35
+        ],
+        [
+          116.4,
+          39.9
+        ]
+      ],
+      "widthPx": 4.5
+    },
+    {
+      "id": "dash_38",
+      "kind": "dashed",
+      "faction": "gold",
+      "waypoints": [
+        [
+          116.75,
+          38.7
+        ],
+        [
+          116.6,
+          39.2
+        ],
+        [
+          116.46,
+          39.8
+        ]
+      ],
+      "widthPx": 4.5
+    }
+  ],
+  "media": [],
+  "scenes": [
+    {
+      "id": "S01",
+      "title": "S01 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 1,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S01.mp3",
+        "durationSec": 17.162,
+        "narration": "一九一一年十月十日晚上，武昌城里，新军工程第八营的士兵起事，冲向楚望台的军械库。第二天，起义军占了武昌全城。四个月后，清朝皇帝宣布退位。",
+        "captions": [
+          {
+            "text": "一九一一年十月十日晚上",
+            "start": 0,
+            "end": 2.54
+          },
+          {
+            "text": "武昌城里",
+            "start": 2.54,
+            "end": 4.06
+          },
+          {
+            "text": "新军工程第八营的士兵起事",
+            "start": 4.06,
+            "end": 7.1
+          },
+          {
+            "text": "冲向楚望台的军械库",
+            "start": 7.1,
+            "end": 10.16
+          },
+          {
+            "text": "第二天",
+            "start": 10.16,
+            "end": 11.16
+          },
+          {
+            "text": "起义军占了武昌全城",
+            "start": 11.16,
+            "end": 13.7
+          },
+          {
+            "text": "四个月后",
+            "start": 13.7,
+            "end": 14.66
+          },
+          {
+            "text": "清朝皇帝宣布退位",
+            "start": 14.66,
+            "end": 16.86
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.3,
+            30.55
+          ],
+          "widthKm": 750,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            111.50999999999999,
+            31.884999999999998
+          ],
+          "widthKm": 690,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "hb",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [
+        {
+          "routeId": "a01",
+          "from": {
+            "pct": 0.429
+          },
+          "to": {
+            "pct": 0.592
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S02",
+      "title": "S02 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S02.mp3",
+        "durationSec": 21.917,
+        "narration": "这就是辛亥革命。一九一一年是农历辛亥年。从武昌起义到清帝退位，前后四个月，十几个省先后宣布独立，南京成立了临时政府。当时的中国，内地十八个省，加上东北三省和新疆，一共二十二个行省。",
+        "captions": [
+          {
+            "text": "这就是辛亥革命",
+            "start": 0,
+            "end": 2.02
+          },
+          {
+            "text": "一九一一年是农历辛亥年",
+            "start": 2.02,
+            "end": 4.78
+          },
+          {
+            "text": "从武昌起义到清帝退位",
+            "start": 4.78,
+            "end": 7.52
+          },
+          {
+            "text": "前后四个月",
+            "start": 7.52,
+            "end": 9.16
+          },
+          {
+            "text": "十几个省先后宣布独立",
+            "start": 9.16,
+            "end": 12.26
+          },
+          {
+            "text": "南京成立了临时政府",
+            "start": 12.26,
+            "end": 14.68
+          },
+          {
+            "text": "当时的中国",
+            "start": 14.68,
+            "end": 15.56
+          },
+          {
+            "text": "内地十八个省",
+            "start": 15.56,
+            "end": 17.36
+          },
+          {
+            "text": "加上东北三省和新疆",
+            "start": 17.36,
+            "end": 19.9
+          },
+          {
+            "text": "一共二十二个行省",
+            "start": 19.9,
+            "end": 21.7
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            105,
+            35
+          ],
+          "widthKm": 4300,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            110.1,
+            33.8
+          ],
+          "widthKm": 3956,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S03",
+      "title": "S03 · 辛亥革命",
+      "yearLabel": "1905",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S03.mp3",
+        "durationSec": 18.207,
+        "narration": "故事要从六年前说起。一九〇五年八月，孙中山、黄兴等人在日本东京成立中国同盟会，孙中山任总理。此后几年，同盟会和各地的革命团体，在南方各省接连发动起义。",
+        "captions": [
+          {
+            "text": "故事要从六年前说起",
+            "start": 0,
+            "end": 2.44
+          },
+          {
+            "text": "一九〇五年八月",
+            "start": 2.44,
+            "end": 4.4
+          },
+          {
+            "text": "孙中山",
+            "start": 4.4,
+            "end": 5.68
+          },
+          {
+            "text": "黄兴等人在日本东京成立中国同盟会",
+            "start": 5.68,
+            "end": 9.74
+          },
+          {
+            "text": "孙中山任总理",
+            "start": 9.74,
+            "end": 11.34
+          },
+          {
+            "text": "此后几年",
+            "start": 11.34,
+            "end": 12.42
+          },
+          {
+            "text": "同盟会和各地的革命团体",
+            "start": 12.42,
+            "end": 15.06
+          },
+          {
+            "text": "在南方各省接连发动起义",
+            "start": 15.06,
+            "end": 17.92
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            122,
+            31
+          ],
+          "widthKm": 3600,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            118.39999999999999,
+            29.2
+          ],
+          "widthKm": 3312,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "hb",
+          "toFaction": "qg",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [
+        {
+          "routeId": "dash_03",
+          "from": {
+            "pct": 0.606
+          },
+          "to": {
+            "pct": 0.949
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S04",
+      "title": "S04 · 辛亥革命",
+      "yearLabel": "1906",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S04.mp3",
+        "durationSec": 20.506,
+        "narration": "一九〇六年冬天，湖南、江西交界的萍浏醴起义；一九〇七年底，广西镇南关起义；此外还有广东、云南等地的多次起事。这些起义规模都不大，几天到几十天之内，都被清军镇压下去。",
+        "captions": [
+          {
+            "text": "一九〇六年冬天",
+            "start": 0,
+            "end": 1.6
+          },
+          {
+            "text": "湖南",
+            "start": 1.6,
+            "end": 2.68
+          },
+          {
+            "text": "江西交界的萍浏醴起义",
+            "start": 2.68,
+            "end": 5.7
+          },
+          {
+            "text": "一九〇七年底",
+            "start": 5.7,
+            "end": 7.32
+          },
+          {
+            "text": "广西镇南关起义",
+            "start": 7.32,
+            "end": 10
+          },
+          {
+            "text": "此外还有广东",
+            "start": 10,
+            "end": 11.74
+          },
+          {
+            "text": "云南等地的多次起事",
+            "start": 11.74,
+            "end": 13.82
+          },
+          {
+            "text": "这些起义规模都不大",
+            "start": 13.82,
+            "end": 16.02
+          },
+          {
+            "text": "几天到几十天之内",
+            "start": 16.02,
+            "end": 18.16
+          },
+          {
+            "text": "都被清军镇压下去",
+            "start": 18.16,
+            "end": 20.02
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            110,
+            25
+          ],
+          "widthKm": 2400,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            110.97800000000001,
+            24.439
+          ],
+          "widthKm": 2208,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S05",
+      "title": "S05 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S05.mp3",
+        "durationSec": 19.122,
+        "narration": "一九一一年四月二十七日，黄兴带领一百多人，在广州攻打两广总督衙署，起义当天失败。事后收殓的遇难者，七十二人合葬在城外的黄花岗，后来查明姓名的有八十多人。",
+        "captions": [
+          {
+            "text": "一九一一年四月二十七日",
+            "start": 0,
+            "end": 2.48
+          },
+          {
+            "text": "黄兴带领一百多人",
+            "start": 2.48,
+            "end": 5
+          },
+          {
+            "text": "在广州攻打两广总督衙署",
+            "start": 5,
+            "end": 8.1
+          },
+          {
+            "text": "起义当天失败",
+            "start": 8.1,
+            "end": 10.24
+          },
+          {
+            "text": "事后收殓的遇难者",
+            "start": 10.24,
+            "end": 12.14
+          },
+          {
+            "text": "七十二人合葬在城外的黄花岗",
+            "start": 12.14,
+            "end": 15.44
+          },
+          {
+            "text": "后来查明姓名的有八十多人",
+            "start": 15.44,
+            "end": 18.86
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            113.26,
+            23.13
+          ],
+          "widthKm": 900,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            112.732,
+            25.341
+          ],
+          "widthKm": 828,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S06",
+      "title": "S06 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S06.mp3",
+        "durationSec": 24.477,
+        "narration": "十来天后，一九一一年五月八日，清廷成立了新内阁，十三名国务大臣里，皇族就有七人，当时人称「皇族内阁」。第二天，清廷宣布铁路干线收归国有，原来由各省商民集股修建的川汉、粤汉铁路，都在其中。",
+        "captions": [
+          {
+            "text": "十来天后",
+            "start": 0,
+            "end": 1
+          },
+          {
+            "text": "一九一一年五月八日",
+            "start": 1,
+            "end": 4.38
+          },
+          {
+            "text": "清廷成立了新内阁",
+            "start": 4.38,
+            "end": 7.05
+          },
+          {
+            "text": "十三名国务大臣里",
+            "start": 7.05,
+            "end": 9.04
+          },
+          {
+            "text": "皇族就有七人",
+            "start": 9.04,
+            "end": 11.42
+          },
+          {
+            "text": "当时人称「皇族内阁」",
+            "start": 11.42,
+            "end": 13.94
+          },
+          {
+            "text": "第二天",
+            "start": 13.94,
+            "end": 14.78
+          },
+          {
+            "text": "清廷宣布铁路干线收归国有",
+            "start": 14.78,
+            "end": 18.18
+          },
+          {
+            "text": "原来由各省商民集股修建的川汉",
+            "start": 18.18,
+            "end": 22.36
+          },
+          {
+            "text": "粤汉铁路",
+            "start": 22.36,
+            "end": 23.28
+          },
+          {
+            "text": "都在其中",
+            "start": 23.28,
+            "end": 24.18
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            111.5,
+            30.5
+          ],
+          "widthKm": 2400,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            109.27099999999999,
+            30.551
+          ],
+          "widthKm": 2208,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "rail_06a",
+          "from": {
+            "pct": 0.866
+          },
+          "to": {
+            "pct": 0.926
+          }
+        },
+        {
+          "routeId": "rail_06b",
+          "from": {
+            "pct": 0.889
+          },
+          "to": {
+            "pct": 0.961
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S07",
+      "title": "S07 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S07.mp3",
+        "durationSec": 24.059,
+        "narration": "四川的股款最多，反对也最激烈。各地成立保路同志会，罢市罢课。九月七日，四川总督赵尔丰在成都扣押保路同志会的领头人，请愿的人群聚到总督衙门前，清兵开枪，打死三十多人。四川各地的同志军随即起事。",
+        "captions": [
+          {
+            "text": "四川的股款最多",
+            "start": 0,
+            "end": 1.68
+          },
+          {
+            "text": "反对也最激烈",
+            "start": 1.68,
+            "end": 3.54
+          },
+          {
+            "text": "各地成立保路同志会",
+            "start": 3.54,
+            "end": 6.38
+          },
+          {
+            "text": "罢市罢课",
+            "start": 6.38,
+            "end": 7.74
+          },
+          {
+            "text": "九月七日",
+            "start": 7.74,
+            "end": 8.84
+          },
+          {
+            "text": "四川总督赵尔丰在成都扣押保路同志会的领头人",
+            "start": 8.84,
+            "end": 14.38
+          },
+          {
+            "text": "请愿的人群聚到总督衙门前",
+            "start": 14.38,
+            "end": 17.82
+          },
+          {
+            "text": "清兵开枪",
+            "start": 17.82,
+            "end": 19.42
+          },
+          {
+            "text": "打死三十多人",
+            "start": 19.42,
+            "end": 20.84
+          },
+          {
+            "text": "四川各地的同志军随即起事",
+            "start": 20.84,
+            "end": 23.78
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            104.07,
+            30.67
+          ],
+          "widthKm": 1300,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            105.84899999999999,
+            30.649
+          ],
+          "widthKm": 1196,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S08",
+      "title": "S08 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S08.mp3",
+        "durationSec": 21.577,
+        "narration": "清廷调湖北新军的一部分，跟着端方入川。武汉的新军里，有文学社、共进会两个革命团体，他们原来定在十月初起事，因为准备不足，一再推迟。同盟会中部总会这时也在上海筹划长江一带的起事。",
+        "captions": [
+          {
+            "text": "清廷调湖北新军的一部分",
+            "start": 0,
+            "end": 2.56
+          },
+          {
+            "text": "跟着端方入川",
+            "start": 2.56,
+            "end": 4.86
+          },
+          {
+            "text": "武汉的新军里",
+            "start": 4.86,
+            "end": 6.38
+          },
+          {
+            "text": "有文学社",
+            "start": 6.38,
+            "end": 7.74
+          },
+          {
+            "text": "共进会两个革命团体",
+            "start": 7.74,
+            "end": 10.5
+          },
+          {
+            "text": "他们原来定在十月初起事",
+            "start": 10.5,
+            "end": 13.22
+          },
+          {
+            "text": "因为准备不足",
+            "start": 13.22,
+            "end": 14.9
+          },
+          {
+            "text": "一再推迟",
+            "start": 14.9,
+            "end": 16.12
+          },
+          {
+            "text": "同盟会中部总会这时也在上海筹划长江一带的起事",
+            "start": 16.12,
+            "end": 21.3
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            110,
+            30.6
+          ],
+          "widthKm": 1600,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            111.28399999999999,
+            30.593999999999998
+          ],
+          "widthKm": 1472,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "dash_08",
+          "from": {
+            "pct": 0.013
+          },
+          "to": {
+            "pct": 0.229
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S09",
+      "title": "S09 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S09.mp3",
+        "durationSec": 22.335,
+        "narration": "十月九日，共进会的孙武在汉口俄租界宝善里配制炸弹，不慎爆炸，起义的名册、印信和文告被俄国巡捕搜去。湖广总督瑞澂下令全城搜捕，第二天清早，彭楚藩、刘复基、杨洪胜三人被杀。",
+        "captions": [
+          {
+            "text": "十月九日",
+            "start": 0.12,
+            "end": 1
+          },
+          {
+            "text": "共进会的孙武在汉口俄租界宝善里配制炸弹",
+            "start": 1,
+            "end": 6.26
+          },
+          {
+            "text": "不慎爆炸",
+            "start": 6.26,
+            "end": 8
+          },
+          {
+            "text": "起义的名册",
+            "start": 8,
+            "end": 9.64
+          },
+          {
+            "text": "印信和文告被俄国巡捕搜去",
+            "start": 9.64,
+            "end": 13.04
+          },
+          {
+            "text": "湖广总督瑞澂下令全城搜捕",
+            "start": 13.04,
+            "end": 16.56
+          },
+          {
+            "text": "第二天清早",
+            "start": 16.56,
+            "end": 18.1
+          },
+          {
+            "text": "彭楚藩",
+            "start": 18.1,
+            "end": 19.36
+          },
+          {
+            "text": "刘复基",
+            "start": 19.36,
+            "end": 20.24
+          },
+          {
+            "text": "杨洪胜三人被杀",
+            "start": 20.24,
+            "end": 22.02
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.28,
+            30.58
+          ],
+          "widthKm": 320,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.28899999999999,
+            30.570999999999998
+          ],
+          "widthKm": 294.40000000000003,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S10",
+      "title": "S10 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S10.mp3",
+        "durationSec": 18.756,
+        "narration": "名册上的人，人人自危。十月十日晚上，工程第八营的士兵先动手，带头的有熊秉坤等人，占了城南楚望台的军械库，城内外的新军各营陆续响应，连夜攻打总督衙门。",
+        "captions": [
+          {
+            "text": "名册上的人",
+            "start": 0,
+            "end": 0.88
+          },
+          {
+            "text": "人人自危",
+            "start": 0.88,
+            "end": 3.22
+          },
+          {
+            "text": "十月十日晚上",
+            "start": 3.22,
+            "end": 4.54
+          },
+          {
+            "text": "工程第八营的士兵先动手",
+            "start": 4.54,
+            "end": 7.74
+          },
+          {
+            "text": "带头的有熊秉坤等人",
+            "start": 7.74,
+            "end": 10.12
+          },
+          {
+            "text": "占了城南楚望台的军械库",
+            "start": 10.12,
+            "end": 13.3
+          },
+          {
+            "text": "城内外的新军各营陆续响应",
+            "start": 13.3,
+            "end": 16.46
+          },
+          {
+            "text": "连夜攻打总督衙门",
+            "start": 16.46,
+            "end": 18.54
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.31,
+            30.55
+          ],
+          "widthKm": 240,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.30699999999999,
+            30.549999999999997
+          ],
+          "widthKm": 220.8,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "a10",
+          "from": {
+            "pct": 0.245
+          },
+          "to": {
+            "pct": 0.688
+          }
+        },
+        {
+          "routeId": "a10b",
+          "from": {
+            "pct": 0.848
+          },
+          "to": {
+            "pct": 0.954
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S11",
+      "title": "S11 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S11.mp3",
+        "durationSec": 13.793,
+        "narration": "湖广总督瑞澂从衙署后墙出走，逃上长江里的兵舰；第八镇统制张彪也退出武昌。到十一日上午，武昌全城都在起义军手里。",
+        "captions": [
+          {
+            "text": "湖广总督瑞澂从衙署后墙出走",
+            "start": 0,
+            "end": 3.4
+          },
+          {
+            "text": "逃上长江里的兵舰",
+            "start": 3.4,
+            "end": 5.96
+          },
+          {
+            "text": "第八镇统制张彪也退出武昌",
+            "start": 5.96,
+            "end": 9.36
+          },
+          {
+            "text": "到十一日上午",
+            "start": 9.36,
+            "end": 10.84
+          },
+          {
+            "text": "武昌全城都在起义军手里",
+            "start": 10.84,
+            "end": 13.48
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.3,
+            30.55
+          ],
+          "widthKm": 280,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.303,
+            30.549999999999997
+          ],
+          "widthKm": 257.6,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "hb",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [
+        {
+          "routeId": "dash_11",
+          "from": {
+            "pct": 0.126
+          },
+          "to": {
+            "pct": 0.423
+          }
+        },
+        {
+          "routeId": "dash_11b",
+          "from": {
+            "pct": 0.423
+          },
+          "to": {
+            "pct": 0.653
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S12",
+      "title": "S12 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S12.mp3",
+        "durationSec": 16.849,
+        "narration": "起义的发动者大多是下级军官和士兵，资历都浅。十一日，他们推举新军第二十一混成协协统黎元洪任都督，成立湖北军政府，用「中华民国」的名义通电各省。",
+        "captions": [
+          {
+            "text": "起义的发动者大多是下级军官和士兵",
+            "start": 0,
+            "end": 3.64
+          },
+          {
+            "text": "资历都浅",
+            "start": 3.64,
+            "end": 5.67
+          },
+          {
+            "text": "十一日",
+            "start": 5.67,
+            "end": 6.38
+          },
+          {
+            "text": "他们推举新军第二十一混成协协统黎元洪任都督",
+            "start": 6.38,
+            "end": 11.84
+          },
+          {
+            "text": "成立湖北军政府",
+            "start": 11.84,
+            "end": 13.7
+          },
+          {
+            "text": "用「中华民国」的名义通电各省",
+            "start": 13.7,
+            "end": 16.62
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.31,
+            30.55
+          ],
+          "widthKm": 360,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.292,
+            30.549999999999997
+          ],
+          "widthKm": 331.2,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "line_12a",
+          "from": {
+            "pct": 0.893
+          },
+          "to": {
+            "pct": 0.948
+          }
+        },
+        {
+          "routeId": "line_12b",
+          "from": {
+            "pct": 0.893
+          },
+          "to": {
+            "pct": 0.948
+          }
+        },
+        {
+          "routeId": "line_12c",
+          "from": {
+            "pct": 0.893
+          },
+          "to": {
+            "pct": 0.948
+          }
+        },
+        {
+          "routeId": "line_12d",
+          "from": {
+            "pct": 0.893
+          },
+          "to": {
+            "pct": 0.948
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S13",
+      "title": "S13 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S13.mp3",
+        "durationSec": 21.264,
+        "narration": "十一日夜里，汉阳的新军起事，占了汉阳和汉阳兵工厂；十二日，汉口也到了起义军手里。汉阳兵工厂是当时国内最大的兵工厂之一，起义军从此有了枪炮的来源。武汉三镇，三天之内都换了主人。",
+        "captions": [
+          {
+            "text": "十一日夜里",
+            "start": 0.1,
+            "end": 1.04
+          },
+          {
+            "text": "汉阳的新军起事",
+            "start": 1.04,
+            "end": 3.12
+          },
+          {
+            "text": "占了汉阳和汉阳兵工厂",
+            "start": 3.12,
+            "end": 6.52
+          },
+          {
+            "text": "十二日",
+            "start": 6.52,
+            "end": 7.22
+          },
+          {
+            "text": "汉口也到了起义军手里",
+            "start": 7.22,
+            "end": 9.56
+          },
+          {
+            "text": "汉阳兵工厂是当时国内最大的兵工厂之一",
+            "start": 9.56,
+            "end": 13.96
+          },
+          {
+            "text": "起义军从此有了枪炮的来源",
+            "start": 13.96,
+            "end": 17.5
+          },
+          {
+            "text": "武汉三镇",
+            "start": 17.5,
+            "end": 18.76
+          },
+          {
+            "text": "三天之内都换了主人",
+            "start": 18.76,
+            "end": 20.9
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.25,
+            30.55
+          ],
+          "widthKm": 420,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.535,
+            31.884999999999998
+          ],
+          "widthKm": 386.40000000000003,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S14",
+      "title": "S14 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S14.mp3",
+        "durationSec": 18.521,
+        "narration": "清廷派陆军大臣荫昌带北洋军南下。十月十四日，又起用两年多前被罢免、回河南老家养病的袁世凯，任湖广总督。袁世凯借口足疾未愈，迟迟不动身，同时开出了条件。",
+        "captions": [
+          {
+            "text": "清廷派陆军大臣荫昌带北洋军南下",
+            "start": 0,
+            "end": 4.98
+          },
+          {
+            "text": "十月十四日",
+            "start": 4.98,
+            "end": 6.16
+          },
+          {
+            "text": "又起用两年多前被罢免",
+            "start": 6.16,
+            "end": 8.92
+          },
+          {
+            "text": "回河南老家养病的袁世凯",
+            "start": 8.92,
+            "end": 11.44
+          },
+          {
+            "text": "任湖广总督",
+            "start": 11.44,
+            "end": 12.96
+          },
+          {
+            "text": "袁世凯借口足疾未愈",
+            "start": 12.96,
+            "end": 15.26
+          },
+          {
+            "text": "迟迟不动身",
+            "start": 15.26,
+            "end": 16.56
+          },
+          {
+            "text": "同时开出了条件",
+            "start": 16.56,
+            "end": 18.24
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            115.2,
+            35
+          ],
+          "widthKm": 1700,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.924,
+            33.674
+          ],
+          "widthKm": 1564,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "rail_14",
+          "from": {
+            "pct": 0.015
+          },
+          "to": {
+            "pct": 0.27
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S15",
+      "title": "S15 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S15.mp3",
+        "durationSec": 22.936,
+        "narration": "十月下旬，冯国璋带北洋军进攻汉口，起义军在汉口北面的刘家庙、大智门一线节节抵抗。十月二十七日，清廷授袁世凯钦差大臣，节制前线各军。十一月初，汉口失守，北洋军攻城时放火，汉口市区烧了几天。",
+        "captions": [
+          {
+            "text": "十月下旬",
+            "start": 0.12,
+            "end": 1.04
+          },
+          {
+            "text": "冯国璋带北洋军进攻汉口",
+            "start": 1.04,
+            "end": 3.88
+          },
+          {
+            "text": "起义军在汉口北面的刘家庙",
+            "start": 3.88,
+            "end": 6.94
+          },
+          {
+            "text": "大智门一线节节抵抗",
+            "start": 6.94,
+            "end": 9.48
+          },
+          {
+            "text": "十月二十七日",
+            "start": 9.48,
+            "end": 10.66
+          },
+          {
+            "text": "清廷授袁世凯钦差大臣",
+            "start": 10.66,
+            "end": 13.46
+          },
+          {
+            "text": "节制前线各军",
+            "start": 13.46,
+            "end": 16.26
+          },
+          {
+            "text": "十一月初",
+            "start": 16.26,
+            "end": 17.16
+          },
+          {
+            "text": "汉口失守",
+            "start": 17.16,
+            "end": 18.3
+          },
+          {
+            "text": "北洋军攻城时放火",
+            "start": 18.3,
+            "end": 20.46
+          },
+          {
+            "text": "汉口市区烧了几天",
+            "start": 20.46,
+            "end": 22.58
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.28,
+            30.58
+          ],
+          "widthKm": 260,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.28,
+            30.573999999999998
+          ],
+          "widthKm": 239.20000000000002,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "a15",
+          "from": {
+            "pct": 0.056
+          },
+          "to": {
+            "pct": 0.409
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S16",
+      "title": "S16 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S16.mp3",
+        "durationSec": 21.264,
+        "narration": "汉口打得最紧的时候，黄兴从香港、上海赶到武昌，接手前线指挥。黄兴在同盟会里主持军事，半年前的黄花岗起义，就是他带的队。十一月三日，黎元洪任命他为战时总司令，驻在汉阳。",
+        "captions": [
+          {
+            "text": "汉口打得最紧的时候",
+            "start": 0,
+            "end": 1.82
+          },
+          {
+            "text": "黄兴从香港",
+            "start": 1.82,
+            "end": 4.12
+          },
+          {
+            "text": "上海赶到武昌",
+            "start": 4.12,
+            "end": 5.74
+          },
+          {
+            "text": "接手前线指挥",
+            "start": 5.74,
+            "end": 8.28
+          },
+          {
+            "text": "黄兴在同盟会里主持军事",
+            "start": 8.28,
+            "end": 11.22
+          },
+          {
+            "text": "半年前的黄花岗起义",
+            "start": 11.22,
+            "end": 13.76
+          },
+          {
+            "text": "就是他带的队",
+            "start": 13.76,
+            "end": 15.32
+          },
+          {
+            "text": "十一月三日",
+            "start": 15.32,
+            "end": 16.86
+          },
+          {
+            "text": "黎元洪任命他为战时总司令",
+            "start": 16.86,
+            "end": 19.9
+          },
+          {
+            "text": "驻在汉阳",
+            "start": 19.9,
+            "end": 20.98
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.28,
+            30.56
+          ],
+          "widthKm": 320,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.262,
+            30.557
+          ],
+          "widthKm": 294.40000000000003,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "a16",
+          "from": {
+            "pct": 0.157
+          },
+          "to": {
+            "pct": 0.385
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S17",
+      "title": "S17 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S17.mp3",
+        "durationSec": 20.193,
+        "narration": "十一月中旬，黄兴组织反攻汉口，没有成功。冯国璋转攻汉阳，从西北面渡河，汉阳城外的山头阵地一处处失守。十一月二十七日，汉阳失守，黄兴退回武昌，随后去了上海。",
+        "captions": [
+          {
+            "text": "十一月中旬",
+            "start": 0.11,
+            "end": 1.2
+          },
+          {
+            "text": "黄兴组织反攻汉口",
+            "start": 1.2,
+            "end": 3.76
+          },
+          {
+            "text": "没有成功",
+            "start": 3.76,
+            "end": 5.58
+          },
+          {
+            "text": "冯国璋转攻汉阳",
+            "start": 5.58,
+            "end": 7.7
+          },
+          {
+            "text": "从西北面渡河",
+            "start": 7.7,
+            "end": 9.78
+          },
+          {
+            "text": "汉阳城外的山头阵地一处处失守",
+            "start": 9.78,
+            "end": 13.66
+          },
+          {
+            "text": "十一月二十七日",
+            "start": 13.66,
+            "end": 15.04
+          },
+          {
+            "text": "汉阳失守",
+            "start": 15.04,
+            "end": 16.26
+          },
+          {
+            "text": "黄兴退回武昌",
+            "start": 16.26,
+            "end": 18.16
+          },
+          {
+            "text": "随后去了上海",
+            "start": 18.16,
+            "end": 19.9
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.22,
+            30.55
+          ],
+          "widthKm": 340,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            114.244,
+            30.552999999999997
+          ],
+          "widthKm": 312.8,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "a17a",
+          "from": {
+            "pct": 0.071
+          },
+          "to": {
+            "pct": 0.277
+          }
+        },
+        {
+          "routeId": "a17b",
+          "from": {
+            "pct": 0.277
+          },
+          "to": {
+            "pct": 0.476
+          }
+        },
+        {
+          "routeId": "dash_17",
+          "from": {
+            "pct": 0.781
+          },
+          "to": {
+            "pct": 0.953
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S18",
+      "title": "S18 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S18.mp3",
+        "durationSec": 25.391,
+        "narration": "北洋军隔着长江，炮击武昌。袁世凯没有下令渡江，经英国驻汉口领事调停，十二月初，双方在武汉停战。阳夏一战前后四十来天，各方记载的伤亡出入很大，只是起义军一方，就有四千多人到一万多人的不同说法。",
+        "captions": [
+          {
+            "text": "北洋军隔着长江",
+            "start": 0,
+            "end": 1.46
+          },
+          {
+            "text": "炮击武昌",
+            "start": 1.46,
+            "end": 2.82
+          },
+          {
+            "text": "袁世凯没有下令渡江",
+            "start": 2.82,
+            "end": 6.16
+          },
+          {
+            "text": "经英国驻汉口领事调停",
+            "start": 6.16,
+            "end": 10.36
+          },
+          {
+            "text": "十二月初",
+            "start": 10.36,
+            "end": 11.32
+          },
+          {
+            "text": "双方在武汉停战",
+            "start": 11.32,
+            "end": 13.6
+          },
+          {
+            "text": "阳夏一战前后四十来天",
+            "start": 13.6,
+            "end": 16.08
+          },
+          {
+            "text": "各方记载的伤亡出入很大",
+            "start": 16.08,
+            "end": 19.58
+          },
+          {
+            "text": "只是起义军一方",
+            "start": 19.58,
+            "end": 21.6
+          },
+          {
+            "text": "就有四千多人到一万多人的不同说法",
+            "start": 21.6,
+            "end": 25.12
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.3,
+            30.56
+          ],
+          "widthKm": 460,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            113.16,
+            30.842
+          ],
+          "widthKm": 423.20000000000005,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "line_18",
+          "from": {
+            "pct": 0.44
+          },
+          "to": {
+            "pct": 0.527
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S19",
+      "title": "S19 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S19.mp3",
+        "durationSec": 22.883,
+        "narration": "就在汉口开战的同时，各省接连响应。十月二十二日，湖南、陕西同一天起事：长沙的新军推焦达峰为都督，西安的新军推张凤翙为都督。焦达峰是共进会员，不到十天，就在长沙的一场兵变中被杀。",
+        "captions": [
+          {
+            "text": "就在汉口开战的同时",
+            "start": 0,
+            "end": 1.96
+          },
+          {
+            "text": "各省接连响应",
+            "start": 1.96,
+            "end": 5.1
+          },
+          {
+            "text": "十月二十二日",
+            "start": 5.1,
+            "end": 6.3
+          },
+          {
+            "text": "湖南",
+            "start": 6.3,
+            "end": 7.42
+          },
+          {
+            "text": "陕西同一天起事：长沙的新军推焦达峰为都督",
+            "start": 7.42,
+            "end": 13.08
+          },
+          {
+            "text": "西安的新军推张凤翙为都督",
+            "start": 13.08,
+            "end": 16.28
+          },
+          {
+            "text": "焦达峰是共进会员",
+            "start": 16.28,
+            "end": 18.48
+          },
+          {
+            "text": "不到十天",
+            "start": 18.48,
+            "end": 19.8
+          },
+          {
+            "text": "就在长沙的一场兵变中被杀",
+            "start": 19.8,
+            "end": 22.6
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            110.5,
+            31.5
+          ],
+          "widthKm": 1900,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            110.5,
+            31.049999999999997
+          ],
+          "widthKm": 1748,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "hun",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "shx",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S20",
+      "title": "S20 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S20.mp3",
+        "durationSec": 18.651,
+        "narration": "十月下旬，江西九江、南昌先后独立；山西太原的新军起事，阎锡山任都督；云南昆明的新军起事，推蔡锷为都督。这一天是农历九月初九，所以称为重九起义。",
+        "captions": [
+          {
+            "text": "十月下旬",
+            "start": 0,
+            "end": 1
+          },
+          {
+            "text": "江西九江",
+            "start": 1,
+            "end": 2.38
+          },
+          {
+            "text": "南昌先后独立",
+            "start": 2.38,
+            "end": 4.18
+          },
+          {
+            "text": "山西太原的新军起事",
+            "start": 4.18,
+            "end": 6.88
+          },
+          {
+            "text": "阎锡山任都督",
+            "start": 6.88,
+            "end": 8.96
+          },
+          {
+            "text": "云南昆明的新军起事",
+            "start": 8.96,
+            "end": 11.62
+          },
+          {
+            "text": "推蔡锷为都督",
+            "start": 11.62,
+            "end": 13.68
+          },
+          {
+            "text": "这一天是农历九月初九",
+            "start": 13.68,
+            "end": 16.1
+          },
+          {
+            "text": "所以称为重九起义",
+            "start": 16.1,
+            "end": 18.44
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            110.5,
+            30
+          ],
+          "widthKm": 2600,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            112.14999999999999,
+            29.7
+          ],
+          "widthKm": 2392,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "jx",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "sx",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "yn",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S21",
+      "title": "S21 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S21.mp3",
+        "durationSec": 17.816,
+        "narration": "十一月初，独立的消息连成一片。上海的同盟会员陈其美攻下江南制造局，成立沪军都督府；贵州、浙江相继独立；江苏巡抚程德全在苏州宣布独立，自任都督。",
+        "captions": [
+          {
+            "text": "十一月初",
+            "start": 0.1,
+            "end": 0.9
+          },
+          {
+            "text": "独立的消息连成一片",
+            "start": 0.9,
+            "end": 3.76
+          },
+          {
+            "text": "上海的同盟会员陈其美攻下江南制造局",
+            "start": 3.76,
+            "end": 8.12
+          },
+          {
+            "text": "成立沪军都督府",
+            "start": 8.12,
+            "end": 10.28
+          },
+          {
+            "text": "贵州",
+            "start": 10.28,
+            "end": 11.1
+          },
+          {
+            "text": "浙江相继独立",
+            "start": 11.1,
+            "end": 12.76
+          },
+          {
+            "text": "江苏巡抚程德全在苏州宣布独立",
+            "start": 12.76,
+            "end": 16.54
+          },
+          {
+            "text": "自任都督",
+            "start": 16.54,
+            "end": 17.56
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            116,
+            29
+          ],
+          "widthKm": 2400,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            115.54999999999998,
+            28.249999999999996
+          ],
+          "widthKm": 2208,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "gz",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "zj",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "js",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S22",
+      "title": "S22 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S22.mp3",
+        "durationSec": 20.14,
+        "narration": "接着是广西、安徽、广东、福建，有的是起义军起事，有的是巡抚、总督自己宣布独立。十一月九日，广东宣布独立，同盟会的胡汉民任都督；同一天，福州的新军也起事了。",
+        "captions": [
+          {
+            "text": "接着是广西",
+            "start": 0,
+            "end": 1.12
+          },
+          {
+            "text": "安徽",
+            "start": 1.12,
+            "end": 1.94
+          },
+          {
+            "text": "广东",
+            "start": 1.94,
+            "end": 2.62
+          },
+          {
+            "text": "福建",
+            "start": 2.62,
+            "end": 3.34
+          },
+          {
+            "text": "有的是起义军起事",
+            "start": 3.34,
+            "end": 5.7
+          },
+          {
+            "text": "有的是巡抚",
+            "start": 5.7,
+            "end": 7.44
+          },
+          {
+            "text": "总督自己宣布独立",
+            "start": 7.44,
+            "end": 10.4
+          },
+          {
+            "text": "十一月九日",
+            "start": 10.4,
+            "end": 11.5
+          },
+          {
+            "text": "广东宣布独立",
+            "start": 11.5,
+            "end": 13.94
+          },
+          {
+            "text": "同盟会的胡汉民任都督",
+            "start": 13.94,
+            "end": 16.62
+          },
+          {
+            "text": "同一天",
+            "start": 16.62,
+            "end": 17.46
+          },
+          {
+            "text": "福州的新军也起事了",
+            "start": 17.46,
+            "end": 19.86
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            114.5,
+            26.5
+          ],
+          "widthKm": 2200,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            113.44999999999999,
+            28.449999999999996
+          ],
+          "widthKm": 2024,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "gx",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "ah",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "gd",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "fj",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S23",
+      "title": "S23 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S23.mp3",
+        "durationSec": 19.226,
+        "narration": "十一月十三日，山东巡抚孙宝琦宣布独立，十几天后又取消了。四川先是重庆成立蜀军政府，十一月二十七日，成都也宣布独立。这时离武昌起义，只有一个半月。",
+        "captions": [
+          {
+            "text": "十一月十三日",
+            "start": 0.12,
+            "end": 1.4
+          },
+          {
+            "text": "山东巡抚孙宝琦宣布独立",
+            "start": 1.4,
+            "end": 5.4
+          },
+          {
+            "text": "十几天后又取消了",
+            "start": 5.4,
+            "end": 8.3
+          },
+          {
+            "text": "四川先是重庆成立蜀军政府",
+            "start": 8.3,
+            "end": 12.52
+          },
+          {
+            "text": "十一月二十七日",
+            "start": 12.52,
+            "end": 13.98
+          },
+          {
+            "text": "成都也宣布独立",
+            "start": 13.98,
+            "end": 15.88
+          },
+          {
+            "text": "这时离武昌起义",
+            "start": 15.88,
+            "end": 17.62
+          },
+          {
+            "text": "只有一个半月",
+            "start": 17.62,
+            "end": 18.92
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            111,
+            33
+          ],
+          "widthKm": 2500,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            112.64999999999998,
+            34.86
+          ],
+          "widthKm": 2300,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "sd",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "sd",
+          "toFaction": "qg",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "sc",
+          "toFaction": "gm",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S24",
+      "title": "S24 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S24.mp3",
+        "durationSec": 18.155,
+        "narration": "北方各省没有跟着独立，但也不平静。十月二十九日，驻在直隶滦州的新军将领联名通电，要求清廷立宪法、开国会；吴禄贞准备在石家庄起事，十一月七日凌晨被刺杀。",
+        "captions": [
+          {
+            "text": "北方各省没有跟着独立",
+            "start": 0,
+            "end": 2.08
+          },
+          {
+            "text": "但也不平静",
+            "start": 2.08,
+            "end": 4.24
+          },
+          {
+            "text": "十月二十九日",
+            "start": 4.24,
+            "end": 5.4
+          },
+          {
+            "text": "驻在直隶滦州的新军将领联名通电",
+            "start": 5.4,
+            "end": 9.44
+          },
+          {
+            "text": "要求清廷立宪法",
+            "start": 9.44,
+            "end": 11.38
+          },
+          {
+            "text": "开国会",
+            "start": 11.38,
+            "end": 12.78
+          },
+          {
+            "text": "吴禄贞准备在石家庄起事",
+            "start": 12.78,
+            "end": 15.78
+          },
+          {
+            "text": "十一月七日凌晨被刺杀",
+            "start": 15.78,
+            "end": 17.88
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            116.5,
+            39.2
+          ],
+          "widthKm": 1500,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            117.19,
+            37.055
+          ],
+          "widthKm": 1380,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S25",
+      "title": "S25 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S25.mp3",
+        "durationSec": 23.223,
+        "narration": "长江下游，南京还在两江总督张人骏和江南提督张勋手里。苏、浙、沪等地的军队组成江浙联军，十一月下旬围攻南京，先攻下城外紫金山上的天堡城。十二月二日，联军进城，张勋带残部向北退往徐州。",
+        "captions": [
+          {
+            "text": "长江下游",
+            "start": 0,
+            "end": 1.1
+          },
+          {
+            "text": "南京还在两江总督张人骏和江南提督张勋手里",
+            "start": 1.1,
+            "end": 6.5
+          },
+          {
+            "text": "苏",
+            "start": 6.5,
+            "end": 7.04
+          },
+          {
+            "text": "浙",
+            "start": 7.04,
+            "end": 7.6
+          },
+          {
+            "text": "沪等地的军队组成江浙联军",
+            "start": 7.6,
+            "end": 11.34
+          },
+          {
+            "text": "十一月下旬围攻南京",
+            "start": 11.34,
+            "end": 13.7
+          },
+          {
+            "text": "先攻下城外紫金山上的天堡城",
+            "start": 13.7,
+            "end": 17.36
+          },
+          {
+            "text": "十二月二日",
+            "start": 17.36,
+            "end": 18.4
+          },
+          {
+            "text": "联军进城",
+            "start": 18.4,
+            "end": 19.78
+          },
+          {
+            "text": "张勋带残部向北退往徐州",
+            "start": 19.78,
+            "end": 22.84
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            118.8,
+            32.05
+          ],
+          "widthKm": 650,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            115.56,
+            32.48499999999999
+          ],
+          "widthKm": 598,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "a25a",
+          "from": {
+            "pct": 0.3
+          },
+          "to": {
+            "pct": 0.578
+          }
+        },
+        {
+          "routeId": "a25b",
+          "from": {
+            "pct": 0.403
+          },
+          "to": {
+            "pct": 0.578
+          }
+        },
+        {
+          "routeId": "dash_25",
+          "from": {
+            "pct": 0.829
+          },
+          "to": {
+            "pct": 0.955
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S26",
+      "title": "S26 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S26.mp3",
+        "durationSec": 22.7,
+        "narration": "到这时，内地十八个省里，已经有十四个宣布独立，另有山东宣布后又取消。北方只剩直隶、河南、甘肃等省和东北还在清廷手里。宣布独立的各省，都督有的是同盟会员，有的是新军军官，也有原来的清朝巡抚。",
+        "captions": [
+          {
+            "text": "到这时",
+            "start": 0,
+            "end": 0.7
+          },
+          {
+            "text": "内地十八个省里",
+            "start": 0.7,
+            "end": 2.48
+          },
+          {
+            "text": "已经有十四个宣布独立",
+            "start": 2.48,
+            "end": 4.96
+          },
+          {
+            "text": "另有山东宣布后又取消",
+            "start": 4.96,
+            "end": 8.36
+          },
+          {
+            "text": "北方只剩直隶",
+            "start": 8.36,
+            "end": 9.96
+          },
+          {
+            "text": "河南",
+            "start": 9.96,
+            "end": 10.68
+          },
+          {
+            "text": "甘肃等省和东北还在清廷手里",
+            "start": 10.68,
+            "end": 13.9
+          },
+          {
+            "text": "宣布独立的各省",
+            "start": 13.9,
+            "end": 15.64
+          },
+          {
+            "text": "都督有的是同盟会员",
+            "start": 15.64,
+            "end": 18
+          },
+          {
+            "text": "有的是新军军官",
+            "start": 18,
+            "end": 19.8
+          },
+          {
+            "text": "也有原来的清朝巡抚",
+            "start": 19.8,
+            "end": 22.4
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            108,
+            33.5
+          ],
+          "widthKm": 3800,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            110.52,
+            35.42
+          ],
+          "widthKm": 3496,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S27",
+      "title": "S27 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S27.mp3",
+        "durationSec": 17.816,
+        "narration": "北京这边，十一月一日，清廷任命袁世凯为内阁总理大臣。他十三日到北京，十六日组成新内阁；十二月六日，摄政王载沣辞去摄政。军政大权，都到了袁世凯手里。",
+        "captions": [
+          {
+            "text": "北京这边",
+            "start": 0,
+            "end": 0.9
+          },
+          {
+            "text": "十一月一日",
+            "start": 0.9,
+            "end": 2.08
+          },
+          {
+            "text": "清廷任命袁世凯为内阁总理大臣",
+            "start": 2.08,
+            "end": 6.26
+          },
+          {
+            "text": "他十三日到北京",
+            "start": 6.26,
+            "end": 8.5
+          },
+          {
+            "text": "十六日组成新内阁",
+            "start": 8.5,
+            "end": 11.12
+          },
+          {
+            "text": "十二月六日",
+            "start": 11.12,
+            "end": 12.24
+          },
+          {
+            "text": "摄政王载沣辞去摄政",
+            "start": 12.24,
+            "end": 14.64
+          },
+          {
+            "text": "军政大权",
+            "start": 14.64,
+            "end": 15.66
+          },
+          {
+            "text": "都到了袁世凯手里",
+            "start": 15.66,
+            "end": 17.56
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            116.4,
+            39.9
+          ],
+          "widthKm": 1100,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            116.88,
+            38.279999999999994
+          ],
+          "widthKm": 1012,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S28",
+      "title": "S28 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S28.mp3",
+        "durationSec": 19.461,
+        "narration": "武汉停战以后，南北两方派代表谈判。十二月十八日，北方代表唐绍仪、南方代表伍廷芳，在上海英租界的市政厅开始议和。谈判的焦点，是清帝退位、实行共和。",
+        "captions": [
+          {
+            "text": "武汉停战以后",
+            "start": 0,
+            "end": 1.3
+          },
+          {
+            "text": "南北两方派代表谈判",
+            "start": 1.3,
+            "end": 5.23
+          },
+          {
+            "text": "十二月十八日",
+            "start": 5.23,
+            "end": 6.7
+          },
+          {
+            "text": "北方代表唐绍仪",
+            "start": 6.7,
+            "end": 9.04
+          },
+          {
+            "text": "南方代表伍廷芳",
+            "start": 9.04,
+            "end": 11.28
+          },
+          {
+            "text": "在上海英租界的市政厅开始议和",
+            "start": 11.28,
+            "end": 15.1
+          },
+          {
+            "text": "谈判的焦点",
+            "start": 15.1,
+            "end": 16.36
+          },
+          {
+            "text": "是清帝退位",
+            "start": 16.36,
+            "end": 17.94
+          },
+          {
+            "text": "实行共和",
+            "start": 17.94,
+            "end": 19.08
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            118,
+            34.5
+          ],
+          "widthKm": 2000,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            118.44999999999999,
+            33.599999999999994
+          ],
+          "widthKm": 1840,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "line_28",
+          "from": {
+            "pct": 0.342
+          },
+          "to": {
+            "pct": 0.753
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S29",
+      "title": "S29 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S29.mp3",
+        "durationSec": 14.158,
+        "narration": "武昌起义的时候，孙中山正在美国的丹佛。他从报纸上得知消息，先去了伦敦、巴黎，争取各国的态度，十二月二十五日回到上海。",
+        "captions": [
+          {
+            "text": "武昌起义的时候",
+            "start": 0,
+            "end": 1.36
+          },
+          {
+            "text": "孙中山正在美国的丹佛",
+            "start": 1.36,
+            "end": 4.18
+          },
+          {
+            "text": "他从报纸上得知消息",
+            "start": 4.18,
+            "end": 6.76
+          },
+          {
+            "text": "先去了伦敦",
+            "start": 6.76,
+            "end": 8.4
+          },
+          {
+            "text": "巴黎",
+            "start": 8.4,
+            "end": 8.98
+          },
+          {
+            "text": "争取各国的态度",
+            "start": 8.98,
+            "end": 11.5
+          },
+          {
+            "text": "十二月二十五日回到上海",
+            "start": 11.5,
+            "end": 13.9
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            119.5,
+            31.5
+          ],
+          "widthKm": 2300,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            119.28999999999999,
+            31.664999999999996
+          ],
+          "widthKm": 2116,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "dash_29",
+          "from": {
+            "pct": 0.778
+          },
+          "to": {
+            "pct": 0.937
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S30",
+      "title": "S30 · 辛亥革命",
+      "yearLabel": "1911",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S30.mp3",
+        "durationSec": 18.103,
+        "narration": "十二月二十九日，十七个省的代表在南京开会，选举临时大总统，每省一票。孙中山得十六票，当选；另一票投给了黄兴。代表们此前已经议定，临时政府设在南京。",
+        "captions": [
+          {
+            "text": "十二月二十九日",
+            "start": 0.14,
+            "end": 1.84
+          },
+          {
+            "text": "十七个省的代表在南京开会",
+            "start": 1.84,
+            "end": 4.56
+          },
+          {
+            "text": "选举临时大总统",
+            "start": 4.56,
+            "end": 6.72
+          },
+          {
+            "text": "每省一票",
+            "start": 6.72,
+            "end": 8.64
+          },
+          {
+            "text": "孙中山得十六票",
+            "start": 8.64,
+            "end": 10.34
+          },
+          {
+            "text": "当选",
+            "start": 10.34,
+            "end": 11.14
+          },
+          {
+            "text": "另一票投给了黄兴",
+            "start": 11.14,
+            "end": 13.6
+          },
+          {
+            "text": "代表们此前已经议定",
+            "start": 13.6,
+            "end": 15.62
+          },
+          {
+            "text": "临时政府设在南京",
+            "start": 15.62,
+            "end": 17.78
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            118.8,
+            32.05
+          ],
+          "widthKm": 1200,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            117.66,
+            32.035
+          ],
+          "widthKm": 1104,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S31",
+      "title": "S31 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S31.mp3",
+        "durationSec": 20.14,
+        "narration": "一九一二年一月一日，孙中山在南京就任临时大总统，中华民国临时政府成立。临时政府宣布改用公历，这一年称为民国元年。一月二十八日，由各省代表组成的临时参议院在南京成立。",
+        "captions": [
+          {
+            "text": "一九一二年一月一日",
+            "start": 0,
+            "end": 1.88
+          },
+          {
+            "text": "孙中山在南京就任临时大总统",
+            "start": 1.88,
+            "end": 5.52
+          },
+          {
+            "text": "中华民国临时政府成立",
+            "start": 5.52,
+            "end": 9.12
+          },
+          {
+            "text": "临时政府宣布改用公历",
+            "start": 9.12,
+            "end": 11.74
+          },
+          {
+            "text": "这一年称为民国元年",
+            "start": 11.74,
+            "end": 14.06
+          },
+          {
+            "text": "一月二十八日",
+            "start": 14.06,
+            "end": 15.54
+          },
+          {
+            "text": "由各省代表组成的临时参议院在南京成立",
+            "start": 15.54,
+            "end": 19.84
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            115,
+            32
+          ],
+          "widthKm": 2600,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            115.53999999999999,
+            33.14
+          ],
+          "widthKm": 2392,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S32",
+      "title": "S32 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S32.mp3",
+        "durationSec": 21.081,
+        "narration": "南北之间的局面，一时僵持。孙中山公开表示，只要清帝退位、袁世凯宣布赞成共和，他就辞职，推举袁世凯。一月二十六日，段祺瑞等四十多名北洋将领联名致电清廷，请求立即实行共和。",
+        "captions": [
+          {
+            "text": "南北之间的局面",
+            "start": 0,
+            "end": 1.38
+          },
+          {
+            "text": "一时僵持",
+            "start": 1.38,
+            "end": 2.68
+          },
+          {
+            "text": "孙中山公开表示",
+            "start": 2.68,
+            "end": 5.36
+          },
+          {
+            "text": "只要清帝退位",
+            "start": 5.36,
+            "end": 7.32
+          },
+          {
+            "text": "袁世凯宣布赞成共和",
+            "start": 7.32,
+            "end": 9.54
+          },
+          {
+            "text": "他就辞职",
+            "start": 9.54,
+            "end": 10.78
+          },
+          {
+            "text": "推举袁世凯",
+            "start": 10.78,
+            "end": 12.36
+          },
+          {
+            "text": "一月二十六日",
+            "start": 12.36,
+            "end": 13.72
+          },
+          {
+            "text": "段祺瑞等四十多名北洋将领联名致电清廷",
+            "start": 13.72,
+            "end": 18.34
+          },
+          {
+            "text": "请求立即实行共和",
+            "start": 18.34,
+            "end": 20.7
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            116.8,
+            35.8
+          ],
+          "widthKm": 1800,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            113.82999999999998,
+            39.00999999999999
+          ],
+          "widthKm": 1656,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "line_32",
+          "from": {
+            "pct": 0.774
+          },
+          "to": {
+            "pct": 0.951
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S33",
+      "title": "S33 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S33.mp3",
+        "durationSec": 21.029,
+        "narration": "边疆这时也有变动。一九一一年十二月初，库伦的王公和上层喇嘛在俄国支持下宣布「独立」，把清朝的库伦办事大臣三多送出境外，月底拥立哲布尊丹巴为「皇帝」。清廷和此后的民国政府都不承认。",
+        "captions": [
+          {
+            "text": "边疆这时也有变动",
+            "start": 0,
+            "end": 1.84
+          },
+          {
+            "text": "一九一一年十二月初",
+            "start": 1.84,
+            "end": 4.68
+          },
+          {
+            "text": "库伦的王公和上层喇嘛在俄国支持下宣布「独立」",
+            "start": 4.68,
+            "end": 9.7
+          },
+          {
+            "text": "把清朝的库伦办事大臣三多送出境外",
+            "start": 9.7,
+            "end": 14.18
+          },
+          {
+            "text": "月底拥立哲布尊丹巴为「皇帝」",
+            "start": 14.18,
+            "end": 17.68
+          },
+          {
+            "text": "清廷和此后的民国政府都不承认",
+            "start": 17.68,
+            "end": 20.78
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            106.9,
+            46.5
+          ],
+          "widthKm": 2400,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            101.53,
+            43.349999999999994
+          ],
+          "widthKm": 2208,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S34",
+      "title": "S34 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S34.mp3",
+        "durationSec": 22.335,
+        "narration": "西藏方面，拉萨的驻藏川军在内地变局传来后发生哗变，随后与藏军冲突，一九一二年八月议和，驻藏川军交出枪械，经印度撤回内地。新疆的伊犁，一九一二年一月七日新军起事，成立了新伊大都督府。",
+        "captions": [
+          {
+            "text": "西藏方面",
+            "start": 0,
+            "end": 0.92
+          },
+          {
+            "text": "拉萨的驻藏川军在内地变局传来后发生哗变",
+            "start": 0.92,
+            "end": 6.02
+          },
+          {
+            "text": "随后与藏军冲突",
+            "start": 6.02,
+            "end": 8.96
+          },
+          {
+            "text": "一九一二年八月议和",
+            "start": 8.96,
+            "end": 11.18
+          },
+          {
+            "text": "驻藏川军交出枪械",
+            "start": 11.18,
+            "end": 13.64
+          },
+          {
+            "text": "经印度撤回内地",
+            "start": 13.64,
+            "end": 15.54
+          },
+          {
+            "text": "新疆的伊犁",
+            "start": 15.54,
+            "end": 16.8
+          },
+          {
+            "text": "一九一二年一月七日新军起事",
+            "start": 16.8,
+            "end": 19.86
+          },
+          {
+            "text": "成立了新伊大都督府",
+            "start": 19.86,
+            "end": 21.9
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            89,
+            36
+          ],
+          "widthKm": 2600,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            97.4,
+            35.85
+          ],
+          "widthKm": 2392,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "dash_34",
+          "from": {
+            "pct": 0.597
+          },
+          "to": {
+            "pct": 0.679
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S35",
+      "title": "S35 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S35.mp3",
+        "durationSec": 21.969,
+        "narration": "南北之间谈的，还有退位以后怎样对待皇室。条件是：皇帝尊号不废，暂居宫中，民国每年拨给四百万两，改铸新币以后改为四百万元。二月初，退位诏书和优待条件，由南北双方反复商定。",
+        "captions": [
+          {
+            "text": "南北之间谈的",
+            "start": 0,
+            "end": 1.32
+          },
+          {
+            "text": "还有退位以后怎样对待皇室",
+            "start": 1.32,
+            "end": 5.02
+          },
+          {
+            "text": "条件是：皇帝尊号不废",
+            "start": 5.02,
+            "end": 8.46
+          },
+          {
+            "text": "暂居宫中",
+            "start": 8.46,
+            "end": 10.12
+          },
+          {
+            "text": "民国每年拨给四百万两",
+            "start": 10.12,
+            "end": 13.02
+          },
+          {
+            "text": "改铸新币以后改为四百万元",
+            "start": 13.02,
+            "end": 15.94
+          },
+          {
+            "text": "二月初",
+            "start": 15.94,
+            "end": 16.8
+          },
+          {
+            "text": "退位诏书和优待条件",
+            "start": 16.8,
+            "end": 19.26
+          },
+          {
+            "text": "由南北双方反复商定",
+            "start": 19.26,
+            "end": 21.64
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            117,
+            35.5
+          ],
+          "widthKm": 2000,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            113.69999999999999,
+            35.349999999999994
+          ],
+          "widthKm": 1840,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S36",
+      "title": "S36 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S36.mp3",
+        "durationSec": 19.54,
+        "narration": "一九一二年二月十二日，隆裕太后以六岁的宣统皇帝溥仪的名义，颁布退位诏书。诏书里写明，把统治权交给全国，定为共和立宪国体，由袁世凯全权组织临时共和政府。",
+        "captions": [
+          {
+            "text": "一九一二年二月十二日",
+            "start": 0,
+            "end": 2.4
+          },
+          {
+            "text": "隆裕太后以六岁的宣统皇帝溥仪的名义",
+            "start": 2.4,
+            "end": 7.14
+          },
+          {
+            "text": "颁布退位诏书",
+            "start": 7.14,
+            "end": 9.56
+          },
+          {
+            "text": "诏书里写明",
+            "start": 9.56,
+            "end": 10.92
+          },
+          {
+            "text": "把统治权交给全国",
+            "start": 10.92,
+            "end": 13.26
+          },
+          {
+            "text": "定为共和立宪国体",
+            "start": 13.26,
+            "end": 15.5
+          },
+          {
+            "text": "由袁世凯全权组织临时共和政府",
+            "start": 15.5,
+            "end": 19
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            106,
+            35
+          ],
+          "widthKm": 4200,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            109.44999999999999,
+            35.15
+          ],
+          "widthKm": 3864,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "sd",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "zl",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "hn",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "gs",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "xj",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "ft",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "jl",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "hl",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "fan",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S37",
+      "title": "S37 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S37.mp3",
+        "durationSec": 20.428,
+        "narration": "第二天，孙中山向南京的临时参议院辞职，推荐袁世凯，同时提出：临时政府设在南京，新总统到南京就职，遵守参议院制定的约法。二月十五日，参议院选举袁世凯为临时大总统。",
+        "captions": [
+          {
+            "text": "第二天",
+            "start": 0,
+            "end": 0.62
+          },
+          {
+            "text": "孙中山向南京的临时参议院辞职",
+            "start": 0.62,
+            "end": 4.34
+          },
+          {
+            "text": "推荐袁世凯",
+            "start": 4.34,
+            "end": 5.98
+          },
+          {
+            "text": "同时提出：临时政府设在南京",
+            "start": 5.98,
+            "end": 10.02
+          },
+          {
+            "text": "新总统到南京就职",
+            "start": 10.02,
+            "end": 12.54
+          },
+          {
+            "text": "遵守参议院制定的约法",
+            "start": 12.54,
+            "end": 15.22
+          },
+          {
+            "text": "二月十五日",
+            "start": 15.22,
+            "end": 16.62
+          },
+          {
+            "text": "参议院选举袁世凯为临时大总统",
+            "start": 16.62,
+            "end": 20.18
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            117.5,
+            35.5
+          ],
+          "widthKm": 1700,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            117.17,
+            36.81999999999999
+          ],
+          "widthKm": 1564,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "line_37",
+          "from": {
+            "pct": 0.724
+          },
+          "to": {
+            "pct": 0.956
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S38",
+      "title": "S38 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 0.7,
+      "voice": {
+        "file": "voiceover/S38.mp3",
+        "durationSec": 20.323,
+        "narration": "南京派蔡元培等人到北京，迎接袁世凯南下。二月二十九日晚上，北京的北洋军第三镇发生兵变，城里多处被抢被烧，天津、保定也接连发生兵变。袁世凯以北方局势不稳为由，留在北京。",
+        "captions": [
+          {
+            "text": "南京派蔡元培等人到北京",
+            "start": 0,
+            "end": 2.58
+          },
+          {
+            "text": "迎接袁世凯南下",
+            "start": 2.58,
+            "end": 5.04
+          },
+          {
+            "text": "二月二十九日晚上",
+            "start": 5.04,
+            "end": 7.1
+          },
+          {
+            "text": "北京的北洋军第三镇发生兵变",
+            "start": 7.1,
+            "end": 10.76
+          },
+          {
+            "text": "城里多处被抢被烧",
+            "start": 10.76,
+            "end": 12.88
+          },
+          {
+            "text": "天津",
+            "start": 12.88,
+            "end": 13.88
+          },
+          {
+            "text": "保定也接连发生兵变",
+            "start": 13.88,
+            "end": 16.12
+          },
+          {
+            "text": "袁世凯以北方局势不稳为由",
+            "start": 16.12,
+            "end": 18.98
+          },
+          {
+            "text": "留在北京",
+            "start": 18.98,
+            "end": 20.02
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            116.4,
+            39.9
+          ],
+          "widthKm": 1300,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            113.28,
+            38.42999999999999
+          ],
+          "widthKm": 1196,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [],
+      "routeEvents": [
+        {
+          "routeId": "dash_38",
+          "from": {
+            "pct": 0.014
+          },
+          "to": {
+            "pct": 0.25
+          }
+        }
+      ],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    },
+    {
+      "id": "S39",
+      "title": "S39 · 辛亥革命",
+      "yearLabel": "1912",
+      "dateLabel": "",
+      "leadSec": 0.3,
+      "tailSec": 2,
+      "voice": {
+        "file": "voiceover/S39.mp3",
+        "durationSec": 14.393,
+        "narration": "三月八日，参议院通过了《中华民国临时约法》。三月十日，袁世凯在北京就任临时大总统。从武昌那个晚上算起，五个月。",
+        "captions": [
+          {
+            "text": "三月八日",
+            "start": 0,
+            "end": 1.88
+          },
+          {
+            "text": "参议院通过了《中华民国临时约法》",
+            "start": 1.88,
+            "end": 5.66
+          },
+          {
+            "text": "三月十日",
+            "start": 5.66,
+            "end": 7.68
+          },
+          {
+            "text": "袁世凯在北京就任临时大总统",
+            "start": 7.68,
+            "end": 10.6
+          },
+          {
+            "text": "从武昌那个晚上算起",
+            "start": 10.6,
+            "end": 12.74
+          },
+          {
+            "text": "五个月",
+            "start": 12.74,
+            "end": 14.04
+          }
+        ]
+      },
+      "camera": [
+        {
+          "at": {
+            "pct": 0
+          },
+          "center": [
+            106,
+            35
+          ],
+          "widthKm": 4200,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        },
+        {
+          "at": {
+            "pct": 1
+          },
+          "center": [
+            105.99999999999999,
+            35
+          ],
+          "widthKm": 3864,
+          "pitchDeg": 0,
+          "bearingDeg": 0,
+          "ease": "easeInOutCubic"
+        }
+      ],
+      "territoryChanges": [
+        {
+          "regionId": "hb",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "hun",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "shx",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "jx",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "sx",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "yn",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "gz",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "zj",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "js",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "gx",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "ah",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "gd",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "fj",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        },
+        {
+          "regionId": "sc",
+          "toFaction": "pq",
+          "at": {
+            "pct": 0.45
+          },
+          "durationSec": 0.7,
+          "mode": "ripple"
+        }
+      ],
+      "routeEvents": [],
+      "visiblePlaces": [
+        "wuchang",
+        "hankou",
+        "hanyang",
+        "beijing",
+        "tianjin",
+        "jinan",
+        "taiyuan",
+        "xian",
+        "changsha",
+        "nanchang",
+        "kunming",
+        "guiyang",
+        "shanghai",
+        "hangzhou",
+        "suzhou",
+        "nanjing",
+        "guilin",
+        "anqing",
+        "guangzhou",
+        "fuzhou",
+        "chongqing",
+        "chengdu"
+      ],
+      "pip": []
+    }
+  ],
+  "audio": {
+    "targetLufs": -14,
+    "truePeakDb": -1.5
+  }
+}

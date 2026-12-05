@@ -1,0 +1,71 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface FfmpegCapabilities {
+  available: boolean;
+  preferredEncoder: string;
+  availableEncoders: string[];
+}
+
+export interface ExportSessionInfo {
+  port: number;
+  token: string;
+  encoder: string;
+}
+
+export interface ExportResult {
+  outPath: string;
+  framesWritten: number;
+}
+
+export interface LoadedProjectBundle {
+  projectJson: string;
+  territoriesGeojson: string | null;
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+}
+
+export async function probeFfmpeg(): Promise<FfmpegCapabilities> {
+  if (!isTauriRuntime()) {
+    return { available: false, preferredEncoder: "browser-preview", availableEncoders: [] };
+  }
+  return invoke<FfmpegCapabilities>("probe_ffmpeg");
+}
+
+export async function loadXinhaiFromHost(): Promise<LoadedProjectBundle> {
+  if (isTauriRuntime()) {
+    return invoke<LoadedProjectBundle>("load_xinhai_sample");
+  }
+  const pResp = await fetch("/examples/xinhai-imported/project.mappie.json");
+  if (!pResp.ok) {
+    throw new Error("未找到导入的《辛亥革命》工程，请先运行 pnpm import:xinhai");
+  }
+  const projectJson = await pResp.text();
+  let territoriesGeojson: string | null = null;
+  try {
+    const gResp = await fetch("/examples/xinhai-imported/geo/territories.geojson");
+    if (gResp.ok) territoriesGeojson = await gResp.text();
+  } catch {
+    territoriesGeojson = null;
+  }
+  return { projectJson, territoriesGeojson };
+}
+
+export async function startExportSession(config: {
+  width: number;
+  height: number;
+  fps: number;
+  totalFrames: number;
+  outPath: string;
+}): Promise<ExportSessionInfo> {
+  return invoke<ExportSessionInfo>("export_start", { config });
+}
+
+export async function finishExportSession(): Promise<ExportResult> {
+  return invoke<ExportResult>("export_finish");
+}
+
+export async function cancelExportSession(): Promise<void> {
+  return invoke<void>("export_cancel");
+}
