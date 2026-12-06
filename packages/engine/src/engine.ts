@@ -2,29 +2,46 @@ import {
   computeProjectTimeline,
   findSceneAtTime,
   resolveTimeAnchor,
+  type LabelOffset,
   type MappieProject,
   type ProjectTimeline,
   type StylePreset,
 } from "@mappie/schema";
 import {
   interpolateCameraKeyframes,
+  laeaKmToLonLat,
   lonLatToLaeaKm,
+  solveAutoAvoidLabelDirections,
   type CollisionPair,
+  type LabelAnchorInput,
+  type LayoutBox,
 } from "@mappie/geo";
 import {
   Color,
   Mesh,
   OrthographicCamera,
   PerspectiveCamera,
+  Plane,
   PlaneGeometry,
+  Raycaster,
   Scene as ThreeScene,
+  Vector2,
   Vector3,
   WebGPURenderer,
 } from "three/webgpu";
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
-import { renderOverlay2D, type ActiveRouteState } from "./overlay-canvas.js";
+import {
+  renderOverlay2D,
+  type ActiveRouteState,
+  type EditorOverlayHints,
+  type RouteHandleScreenPos,
+} from "./overlay-canvas.js";
 import { createTerrainShader, type TerrainUniformHandle } from "./terrain-shader.js";
-import { TerritoryLayerManager, type GeoJsonFeatureCollection } from "./territory-layer.js";
+import {
+  TerritoryLayerManager,
+  type GeoJsonFeatureCollection,
+  type TerritoryHitResult,
+} from "./territory-layer.js";
 
 export interface EngineStatus {
   backend: "webgpu" | "webgl2";
@@ -41,6 +58,20 @@ export interface ManualCameraOverride {
   center: [number, number];
   widthKm: number;
   pitchDeg: number;
+}
+
+export type EntityHitResult =
+  | { kind: "route-waypoint"; routeId: string; waypointIndex: number }
+  | { kind: "place"; placeId: string }
+  | { kind: "route"; routeId: string };
+
+function distPointToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
 export class MapPieEngine {
@@ -66,12 +97,25 @@ export class MapPieEngine {
   private backend: "webgpu" | "webgl2" = "webgpu";
 
   private currentTimeSec = 0;
+  private activeAspect: "16:9" | "9:16" = "16:9";
   private manualOverride: ManualCameraOverride | null = null;
   private showCollisions = true;
   private showSafeZone = false;
   private overlayVisible = true;
+  private editorHints: EditorOverlayHints = {};
+
   private lastCollisions: CollisionPair[] = [];
+  private lastLabelAnchors: LabelAnchorInput[] = [];
+  private lastLabelBoxes: LayoutBox[] = [];
+  private lastLabelGapPx = 6;
+  private lastPlaceScreenPos: Record<string, [number, number]> = {};
+  private lastRouteHandles: RouteHandleScreenPos[] = [];
+  private lastRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }> = [];
+  private lastActiveCam: OrthographicCamera | PerspectiveCamera = this.orthoCam;
   private lastRenderMs = 0;
+
+  private raycaster = new Raycaster();
+  private groundPlane = new Plane(new Vector3(0, 1, 0), 0);
 
   constructor() {
     this.overlayCanvas = document.createElement("canvas");
@@ -160,7 +204,6 @@ export class MapPieEngine {
     });
     this.elevGrid = grid;
 
-    // Rebuild terrain mesh & TSL material
     if (this.terrainMesh) {
       this.threeScene.remove(this.terrainMesh);
       this.terrainMesh.geometry.dispose();
@@ -203,6 +246,24 @@ export class MapPieEngine {
     return grid;
   }
 
+  /**
+   * Synchronize structural/timeline/entity edits without reloading DEM tiles or territory meshes.
+   */
+  syncProject(project: MappieProject): EngineStatus {
+    this.project = project;
+    this.timeline = computeProjectTimeline(project);
+    if (this.terrainShader) {
+      this.terrainShader.setLighting(project.map.lighting);
+      this.terrainShader.setStyle(project.map.stylePreset);
+      this.terrainShader.setElevationParams(
+        project.map.elevation.exaggeration,
+        project.map.elevation.reliefHeightKm,
+        project.meta.renderMode === "2.5d" ? 1.0 : 0.0,
+      );
+    }
+    return this.renderCurrent();
+  }
+
   setProjectParams(patch: {
     renderMode?: "2d" | "2.5d";
     stylePreset?: StylePreset;
@@ -239,26 +300,35 @@ export class MapPieEngine {
     this.renderCurrent();
   }
 
+  setActiveAspect(aspect: "16:9" | "9:16"): void {
+    this.activeAspect = aspect;
+    this.showSafeZone = aspect === "9:16";
+    this.renderCurrent();
+  }
+
+  setEditorHints(hints: EditorOverlayHints): void {
+    this.editorHints = hints;
+    this.renderCurrent();
+  }
+
   setManualCamera(override: ManualCameraOverride | null): void {
     this.manualOverride = override;
     this.renderCurrent();
   }
 
+  getCurrentCameraPose(): ManualCameraOverride {
+    return this.getActivePose();
+  }
+
   panByPixels(dx: number, dy: number): void {
     const pose = this.getActivePose();
     const kmPerPx = pose.widthKm / Math.max(1, this.width);
-    const [cxKm, cyKm] = lonLatToLaeaKm(
-      pose.center[0],
-      pose.center[1],
-      this.project?.map.projection.lon0 ?? 104,
-      this.project?.map.projection.lat0 ?? 35,
-    );
-    const nextX = cxKm - dx * kmPerPx;
-    const nextY = cyKm + dy * kmPerPx;
     const lon0 = this.project?.map.projection.lon0 ?? 104;
     const lat0 = this.project?.map.projection.lat0 ?? 35;
-    // Approximate inverse step via direct geo module
-    const [lon, lat] = this.laeaKmToLonLatLocal(nextX, nextY, lon0, lat0);
+    const [cxKm, cyKm] = lonLatToLaeaKm(pose.center[0], pose.center[1], lon0, lat0);
+    const nextX = cxKm - dx * kmPerPx;
+    const nextY = cyKm + dy * kmPerPx;
+    const [lon, lat] = laeaKmToLonLat(nextX, nextY, lon0, lat0);
     this.manualOverride = { center: [lon, lat], widthKm: pose.widthKm, pitchDeg: pose.pitchDeg };
     this.renderCurrent();
   }
@@ -270,26 +340,95 @@ export class MapPieEngine {
     this.renderCurrent();
   }
 
-  private laeaKmToLonLatLocal(xKm: number, yKm: number, lon0Deg: number, lat0Deg: number): [number, number] {
-    const R = 6371.0;
-    const rho = Math.hypot(xKm, yKm);
-    if (rho < 1e-12) return [lon0Deg, lat0Deg];
-    const phi0 = (lat0Deg * Math.PI) / 180;
-    const lam0 = (lon0Deg * Math.PI) / 180;
-    const c = 2 * Math.asin(Math.min(1, rho / (2 * R)));
-    const phi = Math.asin(Math.max(-1, Math.min(1, Math.cos(c) * Math.sin(phi0) + (yKm * Math.sin(c) * Math.cos(phi0)) / rho)));
-    const lam = lam0 + Math.atan2(xKm * Math.sin(c), rho * Math.cos(phi0) * Math.cos(c) - yKm * Math.sin(phi0) * Math.sin(c));
-    return [(lam * 180) / Math.PI, (phi * 180) / Math.PI];
+  screenToLonLat(sx: number, sy: number): [number, number] | null {
+    if (!this.project) return null;
+    const ndcX = (sx / Math.max(1, this.width)) * 2 - 1;
+    const ndcY = -(sy / Math.max(1, this.height)) * 2 + 1;
+    this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.lastActiveCam);
+    const hit = new Vector3();
+    const ok = this.raycaster.ray.intersectPlane(this.groundPlane, hit);
+    if (!ok) return null;
+    const { lon0, lat0 } = this.project.map.projection;
+    return laeaKmToLonLat(hit.x, -hit.z, lon0, lat0);
   }
 
-  private getActivePose() {
+  hitTestTerritoryAtScreen(sx: number, sy: number): TerritoryHitResult | null {
+    if (!this.project) return null;
+    const lonLat = this.screenToLonLat(sx, sy);
+    if (!lonLat) return null;
+    const { lon0, lat0 } = this.project.map.projection;
+    const [xKm, yKm] = lonLatToLaeaKm(lonLat[0], lonLat[1], lon0, lat0);
+    return this.territoryLayer.hitTestLaea(xKm, yKm);
+  }
+
+  hitTestEntityAtScreen(sx: number, sy: number): EntityHitResult | null {
+    for (const h of this.lastRouteHandles) {
+      if (Math.hypot(sx - h.sx, sy - h.sy) <= 14) {
+        return { kind: "route-waypoint", routeId: h.routeId, waypointIndex: h.waypointIndex };
+      }
+    }
+
+    for (const [placeId, [px, py]] of Object.entries(this.lastPlaceScreenPos)) {
+      if (Math.hypot(sx - px, sy - py) <= 14) {
+        return { kind: "place", placeId };
+      }
+    }
+
+    for (const box of this.lastLabelBoxes) {
+      if (sx >= box.x - 4 && sx <= box.x + box.width + 4 && sy >= box.y - 3 && sy <= box.y + box.height + 3) {
+        if (box.id.startsWith("place:")) {
+          return { kind: "place", placeId: box.id.slice("place:".length) };
+        }
+      }
+    }
+
+    for (const poly of this.lastRouteScreenPolys) {
+      for (let i = 0; i < poly.points.length - 1; i++) {
+        const a = poly.points[i]!;
+        const b = poly.points[i + 1]!;
+        if (distPointToSegment(sx, sy, a[0], a[1], b[0], b[1]) <= 10) {
+          return { kind: "route", routeId: poly.routeId };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  computeAutoAvoidOffsets(): Record<string, LabelOffset> {
+    const solved = solveAutoAvoidLabelDirections(this.lastLabelAnchors, [], this.lastLabelGapPx, 2);
+    const result: Record<string, LabelOffset> = {};
+    for (const [anchorId, dir] of Object.entries(solved)) {
+      const placeId = anchorId.startsWith("place:") ? anchorId.slice("place:".length) : anchorId;
+      result[placeId] = dir;
+    }
+    return result;
+  }
+
+  getTerritoryRegions(): ReadonlyArray<{ regionId: string; name: string; initialOwner: string }> {
+    return this.territoryLayer.getRegions();
+  }
+
+  getRegionName(regionId: string): string {
+    return this.territoryLayer.getRegionName(regionId);
+  }
+
+  private getActiveCameraTrack(scene: MappieProject["scenes"][number]) {
+    if (this.activeAspect === "9:16" && scene.camera916 && scene.camera916.length > 0) {
+      return scene.camera916;
+    }
+    return scene.camera;
+  }
+
+  private getActivePose(): ManualCameraOverride {
     if (this.manualOverride) return this.manualOverride;
     if (!this.project || !this.timeline) {
-      return { center: [104, 35] as [number, number], widthKm: 3600, pitchDeg: 0 };
+      return { center: [104, 35], widthKm: 3600, pitchDeg: 0 };
     }
     const timed = findSceneAtTime(this.timeline, this.currentTimeSec);
     const localSec = Math.max(0, this.currentTimeSec - timed.startSec);
-    const kfs = timed.scene.camera.map((k) => ({
+    const track = this.getActiveCameraTrack(timed.scene);
+    const kfs = track.map((k) => ({
       atSec: resolveTimeAnchor(k.at, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec,
       center: k.center,
       widthKm: k.widthKm,
@@ -375,6 +514,7 @@ export class MapPieEngine {
       this.perspCam.updateMatrixWorld();
       activeCam = this.perspCam;
     }
+    this.lastActiveCam = activeCam;
 
     // Update animated territory faction colors across scenes up to currentTimeSec
     const regionColors: Record<string, { hex: string; opacity: number }> = {};
@@ -431,7 +571,7 @@ export class MapPieEngine {
       return [sx, sy, projVec.z >= -1 && projVec.z <= 1];
     };
 
-    this.lastCollisions = renderOverlay2D(
+    const ovRes = renderOverlay2D(
       this.overlayCtx,
       this.width,
       this.height,
@@ -444,10 +584,19 @@ export class MapPieEngine {
         activeCaption,
         showCollisions: this.showCollisions,
         showSafeZone: this.showSafeZone,
+        activeCameraKeyframes: this.getActiveCameraTrack(timed.scene),
+        editorHints: this.editorHints,
       },
       laeaToScreen,
       (lon, lat) => this.sampleElevKm(lon, lat),
     );
+    this.lastCollisions = ovRes.collisions;
+    this.lastLabelAnchors = ovRes.labelAnchors;
+    this.lastLabelBoxes = ovRes.labelBoxes;
+    this.lastLabelGapPx = ovRes.labelGapPx;
+    this.lastPlaceScreenPos = ovRes.placeScreenPos;
+    this.lastRouteHandles = ovRes.routeHandleScreenPos;
+    this.lastRouteScreenPolys = ovRes.activeRouteScreenPolys;
 
     this.lastRenderMs = performance.now() - t0;
     return this.getStatus();
@@ -473,8 +622,29 @@ export class MapPieEngine {
   }
 
   /**
-   * Synchronously render current view + composite WebGPU & Overlay2D into raw RGBA bytes.
+   * Capture a clean multi-aspect cover PNG without editor hints, safe-zone overlays, or collision red boxes.
    */
+  captureCoverPNG(targetW: number, targetH: number): string {
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+    const prevCols = this.showCollisions;
+
+    this.editorHints = {};
+    this.showSafeZone = false;
+    this.showCollisions = false;
+    this.resize(targetW, targetH);
+    const dataUrl = this.capturePNGDataUrl();
+
+    this.editorHints = prevHints;
+    this.showSafeZone = prevSafe;
+    this.showCollisions = prevCols;
+    this.resize(prevW, prevH);
+    this.renderCurrent();
+    return dataUrl;
+  }
+
   captureCompositeRGBA(): Uint8ClampedArray {
     if (!this.renderer) {
       return new Uint8ClampedArray(this.width * this.height * 4);

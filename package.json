@@ -14,7 +14,8 @@
     "desktop:check": "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "desktop:test": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "import:xinhai": "pnpm --filter @mappie/importers import:xinhai",
-    "benchmark:export": "node tools/verify-render.mjs"
+    "benchmark:export": "node tools/verify-render.mjs",
+    "verify:m3": "node tools/verify-m3.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

@@ -40,4 +40,16 @@ describe("@mappie/schema", () => {
       matched: false,
     });
   });
+
+  it("supports optional place labelOffset and independent 9:16 portrait camera916", () => {
+    const project = createChinaStarterProject();
+    project.places[0]!.labelOffset = "top";
+    project.scenes[0]!.camera916 = [
+      { at: { sec: 0 }, center: [114.3, 30.55], widthKm: 900, pitchDeg: 0, bearingDeg: 0, ease: "easeInOutCubic" },
+    ];
+    const parsed = MappieProjectSchema.parse(project);
+    expect(parsed.places[0]!.labelOffset).toBe("top");
+    expect(parsed.scenes[0]!.camera916).toHaveLength(1);
+    expect(parsed.scenes[0]!.camera916![0]!.widthKm).toBe(900);
+  });
 });

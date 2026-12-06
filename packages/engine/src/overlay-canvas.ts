@@ -1,9 +1,11 @@
 import {
   buildSmoothPolyline,
+  computeLabelBoxForDirection,
   detectLayoutCollisions,
   lonLatToLaeaKm,
   slicePolylineByProgress,
   type CollisionPair,
+  type LabelAnchorInput,
   type LayoutBox,
   type SampledPolyline,
 } from "@mappie/geo";
@@ -12,6 +14,18 @@ import type { MappieProject, Place, Route, Scene } from "@mappie/schema";
 export interface ActiveRouteState {
   route: Route;
   progress: number;
+}
+
+export interface EditorOverlayHints {
+  selectedPlaceId?: string | null;
+  selectedRouteId?: string | null;
+  draftRoutePoints?: Array<[number, number]>;
+  draftRouteCursor?: [number, number] | null;
+  draftRouteFaction?: string;
+  draftRouteKind?: Route["kind"];
+  hoveredRegionName?: string | null;
+  showCameraPath?: boolean;
+  activeAspect?: "16:9" | "9:16";
 }
 
 export interface OverlayRenderState {
@@ -23,9 +37,26 @@ export interface OverlayRenderState {
   activeCaption: string | null;
   showCollisions: boolean;
   showSafeZone: boolean;
+  activeCameraKeyframes?: Array<{ center: [number, number] }>;
+  editorHints?: EditorOverlayHints;
 }
 
-export type ProjectToScreenFn = (lon: number, lat: number, elevKm?: number) => [number, number, boolean];
+export interface RouteHandleScreenPos {
+  routeId: string;
+  waypointIndex: number;
+  sx: number;
+  sy: number;
+}
+
+export interface OverlayRenderResult {
+  collisions: CollisionPair[];
+  labelAnchors: LabelAnchorInput[];
+  labelBoxes: LayoutBox[];
+  labelGapPx: number;
+  placeScreenPos: Record<string, [number, number]>;
+  routeHandleScreenPos: RouteHandleScreenPos[];
+  activeRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }>;
+}
 
 const SERIF_FONT = `"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif`;
 const SANS_FONT = `"Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif`;
@@ -41,6 +72,78 @@ function getSampledRoute(route: Route, lon0: number, lat0: number): SampledPolyl
   return poly;
 }
 
+function drawStyledRoute(
+  ctx: CanvasRenderingContext2D,
+  screenPts: Array<[number, number]>,
+  route: { kind: Route["kind"]; faction: string; widthPx: number },
+  project: MappieProject,
+  scale: number,
+  drawArrow: boolean,
+  isSelected: boolean,
+) {
+  if (screenPts.length < 2) return;
+  const factionColor = project.factions[route.faction]?.fill ?? "#d96b38";
+  const strokeColor = project.factions[route.faction]?.stroke ?? "#f7d58b";
+  const lineW = Math.max(2, route.widthPx * scale);
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (route.kind === "dashed" || route.kind === "retreat") {
+    ctx.setLineDash([12 * scale, 8 * scale]);
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(screenPts[0]![0], screenPts[0]![1]);
+  for (let i = 1; i < screenPts.length; i++) {
+    ctx.lineTo(screenPts[i]![0], screenPts[i]![1]);
+  }
+
+  if (isSelected) {
+    ctx.strokeStyle = "rgba(232, 200, 122, 0.72)";
+    ctx.lineWidth = lineW + 8 * scale;
+    ctx.stroke();
+  }
+
+  // Outer dark halo
+  ctx.strokeStyle = "rgba(12, 16, 22, 0.78)";
+  ctx.lineWidth = lineW + 3.5 * scale;
+  ctx.stroke();
+
+  // Inner bright route fill
+  ctx.strokeStyle = route.kind === "railway" ? "#e5c372" : strokeColor;
+  ctx.lineWidth = lineW;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Arrowhead at tip for attack/retreat routes
+  if (drawArrow && route.kind !== "railway") {
+    const tip = screenPts[screenPts.length - 1]!;
+    const prev = screenPts[Math.max(0, screenPts.length - 3)]!;
+    const dx = tip[0] - prev[0];
+    const dy = tip[1] - prev[1];
+    const len = Math.hypot(dx, dy);
+    if (len > 1) {
+      const ang = Math.atan2(dy, dx);
+      const headLen = (14 + lineW * 1.4) * scale;
+      ctx.translate(tip[0], tip[1]);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(headLen * 0.45, 0);
+      ctx.lineTo(-headLen * 0.65, -headLen * 0.48);
+      ctx.lineTo(-headLen * 0.42, 0);
+      ctx.lineTo(-headLen * 0.65, headLen * 0.48);
+      ctx.closePath();
+      ctx.fillStyle = factionColor;
+      ctx.strokeStyle = "rgba(12, 16, 22, 0.9)";
+      ctx.lineWidth = 2.0 * scale;
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export function renderOverlay2D(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -48,18 +151,23 @@ export function renderOverlay2D(
   state: OverlayRenderState,
   laeaToScreen: (xKm: number, yKm: number, elevKm?: number) => [number, number, boolean],
   sampleElevKm: (lon: number, lat: number) => number,
-): CollisionPair[] {
+): OverlayRenderResult {
   ctx.clearRect(0, 0, width, height);
 
-  const { project, scene } = state;
+  const { project, scene, editorHints } = state;
   const { lon0, lat0 } = project.map.projection;
   const isParchment = project.map.stylePreset === "parchment-antique";
   const is25D = project.meta.renderMode === "2.5d";
-  const scale = width / 1920;
+  // Keep readable scale even on 9:16 portrait (where width=1080)
+  const scale = Math.max(width, height * 0.85) / 1920;
+
+  const activeRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }> = [];
+  const drawnRouteIds = new Set<string>();
 
   // 1. Draw animated marching routes
   for (const { route, progress } of state.activeRoutes) {
     if (progress <= 0.01) continue;
+    drawnRouteIds.add(route.id);
     const poly = getSampledRoute(route, lon0, lat0);
     const sliced = slicePolylineByProgress(poly, progress);
     if (sliced.points.length < 2) continue;
@@ -69,71 +177,156 @@ export function renderOverlay2D(
       const [sx, sy] = laeaToScreen(xKm, yKm, is25D ? 0.6 : 0.0);
       screenPts.push([sx, sy]);
     }
+    activeRouteScreenPolys.push({ routeId: route.id, points: screenPts });
+    drawStyledRoute(
+      ctx,
+      screenPts,
+      route,
+      project,
+      scale,
+      true,
+      editorHints?.selectedRouteId === route.id,
+    );
+  }
 
-    const factionColor = project.factions[route.faction]?.fill ?? "#d96b38";
-    const strokeColor = project.factions[route.faction]?.stroke ?? "#f7d58b";
-    const lineW = Math.max(2, route.widthPx * scale);
+  // Ensure selected route & its editable waypoint handles are visible even outside active event window
+  const routeHandleScreenPos: RouteHandleScreenPos[] = [];
+  if (editorHints?.selectedRouteId) {
+    const selRoute = project.routes.find((r) => r.id === editorHints.selectedRouteId);
+    if (selRoute) {
+      if (!drawnRouteIds.has(selRoute.id)) {
+        const poly = getSampledRoute(selRoute, lon0, lat0);
+        const screenPts: Array<[number, number]> = [];
+        for (const [xKm, yKm] of poly.points) {
+          const [sx, sy] = laeaToScreen(xKm, yKm, is25D ? 0.6 : 0.0);
+          screenPts.push([sx, sy]);
+        }
+        activeRouteScreenPolys.push({ routeId: selRoute.id, points: screenPts });
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        drawStyledRoute(ctx, screenPts, selRoute, project, scale, true, true);
+        ctx.restore();
+      }
+
+      ctx.save();
+      selRoute.waypoints.forEach(([lon, lat], idx) => {
+        const [xKm, yKm] = lonLatToLaeaKm(lon, lat, lon0, lat0);
+        const [sx, sy, vis] = laeaToScreen(xKm, yKm, is25D ? 0.8 : 0.0);
+        if (!vis) return;
+        routeHandleScreenPos.push({ routeId: selRoute.id, waypointIndex: idx, sx, sy });
+        ctx.beginPath();
+        ctx.arc(sx, sy, 7 * scale, 0, Math.PI * 2);
+        ctx.fillStyle = "#e8c87a";
+        ctx.fill();
+        ctx.lineWidth = 2 * scale;
+        ctx.strokeStyle = "#0b1218";
+        ctx.stroke();
+
+        ctx.font = `700 ${Math.round(10 * scale)}px ${SANS_FONT}`;
+        ctx.fillStyle = "#0b1218";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(idx + 1), sx, sy + 0.5);
+      });
+      ctx.restore();
+    }
+  }
+
+  // 1b. Draft route preview while drawing with Route tool (R)
+  if (editorHints?.draftRoutePoints && editorHints.draftRoutePoints.length > 0) {
+    const draft = editorHints.draftRoutePoints;
+    if (draft.length >= 2) {
+      const laeaPts = draft.map(([lon, lat]) => lonLatToLaeaKm(lon, lat, lon0, lat0));
+      const smooth = buildSmoothPolyline(laeaPts, 14);
+      const sPts = smooth.points.map(([x, y]) => {
+        const [sx, sy] = laeaToScreen(x, y, 0);
+        return [sx, sy] as [number, number];
+      });
+      drawStyledRoute(
+        ctx,
+        sPts,
+        {
+          kind: editorHints.draftRouteKind ?? "attack",
+          faction: editorHints.draftRouteFaction ?? "gm",
+          widthPx: 5.0,
+        },
+        project,
+        scale,
+        true,
+        false,
+      );
+    }
 
     ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    if (route.kind === "dashed" || route.kind === "retreat") {
-      ctx.setLineDash([12 * scale, 8 * scale]);
+    if (editorHints.draftRouteCursor) {
+      const last = draft[draft.length - 1]!;
+      const [x1, y1] = lonLatToLaeaKm(last[0], last[1], lon0, lat0);
+      const [x2, y2] = lonLatToLaeaKm(editorHints.draftRouteCursor[0], editorHints.draftRouteCursor[1], lon0, lat0);
+      const [sx1, sy1] = laeaToScreen(x1, y1, 0);
+      const [sx2, sy2] = laeaToScreen(x2, y2, 0);
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = "#e8c87a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx1, sy1);
+      ctx.lineTo(sx2, sy2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
+    draft.forEach(([lon, lat]) => {
+      const [xKm, yKm] = lonLatToLaeaKm(lon, lat, lon0, lat0);
+      const [sx, sy] = laeaToScreen(xKm, yKm, 0);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6 * scale, 0, Math.PI * 2);
+      ctx.fillStyle = "#3f9a8c";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#f4efe6";
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
 
-    // Outer dark halo
+  // 1c. Subtle camera keyframe trajectory path when enabled
+  if (editorHints?.showCameraPath && state.activeCameraKeyframes && state.activeCameraKeyframes.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(232, 200, 122, 0.45)";
+    ctx.setLineDash([5 * scale, 5 * scale]);
+    ctx.lineWidth = 1.6 * scale;
     ctx.beginPath();
-    ctx.moveTo(screenPts[0]![0], screenPts[0]![1]);
-    for (let i = 1; i < screenPts.length; i++) {
-      ctx.lineTo(screenPts[i]![0], screenPts[i]![1]);
+    const kfScreenPts: Array<[number, number]> = [];
+    for (let i = 0; i < state.activeCameraKeyframes.length; i++) {
+      const [lon, lat] = state.activeCameraKeyframes[i]!.center;
+      const [xKm, yKm] = lonLatToLaeaKm(lon, lat, lon0, lat0);
+      const [sx, sy] = laeaToScreen(xKm, yKm, 0);
+      kfScreenPts.push([sx, sy]);
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
     }
-    ctx.strokeStyle = "rgba(12, 16, 22, 0.78)";
-    ctx.lineWidth = lineW + 3.5 * scale;
-    ctx.stroke();
-
-    // Inner bright route fill
-    ctx.strokeStyle = route.kind === "railway" ? "#e5c372" : strokeColor;
-    ctx.lineWidth = lineW;
     ctx.stroke();
     ctx.setLineDash([]);
-
-    // Arrowhead at tip for attack/retreat routes
-    if (route.kind !== "railway" && screenPts.length >= 2) {
-      const tip = screenPts[screenPts.length - 1]!;
-      const prev = screenPts[Math.max(0, screenPts.length - 3)]!;
-      const dx = tip[0] - prev[0];
-      const dy = tip[1] - prev[1];
-      const len = Math.hypot(dx, dy);
-      if (len > 1) {
-        const ang = Math.atan2(dy, dx);
-        const headLen = (14 + lineW * 1.4) * scale;
-        ctx.translate(tip[0], tip[1]);
-        ctx.rotate(ang);
-        ctx.beginPath();
-        ctx.moveTo(headLen * 0.45, 0);
-        ctx.lineTo(-headLen * 0.65, -headLen * 0.48);
-        ctx.lineTo(-headLen * 0.42, 0);
-        ctx.lineTo(-headLen * 0.65, headLen * 0.48);
-        ctx.closePath();
-        ctx.fillStyle = factionColor;
-        ctx.strokeStyle = "rgba(12, 16, 22, 0.9)";
-        ctx.lineWidth = 2.0 * scale;
-        ctx.fill();
-        ctx.stroke();
-      }
+    for (const [sx, sy] of kfScreenPts) {
+      ctx.translate(sx, sy);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = "#e8c87a";
+      ctx.fillRect(-4 * scale, -4 * scale, 8 * scale, 8 * scale);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     ctx.restore();
   }
 
-  // 2. Visible places & screen-space AABB tracking
+  // 2. Visible places & screen-space AABB tracking with 4-direction label offsets
   const boxes: LayoutBox[] = [];
+  const labelAnchors: LabelAnchorInput[] = [];
+  const placeScreenPos: Record<string, [number, number]> = {};
   const visibleSet = new Set(scene.visiblePlaces);
   const placesToDraw: Place[] = project.places.filter(
     (p) => visibleSet.size === 0 || visibleSet.has(p.id),
   );
 
-  // Filter minor places when zoomed way out to keep map uncluttered
+  // Filter minor places when zoomed way out unless explicitly selected
   const filteredPlaces = placesToDraw.filter((p) => {
+    if (editorHints?.selectedPlaceId === p.id) return true;
     if (p.tier === "capital" || p.tier === "major") return true;
     if (p.tier === "city" && state.widthKm < 3800) return true;
     if (p.tier === "battle" && state.widthKm < 1600) return true;
@@ -142,6 +335,7 @@ export function renderOverlay2D(
   });
 
   ctx.save();
+  ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   for (const place of filteredPlaces) {
     const [xKm, yKm] = lonLatToLaeaKm(place.lon, place.lat, lon0, lat0);
@@ -149,10 +343,20 @@ export function renderOverlay2D(
     const [sx, sy, visible] = laeaToScreen(xKm, yKm, elevKm);
     if (!visible || sx < -60 || sx > width + 60 || sy < -60 || sy > height + 60) continue;
 
+    placeScreenPos[place.id] = [sx, sy];
+    const isSelected = editorHints?.selectedPlaceId === place.id;
     const isCapital = place.tier === "capital";
     const isMajor = place.tier === "major";
     const radius = (isCapital ? 5.5 : isMajor ? 4.2 : 3.2) * scale;
     const fontSize = Math.round((isCapital ? 23 : isMajor ? 19 : 16) * scale);
+
+    if (isSelected) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, radius + 7 * scale, 0, Math.PI * 2);
+      ctx.strokeStyle = "#e8c87a";
+      ctx.lineWidth = 2.5 * scale;
+      ctx.stroke();
+    }
 
     // Marker dot
     ctx.beginPath();
@@ -162,33 +366,38 @@ export function renderOverlay2D(
 
     ctx.beginPath();
     ctx.arc(sx, sy, radius, 0, Math.PI * 2);
-    ctx.fillStyle = isCapital ? "#f4d17a" : "#f4efe6";
+    ctx.fillStyle = isSelected ? "#7de2d1" : isCapital ? "#f4d17a" : "#f4efe6";
     ctx.fill();
 
-    // Label
+    // Label placement via 4-direction solver/override
     ctx.font = `${isCapital ? 700 : 600} ${fontSize}px ${SERIF_FONT}`;
-    const labelX = sx + radius + 6 * scale;
-    const labelY = sy;
     const metrics = ctx.measureText(place.name);
     const labelW = metrics.width;
     const labelH = fontSize * 1.15;
+    const currentDir = place.labelOffset ?? "right";
+    const anchor: LabelAnchorInput = {
+      id: `place:${place.id}`,
+      label: place.name,
+      sx,
+      sy,
+      radius,
+      width: labelW,
+      height: labelH,
+      currentDir,
+    };
+    const box = computeLabelBoxForDirection(anchor, currentDir, 6 * scale);
+    const labelX = box.x;
+    const labelY = box.y + box.height / 2;
 
     ctx.lineJoin = "round";
     ctx.lineWidth = 4.2 * scale;
     ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.9)" : "rgba(10, 14, 20, 0.88)";
     ctx.strokeText(place.name, labelX, labelY);
-    ctx.fillStyle = isParchment ? "#1e1c1a" : isCapital ? "#fbe6a2" : "#f4efe6";
+    ctx.fillStyle = isSelected ? "#7de2d1" : isParchment ? "#1e1c1a" : isCapital ? "#fbe6a2" : "#f4efe6";
     ctx.fillText(place.name, labelX, labelY);
 
-    boxes.push({
-      id: `place:${place.id}`,
-      label: place.name,
-      kind: "label",
-      x: labelX,
-      y: labelY - labelH / 2,
-      width: labelW,
-      height: labelH,
-    });
+    labelAnchors.push(anchor);
+    boxes.push(box);
   }
   ctx.restore();
 
@@ -196,7 +405,7 @@ export function renderOverlay2D(
   const legendFactions = Object.entries(project.factions).filter(([, f]) => f.legend);
   if (scene.yearLabel || legendFactions.length > 0) {
     const padX = Math.round(42 * scale);
-    const padY = Math.round(36 * scale);
+    const padY = Math.round((state.showSafeZone && height > width ? 115 : 36) * scale);
     ctx.save();
     let curY = padY;
     if (scene.yearLabel) {
@@ -248,11 +457,11 @@ export function renderOverlay2D(
   // 4. Bottom documentary subtitle caption
   if (state.activeCaption) {
     ctx.save();
-    const capFont = Math.round(32 * scale);
+    const capFont = Math.round((state.showSafeZone && height > width ? 26 : 32) * scale);
     ctx.font = `700 ${capFont}px ${SANS_FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    const capY = height - Math.round((state.showSafeZone ? 160 : 54) * scale);
+    const capY = height - Math.round((state.showSafeZone && height > width ? height * 0.20 : 54 * scale));
     ctx.lineJoin = "round";
     ctx.lineWidth = 6 * scale;
     ctx.strokeStyle = "rgba(8, 10, 15, 0.92)";
@@ -262,13 +471,29 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  // 5. Optional 9:16 mobile safe zone guides
+  // 5. Optional 9:16 TikTok/Douyin mobile safe zone guides
   if (state.showSafeZone && height > width) {
     ctx.save();
-    ctx.strokeStyle = "rgba(217, 107, 56, 0.55)";
+    // Outer safe content rectangle
+    ctx.strokeStyle = "rgba(232, 200, 122, 0.65)";
     ctx.setLineDash([8, 6]);
     ctx.lineWidth = 2;
-    ctx.strokeRect(24, height * 0.11, width - 130, height * 0.72);
+    ctx.strokeRect(18, height * 0.11, width - 118, height * 0.70);
+
+    // Translucent danger zones: top status, right interaction buttons, bottom caption box
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(217, 107, 56, 0.14)";
+    ctx.fillRect(0, 0, width, height * 0.11);
+    ctx.fillRect(width - 100, height * 0.42, 100, height * 0.40);
+    ctx.fillRect(0, height * 0.81, width, height * 0.19);
+
+    ctx.font = `600 ${Math.max(10, Math.round(12 * scale))}px ${SANS_FONT}`;
+    ctx.fillStyle = "rgba(232, 200, 122, 0.88)";
+    ctx.textAlign = "left";
+    ctx.fillText("9:16 顶部状态避让区", 22, height * 0.08);
+    ctx.fillText("底部字幕 / 文案避让区", 22, height * 0.85);
+    ctx.textAlign = "right";
+    ctx.fillText("点赞/评论", width - 10, height * 0.46);
     ctx.restore();
   }
 
@@ -292,5 +517,13 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  return collisions;
+  return {
+    collisions,
+    labelAnchors,
+    labelBoxes: boxes,
+    labelGapPx: 6 * scale,
+    placeScreenPos,
+    routeHandleScreenPos,
+    activeRouteScreenPolys,
+  };
 }

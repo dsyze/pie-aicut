@@ -3,28 +3,78 @@ import { MapPieEngine, type EngineStatus, type GeoJsonFeatureCollection, type Wa
 import {
   computeProjectTimeline,
   createChinaStarterProject,
+  findSceneAtTime,
   MappieProjectSchema,
+  type Faction,
   type MappieProject,
+  type Place,
+  type Route,
+  type Scene,
   type StylePreset,
+  type TerritoryChange,
+  type TimeAnchor,
 } from "@mappie/schema";
 import {
   AlertTriangle,
   Camera,
   Download,
-  Film,
+  FilePlus2,
   FolderOpen,
-  Layers,
-  MapPin,
-  Mountain,
-  Pause,
-  Play,
-  Route as RouteIcon,
-  RotateCcw,
-  Sliders,
-  Smartphone,
+  Image as ImageIcon,
   Monitor,
-  Sun,
+  Mountain,
+  RotateCcw,
+  Save,
+  Smartphone,
+  Upload,
 } from "lucide-react";
+import { CoverExportModal } from "./components/CoverExportModal";
+import { FloatingToolbar } from "./components/FloatingToolbar";
+import { LeftResourcePanel } from "./components/LeftResourcePanel";
+import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
+import { RightInspector } from "./components/RightInspector";
+import {
+  canRedo,
+  canUndo,
+  commitHistory,
+  createHistory,
+  redoHistory,
+  replacePresentHistory,
+  undoHistory,
+  type HistoryState,
+} from "./editor/history";
+import {
+  addFaction,
+  addPlaceToScene,
+  addRouteWithEvent,
+  addSceneAfter,
+  applyPlaceLabelOffsets,
+  clearPortraitCameraOverride,
+  createBlankChinaProject,
+  deleteCameraKeyframe,
+  deletePlace,
+  deleteRoute,
+  deleteScene,
+  deleteTerritoryChange,
+  moveRouteWaypoint,
+  paintTerritoryAtTime,
+  togglePlaceInScene,
+  updateFaction,
+  updatePlace,
+  updateRoute,
+  updateRouteEvent,
+  updateScene,
+  updateTerritoryChange,
+  upsertCameraKeyframe,
+} from "./editor/project-ops";
+import {
+  QUALITY_CONFIG,
+  type CoverRenderItem,
+  type EditorTool,
+  type QualityPreset,
+  type SampleKey,
+  type SelectionState,
+} from "./editor/types";
 import {
   finishExportSession,
   isTauriRuntime,
@@ -33,14 +83,8 @@ import {
   startExportSession,
 } from "./tauri-bridge";
 
-type SampleKey = "starter" | "xinhai";
-type QualityPreset = "z5" | "z6" | "z7";
-
-const QUALITY_CONFIG: Record<QualityPreset, { label: string; zoom: number; width: number; height: number }> = {
-  z5: { label: "z5 快速", zoom: 5, width: 1024, height: 640 },
-  z6: { label: "z6 3K", zoom: 6, width: 2560, height: 1600 },
-  z7: { label: "z7 影视 4K", zoom: 7, width: 4096, height: 2560 },
-};
+const AUTOSAVE_KEY = "mappie-studio:autosave:v1";
+const ROUTE_KINDS: Array<Route["kind"]> = ["attack", "retreat", "dashed", "railway"];
 
 let waterPackPromise: Promise<WaterGeoPack | null> | null = null;
 function loadAsiaWaterPack(): Promise<WaterGeoPack | null> {
@@ -52,25 +96,23 @@ function loadAsiaWaterPack(): Promise<WaterGeoPack | null> {
   return waterPackPromise;
 }
 
-const STYLE_PRESETS: Array<{ id: StylePreset; name: string; desc: string; swatch: string }> = [
-  { id: "mappie-classic-dark", name: "经典历史暗调", desc: "深海蓝 + 暖棕高程，地图饼主频道质感", swatch: "from-[#1d3147] via-[#756a54] to-[#d6cfc2]" },
-  { id: "parchment-antique", name: "羊皮纸古图", desc: "暖纸底 + 墨棕晕渲，适合古代史叙事", swatch: "from-[#c2c7bf] via-[#dfcfb7] to-[#a38a6b]" },
-  { id: "tactical-slate", name: "冷峻战术版", desc: "低饱和冷灰浮雕，突出阵营与箭头路线", swatch: "from-[#171f2b] via-[#464c52] to-[#8a8f94]" },
-];
-
-function formatTimecode(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, "0")}:${s.toFixed(2).padStart(5, "0")}`;
-}
+type DragInteraction =
+  | { kind: "pan"; lastX: number; lastY: number; moved: boolean }
+  | { kind: "place"; placeId: string; moved: boolean }
+  | { kind: "waypoint"; routeId: string; waypointIndex: number; moved: boolean }
+  | null;
 
 export default function App() {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MapPieEngine | null>(null);
-  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragRef = useRef<DragInteraction>(null);
 
+  const [history, setHistory] = useState<HistoryState<MappieProject>>(() =>
+    createHistory(createChinaStarterProject()),
+  );
+  const project = history.present;
   const [sampleKey, setSampleKey] = useState<SampleKey>("starter");
-  const [project, setProject] = useState<MappieProject>(() => createChinaStarterProject());
   const [ready, setReady] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState("正在初始化 WebGPU 引擎与 Terrarium 卫星高程...");
   const [status, setStatus] = useState<EngineStatus | null>(null);
@@ -78,23 +120,106 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [aspectMode, setAspectMode] = useState<"16:9" | "9:16">("16:9");
-  const [renderMode, setRenderMode] = useState<"2d" | "2.5d">("2d");
-  const [stylePreset, setStylePreset] = useState<StylePreset>("mappie-classic-dark");
   const [showCollisions, setShowCollisions] = useState(true);
-  const [sunAzimuth, setSunAzimuth] = useState(315);
-  const [sunAltitude, setSunAltitude] = useState(30);
-  const [exaggeration, setExaggeration] = useState(4.0);
-  const [reliefHeightKm, setReliefHeightKm] = useState(28);
-  const [shadowSoftness, setShadowSoftness] = useState(0.45);
-  const [ambientOcclusion, setAmbientOcclusion] = useState(0.65);
   const [qualityPreset, setQualityPreset] = useState<QualityPreset>("z7");
-  const qualityRef = useRef<QualityPreset>("z7");
-  const geoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
-  const projectRef = useRef<MappieProject>(project);
   const [encoderLabel, setEncoderLabel] = useState("探测中...");
   const [exportProgress, setExportProgress] = useState<string | null>(null);
+  const [autosaveStatus, setAutosaveStatus] = useState<string>("就绪");
+
+  // Milestone 3 Interactive Editor States
+  const [tool, setTool] = useState<EditorTool>("select");
+  const [selection, setSelection] = useState<SelectionState>({ kind: "none" });
+  const [activeFactionId, setActiveFactionId] = useState<string>("gm");
+  const [draftRoutePoints, setDraftRoutePoints] = useState<Array<[number, number]>>([]);
+  const [draftRouteCursor, setDraftRouteCursor] = useState<[number, number] | null>(null);
+  const [draftRouteKind, setDraftRouteKind] = useState<Route["kind"]>("attack");
+  const [hoveredRegionName, setHoveredRegionName] = useState<string | null>(null);
+  const [snapToCaptions, setSnapToCaptions] = useState(true);
+  const [showCameraPath, setShowCameraPath] = useState(true);
+  const [covers, setCovers] = useState<CoverRenderItem[] | null>(null);
+
+  const qualityRef = useRef<QualityPreset>("z7");
+  const geoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const activeFactionRef = useRef(activeFactionId);
+  activeFactionRef.current = activeFactionId;
+  const draftRouteRef = useRef(draftRoutePoints);
+  draftRouteRef.current = draftRoutePoints;
+  const draftKindRef = useRef(draftRouteKind);
+  draftKindRef.current = draftRouteKind;
+  const aspectRef = useRef(aspectMode);
+  aspectRef.current = aspectMode;
 
   const timeline = useMemo(() => computeProjectTimeline(project), [project]);
+  const activeTimedScene = useMemo(
+    () => findSceneAtTime(timeline, currentTime),
+    [timeline, currentTime],
+  );
+  const activeTimedRef = useRef(activeTimedScene);
+  activeTimedRef.current = activeTimedScene;
+
+  const commitProject = useCallback((nextProject: MappieProject) => {
+    const nextHist = commitHistory(historyRef.current, nextProject);
+    historyRef.current = nextHist;
+    setHistory(nextHist);
+    const engine = engineRef.current;
+    if (engine) {
+      setStatus(engine.syncProject(nextProject));
+    }
+  }, []);
+
+  const previewProjectDuringDrag = useCallback((nextProject: MappieProject) => {
+    const nextHist = replacePresentHistory(historyRef.current, nextProject);
+    historyRef.current = nextHist;
+    setHistory(nextHist);
+    const engine = engineRef.current;
+    if (engine) {
+      setStatus(engine.syncProject(nextProject));
+    }
+  }, []);
+
+  const syncEngineHints = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setEditorHints({
+      selectedPlaceId: selection.kind === "place" ? selection.placeId : null,
+      selectedRouteId: selection.kind === "route" ? selection.routeId : null,
+      draftRoutePoints,
+      draftRouteCursor,
+      draftRouteFaction: activeFactionId,
+      draftRouteKind,
+      hoveredRegionName,
+      showCameraPath,
+      activeAspect: aspectMode,
+    });
+    setStatus(engine.getStatus());
+  }, [selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, aspectMode]);
+
+  useEffect(() => {
+    if (!ready) return;
+    syncEngineHints();
+  }, [ready, syncEngineHints]);
+
+  // Debounced autosave to localStorage
+  useEffect(() => {
+    if (!ready) return;
+    const handle = window.setTimeout(() => {
+      try {
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(project));
+        setAutosaveStatus("已自动保存");
+      } catch {
+        // Ignore quota errors for large custom imports
+      }
+    }, 450);
+    return () => window.clearTimeout(handle);
+  }, [project, ready]);
 
   const applyProjectToEngine = useCallback(
     async (nextProject: MappieProject, geoJson: GeoJsonFeatureCollection | null, qOverride?: QualityPreset) => {
@@ -118,16 +243,15 @@ export default function App() {
           setLoadingMsg(`正在加载 Terrarium 高程瓦片 (${loaded}/${total})...`);
         },
       });
-      setProject(nextProject);
-      projectRef.current = nextProject;
-      setRenderMode(nextProject.meta.renderMode);
-      setStylePreset(nextProject.map.stylePreset);
-      setSunAzimuth(nextProject.map.lighting.sunAzimuthDeg);
-      setSunAltitude(nextProject.map.lighting.sunAltitudeDeg);
-      setExaggeration(nextProject.map.elevation.exaggeration);
-      setReliefHeightKm(nextProject.map.elevation.reliefHeightKm);
-      setShadowSoftness(nextProject.map.lighting.shadowSoftness);
-      setAmbientOcclusion(nextProject.map.lighting.ambientOcclusion);
+      const freshHist = createHistory(nextProject);
+      historyRef.current = freshHist;
+      setHistory(freshHist);
+      setSelection({ kind: "none" });
+      draftRouteRef.current = [];
+      setDraftRoutePoints([]);
+      setDraftRouteCursor(null);
+      const factionKeys = Object.keys(nextProject.factions);
+      setActiveFactionId(nextProject.factions["gm"] ? "gm" : (factionKeys[0] ?? "gm"));
       setCurrentTime(0);
       setPlaying(false);
       setStatus(engine.getStatus());
@@ -139,6 +263,207 @@ export default function App() {
       setReady(true);
     },
     [],
+  );
+
+  // Action handlers wrapped cleanly for both UI buttons, keyboard shortcuts & debug hooks
+  const handleUndo = useCallback(() => {
+    if (!canUndo(historyRef.current)) return;
+    const next = undoHistory(historyRef.current);
+    historyRef.current = next;
+    setHistory(next);
+    const engine = engineRef.current;
+    if (engine) setStatus(engine.syncProject(next.present));
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    if (!canRedo(historyRef.current)) return;
+    const next = redoHistory(historyRef.current);
+    historyRef.current = next;
+    setHistory(next);
+    const engine = engineRef.current;
+    if (engine) setStatus(engine.syncProject(next.present));
+  }, []);
+
+  const handleAddKeyframe = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const pose = engine.getCurrentCameraPose();
+    const cur = historyRef.current.present;
+    const tl = computeProjectTimeline(cur);
+    const ts = findSceneAtTime(tl, currentTimeRef.current);
+    const localSec = Math.max(0, Math.min(ts.durationSec, currentTimeRef.current - ts.startSec));
+    const next = upsertCameraKeyframe(
+      cur,
+      ts.scene.id,
+      pose,
+      { sec: Number(localSec.toFixed(2)) },
+      aspectRef.current,
+    );
+    commitProject(next);
+    engine.setManualCamera(null);
+    setStatus(engine.renderAt(currentTimeRef.current));
+  }, [commitProject]);
+
+  const handleAutoAvoid = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const offsets = engine.computeAutoAvoidOffsets();
+    const next = applyPlaceLabelOffsets(historyRef.current.present, offsets);
+    commitProject(next);
+  }, [commitProject]);
+
+  const activeCaptionAnchorAtPlayhead = useCallback((): TimeAnchor => {
+    const ts = activeTimedRef.current;
+    const localSec = Math.max(0, Math.min(ts.durationSec, currentTimeRef.current - ts.startSec));
+    const voiceRel = localSec - ts.scene.leadSec;
+    if (snapToCaptions && voiceRel >= 0 && voiceRel <= ts.scene.voice.durationSec) {
+      const cue = ts.scene.voice.captions.find((c) => voiceRel >= c.start && voiceRel <= c.end);
+      if (cue && cue.text.trim().length >= 2) {
+        return { keyword: cue.text.trim().slice(0, 6) };
+      }
+    }
+    return { sec: Number(localSec.toFixed(2)) };
+  }, [snapToCaptions]);
+
+  const finishDraftRoute = useCallback(() => {
+    const pts = draftRouteRef.current;
+    if (pts.length < 2) {
+      draftRouteRef.current = [];
+      setDraftRoutePoints([]);
+      setDraftRouteCursor(null);
+      return;
+    }
+    const cur = historyRef.current.present;
+    const tl = computeProjectTimeline(cur);
+    const ts = findSceneAtTime(tl, currentTimeRef.current);
+    const localSec = Math.max(0, Math.min(ts.durationSec, currentTimeRef.current - ts.startSec));
+    const routeId = `r_${Date.now().toString(36).slice(-5)}`;
+    const fromAnchor = activeCaptionAnchorAtPlayhead();
+    const toAnchor: TimeAnchor = { sec: Number(Math.min(ts.durationSec, localSec + 3.0).toFixed(2)) };
+    const next = addRouteWithEvent(
+      cur,
+      ts.scene.id,
+      {
+        id: routeId,
+        kind: draftKindRef.current,
+        faction: activeFactionRef.current,
+        waypoints: pts.map(([lon, lat]) => [Number(lon.toFixed(4)), Number(lat.toFixed(4))] as [number, number]),
+        widthPx: 5.0,
+      },
+      fromAnchor,
+      toAnchor,
+    );
+    commitProject(next);
+    draftRouteRef.current = [];
+    setDraftRoutePoints([]);
+    setDraftRouteCursor(null);
+    setSelection({ kind: "route", routeId });
+    toolRef.current = "select";
+    setTool("select");
+  }, [activeCaptionAnchorAtPlayhead, commitProject]);
+
+  const cancelDraftRoute = useCallback(() => {
+    draftRouteRef.current = [];
+    setDraftRoutePoints([]);
+    setDraftRouteCursor(null);
+  }, []);
+
+  const cycleDraftRouteKind = useCallback(() => {
+    setDraftRouteKind((k) => ROUTE_KINDS[(ROUTE_KINDS.indexOf(k) + 1) % ROUTE_KINDS.length]!);
+  }, []);
+
+  const generateAllCovers = useCallback((): CoverRenderItem[] => {
+    const engine = engineRef.current;
+    if (!engine) return [];
+    const specs: Array<{ id: CoverRenderItem["id"]; label: string; platform: string; width: number; height: number }> = [
+      { id: "16:9", label: "横版主封面", platform: "B站 / YouTube", width: 1920, height: 1080 },
+      { id: "4:3", label: "经典信息流", platform: "B站推荐 / 知乎", width: 1440, height: 1080 },
+      { id: "3:4", label: "图文竖封", platform: "小红书 / 图文卡片", width: 1080, height: 1440 },
+      { id: "9:16", label: "全屏竖版封面", platform: "抖音 / 视频号", width: 1080, height: 1920 },
+    ];
+    const generated = specs.map((s) => ({
+      ...s,
+      dataUrl: engine.captureCoverPNG(s.width, s.height),
+    }));
+    setCovers(generated);
+    return generated;
+  }, []);
+
+  // Canvas-space single click & double click handler (used both by real mouse events & __mappieDebug)
+  const handleCanvasClickPoint = useCallback(
+    (sx: number, sy: number, isDoubleClick = false) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const curTool = toolRef.current;
+      const curProj = historyRef.current.present;
+      const ts = findSceneAtTime(computeProjectTimeline(curProj), currentTimeRef.current);
+      const lonLat = engine.screenToLonLat(sx, sy);
+
+      if (curTool === "place" && lonLat) {
+        const placeId = `city_${Date.now().toString(36).slice(-5)}`;
+        const placeNum = curProj.places.length + 1;
+        const next = addPlaceToScene(curProj, ts.scene.id, {
+          id: placeId,
+          name: `新地名${placeNum}`,
+          lon: Number(lonLat[0].toFixed(4)),
+          lat: Number(lonLat[1].toFixed(4)),
+          tier: "major",
+        });
+        commitProject(next);
+        setSelection({ kind: "place", placeId });
+        return;
+      }
+
+      if (curTool === "route" && lonLat) {
+        if (isDoubleClick) {
+          const pts = draftRouteRef.current;
+          if (pts.length >= 1) {
+            const last = pts[pts.length - 1]!;
+            const nextPts = Math.hypot(last[0] - lonLat[0], last[1] - lonLat[1]) > 0.05 ? [...pts, lonLat] : pts;
+            draftRouteRef.current = nextPts;
+            setDraftRoutePoints(nextPts);
+            finishDraftRoute();
+          }
+          return;
+        }
+        const nextPts = [...draftRouteRef.current, lonLat];
+        draftRouteRef.current = nextPts;
+        setDraftRoutePoints(nextPts);
+        return;
+      }
+
+      if (curTool === "paint") {
+        const hit = engine.hitTestTerritoryAtScreen(sx, sy);
+        if (hit) {
+          const next = paintTerritoryAtTime(
+            curProj,
+            ts.scene.id,
+            hit.regionId,
+            activeFactionRef.current,
+            activeCaptionAnchorAtPlayhead(),
+          );
+          const nextScene = next.scenes.find((s) => s.id === ts.scene.id);
+          const idx = nextScene?.territoryChanges.findIndex((c) => c.regionId === hit.regionId) ?? -1;
+          commitProject(next);
+          if (idx >= 0) {
+            setSelection({ kind: "territory", sceneId: ts.scene.id, index: idx });
+          }
+        }
+        return;
+      }
+
+      if (curTool === "select") {
+        const hit = engine.hitTestEntityAtScreen(sx, sy);
+        if (hit?.kind === "place") {
+          setSelection({ kind: "place", placeId: hit.placeId });
+        } else if (hit?.kind === "route" || hit?.kind === "route-waypoint") {
+          setSelection({ kind: "route", routeId: hit.routeId });
+        } else {
+          setSelection({ kind: "none" });
+        }
+      }
+    },
+    [activeCaptionAnchorAtPlayhead, commitProject, finishDraftRoute],
   );
 
   // Initialize Three.js WebGPURenderer once on mount
@@ -165,12 +490,14 @@ export default function App() {
         setEncoderLabel(ff.available ? ff.preferredEncoder : isTauriRuntime() ? "未找到 FFmpeg" : "浏览器预览模式");
       }
 
-      // Automation / headless benchmark debug bridge
+      // Automation / headless benchmark & M3 verification debug bridge
       (window as unknown as { __mappieDebug?: unknown }).__mappieDebug = {
         waitForReady: () => Boolean(engineRef.current && engineRef.current.getStatus().tileCount >= 0),
         loadSample: async (key: SampleKey) => {
           if (key === "starter") {
             await applyProjectToEngine(createChinaStarterProject(), null);
+          } else if (key === "blank") {
+            await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
           } else {
             const bundle = await loadXinhaiFromHost();
             const parsed = MappieProjectSchema.parse(JSON.parse(bundle.projectJson));
@@ -188,26 +515,92 @@ export default function App() {
         },
         setQuality: async (q: QualityPreset) => {
           setQualityPreset(q);
-          await applyProjectToEngine(projectRef.current, geoJsonRef.current, q);
+          await applyProjectToEngine(historyRef.current.present, geoJsonRef.current, q);
           return engine.getStatus();
         },
         setParams: (patch: Parameters<MapPieEngine["setProjectParams"]>[0]) => {
           engine.setProjectParams(patch);
+          const cur = historyRef.current.present;
+          const synced: MappieProject = {
+            ...cur,
+            meta: {
+              ...cur.meta,
+              renderMode: patch.renderMode ?? cur.meta.renderMode,
+            },
+            map: {
+              ...cur.map,
+              stylePreset: patch.stylePreset ?? cur.map.stylePreset,
+              elevation: {
+                ...cur.map.elevation,
+                exaggeration: patch.exaggeration ?? cur.map.elevation.exaggeration,
+                reliefHeightKm: patch.reliefHeightKm ?? cur.map.elevation.reliefHeightKm,
+              },
+              lighting: {
+                sunAzimuthDeg: patch.sunAzimuthDeg ?? cur.map.lighting.sunAzimuthDeg,
+                sunAltitudeDeg: patch.sunAltitudeDeg ?? cur.map.lighting.sunAltitudeDeg,
+                shadowSoftness: patch.shadowSoftness ?? cur.map.lighting.shadowSoftness,
+                ambientOcclusion: patch.ambientOcclusion ?? cur.map.lighting.ambientOcclusion,
+              },
+            },
+          };
+          setHistory((h) => replacePresentHistory(h, synced));
           return engine.getStatus();
         },
-        renderAt: (tSec: number) => engine.renderAt(tSec),
+        renderAt: (tSec: number) => {
+          currentTimeRef.current = tSec;
+          setCurrentTime(tSec);
+          return engine.renderAt(tSec);
+        },
         renderCurrent: () => engine.renderCurrent(),
         capturePNG: () => engine.capturePNGDataUrl(),
-        captureRGBABase64: () => {
-          const rgba = engine.captureCompositeRGBA();
-          let binary = "";
-          const chunk = 0x8000;
-          for (let i = 0; i < rgba.length; i += chunk) {
-            binary += String.fromCharCode(...rgba.subarray(i, i + chunk));
-          }
-          return btoa(binary);
-        },
         getStatus: () => engine.getStatus(),
+        // Milestone 3 editor verification hooks
+        setTool: (t: EditorTool) => {
+          toolRef.current = t;
+          setTool(t);
+        },
+        setAspectMode: (mode: "16:9" | "9:16") => {
+          aspectRef.current = mode;
+          setAspectMode(mode);
+          engine.setActiveAspect(mode);
+          return engine.getStatus();
+        },
+        clickCanvasNorm: (nx: number, ny: number, dbl = false) => {
+          const el = stageContainerRef.current;
+          const w = el?.clientWidth || 1280;
+          const h = el?.clientHeight || 720;
+          handleCanvasClickPoint(nx * w, ny * h, dbl);
+          return engine.getStatus();
+        },
+        finishRoute: () => finishDraftRoute(),
+        autoAvoid: () => {
+          handleAutoAvoid();
+          return engine.getStatus();
+        },
+        addKeyframe: () => {
+          handleAddKeyframe();
+          return engine.getStatus();
+        },
+        undo: () => handleUndo(),
+        redo: () => handleRedo(),
+        generateCovers: () => generateAllCovers(),
+        closeCoverModal: () => setCovers(null),
+        getProjectSummary: () => {
+          const p = historyRef.current.present;
+          const ts = findSceneAtTime(computeProjectTimeline(p), currentTimeRef.current);
+          const s = ts.scene;
+          return {
+            places: p.places.length,
+            routes: p.routes.length,
+            scenes: p.scenes.length,
+            activeSceneId: s.id,
+            keyframes169: s.camera.length,
+            keyframes916: s.camera916?.length ?? 0,
+            territoryChanges: s.territoryChanges.length,
+            routeEvents: s.routeEvents.length,
+            collisionCount: engine.getStatus().collisionCount,
+          };
+        },
       };
     })().catch((err) => {
       console.error("Engine init error:", err);
@@ -219,7 +612,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [applyProjectToEngine]);
+  }, [applyProjectToEngine, finishDraftRoute, generateAllCovers, handleAddKeyframe, handleAutoAvoid, handleCanvasClickPoint, handleRedo, handleUndo]);
 
   // Resize viewport when container or aspectMode changes
   useEffect(() => {
@@ -241,41 +634,73 @@ export default function App() {
       container.style.width = `${Math.floor(w)}px`;
       container.style.height = `${Math.floor(h)}px`;
       engine.resize(Math.floor(w), Math.floor(h));
-      engine.setProjectParams({ showSafeZone: aspectMode === "9:16" });
+      engine.setActiveAspect(aspectMode);
+      setStatus(engine.getStatus());
     };
     updateSize();
     window.addEventListener("resize", updateSize);
     return () => window.removeEventListener("resize", updateSize);
   }, [aspectMode, ready]);
 
-  // Sync shader & overlay parameters in real time
+  // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {
-    const engine = engineRef.current;
-    if (!engine || !ready) return;
-    engine.setProjectParams({
-      renderMode,
-      stylePreset,
-      sunAzimuthDeg: sunAzimuth,
-      sunAltitudeDeg: sunAltitude,
-      exaggeration,
-      reliefHeightKm,
-      shadowSoftness,
-      ambientOcclusion,
-      showCollisions,
-    });
-    setStatus(engine.getStatus());
-  }, [
-    ready,
-    renderMode,
-    stylePreset,
-    sunAzimuth,
-    sunAltitude,
-    exaggeration,
-    reliefHeightKm,
-    shadowSoftness,
-    ambientOcclusion,
-    showCollisions,
-  ]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
+      if (inInput) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      const k = e.key.toLowerCase();
+      if (k === "v") setTool("select");
+      else if (k === "h") setTool("pan");
+      else if (k === "p") setTool("place");
+      else if (k === "r") setTool("route");
+      else if (k === "f") setTool("paint");
+      else if (k === "k") {
+        e.preventDefault();
+        handleAddKeyframe();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        setPlaying((p) => !p);
+      } else if (e.key === "Enter" && toolRef.current === "route" && draftRouteRef.current.length >= 2) {
+        e.preventDefault();
+        finishDraftRoute();
+      } else if (e.key === "Escape") {
+        if (draftRouteRef.current.length > 0) cancelDraftRoute();
+        else setSelection({ kind: "none" });
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectionRef.current.kind !== "none") {
+        const sel = selectionRef.current;
+        const cur = historyRef.current.present;
+        if (sel.kind === "place") {
+          commitProject(deletePlace(cur, sel.placeId));
+          setSelection({ kind: "none" });
+        } else if (sel.kind === "route") {
+          commitProject(deleteRoute(cur, sel.routeId));
+          setSelection({ kind: "none" });
+        } else if (sel.kind === "territory") {
+          commitProject(deleteTerritoryChange(cur, sel.sceneId, sel.index));
+          setSelection({ kind: "none" });
+        } else if (sel.kind === "keyframe") {
+          commitProject(deleteCameraKeyframe(cur, sel.sceneId, sel.index, sel.aspect));
+          setSelection({ kind: "none" });
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleUndo]);
 
   // Playback loop
   useEffect(() => {
@@ -314,7 +739,12 @@ export default function App() {
   const handleSwitchSample = async (key: SampleKey) => {
     if (key === "starter") {
       setSampleKey("starter");
-      await applyProjectToEngine(createChinaStarterProject(), null);
+      await applyProjectToEngine(createChinaStarterProject(), geoJsonRef.current);
+      return;
+    }
+    if (key === "blank") {
+      setSampleKey("blank");
+      await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
       return;
     }
     try {
@@ -328,13 +758,34 @@ export default function App() {
     }
   };
 
+  const handleSaveJson = () => {
+    const json = JSON.stringify(project, null, 2) + "\n";
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.meta.id}.mappie.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJsonText = async (text: string) => {
+    try {
+      const parsed = MappieProjectSchema.parse(JSON.parse(text));
+      setSampleKey("blank");
+      await applyProjectToEngine(parsed, geoJsonRef.current);
+    } catch (err) {
+      alert(`JSON 工程格式校验失败: ${String(err)}`);
+    }
+  };
+
   const handleSnapshot = () => {
     const engine = engineRef.current;
     if (!engine) return;
     const url = engine.capturePNGDataUrl();
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${project.meta.id}-${renderMode}.png`;
+    a.download = `${project.meta.id}-${project.meta.renderMode}.png`;
     a.click();
   };
 
@@ -350,7 +801,7 @@ export default function App() {
       const w = aspectMode === "16:9" ? 1920 : 1080;
       const h = aspectMode === "16:9" ? 1080 : 1920;
       const fps = project.meta.fps;
-      const totalFrames = Math.min(300, timeline.totalFrames); // Demo cap in UI; CLI exports full
+      const totalFrames = Math.min(300, timeline.totalFrames);
       const outPath = `E:/mappie-studio/out/${project.meta.id}-1080p.mp4`;
       const session = await startExportSession({ width: w, height: h, fps, totalFrames, outPath });
       engine.resize(w, h);
@@ -380,57 +831,142 @@ export default function App() {
     }
   };
 
+  const updateProjectLighting = (patch: {
+    renderMode?: "2d" | "2.5d";
+    stylePreset?: StylePreset;
+    sunAzimuthDeg?: number;
+    sunAltitudeDeg?: number;
+    exaggeration?: number;
+    reliefHeightKm?: number;
+    shadowSoftness?: number;
+    ambientOcclusion?: number;
+  }) => {
+    const next: MappieProject = {
+      ...project,
+      meta: { ...project.meta, renderMode: patch.renderMode ?? project.meta.renderMode },
+      map: {
+        ...project.map,
+        stylePreset: patch.stylePreset ?? project.map.stylePreset,
+        elevation: {
+          ...project.map.elevation,
+          exaggeration: patch.exaggeration ?? project.map.elevation.exaggeration,
+          reliefHeightKm: patch.reliefHeightKm ?? project.map.elevation.reliefHeightKm,
+        },
+        lighting: {
+          sunAzimuthDeg: patch.sunAzimuthDeg ?? project.map.lighting.sunAzimuthDeg,
+          sunAltitudeDeg: patch.sunAltitudeDeg ?? project.map.lighting.sunAltitudeDeg,
+          shadowSoftness: patch.shadowSoftness ?? project.map.lighting.shadowSoftness,
+          ambientOcclusion: patch.ambientOcclusion ?? project.map.lighting.ambientOcclusion,
+        },
+      },
+    };
+    previewProjectDuringDrag(next);
+  };
+
+  const cursorClass =
+    tool === "pan"
+      ? "cursor-grab active:cursor-grabbing"
+      : tool === "place" || tool === "route" || tool === "paint"
+        ? "cursor-crosshair"
+        : "cursor-default";
+
   return (
-    <div className="flex h-screen w-screen flex-col bg-[#0e131a] text-[#e7e2d8]">
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f && f.name.endsWith(".json")) {
+          f.text().then(handleImportJsonText);
+        }
+      }}
+      className="flex h-screen w-screen flex-col bg-[#0e131a] text-[#e7e2d8]"
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,.mappie.json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) f.text().then(handleImportJsonText);
+          e.target.value = "";
+        }}
+      />
+
       {/* Top Bar */}
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-[#131922] px-4">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-[#3f9a8c]" />
             <span className="font-mono text-sm font-bold tracking-tight text-[#f4efe6]">MapPie Studio</span>
             <span className="rounded bg-[#3f9a8c]/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#86d0c2]">
-              WebGPU + TSL
+              WebGPU + M3
             </span>
           </div>
 
-          <div className="ml-3 flex items-center rounded-md border border-white/10 bg-[#0d1218] p-0.5 text-xs">
+          <div className="ml-2 flex items-center rounded-md border border-white/10 bg-[#0d1218] p-0.5 text-xs">
             <button
               onClick={() => handleSwitchSample("starter")}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 transition ${
+              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
                 sampleKey === "starter" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
               }`}
             >
-              <Mountain className="h-3.5 w-3.5" /> 中国地形演示
+              <Mountain className="h-3.5 w-3.5" /> 演示
             </button>
             <button
               onClick={() => handleSwitchSample("xinhai")}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 transition ${
+              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
                 sampleKey === "xinhai" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
               }`}
             >
-              <FolderOpen className="h-3.5 w-3.5" /> 辛亥革命 39 场基准
+              <FolderOpen className="h-3.5 w-3.5" /> 辛亥 39 场
+            </button>
+            <button
+              onClick={() => handleSwitchSample("blank")}
+              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
+                sampleKey === "blank" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
+              }`}
+            >
+              <FilePlus2 className="h-3.5 w-3.5" /> 新建空白
             </button>
           </div>
+
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            title="导入 project.mappie.json"
+            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
+          >
+            <Upload className="h-3 w-3" /> 导入
+          </button>
+          <button
+            onClick={handleSaveJson}
+            title="导出保存 project.mappie.json"
+            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
+          >
+            <Save className="h-3 w-3" /> 保存
+          </button>
+          <span className="hidden font-mono text-[10px] text-[#64748b] xl:inline">{autosaveStatus}</span>
         </div>
 
         <div className="flex items-center gap-2 text-xs">
           {/* 2D / 2.5D Switch */}
           <div className="flex rounded-md border border-white/10 bg-[#0d1218] p-0.5">
             <button
-              onClick={() => setRenderMode("2d")}
-              className={`rounded px-2.5 py-1 font-mono font-semibold ${
-                renderMode === "2d" ? "bg-[#3f9a8c] text-[#0b1218]" : "text-[#9ca3af]"
+              onClick={() => updateProjectLighting({ renderMode: "2d" })}
+              className={`rounded px-2 py-1 font-mono font-semibold ${
+                project.meta.renderMode === "2d" ? "bg-[#3f9a8c] text-[#0b1218]" : "text-[#9ca3af]"
               }`}
             >
-              2D 平面
+              2D
             </button>
             <button
-              onClick={() => setRenderMode("2.5d")}
-              className={`rounded px-2.5 py-1 font-mono font-semibold ${
-                renderMode === "2.5d" ? "bg-[#e8c87a] text-[#0b1218]" : "text-[#9ca3af]"
+              onClick={() => updateProjectLighting({ renderMode: "2.5d" })}
+              className={`rounded px-2 py-1 font-mono font-semibold ${
+                project.meta.renderMode === "2.5d" ? "bg-[#e8c87a] text-[#0b1218]" : "text-[#9ca3af]"
               }`}
             >
-              2.5D 浮雕
+              2.5D
             </button>
           </div>
 
@@ -455,8 +991,13 @@ export default function App() {
           </div>
 
           <button
-            onClick={() => setShowCollisions((v) => !v)}
-            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 ${
+            onClick={() => {
+              const next = !showCollisions;
+              setShowCollisions(next);
+              engineRef.current?.setProjectParams({ showCollisions: next });
+              setStatus(engineRef.current?.getStatus() ?? null);
+            }}
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 ${
               showCollisions ? "border-[#e8c87a]/40 bg-[#e8c87a]/10 text-[#e8c87a]" : "border-white/10 text-[#9ca3af]"
             }`}
           >
@@ -470,115 +1011,232 @@ export default function App() {
               setStatus(engineRef.current?.renderAt(currentTime) ?? null);
             }}
             title="重置镜头到当前时间轴"
-            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2.5 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
+            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
           >
             <RotateCcw className="h-3.5 w-3.5" /> 归位
           </button>
 
           <button
-            onClick={handleSnapshot}
-            className="flex items-center gap-1.5 rounded-md border border-white/10 bg-[#1a222d] px-2.5 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
+            onClick={generateAllCovers}
+            className="flex items-center gap-1 rounded-md border border-[#e8c87a]/40 bg-[#e8c87a]/12 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/22"
           >
-            <Camera className="h-3.5 w-3.5" /> 截帧
+            <ImageIcon className="h-3.5 w-3.5" /> 封面套装
+          </button>
+
+          <button
+            onClick={handleSnapshot}
+            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
+          >
+            <Camera className="h-3.5 w-3.5" />
           </button>
 
           <button
             onClick={handleExportMp4}
             className="flex items-center gap-1.5 rounded-md bg-[#3f9a8c] px-3 py-1 font-semibold text-[#0b1218] hover:bg-[#4eb3a3]"
           >
-            <Download className="h-3.5 w-3.5" /> 导出 1080p MP4
+            <Download className="h-3.5 w-3.5" /> 导出 MP4
           </button>
         </div>
       </header>
 
       {/* Main 3-Column Workspace */}
       <div className="flex min-h-0 flex-1">
-        {/* Left Panel: Scenes, Factions & Places */}
-        <aside className="flex w-64 shrink-0 flex-col border-r border-white/10 bg-[#111720]">
-          <div className="border-b border-white/10 px-3 py-2.5 text-xs font-semibold tracking-wide text-[#9ca3af]">
-            场次分镜 ({project.scenes.length})
-          </div>
-          <div className="flex-1 space-y-1 overflow-y-auto p-2">
-            {timeline.scenes.map((ts) => {
-              const active = currentTime >= ts.startSec && currentTime < ts.endSec;
-              return (
-                <button
-                  key={ts.scene.id}
-                  onClick={() => handleScrub(ts.startSec + ts.scene.leadSec)}
-                  className={`w-full rounded-md border px-2.5 py-2 text-left text-xs transition ${
-                    active
-                      ? "border-[#3f9a8c]/60 bg-[#3f9a8c]/15 text-white"
-                      : "border-transparent bg-[#161e29]/60 text-[#cbd5e1] hover:border-white/10"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-[#e8c87a]">{ts.scene.id}</span>
-                    <span className="font-mono text-[10px] text-[#94a3b8]">{formatTimecode(ts.startSec)}</span>
-                  </div>
-                  <div className="mt-1 line-clamp-1 text-[11px] text-[#94a3b8]">
-                    {ts.scene.voice.narration || ts.scene.title}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+        <LeftResourcePanel
+          project={project}
+          timeline={timeline}
+          currentTime={currentTime}
+          activeSceneId={activeTimedScene.scene.id}
+          activeFactionId={activeFactionId}
+          selection={selection}
+          onSelectScene={(_, startSec) => handleScrub(startSec)}
+          onAddScene={() => {
+            const added = addSceneAfter(project, activeTimedScene.scene.id);
+            commitProject(added.project);
+            const nextTl = computeProjectTimeline(added.project);
+            const addedTimed = nextTl.scenes.find((s) => s.scene.id === added.newSceneId);
+            if (addedTimed) handleScrub(addedTimed.startSec + addedTimed.scene.leadSec);
+          }}
+          onDeleteScene={(sid) => commitProject(deleteScene(project, sid))}
+          onSelectFaction={setActiveFactionId}
+          onUpdateFaction={(id, patch) => commitProject(updateFaction(project, id, patch))}
+          onAddFaction={(id, fac: Faction) => commitProject(addFaction(project, id, fac))}
+          onSelectPlace={(placeId) => {
+            const p = project.places.find((pl) => pl.id === placeId);
+            setSelection({ kind: "place", placeId });
+            if (p && engineRef.current) {
+              engineRef.current.setManualCamera({
+                center: [p.lon, p.lat],
+                widthKm: 900,
+                pitchDeg: project.meta.renderMode === "2.5d" ? 40 : 0,
+              });
+              setStatus(engineRef.current.getStatus());
+            }
+          }}
+          onTogglePlaceVisibility={(placeId) =>
+            commitProject(togglePlaceInScene(project, activeTimedScene.scene.id, placeId))
+          }
+          onSelectRoute={(routeId) => setSelection({ kind: "route", routeId })}
+        />
 
-          <div className="border-t border-white/10 p-3">
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#9ca3af]">
-              <MapPin className="h-3.5 w-3.5" /> 城市与路线 ({project.places.length} 点 / {project.routes.length} 线)
-            </div>
-            <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto">
-              {project.places.slice(0, 18).map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    engineRef.current?.setManualCamera({
-                      center: [p.lon, p.lat],
-                      widthKm: 750,
-                      pitchDeg: renderMode === "2.5d" ? 40 : 0,
-                    });
-                    setStatus(engineRef.current?.getStatus() ?? null);
-                  }}
-                  className="rounded border border-white/10 bg-[#18202c] px-1.5 py-0.5 text-[11px] text-[#d1d5db] hover:border-[#3f9a8c]"
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        </aside>
-
-        {/* Center Stage: 60fps WebGPU Canvas */}
+        {/* Center Stage: Interactive WebGPU Canvas + Floating Brush Toolbar */}
         <main className="relative flex min-w-0 flex-1 items-center justify-center bg-[#090d12]">
+          <FloatingToolbar
+            tool={tool}
+            onSelectTool={(t) => {
+              if (t !== "route" && draftRoutePoints.length > 0) cancelDraftRoute();
+              setTool(t);
+            }}
+            onAddKeyframe={handleAddKeyframe}
+            canUndo={canUndo(history)}
+            canRedo={canRedo(history)}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            draftPointCount={draftRoutePoints.length}
+            draftRouteKind={draftRouteKind}
+            onCycleRouteKind={cycleDraftRouteKind}
+            onFinishRoute={finishDraftRoute}
+            onCancelRoute={cancelDraftRoute}
+            activeFaction={
+              project.factions[activeFactionId]
+                ? { id: activeFactionId, faction: project.factions[activeFactionId]! }
+                : undefined
+            }
+            hoveredRegionName={hoveredRegionName}
+            showCameraPath={showCameraPath}
+            onToggleCameraPath={() => setShowCameraPath((v) => !v)}
+          />
+
           <div
             ref={stageContainerRef}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (tool === "route") cycleDraftRouteKind();
+            }}
             onMouseDown={(e) => {
-              dragRef.current = { x: e.clientX, y: e.clientY };
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+
+              // Middle click or right click or pan tool -> pan
+              if (e.button === 1 || e.button === 2 || tool === "pan") {
+                dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
+                return;
+              }
+              if (e.button !== 0) return;
+
+              if (tool === "select") {
+                const hit = engineRef.current?.hitTestEntityAtScreen(sx, sy) ?? null;
+                if (hit?.kind === "route-waypoint") {
+                  setHistory((prev) => commitHistory(prev, prev.present));
+                  dragRef.current = {
+                    kind: "waypoint",
+                    routeId: hit.routeId,
+                    waypointIndex: hit.waypointIndex,
+                    moved: false,
+                  };
+                  return;
+                }
+                if (hit?.kind === "place") {
+                  setSelection({ kind: "place", placeId: hit.placeId });
+                  setHistory((prev) => commitHistory(prev, prev.present));
+                  dragRef.current = { kind: "place", placeId: hit.placeId, moved: false };
+                  return;
+                }
+                if (hit?.kind === "route") {
+                  setSelection({ kind: "route", routeId: hit.routeId });
+                  return;
+                }
+                dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
+              }
             }}
             onMouseMove={(e) => {
-              if (!dragRef.current || !engineRef.current) return;
-              const dx = e.clientX - dragRef.current.x;
-              const dy = e.clientY - dragRef.current.y;
-              dragRef.current = { x: e.clientX, y: e.clientY };
-              engineRef.current.panByPixels(dx, dy);
-              setStatus(engineRef.current.getStatus());
+              const engine = engineRef.current;
+              if (!engine) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+
+              const drag = dragRef.current;
+              if (drag) {
+                if (drag.kind === "pan") {
+                  const dx = e.clientX - drag.lastX;
+                  const dy = e.clientY - drag.lastY;
+                  if (Math.hypot(dx, dy) > 2) drag.moved = true;
+                  drag.lastX = e.clientX;
+                  drag.lastY = e.clientY;
+                  engine.panByPixels(dx, dy);
+                  setStatus(engine.getStatus());
+                  return;
+                }
+                const lonLat = engine.screenToLonLat(sx, sy);
+                if (!lonLat) return;
+                if (drag.kind === "place") {
+                  drag.moved = true;
+                  previewProjectDuringDrag(
+                    updatePlace(historyRef.current.present, drag.placeId, {
+                      lon: Number(lonLat[0].toFixed(4)),
+                      lat: Number(lonLat[1].toFixed(4)),
+                    }),
+                  );
+                  return;
+                }
+                if (drag.kind === "waypoint") {
+                  drag.moved = true;
+                  previewProjectDuringDrag(
+                    moveRouteWaypoint(
+                      historyRef.current.present,
+                      drag.routeId,
+                      drag.waypointIndex,
+                      Number(lonLat[0].toFixed(4)),
+                      Number(lonLat[1].toFixed(4)),
+                    ),
+                  );
+                  return;
+                }
+              }
+
+              // Hover feedback for Route & Paint brushes
+              if (tool === "route" && draftRoutePoints.length > 0) {
+                const lonLat = engine.screenToLonLat(sx, sy);
+                setDraftRouteCursor(lonLat);
+              } else if (tool === "paint") {
+                const hit = engine.hitTestTerritoryAtScreen(sx, sy);
+                setHoveredRegionName(hit?.name ?? null);
+              } else if (hoveredRegionName) {
+                setHoveredRegionName(null);
+              }
             }}
-            onMouseUp={() => {
+            onMouseUp={(e) => {
+              const drag = dragRef.current;
               dragRef.current = null;
+              if (drag && drag.moved) return;
+
+              if (e.button === 0 && (tool === "place" || tool === "route" || tool === "paint" || tool === "select")) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                handleCanvasClickPoint(e.clientX - rect.left, e.clientY - rect.top, false);
+              }
+            }}
+            onDoubleClick={(e) => {
+              if (tool === "route") {
+                const rect = e.currentTarget.getBoundingClientRect();
+                handleCanvasClickPoint(e.clientX - rect.left, e.clientY - rect.top, true);
+              }
             }}
             onMouseLeave={() => {
               dragRef.current = null;
+              setDraftRouteCursor(null);
+              setHoveredRegionName(null);
             }}
             onWheel={(e) => {
               e.preventDefault();
               engineRef.current?.zoomByFactor(e.deltaY > 0 ? 1.12 : 0.89);
               setStatus(engineRef.current?.getStatus() ?? null);
             }}
-            className="relative cursor-grab overflow-hidden rounded-lg border border-white/10 shadow-2xl active:cursor-grabbing"
+            className={`relative overflow-hidden rounded-lg border border-white/10 shadow-2xl ${cursorClass}`}
           />
 
           {!ready && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#090d12]/80">
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#090d12]/80">
               <div className="rounded-lg border border-white/10 bg-[#141b24] px-5 py-3 text-sm text-[#e8c87a]">
                 {loadingMsg}
               </div>
@@ -599,182 +1257,112 @@ export default function App() {
           )}
 
           {exportProgress && (
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 rounded-md border border-[#3f9a8c] bg-[#111923]/95 px-4 py-2 font-mono text-xs text-[#86d0c2] shadow-lg">
+            <div className="absolute top-16 left-1/2 z-30 -translate-x-1/2 rounded-md border border-[#3f9a8c] bg-[#111923]/95 px-4 py-2 font-mono text-xs text-[#86d0c2] shadow-lg">
               {exportProgress}
             </div>
           )}
         </main>
 
-        {/* Right Panel: Real-time TSL Shader & Lighting Inspector */}
-        <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-white/10 bg-[#111720] p-3.5">
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
-            <Layers className="h-3.5 w-3.5 text-[#3f9a8c]" /> 风格预设（光影与设色解耦）
-          </div>
-          <div className="space-y-2">
-            {STYLE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                onClick={() => setStylePreset(preset.id)}
-                className={`flex w-full items-center gap-2.5 rounded-lg border p-2 text-left transition ${
-                  stylePreset === preset.id
-                    ? "border-[#3f9a8c] bg-[#3f9a8c]/12"
-                    : "border-white/10 bg-[#161e29] hover:border-white/25"
-                }`}
-              >
-                <div className={`h-8 w-8 shrink-0 rounded bg-gradient-to-br ${preset.swatch}`} />
-                <div>
-                  <div className="text-xs font-semibold text-[#f4efe6]">{preset.name}</div>
-                  <div className="text-[10px] text-[#94a3b8]">{preset.desc}</div>
-                </div>
-              </button>
-            ))}
-          </div>
-
-          <div className="my-4 border-t border-white/10" />
-
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
-            <Mountain className="h-3.5 w-3.5 text-[#3f9a8c]" /> 地形精度
-          </div>
-          <div className="mb-4 grid grid-cols-3 gap-1 rounded-md border border-white/10 bg-[#0d1218] p-1 text-[11px]">
-            {(["z5", "z6", "z7"] as QualityPreset[]).map((q) => (
-              <button
-                key={q}
-                onClick={async () => {
-                  if (q === qualityPreset) return;
-                  setQualityPreset(q);
-                  await applyProjectToEngine(project, geoJsonRef.current, q);
-                }}
-                className={`rounded px-1.5 py-1 font-mono transition ${
-                  qualityPreset === q ? "bg-[#3f9a8c] font-semibold text-[#0b1218]" : "text-[#94a3b8] hover:text-white"
-                }`}
-              >
-                {QUALITY_CONFIG[q].label}
-              </button>
-            ))}
-          </div>
-
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
-            <Sun className="h-3.5 w-3.5 text-[#e8c87a]" /> 实时 3D 地形光照（TSL 零重渲）
-          </div>
-          <div className="space-y-3 text-xs">
-            <SliderRow label="太阳方位角" value={sunAzimuth} min={0} max={360} step={1} unit="°" onChange={setSunAzimuth} />
-            <SliderRow label="太阳高度角" value={sunAltitude} min={8} max={80} step={1} unit="°" onChange={setSunAltitude} />
-            <SliderRow label="地形立体夸张" value={exaggeration} min={0.5} max={6.0} step={0.1} unit="x" onChange={setExaggeration} />
-            <SliderRow label="软阴影强度" value={shadowSoftness} min={0} max={1} step={0.05} unit="" onChange={setShadowSoftness} />
-            <SliderRow label="山谷 AO 遮蔽" value={ambientOcclusion} min={0} max={1} step={0.05} unit="" onChange={setAmbientOcclusion} />
-            {renderMode === "2.5d" && (
-              <SliderRow label="2.5D 浮雕高度" value={reliefHeightKm} min={5} max={80} step={1} unit="km" onChange={setReliefHeightKm} />
-            )}
-          </div>
-
-          <div className="my-4 border-t border-white/10" />
-
-          <div className="space-y-1.5 rounded-lg border border-white/10 bg-[#151d28] p-2.5 text-[11px] text-[#94a3b8]">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1 font-semibold text-[#cbd5e1]">
-                <Sliders className="h-3 w-3" /> 编码器状态
-              </span>
-              <span className="font-mono text-[#86d0c2]">{encoderLabel}</span>
-            </div>
-            <div>拖拽画布平移 · 滚轮无极推拉</div>
-          </div>
-        </aside>
+        <RightInspector
+          project={project}
+          activeScene={activeTimedScene.scene}
+          selection={selection}
+          collisionCount={status?.collisionCount ?? 0}
+          onAutoAvoid={handleAutoAvoid}
+          onUpdatePlace={(placeId, patch: Partial<Place>) => commitProject(updatePlace(project, placeId, patch))}
+          onDeletePlace={(placeId) => {
+            commitProject(deletePlace(project, placeId));
+            setSelection({ kind: "none" });
+          }}
+          onUpdateRoute={(routeId, patch) => commitProject(updateRoute(project, routeId, patch))}
+          onBindRouteKeyword={(routeId, which, keyword) =>
+            commitProject(
+              updateRouteEvent(project, activeTimedScene.scene.id, routeId, { [which]: { keyword } }),
+            )
+          }
+          onDeleteRoute={(routeId) => {
+            commitProject(deleteRoute(project, routeId));
+            setSelection({ kind: "none" });
+          }}
+          onUpdateTerritoryChange={(sceneId, idx, patch: Partial<TerritoryChange>) =>
+            commitProject(updateTerritoryChange(project, sceneId, idx, patch))
+          }
+          onBindTerritoryKeyword={(sceneId, idx, keyword) =>
+            commitProject(updateTerritoryChange(project, sceneId, idx, { at: { keyword } }))
+          }
+          onDeleteTerritoryChange={(sceneId, idx) => {
+            commitProject(deleteTerritoryChange(project, sceneId, idx));
+            setSelection({ kind: "none" });
+          }}
+          onUpdateScene={(sceneId, patch: Partial<Scene>) => commitProject(updateScene(project, sceneId, patch))}
+          getRegionName={(regionId) => engineRef.current?.getRegionName(regionId) ?? regionId}
+          renderMode={project.meta.renderMode}
+          stylePreset={project.map.stylePreset}
+          onChangeStylePreset={(stylePreset) => updateProjectLighting({ stylePreset })}
+          qualityPreset={qualityPreset}
+          onChangeQualityPreset={async (q) => {
+            if (q === qualityPreset) return;
+            setQualityPreset(q);
+            await applyProjectToEngine(project, geoJsonRef.current, q);
+          }}
+          sunAzimuth={project.map.lighting.sunAzimuthDeg}
+          onChangeSunAzimuth={(sunAzimuthDeg) => updateProjectLighting({ sunAzimuthDeg })}
+          sunAltitude={project.map.lighting.sunAltitudeDeg}
+          onChangeSunAltitude={(sunAltitudeDeg) => updateProjectLighting({ sunAltitudeDeg })}
+          exaggeration={project.map.elevation.exaggeration}
+          onChangeExaggeration={(exaggeration) => updateProjectLighting({ exaggeration })}
+          shadowSoftness={project.map.lighting.shadowSoftness}
+          onChangeShadowSoftness={(shadowSoftness) => updateProjectLighting({ shadowSoftness })}
+          ambientOcclusion={project.map.lighting.ambientOcclusion}
+          onChangeAmbientOcclusion={(ambientOcclusion) => updateProjectLighting({ ambientOcclusion })}
+          reliefHeightKm={project.map.elevation.reliefHeightKm}
+          onChangeReliefHeightKm={(reliefHeightKm) => updateProjectLighting({ reliefHeightKm })}
+          encoderLabel={encoderLabel}
+        />
       </div>
 
       {/* Bottom Multi-Track Timeline */}
-      <footer className="flex h-36 shrink-0 flex-col border-t border-white/10 bg-[#121821]">
-        <div className="flex h-9 items-center justify-between border-b border-white/10 px-4 text-xs">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setPlaying((p) => !p)}
-              className="flex h-6 w-6 items-center justify-center rounded bg-[#3f9a8c] text-[#0b1218] hover:bg-[#52b8a8]"
-            >
-              {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            </button>
-            <span className="font-mono text-[#f4efe6]">
-              {formatTimecode(currentTime)} / {formatTimecode(timeline.totalDurationSec)}
-            </span>
-          </div>
-
-          <div className="flex-1 px-6">
-            <input
-              type="range"
-              min={0}
-              max={timeline.totalDurationSec}
-              step={1 / project.meta.fps}
-              value={currentTime}
-              onChange={(e) => handleScrub(Number(e.target.value))}
-              className="w-full cursor-pointer"
-            />
-          </div>
-
-          <div className="flex items-center gap-3 font-mono text-[11px] text-[#94a3b8]">
-            <span className="flex items-center gap-1">
-              <Film className="h-3.5 w-3.5" /> {project.meta.fps} fps
-            </span>
-            <span className="flex items-center gap-1">
-              <RouteIcon className="h-3.5 w-3.5" /> {project.routes.length} 路线
-            </span>
-          </div>
-        </div>
-
-        {/* Visual Track Lanes */}
-        <div className="flex flex-1 flex-col justify-center gap-1.5 overflow-x-auto px-4 py-2">
-          <div className="relative flex h-7 items-center overflow-hidden rounded bg-[#0c1117] px-1">
-            {timeline.scenes.map((ts) => {
-              const pctW = (ts.durationSec / Math.max(1, timeline.totalDurationSec)) * 100;
-              const active = currentTime >= ts.startSec && currentTime < ts.endSec;
-              return (
-                <button
-                  key={ts.scene.id}
-                  onClick={() => handleScrub(ts.startSec)}
-                  style={{ width: `${Math.max(2, pctW)}%` }}
-                  className={`mx-0.5 h-5 truncate rounded px-1.5 text-left font-mono text-[10px] transition ${
-                    active ? "bg-[#3f9a8c] font-bold text-[#0b1218]" : "bg-[#1d2735] text-[#cbd5e1] hover:bg-[#273447]"
-                  }`}
-                >
-                  {ts.scene.id}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-[#94a3b8]">
-            <span>当前旁白：{timeline.scenes.find((s) => currentTime >= s.startSec && currentTime < s.endSec)?.scene.voice.narration.slice(0, 68) ?? ""}</span>
-            <span className="font-mono text-[#e8c87a]">帧 {Math.round(currentTime * project.meta.fps)} / {timeline.totalFrames}</span>
-          </div>
-        </div>
-      </footer>
-    </div>
-  );
-}
-
-function SliderRow(props: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  onChange: (val: number) => void;
-}) {
-  return (
-    <div>
-      <div className="mb-1 flex justify-between text-[11px]">
-        <span className="text-[#cbd5e1]">{props.label}</span>
-        <span className="font-mono text-[#e8c87a]">
-          {props.value}
-          {props.unit}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        value={props.value}
-        onChange={(e) => props.onChange(Number(e.target.value))}
-        className="w-full cursor-pointer"
+      <MultiTrackTimeline
+        project={project}
+        timeline={timeline}
+        activeTimedScene={activeTimedScene}
+        currentTime={currentTime}
+        playing={playing}
+        aspectMode={aspectMode}
+        snapToCaptions={snapToCaptions}
+        selection={selection}
+        onTogglePlay={() => setPlaying((p) => !p)}
+        onScrub={handleScrub}
+        onToggleSnap={() => setSnapToCaptions((v) => !v)}
+        onAddKeyframe={handleAddKeyframe}
+        onResetPortraitCamera={(sid) => commitProject(clearPortraitCameraOverride(project, sid))}
+        onSelectSelection={setSelection}
+        onBindToKeyword={(keyword) => {
+          if (selection.kind === "route") {
+            commitProject(
+              updateRouteEvent(project, activeTimedScene.scene.id, selection.routeId, {
+                from: { keyword },
+              }),
+            );
+          } else if (selection.kind === "territory") {
+            commitProject(
+              updateTerritoryChange(project, selection.sceneId, selection.index, {
+                at: { keyword },
+              }),
+            );
+          }
+        }}
+        getRegionName={(regionId) => engineRef.current?.getRegionName(regionId) ?? regionId}
       />
+
+      {covers && (
+        <CoverExportModal
+          projectId={project.meta.id}
+          covers={covers}
+          onRegenerate={generateAllCovers}
+          onClose={() => setCovers(null)}
+        />
+      )}
     </div>
   );
 }

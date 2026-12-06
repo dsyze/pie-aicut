@@ -4,7 +4,12 @@
 >
 > A native, open-source WebGPU desktop editor for creating documentary-grade historical map animations with real elevation data, 60fps real-time 3D hillshade lighting, and hardware-accelerated video export.
 
-**当前阶段**：🚀 **Milestone 1 已完整达标 + Milestone 2 核心内核跑通**（4K `z=7` Terrarium 高程缓存、Natural Earth 海岸线/湖泊高精度水系掩码、Cycles 对标版 TSL v2 实时晕渲、LAEA 精准投影、2D↔2.5D 浮雕切换、3 种风格预设、Tauri v2 + Rust FFmpeg/音频 QC 后端、39 场《辛亥革命》工程一键导入与省级变色全部可运行）。
+**当前阶段**：🚀 **Milestone 1 & Milestone 3 核心交付全部达标（4K WebGPU 底图 + 全功能交互式地图编辑器 + 多轨时间轴），Milestone 2 持续补齐中**。
+
+- **已完成核心能力**：
+  - **渲染底座（M1）**：4K `z=7`（408 瓦片）Terrarium 高程本地缓存、Natural Earth 岸线/319 湖泊掩码、Cycles 对标版 TSL v2 着色器（`0.5–17.1 ms/帧`）、2D↔2.5D 实时浮雕切换、Rust + FFmpeg `h264_nvenc` / `libx264` 导出。
+  - **可视化编辑器（M3）**：四区工作台、悬浮交互画笔（选择/拖点 `V` · 平移 `H` · 点城市 `P` · 画路线 `R` · 涂省份 `F` · 镜头关键帧 `K`）、80 步撤回/重做与防丢自动保存、四向一键自动避让（`collisionCount -> 0`）、16:9↔9:16 竖屏安全区与独立 `camera916` 运镜覆盖、多轨时间轴字幕关键词一键吸附，以及多比例封面套装（16:9 / 4:3 / 3:4 / 9:16 PNG）一键导出。
+  - **工程导入（M2 核心）**：一键导入《辛亥革命》39 场工程与 27 省边界；M2 剩余待办为波纹扩散细节、南海附图框、老照片画中画与 Rust 多轨旁白/BGM `-14 LUFS` 混音。
 
 ---
 
@@ -62,9 +67,10 @@ pnpm --filter @mappie/desktop dev
 # 5. 启动完整 Tauri v2 原生桌面端
 pnpm desktop:dev
 
-# 6. 运行自动化 WebGPU 截图验收与 10s 1080p MP4 导出基准
+# 6. 运行自动化 WebGPU 渲染基准与 Milestone 3 交互编辑器全流程验收
 pnpm --filter @mappie/desktop build
-node tools/verify-render.mjs
+pnpm benchmark:export
+pnpm verify:m3
 ```
 
 ---

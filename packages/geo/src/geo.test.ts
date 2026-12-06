@@ -8,7 +8,9 @@ import {
   laeaKmToLonLat,
   lonLatToLaeaKm,
   slicePolylineByProgress,
+  solveAutoAvoidLabelDirections,
   tilesCoveringBounds,
+  type LabelAnchorInput,
 } from "./index.js";
 
 describe("@mappie/geo", () => {
@@ -80,5 +82,26 @@ describe("@mappie/geo", () => {
     expect(cols).toHaveLength(1);
     expect(cols[0]!.a.id).toBe("a");
     expect(cols[0]!.b.id).toBe("b");
+  });
+
+  it("resolves 3-city Wuhan cluster collisions with 4-direction auto-avoid solver", () => {
+    const anchors: LabelAnchorInput[] = [
+      { id: "place:wuchang", label: "武昌", sx: 500, sy: 500, radius: 5, width: 46, height: 24, currentDir: "right" },
+      { id: "place:hankou", label: "汉口", sx: 497, sy: 494, radius: 4, width: 40, height: 22, currentDir: "right" },
+      { id: "place:hanyang", label: "汉阳", sx: 494, sy: 500, radius: 4, width: 40, height: 22, currentDir: "right" },
+    ];
+    const resolved = solveAutoAvoidLabelDirections(anchors, [], 6, 2);
+    const dirs = new Set(Object.values(resolved));
+    expect(dirs.size).toBeGreaterThanOrEqual(2);
+    // Verify 0 remaining collisions
+    const boxes = anchors.map((a) => {
+      const dir = resolved[a.id]!;
+      const off = a.radius + 6;
+      if (dir === "left") return { id: a.id, label: a.label, kind: "label" as const, x: a.sx - off - a.width, y: a.sy - a.height / 2, width: a.width, height: a.height };
+      if (dir === "top") return { id: a.id, label: a.label, kind: "label" as const, x: a.sx - a.width / 2, y: a.sy - off - a.height, width: a.width, height: a.height };
+      if (dir === "bottom") return { id: a.id, label: a.label, kind: "label" as const, x: a.sx - a.width / 2, y: a.sy + off, width: a.width, height: a.height };
+      return { id: a.id, label: a.label, kind: "label" as const, x: a.sx + off, y: a.sy - a.height / 2, width: a.width, height: a.height };
+    });
+    expect(detectLayoutCollisions(boxes, 2)).toHaveLength(0);
   });
 });

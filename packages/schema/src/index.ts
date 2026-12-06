@@ -47,12 +47,16 @@ export const FactionSchema = z.object({
 });
 export type Faction = z.infer<typeof FactionSchema>;
 
+export const LabelOffsetSchema = z.enum(["right", "left", "top", "bottom"]);
+export type LabelOffset = z.infer<typeof LabelOffsetSchema>;
+
 export const PlaceSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   lon: z.number().min(-180).max(180),
   lat: z.number().min(-90).max(90),
   tier: z.enum(["capital", "major", "city", "battle", "region"]).default("city"),
+  labelOffset: LabelOffsetSchema.optional(),
 });
 export type Place = z.infer<typeof PlaceSchema>;
 
@@ -129,6 +133,7 @@ export const SceneSchema = z.object({
     captions: z.array(CaptionCueSchema).default([]),
   }),
   camera: z.array(CameraKeyframeSchema).min(1),
+  camera916: z.array(CameraKeyframeSchema).optional(),
   territoryChanges: z.array(TerritoryChangeSchema).default([]),
   routeEvents: z.array(RouteEventSchema).default([]),
   visiblePlaces: z.array(z.string()).default([]),

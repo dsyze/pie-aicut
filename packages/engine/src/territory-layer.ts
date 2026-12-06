@@ -28,15 +28,40 @@ export interface GeoJsonFeatureCollection {
   }>;
 }
 
+export interface TerritoryHitResult {
+  regionId: string;
+  name: string;
+}
+
+interface TerritoryPolygonKm {
+  rings: Array<Array<[number, number]>>;
+  bbox: [number, number, number, number];
+}
+
 interface TerritoryMeshEntry {
   regionId: string;
+  name: string;
   initialOwner: string;
+  polygonsKm: TerritoryPolygonKm[];
   mesh: Mesh;
   material: MeshBasicNodeMaterial;
   borderLine: LineSegments;
   borderMat: LineBasicMaterial;
   uColor: any;
   uOpacity: any;
+}
+
+function pointInRing(x: number, y: number, ring: ReadonlyArray<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i]![0];
+    const yi = ring[i]![1];
+    const xj = ring[j]![0];
+    const yj = ring[j]![1];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
 }
 
 export class TerritoryLayerManager {
@@ -58,6 +83,7 @@ export class TerritoryLayerManager {
       const props = feat.properties ?? {};
       const regionId = String(props["id"] ?? props["regionId"] ?? "");
       if (!regionId) continue;
+      const name = String(props["name"] ?? regionId);
 
       const polygons: number[][][][] =
         feat.geometry.type === "Polygon"
@@ -67,27 +93,44 @@ export class TerritoryLayerManager {
       const positions: number[] = [];
       const indices: number[] = [];
       const borderPositions: number[] = [];
+      const polygonsKm: TerritoryPolygonKm[] = [];
       let vertexOffset = 0;
 
       for (const poly of polygons) {
         const flatCoords: number[] = [];
         const holeIndices: number[] = [];
+        const ringsKm: Array<Array<[number, number]>> = [];
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
 
         for (let r = 0; r < poly.length; r++) {
           const ring = poly[r]!;
           if (r > 0) {
             holeIndices.push(flatCoords.length / 2);
           }
+          const ringKm: Array<[number, number]> = [];
           let prevLaea: [number, number] | null = null;
           for (const pt of ring) {
             const [xKm, yKm] = lonLatToLaeaKm(pt[0]!, pt[1]!, lon0, lat0);
             flatCoords.push(xKm, -yKm);
             positions.push(xKm, 0.35, -yKm);
+            ringKm.push([xKm, yKm]);
+            if (xKm < minX) minX = xKm;
+            if (xKm > maxX) maxX = xKm;
+            if (yKm < minY) minY = yKm;
+            if (yKm > maxY) maxY = yKm;
             if (prevLaea) {
               borderPositions.push(prevLaea[0], 0.45, -prevLaea[1], xKm, 0.45, -yKm);
             }
             prevLaea = [xKm, yKm];
           }
+          ringsKm.push(ringKm);
+        }
+
+        if (ringsKm.length > 0 && Number.isFinite(minX)) {
+          polygonsKm.push({ rings: ringsKm, bbox: [minX, minY, maxX, maxY] });
         }
 
         const tris = earcut(flatCoords, holeIndices.length > 0 ? holeIndices : undefined, 2);
@@ -137,7 +180,9 @@ export class TerritoryLayerManager {
 
       this.entries.push({
         regionId,
+        name,
         initialOwner: ownerId,
+        polygonsKm,
         mesh,
         material: mat,
         borderLine,
@@ -148,8 +193,42 @@ export class TerritoryLayerManager {
     }
   }
 
-  getRegions(): ReadonlyArray<{ regionId: string; initialOwner: string }> {
-    return this.entries.map((e) => ({ regionId: e.regionId, initialOwner: e.initialOwner }));
+  getRegions(): ReadonlyArray<{ regionId: string; name: string; initialOwner: string }> {
+    return this.entries.map((e) => ({ regionId: e.regionId, name: e.name, initialOwner: e.initialOwner }));
+  }
+
+  getRegionName(regionId: string): string {
+    return this.entries.find((e) => e.regionId === regionId)?.name ?? regionId;
+  }
+
+  hitTestLaea(xKm: number, yKm: number): TerritoryHitResult | null {
+    let fallbackHit: TerritoryHitResult | null = null;
+    for (const entry of this.entries) {
+      let matched = false;
+      for (const poly of entry.polygonsKm) {
+        const [minX, minY, maxX, maxY] = poly.bbox;
+        if (xKm < minX || xKm > maxX || yKm < minY || yKm > maxY) continue;
+        const outer = poly.rings[0];
+        if (!outer || !pointInRing(xKm, yKm, outer)) continue;
+        let inHole = false;
+        for (let r = 1; r < poly.rings.length; r++) {
+          if (pointInRing(xKm, yKm, poly.rings[r]!)) {
+            inHole = true;
+            break;
+          }
+        }
+        if (!inHole) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) continue;
+      if (entry.regionId !== "nb" && entry.regionId !== "ru") {
+        return { regionId: entry.regionId, name: entry.name };
+      }
+      fallbackHit = { regionId: entry.regionId, name: entry.name };
+    }
+    return fallbackHit;
   }
 
   updateColors(
