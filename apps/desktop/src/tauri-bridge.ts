@@ -102,6 +102,26 @@ export async function cancelExportSession(): Promise<void> {
   return invoke<void>("export_cancel");
 }
 
+export interface WhistleHit {
+  startSec: number;
+  endSec: number;
+  peakHz: number;
+  ratio: number;
+}
+
+export interface AudioQcReport {
+  durationSec: number;
+  sampleRate: number;
+  whistles: WhistleHit[];
+}
+
 export async function mixAudioAndMux(config: AudioMixConfig): Promise<AudioMixResult> {
   return invoke<AudioMixResult>("mix_audio_and_mux", { config });
+}
+
+export async function analyzeAudioQc(path: string): Promise<AudioQcReport> {
+  if (!isTauriRuntime()) {
+    throw new Error("Rust STFT 音频哨音检测需在 Tauri 桌面端运行");
+  }
+  return invoke<AudioQcReport>("analyze_audio_qc", { path });
 }

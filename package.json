@@ -16,7 +16,8 @@
     "import:xinhai": "pnpm --filter @mappie/importers import:xinhai",
     "benchmark:export": "node tools/verify-render.mjs",
     "verify:m2": "node tools/verify-m2.mjs",
-    "verify:m3": "node tools/verify-m3.mjs"
+    "verify:m3": "node tools/verify-m3.mjs",
+    "verify:m4": "node tools/verify-m4.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

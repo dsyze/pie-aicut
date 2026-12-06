@@ -4,12 +4,13 @@
 >
 > A native, open-source WebGPU desktop editor for creating documentary-grade historical map animations with real elevation data, 60fps real-time 3D hillshade lighting, and hardware-accelerated video export.
 
-**当前阶段**：🚀 **Milestone 1、Milestone 2 与 Milestone 3 核心交付全部达标（4K WebGPU 底图 + 完整历史地图叙事引擎 & `-14 LUFS` 音频混音 + 全功能交互式可视化编辑器）**。
+**当前阶段**：🎉 **Milestone 1–4（v0.1 → v0.4）全里程碑核心交付全部达标！**
 
 - **已完成核心能力**：
   - **渲染底座（M1）**：4K `z=7`（408 瓦片）Terrarium 高程本地缓存、Natural Earth 岸线/319 湖泊掩码、Cycles 对标版 TSL v2 着色器（`0.5–17.1 ms/帧`）、2D↔2.5D 实时浮雕切换、Rust + FFmpeg `h264_nvenc` / `libx264` 导出。
   - **历史叙事引擎与音频母带（M2）**：一键导入《辛亥革命》39 场工程（27 省边界 + 7 张公有领域历史老照片）、TSL 径向波纹疆域扩散与暖金波前高光、GS(2023)2762 标准南海诸岛联动附图框（实时同步大陆/台湾阵营色）、老照片画中画卡片（Ken Burns 推镜 + 金框字幕）、Rust `audio_mix.rs` 多轨旁白拼接 + BGM 自动包络避让 + 双遍 `-14.0 LUFS` / `<= -1.5 dBTP` 响度混流，以及 `export.rs` HTTP Keep-Alive 帧管道。
   - **可视化编辑器（M3）**：四区工作台、悬浮交互画笔（选择/拖点 `V` · 平移 `H` · 点城市 `P` · 画路线 `R` · 涂省份 `F` · 镜头关键帧 `K`）、80 步撤回/重做与防丢自动保存、四向一键自动避让（`collisionCount -> 0`）、16:9↔9:16 竖屏安全区与独立 `camera916` 运镜覆盖、多轨时间轴字幕关键词一键吸附，以及多比例封面套装（16:9 / 4:3 / 3:4 / 9:16 PNG）一键导出。
+  - **AI 协创生态、音频/多音字质检与 CI 发版（M4）**：内置 AI 协创提示词模板与外部 JSON 自动校验修复向导（自动剥离 Markdown、补全字段与色值、毫秒级载入画布）、历史旁白多音字预检高亮 + Rust STFT 哨音质检界面 + 一键合规署名清单、Wikimedia Commons 公有领域老照片图库与一键画中画插入，以及 GitHub Actions 跨平台 CI（`.github/workflows/ci.yml`）与 Windows/macOS 安装包发版流（`.github/workflows/release.yml`）。
 
 ---
 
@@ -67,11 +68,12 @@ pnpm --filter @mappie/desktop dev
 # 5. 启动完整 Tauri v2 原生桌面端
 pnpm desktop:dev
 
-# 6. 运行自动化 WebGPU 渲染基准、M2 全链路混音验收与 M3 编辑器验收
+# 6. 运行自动化 WebGPU 渲染基准与 M2 / M3 / M4 全流程验收
 pnpm --filter @mappie/desktop build
 pnpm benchmark:export
 pnpm verify:m2
 pnpm verify:m3
+pnpm verify:m4
 ```
 
 ---

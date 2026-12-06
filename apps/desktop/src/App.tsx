@@ -27,14 +27,21 @@ import {
   FilePlus2,
   FolderOpen,
   Image as ImageIcon,
+  ImagePlus,
   Monitor,
   Mountain,
   RotateCcw,
   Save,
+  ShieldCheck,
   Smartphone,
+  Sparkles,
   Upload,
 } from "lucide-react";
+import { AiCoCreateModal } from "./components/AiCoCreateModal";
+import { AudioPolyphoneQcModal } from "./components/AudioPolyphoneQcModal";
 import { CoverExportModal } from "./components/CoverExportModal";
+import { WikimediaPickerModal } from "./components/WikimediaPickerModal";
+import { attachPhotoAsScenePip } from "./editor/wikimedia-search";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
@@ -153,6 +160,7 @@ export default function App() {
   const [snapToCaptions, setSnapToCaptions] = useState(true);
   const [showCameraPath, setShowCameraPath] = useState(true);
   const [covers, setCovers] = useState<CoverRenderItem[] | null>(null);
+  const [activeModal, setActiveModal] = useState<"none" | "ai" | "qc" | "wikimedia">("none");
 
   const qualityRef = useRef<QualityPreset>("z7");
   const geoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
@@ -1040,6 +1048,33 @@ export default function App() {
           </button>
 
           <button
+            data-testid="btn-ai-modal"
+            onClick={() => setActiveModal("ai")}
+            title="AI 提示词模板 & JSON 自动修复向导"
+            className="flex items-center gap-1 rounded-md border border-[#e8c87a]/35 bg-[#e8c87a]/10 px-2 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/20"
+          >
+            <Sparkles className="h-3.5 w-3.5" /> AI 协创
+          </button>
+
+          <button
+            data-testid="btn-qc-modal"
+            onClick={() => setActiveModal("qc")}
+            title="旁白多音字预检 · Rust STFT 哨音质检 · 合规署名"
+            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-[#86d0c2]" /> 质检
+          </button>
+
+          <button
+            data-testid="btn-wikimedia-modal"
+            onClick={() => setActiveModal("wikimedia")}
+            title="Wikimedia Commons 公有领域老照片检索与画中画插入"
+            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
+          >
+            <ImagePlus className="h-3.5 w-3.5 text-[#e8c87a]" /> 老照片
+          </button>
+
+          <button
             onClick={generateAllCovers}
             className="flex items-center gap-1 rounded-md border border-[#e8c87a]/40 bg-[#e8c87a]/12 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/22"
           >
@@ -1384,6 +1419,49 @@ export default function App() {
           covers={covers}
           onRegenerate={generateAllCovers}
           onClose={() => setCovers(null)}
+        />
+      )}
+
+      {activeModal === "ai" && (
+        <AiCoCreateModal
+          onLoadProject={(nextProj) => {
+            setSampleKey("blank");
+            commitProject(nextProj);
+            const fKeys = Object.keys(nextProj.factions);
+            if (fKeys[0]) setActiveFactionId(fKeys[0]);
+            setSelection({ kind: "none" });
+            handleScrub(0);
+          }}
+          onClose={() => setActiveModal("none")}
+        />
+      )}
+
+      {activeModal === "qc" && (
+        <AudioPolyphoneQcModal
+          project={project}
+          onJumpToScene={(sceneId) => {
+            const target = timeline.scenes.find((s) => s.scene.id === sceneId);
+            if (target) handleScrub(target.startSec + target.scene.leadSec);
+          }}
+          onClose={() => setActiveModal("none")}
+        />
+      )}
+
+      {activeModal === "wikimedia" && (
+        <WikimediaPickerModal
+          activeSceneId={activeTimedScene.scene.id}
+          onAttachPhoto={(photo, pos) => {
+            const next = attachPhotoAsScenePip(project, activeTimedScene.scene.id, photo, pos);
+            commitProject(next);
+            const engine = engineRef.current;
+            if (engine) {
+              void engine.preloadProjectMedia(next, "").then(() => {
+                const mid = activeTimedScene.startSec + activeTimedScene.durationSec * 0.5;
+                handleScrub(mid);
+              });
+            }
+          }}
+          onClose={() => setActiveModal("none")}
         />
       )}
     </div>

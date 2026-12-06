@@ -61,10 +61,12 @@
 - **周期**：约 1–2 周
 - **目标**：打通“AI 生成初稿 + 人类 60fps 精修”终极闭环，发布首个面向全网的正式安装包。
 - **核心交付**：
-  1. Rust `audio_qc.rs` 内置毫秒级 FFT 哨音检测 + 脚本多音字预检高亮；
-  2. Wikimedia Commons 公有领域历史照片内嵌搜索与一键头肩裁切；
-  3. 内置 AI 提示词模板 + 拖入外部 AI 生成的 `project.mappie.json` 自动校验与修复向导；
-  4. GitHub Actions CI 自动构建签名版 Windows（`.msi` / `.exe`）与 macOS（`.dmg`）安装包。
+  1. [x] Rust `audio_qc.rs` 内置毫秒级 FFT 哨音检测接入工作台 UI + 历史脚本多音字预检高亮（《辛亥革命》39 场自动检出 16 处多音字提示）+ 一键合规署名清单；
+  2. [x] Wikimedia Commons 公有领域历史照片内嵌搜索（含离线精选档案回退）与一键插入当前场次画中画（PiP）；
+  3. [x] 内置 AI 协创提示词模板 + 拖入/粘贴外部 AI 生成的 `project.mappie.json` 自动校验与修复向导（自动剥离 Markdown、补全缺漏字段与规范化色值并毫秒载入画布）；
+  4. [x] GitHub Actions CI（[ci.yml](../.github/workflows/ci.yml)）与跨平台 Tauri Windows（`.msi`/`.exe`）/ macOS（`.dmg`）发版构建流（[release.yml](../.github/workflows/release.yml)）。
+- **硬性验收指标（DoD）**：
+  - [x] 已通过 [`tools/verify-m4.mjs`](../tools/verify-m4.mjs) 无头 WebGPU 全流程自动化验收与 3 组界面视觉复核（多音字质检与署名面板、Wikimedia 老照片图库、AI 7 项自动修复并实时载入画布，控制台 0 报错；全仓 Vitest 17/17 + Rust `cargo test` 4/4 全绿）。
 
 ---
 
