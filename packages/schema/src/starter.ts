@@ -148,3 +148,219 @@ export function createChinaStarterProject(): MappieProject {
     audio: { targetLufs: -14.0, truePeakDb: -1.5 },
   });
 }
+
+/**
+ * Built-in 28-second 3-scene AI Science documentary demo ("Why Attention Works")
+ * demonstrating mixed WebGPU basemap + MotionGraphicsLayer + VideoLayer in v1.0.
+ */
+export function createAiScienceDemoProject(): MappieProject {
+  return MappieProjectSchema.parse({
+    schemaVersion: 1,
+    meta: {
+      id: "ai-science-transformer",
+      title: "AI 科普演示：Transformer 为什么需要注意力机制（Mixed WebGPU + Motion + Video）",
+      fps: 30,
+      aspect: "16:9",
+      resolution: [1920, 1080],
+      renderMode: "2d",
+    },
+    map: {
+      projection: { type: "laea", lon0: 105.0, lat0: 35.0 },
+      bounds: [73.0, 18.0, 135.0, 54.0],
+      elevation: { source: "terrarium", exaggeration: 3.4, reliefHeightKm: 24.0 },
+      lighting: {
+        sunAzimuthDeg: 315,
+        sunAltitudeDeg: 30,
+        shadowSoftness: 0.45,
+        ambientOcclusion: 0.65,
+      },
+      stylePreset: "tactical-slate",
+      rivers: { enabled: false, minScaleRank: 7 },
+      inset: { enabled: false, preset: "south-china-sea", position: "bottom-left" },
+    },
+    factions: {
+      ai: { name: "Transformer 并行路径", fill: "#3f9a8c", stroke: "#86d0c2", legend: false },
+    },
+    places: [
+      { id: "bj_node", name: "算力集群A（北京）", lon: 116.4, lat: 39.9, tier: "capital" },
+      { id: "sh_node", name: "算力集群B（上海）", lon: 121.47, lat: 31.23, tier: "major" },
+      { id: "cd_node", name: "数据节点（成都）", lon: 104.07, lat: 30.67, tier: "major" },
+    ],
+    routes: [
+      {
+        id: "r_attn_mesh",
+        kind: "attack",
+        faction: "ai",
+        waypoints: [
+          [104.07, 30.67],
+          [116.4, 39.9],
+          [121.47, 31.23],
+        ],
+        widthPx: 4.5,
+      },
+    ],
+    media: [],
+    scenes: [
+      {
+        id: "S01",
+        title: "并行注意力流水线",
+        yearLabel: "AI 科普",
+        dateLabel: "Transformer 核心原理",
+        leadSec: 0.3,
+        tailSec: 0.5,
+        voice: {
+          durationSec: 9.2,
+          narration: "告别传统 RNN 串行瓶颈，自注意力机制让任意两个词元在一步矩阵运算中直接建立语义关联。",
+          captions: [
+            { text: "告别 RNN 串行瓶颈：一步建立全局语义关联", start: 0.0, end: 4.6 },
+            { text: "Q · K · V 三矩阵投影驱动现代大模型基座", start: 4.6, end: 9.2 },
+          ],
+        },
+        camera: [
+          { at: { pct: 0 }, center: [108.0, 35.0], widthKm: 4200, pitchDeg: 0, ease: "easeInOutCubic" },
+          { at: { pct: 1 }, center: [113.5, 34.0], widthKm: 3200, pitchDeg: 0, ease: "easeInOutCubic" },
+        ],
+        routeEvents: [{ routeId: "r_attn_mesh", from: { pct: 0.1 }, to: { pct: 0.9 } }],
+        visiblePlaces: ["bj_node", "sh_node", "cd_node"],
+        motionCards: [
+          {
+            id: "mc_hero",
+            template: "title-hero",
+            title: "为什么大模型必须用注意力机制？",
+            subtitle: "第一性原理 · 从 O(N) 串行递推到 O(1) 全局路径",
+            anchor: "top-left",
+            accentColor: "#e8c87a",
+            backdropDim: 0.45,
+            from: { pct: 0.0 },
+            to: { pct: 0.35 },
+          },
+          {
+            id: "mc_flow",
+            template: "flow-steps",
+            title: "Scaled Dot-Product Attention 计算流",
+            subtitle: "实时张量管线可视化",
+            items: [
+              { label: "1. Input Tokens", detail: "词嵌入向量 X" },
+              { label: "2. Q / K / V 投影", detail: "线性映射到子空间" },
+              { label: "3. Attention 权重", detail: "softmax(QKᵀ / √d_k)" },
+              { label: "4. 上下文输出", detail: "加权汇总全局语义" },
+            ],
+            anchor: "center",
+            accentColor: "#86d0c2",
+            backdropDim: 0.58,
+            from: { pct: 0.32 },
+            to: { pct: 0.98 },
+          },
+        ],
+      },
+      {
+        id: "S02",
+        title: "核心公式与路径复杂度对比",
+        yearLabel: "数学直觉",
+        dateLabel: "O(1) 最大信号路径",
+        leadSec: 0.3,
+        tailSec: 0.5,
+        voice: {
+          durationSec: 8.2,
+          narration: "点积后除以根号 dk 防止梯度消失，长程依赖信息直达耗时缩短至常数级。",
+          captions: [
+            { text: "缩放因子 √d_k 避免 Softmax 落入饱和区", start: 0.0, end: 4.1 },
+            { text: "任意词元间最大通信路径缩短为 O(1)", start: 4.1, end: 8.2 },
+          ],
+        },
+        camera: [
+          { at: { pct: 0 }, center: [113.5, 34.0], widthKm: 3200, pitchDeg: 0, ease: "easeInOutCubic" },
+          { at: { pct: 1 }, center: [116.4, 35.5], widthKm: 2400, pitchDeg: 14, ease: "easeInOutCubic" },
+        ],
+        visiblePlaces: ["bj_node", "sh_node"],
+        motionCards: [
+          {
+            id: "mc_formula",
+            template: "formula-callout",
+            title: "核心缩放点积注意力公式",
+            subtitle: "Vaswani et al., 2017",
+            body: "Attention(Q, K, V) = softmax( (Q · Kᵀ) / √d_k ) · V",
+            items: [
+              { label: "Q · Kᵀ", detail: "成对相似度打分" },
+              { label: "÷ √d_k", detail: "方差稳定防梯度消失" },
+              { label: "× V", detail: "动态汇聚上下文特征" },
+            ],
+            anchor: "top-left",
+            accentColor: "#e8c87a",
+            backdropDim: 0.62,
+            from: { pct: 0.05 },
+            to: { pct: 0.96 },
+          },
+          {
+            id: "mc_bars",
+            template: "metric-bars",
+            title: "GPU 并行吞吐相对效率（千 Token/s）",
+            items: [
+              { label: "RNN / LSTM 串行", value: 18, detail: "受限于时间步依赖" },
+              { label: "1D Conv 局部窗口", value: 52, detail: "需堆叠多层扩展视野" },
+              { label: "Self-Attention 全局", value: 96, highlight: true, detail: "全序列矩阵并算" },
+            ],
+            anchor: "bottom-right",
+            accentColor: "#3f9a8c",
+            backdropDim: 0.0,
+            from: { pct: 0.12 },
+            to: { pct: 0.96 },
+          },
+        ],
+      },
+      {
+        id: "S03",
+        title: "极简内核实现与算力实测合成",
+        yearLabel: "工程实战",
+        dateLabel: "10 行矩阵核心",
+        leadSec: 0.3,
+        tailSec: 0.5,
+        voice: {
+          durationSec: 8.2,
+          narration: "映射到工程代码只有核心几行张量乘法，同时叠加实拍或仿真视频片段完成一条完整的科普出片。",
+          captions: [
+            { text: "映射至工程代码只需核心几行矩阵乘加", start: 0.0, end: 4.1 },
+            { text: "同一审片流直接支持图表 + 代码 + 视频混合出片", start: 4.1, end: 8.2 },
+          ],
+        },
+        camera: [
+          { at: { pct: 0 }, center: [116.4, 35.5], widthKm: 2400, pitchDeg: 14, ease: "easeInOutCubic" },
+          { at: { pct: 1 }, center: [118.0, 32.0], widthKm: 1800, pitchDeg: 0, ease: "easeInOutCubic" },
+        ],
+        visiblePlaces: ["bj_node", "sh_node"],
+        motionCards: [
+          {
+            id: "mc_code",
+            template: "code-card",
+            title: "attention_kernel.ts",
+            subtitle: "打字机逐行揭示",
+            body: [
+              "const scores = matmul(Q, transpose(K));",
+              "const scaled = mulScalar(scores, 1 / Math.sqrt(dk));",
+              "const weights = softmaxLastAxis(scaled);",
+              "return matmul(weights, V);",
+            ].join("\n"),
+            anchor: "top-left",
+            accentColor: "#86d0c2",
+            backdropDim: 0.56,
+            from: { pct: 0.04 },
+            to: { pct: 0.96 },
+          },
+        ],
+        videoClips: [
+          {
+            id: "v_demo",
+            file: "gpu-cluster-broll.mp4",
+            caption: "算力集群推理实录 (VideoLayer)",
+            layout: "pip-right",
+            trimInSec: 0,
+            opacity: 1,
+            from: { pct: 0.1 },
+            to: { pct: 0.95 },
+          },
+        ],
+      },
+    ],
+    audio: { targetLufs: -14.0, truePeakDb: -1.5 },
+  });
+}

@@ -8,6 +8,7 @@ import {
 } from "@mappie/engine";
 import {
   computeProjectTimeline,
+  createAiScienceDemoProject,
   createChinaStarterProject,
   findSceneAtTime,
   MappieProjectSchema,
@@ -672,6 +673,8 @@ export default function App() {
         loadSample: async (key: SampleKey) => {
           if (key === "starter") {
             await applyProjectToEngine(createChinaStarterProject(), null);
+          } else if (key === "ai-science") {
+            await applyProjectToEngine(createAiScienceDemoProject(), null);
           } else if (key === "blank") {
             await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
           } else {
@@ -1148,6 +1151,11 @@ export default function App() {
       await applyProjectToEngine(createChinaStarterProject(), geoJsonRef.current);
       return;
     }
+    if (key === "ai-science") {
+      setSampleKey("ai-science");
+      await applyProjectToEngine(createAiScienceDemoProject(), geoJsonRef.current);
+      return;
+    }
     if (key === "blank") {
       setSampleKey("blank");
       await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
@@ -1408,7 +1416,7 @@ export default function App() {
             <span className="h-2.5 w-2.5 rounded-full bg-[#3f9a8c]" />
             <span className="font-mono text-sm font-bold tracking-tight text-[#f4efe6]">MapPie Studio</span>
             <span className="rounded bg-[#3f9a8c]/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#86d0c2]">
-              v0.5
+              v1.0
             </span>
           </div>
 
@@ -1461,6 +1469,15 @@ export default function App() {
               }`}
             >
               <FolderOpen className="h-3.5 w-3.5" /> 辛亥 39 场
+            </button>
+            <button
+              data-testid="sample-ai-science"
+              onClick={() => handleSwitchSample("ai-science")}
+              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
+                sampleKey === "ai-science" ? "bg-[#222d3b] text-[#e8c87a]" : "text-[#9ca3af] hover:text-white"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" /> AI 科普
             </button>
             {workspaceMode === "edit" && (
               <button

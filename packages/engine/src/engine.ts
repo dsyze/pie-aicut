@@ -30,6 +30,7 @@ import {
   WebGPURenderer,
 } from "three/webgpu";
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
+import type { ActiveMotionCard } from "./motion-graphics-layer.js";
 import {
   renderOverlay2D,
   type ActivePipState,
@@ -45,6 +46,7 @@ import {
   type TerritoryColorTarget,
   type TerritoryHitResult,
 } from "./territory-layer.js";
+import { VideoLayerManager, type ActiveVideoClip } from "./video-layer.js";
 
 export interface EngineStatus {
   backend: "webgpu" | "webgl2";
@@ -108,6 +110,7 @@ export class MapPieEngine {
   private editorHints: EditorOverlayHints = {};
   private insetData: SouthChinaSeaInsetData | null = null;
   private mediaImages = new Map<string, HTMLImageElement>();
+  private videoLayer = new VideoLayerManager();
 
   private lastCollisions: CollisionPair[] = [];
   private lastLabelAnchors: LabelAnchorInput[] = [];
@@ -322,7 +325,11 @@ export class MapPieEngine {
   }
 
   async preloadProjectMedia(project: MappieProject, baseUrl = ""): Promise<void> {
-    if (typeof Image === "undefined" || project.media.length === 0) return;
+    await this.videoLayer.preload(project, baseUrl);
+    if (typeof Image === "undefined" || project.media.length === 0) {
+      this.renderCurrent();
+      return;
+    }
     const prefix = baseUrl.replace(/\/+$/, "");
     await Promise.all(
       project.media.map(
@@ -638,6 +645,43 @@ export class MapPieEngine {
       });
     }
 
+    // Evaluate active MotionGraphicsLayer cards & VideoLayer clips
+    const activeMotionCards: ActiveMotionCard[] = [];
+    for (const mc of timed.scene.motionCards ?? []) {
+      const tFrom = resolveTimeAnchor(mc.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tTo = resolveTimeAnchor(mc.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      if (localSec < tFrom || localSec > tTo) continue;
+      const span = Math.max(0.1, tTo - tFrom);
+      const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
+      const fadeSec = Math.min(0.3, span * 0.2);
+      const fadeIn = Math.min(1, (localSec - tFrom) / fadeSec);
+      const fadeOut = Math.min(1, (tTo - localSec) / fadeSec);
+      activeMotionCards.push({
+        card: mc,
+        progress,
+        opacity: Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut))),
+      });
+    }
+
+    const activeVideoClips: ActiveVideoClip[] = [];
+    for (const vc of timed.scene.videoClips ?? []) {
+      const tFrom = resolveTimeAnchor(vc.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tTo = resolveTimeAnchor(vc.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      if (localSec < tFrom || localSec > tTo) continue;
+      const span = Math.max(0.1, tTo - tFrom);
+      const elapsed = localSec - tFrom;
+      const progress = Math.max(0, Math.min(1, elapsed / span));
+      const fadeSec = Math.min(0.25, span * 0.2);
+      const fadeIn = Math.min(1, elapsed / fadeSec);
+      const fadeOut = Math.min(1, (tTo - localSec) / fadeSec);
+      activeVideoClips.push({
+        clip: vc,
+        mediaTimeSec: vc.trimInSec + elapsed,
+        progress,
+        opacity: Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut))),
+      });
+    }
+
     const linkedId = this.project.map.inset.linkedRegionId ?? "zl";
     const insetColors = {
       chinaHex: regionColors[linkedId]?.hex ?? this.project.factions["qg"]?.fill ?? "#b9ae99",
@@ -655,6 +699,9 @@ export class MapPieEngine {
         widthKm: pose.widthKm,
         activeRoutes,
         activePips,
+        activeVideoClips,
+        onDrawVideoClips: (clips) => this.videoLayer.drawClips(this.overlayCtx, this.width, this.height, clips),
+        activeMotionCards,
         insetData: this.insetData,
         insetColors,
         activeCaption,
@@ -925,6 +972,7 @@ export class MapPieEngine {
   }
 
   dispose(): void {
+    this.videoLayer.dispose();
     this.terrainShader?.dispose();
     if (this.terrainMesh) {
       this.terrainMesh.geometry.dispose();

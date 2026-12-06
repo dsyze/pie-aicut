@@ -427,6 +427,14 @@ pub fn mcp_tools_schema() -> Value {
                     "timeSec": { "type": "number" }
                 }
             }
+        },
+        {
+            "name": "project_export_v2",
+            "description": "Upcast the live project to multi-track Schema v2 and resolve all DAG semantic timing anchors (afterClip / captionKeyword).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
         }
     ])
 }
@@ -684,6 +692,10 @@ where
         return rest_reply(dispatch("qc_check", Value::Object(p)));
     }
 
+    if method.eq_ignore_ascii_case("GET") && path == "/api/project/v2" {
+        return rest_reply(dispatch("project_export_v2", json!({})));
+    }
+
     json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
 }
 
@@ -710,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_initialize_and_tools_list_return_eight_tools() {
+    fn mcp_initialize_and_tools_list_return_nine_tools() {
         let noop = |_cmd: &str, _p: Value| BridgeReply {
             ok: true,
             data: json!({ "ok": true }),
@@ -734,7 +746,7 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 9);
     }
 
     #[test]

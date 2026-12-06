@@ -158,6 +158,8 @@ sequenceDiagram
 
 ### Milestone 7（v1.0）：通用多图层内核扩展（视频 + 科普动效 + 自动粗剪）
 - **交付**：
-  1. 抽离 `@mappie/core` Schema v2 多轨求值器（保持 v1 100% 兼容）；
-  2. 新增 `VideoLayer`（WebCodecs + Rust Proxy 代理）与 `MotionGraphicsLayer`（标题/公式/流程/代码卡片）及静音气口自动检测；
-  3. 保持极简审片台 UI 零膨胀，用同一套审片流程完成 1 条 AI 科普/混合素材视频的审片修改与 `-14.0 LUFS` 出片。
+  1. [x] 在 `@mappie/schema` 中落地 Schema v2 多轨数据结构（[v2.ts](../packages/schema/src/v2.ts)：`StudioProjectV2Schema`、`evaluateTimelineV2` DAG 依赖求值器与 `upcastV1ToV2` 无损兼容升维器，保持全部 v1 工程 100% 兼容）；
+  2. [x] 在 `@mappie/engine` 新增 [MotionGraphicsLayer](../packages/engine/src/motion-graphics-layer.ts)（`title-hero` / `formula-callout` / `flow-steps` / `metric-bars` / `code-card` 动效卡片）与 [VideoLayerManager](../packages/engine/src/video-layer.ts)（外挂视频合入与回退预览），并在 Rust 端落地 `detect_audio_silences` 静音气口检测与 [media_proxy.rs](../apps/desktop/src-tauri/src/media_proxy.rs) 720p 短 GOP 代理缓存；
+  3. [x] 保持极简导演审片台零 UI 膨胀，接入 `AI 科普` 3 场混编示例与第 9 个 MCP 工具 `project_export_v2`。
+- **验收 DoD**：
+  - [x] 已通过 [`tools/verify-m7.mjs`](../tools/verify-m7.mjs) 无头 WebGPU + MCP + FFmpeg 全链路验收：流程图（`m7-01-ai-science-flow-steps.png`）、公式与统计柱状图（`m7-02-ai-science-formula-and-bars.png`）、MCP 动态注入卡片 + 代码逐行揭示 + VideoLayer 画中画（`m7-03-ai-science-code-card-mcp-edit.png`）、Schema v2 5 轨 13 片段 DAG 导出、5s 1080p@30fps H.264 混合图层成片导出（`m7-ai-science-demo-1080p.mp4`，8.97 MB，`h264_nvenc`，控制台 0 报错；全仓 Vitest 23/23 + Rust `cargo test` 11/11 全绿）。

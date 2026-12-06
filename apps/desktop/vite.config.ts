@@ -191,6 +191,12 @@ const MCP_TOOLS_SCHEMA = [
       },
     },
   },
+  {
+    name: "project_export_v2",
+    description:
+      "Upcast the live project to multi-track Schema v2 and resolve all DAG semantic timing anchors (afterClip / captionKeyword).",
+    inputSchema: { type: "object", properties: {} },
+  },
 ];
 
 function readBodyText(req: any): Promise<string> {
@@ -463,6 +469,10 @@ function agentBridgePreviewPlugin(): Plugin {
       const p: Record<string, unknown> = {};
       if (u.searchParams.has("t")) p.timeSec = Number(u.searchParams.get("t"));
       const reply = await dispatchToBrowser("qc_check", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "GET" && path === "/api/project/v2") {
+      const reply = await dispatchToBrowser("project_export_v2", {});
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
 

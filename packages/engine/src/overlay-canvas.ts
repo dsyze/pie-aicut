@@ -10,6 +10,8 @@ import {
   type SampledPolyline,
 } from "@mappie/geo";
 import type { MappieProject, Place, Route, Scene } from "@mappie/schema";
+import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
+import type { ActiveVideoClip } from "./video-layer.js";
 
 export interface ActiveRouteState {
   route: Route;
@@ -54,6 +56,9 @@ export interface OverlayRenderState {
   widthKm: number;
   activeRoutes: ActiveRouteState[];
   activePips?: ActivePipState[];
+  activeVideoClips?: ActiveVideoClip[];
+  onDrawVideoClips?: (clips: readonly ActiveVideoClip[]) => void;
+  activeMotionCards?: ActiveMotionCard[];
   insetData?: SouthChinaSeaInsetData | null;
   insetColors?: { chinaHex: string; twHex: string };
   activeCaption: string | null;
@@ -441,9 +446,12 @@ export function renderOverlay2D(
   }
   ctx.restore();
 
-  // 3. Top-left Year & Faction Legend HUD (signature MapPie look)
+  // 3. Top-left Year & Faction Legend HUD (suppress cleanly if a top-left MotionCard covers it)
+  const hasTopLeftCard = Boolean(
+    state.activeMotionCards?.some((c) => c.card.anchor === "top-left" && c.opacity > 0.2),
+  );
   const legendFactions = Object.entries(project.factions).filter(([, f]) => f.legend);
-  if (scene.yearLabel || legendFactions.length > 0) {
+  if (!hasTopLeftCard && (scene.yearLabel || legendFactions.length > 0)) {
     const padX = Math.round(42 * scale);
     const padY = Math.round((state.showSafeZone && height > width ? 115 : 36) * scale);
     ctx.save();
@@ -633,6 +641,14 @@ export function renderOverlay2D(
       ctx.strokeRect(cx, cy, cardW, cardH);
       ctx.restore();
     }
+  }
+
+  // 3d. VideoLayer overlays (mixed real footage / UE renders) & MotionGraphicsLayer cards
+  if (state.activeVideoClips && state.activeVideoClips.length > 0 && state.onDrawVideoClips) {
+    state.onDrawVideoClips(state.activeVideoClips);
+  }
+  if (state.activeMotionCards && state.activeMotionCards.length > 0) {
+    renderMotionGraphicsLayer(ctx, width, height, state.activeMotionCards);
   }
 
   // 4. Bottom documentary subtitle caption

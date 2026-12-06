@@ -3,6 +3,7 @@ mod audio_mix;
 mod audio_qc;
 mod export;
 mod ffmpeg;
+mod media_proxy;
 mod project_io;
 mod tiles;
 
@@ -23,6 +24,8 @@ pub fn run() {
             export::export_cancel,
             audio_mix::mix_audio_and_mux,
             audio_qc::analyze_audio_qc,
+            audio_qc::detect_audio_silences,
+            media_proxy::ensure_video_proxy,
             project_io::read_text_file,
             project_io::write_text_file,
             project_io::get_file_mtime,

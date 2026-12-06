@@ -1,11 +1,14 @@
 import {
   computeProjectTimeline,
+  evaluateTimelineV2,
   findSceneAtTime,
   MappieProjectSchema,
+  upcastV1ToV2,
   type CameraKeyframe,
   type Faction,
   type LabelOffset,
   type MappieProject,
+  type MotionCardItem,
   type Place,
   type Scene,
   type StylePreset,
@@ -52,6 +55,8 @@ export type ProjectPatchOp =
         ambientOcclusion?: number;
       };
     }
+  | { op: "upsert_motion_card"; sceneId: string; card: MotionCardItem }
+  | { op: "delete_motion_card"; sceneId: string; cardId: string }
   | { op: "replace_project"; project: MappieProject };
 
 export interface BridgeActivityEntry {
@@ -151,6 +156,30 @@ export function applyProjectPatchOps(
             ambientOcclusion: op.patch.ambientOcclusion ?? cur.map.lighting.ambientOcclusion,
           },
         },
+      };
+    } else if (op.op === "upsert_motion_card") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) => {
+          if (sc.id !== op.sceneId) return sc;
+          const existing = sc.motionCards ?? [];
+          const has = existing.some((c) => c.id === op.card.id);
+          return {
+            ...sc,
+            motionCards: has
+              ? existing.map((c) => (c.id === op.card.id ? op.card : c))
+              : [...existing, op.card],
+          };
+        }),
+      };
+    } else if (op.op === "delete_motion_card") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) =>
+          sc.id === op.sceneId
+            ? { ...sc, motionCards: (sc.motionCards ?? []).filter((c) => c.id !== op.cardId) }
+            : sc,
+        ),
       };
     } else if (op.op === "replace_project") {
       cur = op.project;
@@ -384,6 +413,16 @@ export function executeAgentBridgeCommand(
         polyphones: polyphones.slice(0, 30),
       },
       summary: `质检完成 (碰撞 ${collisionCount}, 多音字 ${polyphones.length})`,
+    };
+  }
+
+  if (command === "project_export_v2") {
+    const v2 = upcastV1ToV2(project);
+    const resolvedTimeline = evaluateTimelineV2(v2);
+    return {
+      ok: true,
+      data: { v2, resolvedTimeline },
+      summary: `导出 Schema v2 多轨 DAG (${v2.tracks.length} 轨, ${resolvedTimeline.clips.length} 片段)`,
     };
   }
 

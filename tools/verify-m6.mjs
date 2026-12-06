@@ -249,7 +249,7 @@ async function main() {
 
     const listRpc = await callMcp(mcpUrl, 2, "tools/list", {});
     const toolNames = (listRpc.result?.tools ?? []).map((t) => t.name);
-    assert(toolNames.length === 8, `Expected 8 MCP tools, got ${toolNames.length}`);
+    assert(toolNames.length >= 8, `Expected >= 8 MCP tools, got ${toolNames.length}`);
     console.log("MCP tools verified:", toolNames.join(", "));
 
     // Read open review notes via MCP

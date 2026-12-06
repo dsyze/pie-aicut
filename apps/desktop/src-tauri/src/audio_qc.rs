@@ -25,6 +25,24 @@ pub struct AudioQcReport {
     pub whistles: Vec<WhistleHit>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SilenceSegment {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub duration_sec: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SilenceReport {
+    pub duration_sec: f64,
+    pub sample_rate: u32,
+    pub silences: Vec<SilenceSegment>,
+    pub kept_speech_sec: f64,
+    pub trim_ratio: f64,
+}
+
 /// Pure-Rust STFT whistle artifact detector (scans 1.2–2.2 kHz narrowband spikes).
 pub fn detect_whistles_in_pcm(samples: &[f32], sample_rate: u32) -> Vec<WhistleHit> {
     let win = 1024usize;
@@ -99,12 +117,73 @@ pub fn detect_whistles_in_pcm(samples: &[f32], sample_rate: u32) -> Vec<WhistleH
     hits
 }
 
-#[tauri::command]
-pub fn analyze_audio_qc(path: String) -> Result<AudioQcReport, String> {
-    let file = File::open(&path).map_err(|e| format!("Failed to open audio {path}: {e}"))?;
+/// Pure-Rust RMS energy silence/breath gap detector for rough-cut trimming.
+pub fn detect_silences_in_pcm(
+    samples: &[f32],
+    sample_rate: u32,
+    threshold_db: f64,
+    min_silence_sec: f64,
+    keep_padding_sec: f64,
+) -> Vec<SilenceSegment> {
+    if samples.is_empty() || sample_rate < 4000 {
+        return vec![];
+    }
+    let frame_len = ((sample_rate as f64) * 0.02).round().max(1.0) as usize; // 20 ms frame
+    let frame_sec = frame_len as f64 / sample_rate as f64;
+    let total_dur = samples.len() as f64 / sample_rate as f64;
+    let mut raw_runs: Vec<(f64, f64)> = Vec::new();
+    let mut silent_start: Option<f64> = None;
+
+    let mut pos = 0usize;
+    while pos < samples.len() {
+        let end = (pos + frame_len).min(samples.len());
+        let slice = &samples[pos..end];
+        let sum_sq: f64 = slice.iter().map(|&s| (s as f64) * (s as f64)).sum();
+        let rms = (sum_sq / slice.len().max(1) as f64).sqrt();
+        let db = if rms > 1e-10 { 20.0 * rms.log10() } else { -120.0 };
+        let t0 = pos as f64 / sample_rate as f64;
+        let t1 = (pos as f64 / sample_rate as f64 + frame_sec).min(total_dur);
+
+        if db < threshold_db {
+            if silent_start.is_none() {
+                silent_start = Some(t0);
+            }
+        } else if let Some(s0) = silent_start.take() {
+            if t0 - s0 >= min_silence_sec {
+                raw_runs.push((s0, t0));
+            }
+        }
+        let _ = t1;
+        pos += frame_len;
+    }
+
+    if let Some(s0) = silent_start {
+        if total_dur - s0 >= min_silence_sec {
+            raw_runs.push((s0, total_dur));
+        }
+    }
+
+    let pad = keep_padding_sec.max(0.0);
+    let mut cuts: Vec<SilenceSegment> = Vec::new();
+    for (s0, e0) in raw_runs {
+        let cs = (s0 + pad).min(e0);
+        let ce = (e0 - pad).max(cs);
+        if ce - cs >= 0.05 {
+            cuts.push(SilenceSegment {
+                start_sec: (cs * 100.0).round() / 100.0,
+                end_sec: (ce * 100.0).round() / 100.0,
+                duration_sec: ((ce - cs) * 100.0).round() / 100.0,
+            });
+        }
+    }
+    cuts
+}
+
+fn decode_audio_to_mono_pcm(path: &str) -> Result<(Vec<f32>, u32), String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open audio {path}: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = std::path::Path::new(&path).extension().and_then(|e| e.to_str()) {
+    if let Some(ext) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
     let probed = symphonia::default::get_probe()
@@ -131,7 +210,8 @@ pub fn analyze_audio_qc(path: String) -> Result<AudioQcReport, String> {
         if let Ok(decoded) = decoder.decode(&packet) {
             let spec = *decoded.spec();
             let ch = spec.channels.count().max(1);
-            let sbuf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+            let sbuf = sample_buf
+                .get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
             sbuf.copy_interleaved_ref(decoded);
             let data = sbuf.samples();
             for frame in data.chunks(ch) {
@@ -141,12 +221,50 @@ pub fn analyze_audio_qc(path: String) -> Result<AudioQcReport, String> {
         }
     }
 
+    Ok((mono, sample_rate))
+}
+
+#[tauri::command]
+pub fn analyze_audio_qc(path: String) -> Result<AudioQcReport, String> {
+    let (mono, sample_rate) = decode_audio_to_mono_pcm(&path)?;
     let duration_sec = mono.len() as f64 / sample_rate as f64;
     let whistles = detect_whistles_in_pcm(&mono, sample_rate);
     Ok(AudioQcReport {
         duration_sec,
         sample_rate,
         whistles,
+    })
+}
+
+#[tauri::command]
+pub fn detect_audio_silences(
+    path: String,
+    threshold_db: Option<f64>,
+    min_silence_sec: Option<f64>,
+    keep_padding_sec: Option<f64>,
+) -> Result<SilenceReport, String> {
+    let (mono, sample_rate) = decode_audio_to_mono_pcm(&path)?;
+    let duration_sec = mono.len() as f64 / sample_rate as f64;
+    let silences = detect_silences_in_pcm(
+        &mono,
+        sample_rate,
+        threshold_db.unwrap_or(-38.0),
+        min_silence_sec.unwrap_or(0.45),
+        keep_padding_sec.unwrap_or(0.10),
+    );
+    let cut_sum: f64 = silences.iter().map(|s| s.duration_sec).sum();
+    let kept_speech_sec = (duration_sec - cut_sum).max(0.0);
+    let trim_ratio = if duration_sec > 0.0 {
+        cut_sum / duration_sec
+    } else {
+        0.0
+    };
+    Ok(SilenceReport {
+        duration_sec: (duration_sec * 100.0).round() / 100.0,
+        sample_rate,
+        silences,
+        kept_speech_sec: (kept_speech_sec * 100.0).round() / 100.0,
+        trim_ratio: (trim_ratio * 1000.0).round() / 1000.0,
     })
 }
 
@@ -177,5 +295,26 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert!(hits[0].start_sec >= 1.15 && hits[0].start_sec <= 1.25);
         assert!((hits[0].peak_hz - 1800.0).abs() < 60.0);
+    }
+
+    #[test]
+    fn detects_middle_silence_gap_with_padding() {
+        let sr = 16000u32;
+        let mut samples = vec![0.0f32; sr as usize * 3];
+        // Speech segment 0.0..0.8s
+        for i in 0..(sr as usize * 8 / 10) {
+            let t = i as f32 / sr as f32;
+            samples[i] = 0.25 * (2.0 * std::f32::consts::PI * 220.0 * t).sin();
+        }
+        // Silent breath gap 0.8..2.0s (1.2s long)
+        // Speech segment 2.0..3.0s
+        for i in (sr as usize * 2)..(sr as usize * 3) {
+            let t = i as f32 / sr as f32;
+            samples[i] = 0.25 * (2.0 * std::f32::consts::PI * 220.0 * t).sin();
+        }
+        let cuts = detect_silences_in_pcm(&samples, sr, -38.0, 0.45, 0.10);
+        assert_eq!(cuts.len(), 1);
+        assert!(cuts[0].start_sec >= 0.85 && cuts[0].start_sec <= 0.95);
+        assert!(cuts[0].end_sec >= 1.85 && cuts[0].end_sec <= 1.95);
     }
 }

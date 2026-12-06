@@ -190,9 +190,51 @@ export async function listenBridgeRequests(
   });
 }
 
+export interface SilenceSegment {
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+}
+
+export interface SilenceReport {
+  durationSec: number;
+  sampleRate: number;
+  silences: SilenceSegment[];
+  keptSpeechSec: number;
+  trimRatio: number;
+}
+
+export interface ProxyResult {
+  sourcePath: string;
+  proxyPath: string;
+  cached: boolean;
+}
+
 export async function analyzeAudioQc(path: string): Promise<AudioQcReport> {
   if (!isTauriRuntime()) {
     throw new Error("Rust STFT 音频哨音检测需在 Tauri 桌面端运行");
   }
   return invoke<AudioQcReport>("analyze_audio_qc", { path });
+}
+
+export async function detectAudioSilences(
+  path: string,
+  opts?: { thresholdDb?: number; minSilenceSec?: number; keepPaddingSec?: number },
+): Promise<SilenceReport> {
+  if (!isTauriRuntime()) {
+    throw new Error("Rust 音频静音气口检测需在 Tauri 桌面端运行");
+  }
+  return invoke<SilenceReport>("detect_audio_silences", {
+    path,
+    thresholdDb: opts?.thresholdDb ?? null,
+    minSilenceSec: opts?.minSilenceSec ?? null,
+    keepPaddingSec: opts?.keepPaddingSec ?? null,
+  });
+}
+
+export async function ensureVideoProxy(sourcePath: string): Promise<ProxyResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("FFmpeg 代理转码需在 Tauri 桌面端运行");
+  }
+  return invoke<ProxyResult>("ensure_video_proxy", { sourcePath });
 }

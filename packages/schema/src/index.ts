@@ -119,6 +119,41 @@ export const PipEventSchema = z.object({
 });
 export type PipEvent = z.infer<typeof PipEventSchema>;
 
+export const MotionCardItemSpecSchema = z.object({
+  label: z.string().min(1),
+  value: z.number().optional(),
+  highlight: z.boolean().optional(),
+  detail: z.string().optional(),
+});
+export type MotionCardItemSpec = z.infer<typeof MotionCardItemSpecSchema>;
+
+export const MotionCardItemSchema = z.object({
+  id: z.string().min(1),
+  template: z.enum(["title-hero", "formula-callout", "code-card", "flow-steps", "metric-bars"]),
+  title: z.string().default(""),
+  subtitle: z.string().optional(),
+  body: z.string().optional(),
+  items: z.array(MotionCardItemSpecSchema).default([]),
+  anchor: z.enum(["top-right", "bottom-right", "top-left", "center", "lower-third"]).default("center"),
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#e8c87a"),
+  backdropDim: z.number().min(0).max(0.9).default(0),
+  from: TimeAnchorSchema,
+  to: TimeAnchorSchema,
+});
+export type MotionCardItem = z.infer<typeof MotionCardItemSchema>;
+
+export const VideoClipOverlaySchema = z.object({
+  id: z.string().min(1),
+  file: z.string().min(1),
+  caption: z.string().optional(),
+  layout: z.enum(["fullscreen", "pip-right", "pip-left", "split-right"]).default("pip-right"),
+  trimInSec: z.number().min(0).default(0),
+  opacity: z.number().min(0).max(1).default(1),
+  from: TimeAnchorSchema,
+  to: TimeAnchorSchema,
+});
+export type VideoClipOverlay = z.infer<typeof VideoClipOverlaySchema>;
+
 export const SceneSchema = z.object({
   id: z.string().min(1),
   title: z.string().default(""),
@@ -138,6 +173,8 @@ export const SceneSchema = z.object({
   routeEvents: z.array(RouteEventSchema).default([]),
   visiblePlaces: z.array(z.string()).default([]),
   pip: z.array(PipEventSchema).default([]),
+  motionCards: z.array(MotionCardItemSchema).optional(),
+  videoClips: z.array(VideoClipOverlaySchema).optional(),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
@@ -199,3 +236,4 @@ export type MappieProject = z.infer<typeof MappieProjectSchema>;
 
 export * from "./timing.js";
 export * from "./starter.js";
+export * from "./v2.js";
