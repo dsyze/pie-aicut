@@ -25,14 +25,17 @@ import {
   Camera,
   Download,
   FilePlus2,
+  Flag,
   FolderOpen,
   Image as ImageIcon,
   ImagePlus,
   Monitor,
   Mountain,
+  PanelRightOpen,
   RotateCcw,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Upload,
@@ -40,12 +43,28 @@ import {
 import { AiCoCreateModal } from "./components/AiCoCreateModal";
 import { AudioPolyphoneQcModal } from "./components/AudioPolyphoneQcModal";
 import { CoverExportModal } from "./components/CoverExportModal";
-import { WikimediaPickerModal } from "./components/WikimediaPickerModal";
-import { attachPhotoAsScenePip } from "./editor/wikimedia-search";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
+import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
+import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
+import { WikimediaPickerModal } from "./components/WikimediaPickerModal";
+import {
+  addReviewNote,
+  buildAiReviewPromptPacket,
+  clampRegionBox,
+  createEmptyReviewDoc,
+  deleteReviewNote,
+  parseReviewNotesJson,
+  serializeReviewNotes,
+  updateReviewNoteStatus,
+  type RegionBox,
+  type ReviewNote,
+  type ReviewNoteStatus,
+  type ReviewNotesDocument,
+} from "./editor/review-notes";
+import { attachPhotoAsScenePip } from "./editor/wikimedia-search";
 import {
   canRedo,
   canUndo,
@@ -90,14 +109,34 @@ import {
 } from "./editor/types";
 import {
   finishExportSession,
+  getFileMtime,
   isTauriRuntime,
   loadXinhaiFromHost,
   probeFfmpeg,
+  readTextFile,
+  resolveWorkspaceReviewPaths,
   startExportSession,
+  writeTextFile,
+  type WorkspaceSyncPaths,
 } from "./tauri-bridge";
 
 const AUTOSAVE_KEY = "mappie-studio:autosave:v1";
+const REVIEW_STORAGE_PREFIX = "mappie-studio:review-notes:v1:";
 const ROUTE_KINDS: Array<Route["kind"]> = ["attack", "retreat", "dashed", "railway"];
+
+type WorkspaceMode = "review" | "edit";
+
+function loadReviewDocFromStorage(project: MappieProject): ReviewNotesDocument {
+  try {
+    const raw = localStorage.getItem(`${REVIEW_STORAGE_PREFIX}${project.meta.id}`);
+    if (raw) {
+      return parseReviewNotesJson(raw, project);
+    }
+  } catch {
+    // Ignore corrupt local review notes cache
+  }
+  return createEmptyReviewDoc(project);
+}
 
 let waterPackPromise: Promise<WaterGeoPack | null> | null = null;
 function loadAsiaWaterPack(): Promise<WaterGeoPack | null> {
@@ -126,6 +165,8 @@ type DragInteraction =
   | null;
 
 export default function App() {
+  const stageOuterRef = useRef<HTMLElement | null>(null);
+  const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MapPieEngine | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -141,6 +182,7 @@ export default function App() {
   const [status, setStatus] = useState<EngineStatus | null>(null);
 
   const [playing, setPlaying] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [aspectMode, setAspectMode] = useState<"16:9" | "9:16">("16:9");
   const [showCollisions, setShowCollisions] = useState(true);
@@ -149,7 +191,23 @@ export default function App() {
   const [exportProgress, setExportProgress] = useState<string | null>(null);
   const [autosaveStatus, setAutosaveStatus] = useState<string>("就绪");
 
-  // Milestone 3 Interactive Editor States
+  // Milestone 5: Minimal Director Review Studio (default workspace mode)
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
+  const [reviewFeedOpen, setReviewFeedOpen] = useState(true);
+  const [reviewDoc, setReviewDoc] = useState<ReviewNotesDocument>(() =>
+    createEmptyReviewDoc(createChinaStarterProject()),
+  );
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [draftComment, setDraftComment] = useState("");
+  const [draftRegionBox, setDraftRegionBox] = useState<RegionBox | null>(null);
+  const [isDrawingRegionBox, setIsDrawingRegionBox] = useState(false);
+  const [boxDragStart, setBoxDragStart] = useState<[number, number] | null>(null);
+  const [boxDragCurrent, setBoxDragCurrent] = useState<[number, number] | null>(null);
+  const [hotReloadEnabled, setHotReloadEnabled] = useState(() => isTauriRuntime());
+  const [hotReloadStatus, setHotReloadStatus] = useState<string | null>(null);
+
+  // Milestone 3 Interactive Editor States (shown in "edit" mode)
   const [tool, setTool] = useState<EditorTool>("select");
   const [selection, setSelection] = useState<SelectionState>({ kind: "none" });
   const [activeFactionId, setActiveFactionId] = useState<string>("gm");
@@ -168,6 +226,16 @@ export default function App() {
   historyRef.current = history;
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
+  const playbackSpeedRef = useRef(playbackSpeed);
+  playbackSpeedRef.current = playbackSpeed;
+  const workspaceModeRef = useRef(workspaceMode);
+  workspaceModeRef.current = workspaceMode;
+  const reviewDocRef = useRef(reviewDoc);
+  reviewDocRef.current = reviewDoc;
+  const isDrawingBoxRef = useRef(isDrawingRegionBox);
+  isDrawingBoxRef.current = isDrawingRegionBox;
+  const syncPathsRef = useRef<WorkspaceSyncPaths | null>(null);
+  const lastMtimeRef = useRef<{ proj: number; notes: number }>({ proj: 0, notes: 0 });
   const toolRef = useRef(tool);
   toolRef.current = tool;
   const selectionRef = useRef(selection);
@@ -277,6 +345,36 @@ export default function App() {
       const freshHist = createHistory(nextProject);
       historyRef.current = freshHist;
       setHistory(freshHist);
+
+      // Load/bind director review notes for this project
+      let loadedDoc = loadReviewDocFromStorage(nextProject);
+      if (isTauriRuntime()) {
+        try {
+          const paths = await resolveWorkspaceReviewPaths(nextProject.meta.id);
+          syncPathsRef.current = paths;
+          if (paths) {
+            const [projMtime, notesMtime] = await Promise.all([
+              getFileMtime(paths.projectPath),
+              getFileMtime(paths.notesPath),
+            ]);
+            lastMtimeRef.current = { proj: projMtime, notes: notesMtime };
+            if (notesMtime > 0) {
+              const rawNotes = await readTextFile(paths.notesPath);
+              loadedDoc = parseReviewNotesJson(rawNotes, nextProject);
+            }
+          }
+        } catch {
+          // Ignore workspace path sync errors during initial load
+        }
+      }
+      reviewDocRef.current = loadedDoc;
+      setReviewDoc(loadedDoc);
+      setSelectedNoteId(null);
+      setComposerOpen(false);
+      setDraftComment("");
+      setDraftRegionBox(null);
+      setIsDrawingRegionBox(false);
+
       setSelection({ kind: "none" });
       draftRouteRef.current = [];
       setDraftRoutePoints([]);
@@ -295,6 +393,39 @@ export default function App() {
     },
     [],
   );
+
+  // M5 stable helpers for review notes & scrubbing (must have [] deps so WebGPU init never restarts)
+  const persistReviewDoc = useCallback((nextDoc: ReviewNotesDocument, writeDisk = true) => {
+    reviewDocRef.current = nextDoc;
+    setReviewDoc(nextDoc);
+    try {
+      localStorage.setItem(`${REVIEW_STORAGE_PREFIX}${nextDoc.projectId}`, serializeReviewNotes(nextDoc));
+    } catch {
+      // Ignore quota errors
+    }
+    const paths = syncPathsRef.current;
+    if (writeDisk && isTauriRuntime() && paths) {
+      const content = serializeReviewNotes(nextDoc);
+      void writeTextFile(paths.notesPath, content).then(() =>
+        getFileMtime(paths.notesPath).then((mt) => {
+          lastMtimeRef.current.notes = mt;
+        }),
+      );
+    }
+  }, []);
+
+  const handleScrub = useCallback((tSec: number) => {
+    setPlaying(false);
+    const totalDur = computeProjectTimeline(historyRef.current.present).totalDurationSec;
+    const clamped = Math.max(0, Math.min(totalDur, tSec));
+    currentTimeRef.current = clamped;
+    setCurrentTime(clamped);
+    const engine = engineRef.current;
+    if (engine) {
+      engine.setManualCamera(null);
+      setStatus(engine.renderAt(clamped));
+    }
+  }, []);
 
   // Action handlers wrapped cleanly for both UI buttons, keyboard shortcuts & debug hooks
   const handleUndo = useCallback(() => {
@@ -632,6 +763,39 @@ export default function App() {
             collisionCount: engine.getStatus().collisionCount,
           };
         },
+        // Milestone 5 Director Review verification hooks
+        getWorkspaceMode: () => workspaceModeRef.current,
+        setWorkspaceMode: (mode: WorkspaceMode) => {
+          workspaceModeRef.current = mode;
+          setWorkspaceMode(mode);
+          return mode;
+        },
+        addReviewNote: (input: { timeSec: number; endSec?: number; comment: string; regionBox?: RegionBox }) => {
+          const { doc, note } = addReviewNote(reviewDocRef.current, historyRef.current.present, {
+            timeSec: input.timeSec,
+            endSec: input.endSec,
+            aspect: aspectRef.current,
+            regionBox: input.regionBox,
+            comment: input.comment,
+          });
+          persistReviewDoc(doc);
+          setSelectedNoteId(note.id);
+          handleScrub(note.timeSec);
+          return note;
+        },
+        resolveReviewNote: (noteId: string, reply: string) => {
+          const next = updateReviewNoteStatus(reviewDocRef.current, noteId, "resolved", reply);
+          persistReviewDoc(next);
+          return next.notes;
+        },
+        approveReviewNote: (noteId: string) => {
+          const next = updateReviewNoteStatus(reviewDocRef.current, noteId, "approved");
+          persistReviewDoc(next);
+          return next.notes;
+        },
+        getReviewNotes: () => reviewDocRef.current.notes,
+        getAiReviewPacket: () =>
+          buildAiReviewPromptPacket(reviewDocRef.current, historyRef.current.present, ["open"]),
       };
     })().catch((err) => {
       console.error("Engine init error:", err);
@@ -643,18 +807,17 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [applyProjectToEngine, finishDraftRoute, generateAllCovers, handleAddKeyframe, handleAutoAvoid, handleCanvasClickPoint, handleRedo, handleUndo]);
+  }, [applyProjectToEngine, finishDraftRoute, generateAllCovers, handleAddKeyframe, handleAutoAvoid, handleCanvasClickPoint, handleRedo, handleScrub, handleUndo, persistReviewDoc]);
 
-  // Resize viewport when container or aspectMode changes
+  // Resize viewport when container, aspectMode, or workspace layout changes
   useEffect(() => {
     const engine = engineRef.current;
-    const container = stageContainerRef.current;
-    if (!engine || !container) return;
+    const outer = stageOuterRef.current;
+    const frame = stageFrameRef.current;
+    if (!engine || !outer || !frame) return;
     const updateSize = () => {
-      const parent = container.parentElement;
-      if (!parent) return;
-      const pw = parent.clientWidth - 24;
-      const ph = parent.clientHeight - 24;
+      const pw = Math.max(120, outer.clientWidth - 24);
+      const ph = Math.max(120, outer.clientHeight - 24);
       const targetRatio = aspectMode === "16:9" ? 16 / 9 : 9 / 16;
       let w = pw;
       let h = w / targetRatio;
@@ -662,16 +825,55 @@ export default function App() {
         h = ph;
         w = h * targetRatio;
       }
-      container.style.width = `${Math.floor(w)}px`;
-      container.style.height = `${Math.floor(h)}px`;
+      frame.style.width = `${Math.floor(w)}px`;
+      frame.style.height = `${Math.floor(h)}px`;
       engine.resize(Math.floor(w), Math.floor(h));
       engine.setActiveAspect(aspectMode);
       setStatus(engine.getStatus());
     };
     updateSize();
+    const rafId = requestAnimationFrame(updateSize);
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(outer);
     window.addEventListener("resize", updateSize);
-    return () => window.removeEventListener("resize", updateSize);
-  }, [aspectMode, ready]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+      window.removeEventListener("resize", updateSize);
+    };
+  }, [aspectMode, ready, workspaceMode, reviewFeedOpen]);
+
+  // Hot-reload file watcher (Tauri runtime): reloads project.mappie.json & review.notes.json on external Agent edits
+  useEffect(() => {
+    if (!ready || !hotReloadEnabled || !isTauriRuntime()) return;
+    const timer = window.setInterval(async () => {
+      const paths = syncPathsRef.current;
+      if (!paths) return;
+      try {
+        const [projMt, notesMt] = await Promise.all([
+          getFileMtime(paths.projectPath),
+          getFileMtime(paths.notesPath),
+        ]);
+        if (projMt > 0 && projMt > lastMtimeRef.current.proj) {
+          lastMtimeRef.current.proj = projMt;
+          const rawProj = await readTextFile(paths.projectPath);
+          const parsed = MappieProjectSchema.parse(JSON.parse(rawProj));
+          commitProject(parsed);
+          setHotReloadStatus("已检测到外部修改，画布已热重载");
+        }
+        if (notesMt > 0 && notesMt > lastMtimeRef.current.notes) {
+          lastMtimeRef.current.notes = notesMt;
+          const rawNotes = await readTextFile(paths.notesPath);
+          const doc = parseReviewNotesJson(rawNotes, historyRef.current.present);
+          persistReviewDoc(doc, false);
+          setHotReloadStatus("已同步 AI 审片状态更新");
+        }
+      } catch {
+        // Ignore transient half-written file reads
+      }
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [commitProject, hotReloadEnabled, persistReviewDoc, ready]);
 
   // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {
@@ -680,6 +882,36 @@ export default function App() {
       const inInput =
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
       if (inInput) return;
+
+      if (e.key === " ") {
+        e.preventDefault();
+        setPlaying((p) => !p);
+        return;
+      }
+
+      if (workspaceModeRef.current === "review") {
+        const k = e.key.toLowerCase();
+        if (k === "m") {
+          e.preventDefault();
+          setPlaying(false);
+          setReviewFeedOpen(true);
+          setComposerOpen(true);
+        } else if (k === "b") {
+          e.preventDefault();
+          setPlaying(false);
+          setReviewFeedOpen(true);
+          setIsDrawingRegionBox((v) => !v);
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          const fps = historyRef.current.present.meta.fps || 30;
+          const stepSec = (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / fps);
+          handleScrub(currentTimeRef.current + stepSec);
+        } else if (e.key === "Escape") {
+          if (isDrawingBoxRef.current) setIsDrawingRegionBox(false);
+          else setComposerOpen(false);
+        }
+        return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -702,9 +934,6 @@ export default function App() {
       else if (k === "k") {
         e.preventDefault();
         handleAddKeyframe();
-      } else if (e.key === " ") {
-        e.preventDefault();
-        setPlaying((p) => !p);
       } else if (e.key === "Enter" && toolRef.current === "route" && draftRouteRef.current.length >= 2) {
         e.preventDefault();
         finishDraftRoute();
@@ -731,15 +960,15 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleUndo]);
+  }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleScrub, handleUndo]);
 
-  // Playback loop
+  // Playback loop (supports review speed multiplier)
   useEffect(() => {
     if (!playing || !ready) return;
     let rafId = 0;
     let lastTs = performance.now();
     const tick = (now: number) => {
-      const dt = (now - lastTs) / 1000;
+      const dt = ((now - lastTs) / 1000) * playbackSpeedRef.current;
       lastTs = now;
       setCurrentTime((prev) => {
         const next = prev + dt;
@@ -756,16 +985,6 @@ export default function App() {
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [playing, ready, timeline.totalDurationSec]);
-
-  const handleScrub = (tSec: number) => {
-    setPlaying(false);
-    setCurrentTime(tSec);
-    const engine = engineRef.current;
-    if (engine) {
-      engine.setManualCamera(null);
-      setStatus(engine.renderAt(tSec));
-    }
-  };
 
   const handleSwitchSample = async (key: SampleKey) => {
     if (key === "starter") {
@@ -802,7 +1021,18 @@ export default function App() {
 
   const handleImportJsonText = async (text: string) => {
     try {
-      const parsed = MappieProjectSchema.parse(JSON.parse(text));
+      const raw = JSON.parse(text) as { notes?: unknown; scenes?: unknown };
+      if (Array.isArray(raw.notes) && !Array.isArray(raw.scenes)) {
+        const doc = parseReviewNotesJson(text, project);
+        persistReviewDoc(doc);
+        setReviewFeedOpen(true);
+        if (doc.notes[0]) {
+          setSelectedNoteId(doc.notes[0].id);
+          handleScrub(doc.notes[0].timeSec);
+        }
+        return;
+      }
+      const parsed = MappieProjectSchema.parse(raw);
       setSampleKey("blank");
       await applyProjectToEngine(parsed, geoJsonRef.current);
     } catch (err) {
@@ -894,12 +1124,102 @@ export default function App() {
     previewProjectDuringDrag(next);
   };
 
+  const handleSelectReviewNote = (note: ReviewNote) => {
+    setSelectedNoteId(note.id);
+    if (note.aspect !== aspectMode) {
+      setAspectMode(note.aspect);
+      engineRef.current?.setActiveAspect(note.aspect);
+    }
+    handleScrub(note.timeSec);
+  };
+
+  const handleSubmitReviewNote = () => {
+    if (!draftComment.trim()) return;
+    const { doc, note } = addReviewNote(reviewDoc, project, {
+      timeSec: currentTime,
+      aspect: aspectMode,
+      regionBox: draftRegionBox ?? undefined,
+      comment: draftComment,
+    });
+    persistReviewDoc(doc);
+    setSelectedNoteId(note.id);
+    setDraftComment("");
+    setDraftRegionBox(null);
+    setIsDrawingRegionBox(false);
+    setComposerOpen(false);
+  };
+
+  const handleExportNotesJson = () => {
+    const json = serializeReviewNotes(reviewDoc);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.meta.id}.review.notes.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopyAiReviewPacket = async (): Promise<boolean> => {
+    const packet = buildAiReviewPromptPacket(reviewDoc, project, ["open"]);
+    try {
+      await navigator.clipboard.writeText(packet);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const selectedNote = useMemo(
+    () => reviewDoc.notes.find((n) => n.id === selectedNoteId) ?? null,
+    [reviewDoc.notes, selectedNoteId],
+  );
+
+  const liveDragBox: RegionBox | null =
+    isDrawingRegionBox && boxDragStart && boxDragCurrent
+      ? clampRegionBox([
+          Math.min(boxDragStart[0], boxDragCurrent[0]),
+          Math.min(boxDragStart[1], boxDragCurrent[1]),
+          Math.max(0.01, Math.abs(boxDragCurrent[0] - boxDragStart[0])),
+          Math.max(0.01, Math.abs(boxDragCurrent[1] - boxDragStart[1])),
+        ])
+      : null;
+
+  const visibleRegionOverlay = liveDragBox
+    ? { box: liveDragBox, stroke: "#f87171", fill: "rgba(248, 113, 113, 0.16)", label: "松开完成画布圈选" }
+    : composerOpen && draftRegionBox
+      ? { box: draftRegionBox, stroke: "#fbbf24", fill: "rgba(251, 191, 36, 0.14)", label: "待保存问题区域" }
+      : selectedNote?.regionBox && Math.abs(currentTime - selectedNote.timeSec) <= 2.5
+        ? {
+            box: selectedNote.regionBox,
+            stroke: selectedNote.status === "resolved" ? "#34d399" : "#f87171",
+            fill:
+              selectedNote.status === "resolved"
+                ? "rgba(52, 211, 153, 0.14)"
+                : "rgba(248, 113, 113, 0.15)",
+            label: `${selectedNote.id} · ${
+              selectedNote.status === "resolved"
+                ? "AI 已改待验"
+                : selectedNote.status === "approved"
+                  ? "已通过"
+                  : "待 AI 改"
+            }`,
+          }
+        : null;
+
   const cursorClass =
-    tool === "pan"
-      ? "cursor-grab active:cursor-grabbing"
-      : tool === "place" || tool === "route" || tool === "paint"
+    workspaceMode === "review"
+      ? isDrawingRegionBox
         ? "cursor-crosshair"
-        : "cursor-default";
+        : "cursor-grab active:cursor-grabbing"
+      : tool === "pan"
+        ? "cursor-grab active:cursor-grabbing"
+        : tool === "place" || tool === "route" || tool === "paint"
+          ? "cursor-crosshair"
+          : "cursor-default";
+
+  const openNoteCount = reviewDoc.notes.filter((n) => n.status === "open").length;
+  const resolvedNoteCount = reviewDoc.notes.filter((n) => n.status === "resolved").length;
 
   return (
     <div
@@ -932,11 +1252,44 @@ export default function App() {
             <span className="h-2.5 w-2.5 rounded-full bg-[#3f9a8c]" />
             <span className="font-mono text-sm font-bold tracking-tight text-[#f4efe6]">MapPie Studio</span>
             <span className="rounded bg-[#3f9a8c]/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#86d0c2]">
-              WebGPU + M3
+              v0.5
             </span>
           </div>
 
-          <div className="ml-2 flex items-center rounded-md border border-white/10 bg-[#0d1218] p-0.5 text-xs">
+          {/* Minimal Director Review Mode vs Precision Edit Mode Switch */}
+          <div className="ml-1 flex items-center rounded-md border border-white/15 bg-[#0b1017] p-0.5 text-xs">
+            <button
+              data-testid="mode-review"
+              onClick={() => {
+                workspaceModeRef.current = "review";
+                setWorkspaceMode("review");
+              }}
+              className={`flex items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
+                workspaceMode === "review"
+                  ? "bg-[#e8c87a] font-semibold text-[#0b1218]"
+                  : "text-[#9ca3af] hover:text-white"
+              }`}
+            >
+              <Flag className="h-3 w-3" /> 审片模式
+            </button>
+            <button
+              data-testid="mode-edit"
+              onClick={() => {
+                workspaceModeRef.current = "edit";
+                setWorkspaceMode("edit");
+                setIsDrawingRegionBox(false);
+              }}
+              className={`flex items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
+                workspaceMode === "edit"
+                  ? "bg-[#3f9a8c] font-semibold text-[#0b1218]"
+                  : "text-[#9ca3af] hover:text-white"
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3" /> 精修模式
+            </button>
+          </div>
+
+          <div className="ml-1 flex items-center rounded-md border border-white/10 bg-[#0d1218] p-0.5 text-xs">
             <button
               onClick={() => handleSwitchSample("starter")}
               className={`flex items-center gap-1 rounded px-2 py-1 transition ${
@@ -953,53 +1306,60 @@ export default function App() {
             >
               <FolderOpen className="h-3.5 w-3.5" /> 辛亥 39 场
             </button>
-            <button
-              onClick={() => handleSwitchSample("blank")}
-              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
-                sampleKey === "blank" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
-              }`}
-            >
-              <FilePlus2 className="h-3.5 w-3.5" /> 新建空白
-            </button>
+            {workspaceMode === "edit" && (
+              <button
+                onClick={() => handleSwitchSample("blank")}
+                className={`flex items-center gap-1 rounded px-2 py-1 transition ${
+                  sampleKey === "blank" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
+                }`}
+              >
+                <FilePlus2 className="h-3.5 w-3.5" /> 新建空白
+              </button>
+            )}
           </div>
 
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            title="导入 project.mappie.json"
-            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
-          >
-            <Upload className="h-3 w-3" /> 导入
-          </button>
-          <button
-            onClick={handleSaveJson}
-            title="导出保存 project.mappie.json"
-            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
-          >
-            <Save className="h-3 w-3" /> 保存
-          </button>
-          <span className="hidden font-mono text-[10px] text-[#64748b] xl:inline">{autosaveStatus}</span>
+          {workspaceMode === "edit" && (
+            <>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                title="导入 project.mappie.json"
+                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
+              >
+                <Upload className="h-3 w-3" /> 导入
+              </button>
+              <button
+                onClick={handleSaveJson}
+                title="导出保存 project.mappie.json"
+                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
+              >
+                <Save className="h-3 w-3" /> 保存
+              </button>
+              <span className="hidden font-mono text-[10px] text-[#64748b] xl:inline">{autosaveStatus}</span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          {/* 2D / 2.5D Switch */}
-          <div className="flex rounded-md border border-white/10 bg-[#0d1218] p-0.5">
-            <button
-              onClick={() => updateProjectLighting({ renderMode: "2d" })}
-              className={`rounded px-2 py-1 font-mono font-semibold ${
-                project.meta.renderMode === "2d" ? "bg-[#3f9a8c] text-[#0b1218]" : "text-[#9ca3af]"
-              }`}
-            >
-              2D
-            </button>
-            <button
-              onClick={() => updateProjectLighting({ renderMode: "2.5d" })}
-              className={`rounded px-2 py-1 font-mono font-semibold ${
-                project.meta.renderMode === "2.5d" ? "bg-[#e8c87a] text-[#0b1218]" : "text-[#9ca3af]"
-              }`}
-            >
-              2.5D
-            </button>
-          </div>
+          {workspaceMode === "edit" && (
+            <div className="flex rounded-md border border-white/10 bg-[#0d1218] p-0.5">
+              <button
+                onClick={() => updateProjectLighting({ renderMode: "2d" })}
+                className={`rounded px-2 py-1 font-mono font-semibold ${
+                  project.meta.renderMode === "2d" ? "bg-[#3f9a8c] text-[#0b1218]" : "text-[#9ca3af]"
+                }`}
+              >
+                2D
+              </button>
+              <button
+                onClick={() => updateProjectLighting({ renderMode: "2.5d" })}
+                className={`rounded px-2 py-1 font-mono font-semibold ${
+                  project.meta.renderMode === "2.5d" ? "bg-[#e8c87a] text-[#0b1218]" : "text-[#9ca3af]"
+                }`}
+              >
+                2.5D
+              </button>
+            </div>
+          )}
 
           {/* 16:9 / 9:16 Switch */}
           <div className="flex rounded-md border border-white/10 bg-[#0d1218] p-0.5">
@@ -1021,31 +1381,35 @@ export default function App() {
             </button>
           </div>
 
-          <button
-            onClick={() => {
-              const next = !showCollisions;
-              setShowCollisions(next);
-              engineRef.current?.setProjectParams({ showCollisions: next });
-              setStatus(engineRef.current?.getStatus() ?? null);
-            }}
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 ${
-              showCollisions ? "border-[#e8c87a]/40 bg-[#e8c87a]/10 text-[#e8c87a]" : "border-white/10 text-[#9ca3af]"
-            }`}
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            防重叠 ({status?.collisionCount ?? 0})
-          </button>
+          {workspaceMode === "edit" && (
+            <>
+              <button
+                onClick={() => {
+                  const next = !showCollisions;
+                  setShowCollisions(next);
+                  engineRef.current?.setProjectParams({ showCollisions: next });
+                  setStatus(engineRef.current?.getStatus() ?? null);
+                }}
+                className={`flex items-center gap-1 rounded-md border px-2 py-1 ${
+                  showCollisions ? "border-[#e8c87a]/40 bg-[#e8c87a]/10 text-[#e8c87a]" : "border-white/10 text-[#9ca3af]"
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                防重叠 ({status?.collisionCount ?? 0})
+              </button>
 
-          <button
-            onClick={() => {
-              engineRef.current?.setManualCamera(null);
-              setStatus(engineRef.current?.renderAt(currentTime) ?? null);
-            }}
-            title="重置镜头到当前时间轴"
-            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> 归位
-          </button>
+              <button
+                onClick={() => {
+                  engineRef.current?.setManualCamera(null);
+                  setStatus(engineRef.current?.renderAt(currentTime) ?? null);
+                }}
+                title="重置镜头到当前时间轴"
+                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> 归位
+              </button>
+            </>
+          )}
 
           <button
             data-testid="btn-ai-modal"
@@ -1074,19 +1438,32 @@ export default function App() {
             <ImagePlus className="h-3.5 w-3.5 text-[#e8c87a]" /> 老照片
           </button>
 
-          <button
-            onClick={generateAllCovers}
-            className="flex items-center gap-1 rounded-md border border-[#e8c87a]/40 bg-[#e8c87a]/12 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/22"
-          >
-            <ImageIcon className="h-3.5 w-3.5" /> 封面套装
-          </button>
+          {workspaceMode === "edit" && (
+            <>
+              <button
+                onClick={generateAllCovers}
+                className="flex items-center gap-1 rounded-md border border-[#e8c87a]/40 bg-[#e8c87a]/12 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/22"
+              >
+                <ImageIcon className="h-3.5 w-3.5" /> 封面套装
+              </button>
 
-          <button
-            onClick={handleSnapshot}
-            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
-          >
-            <Camera className="h-3.5 w-3.5" />
-          </button>
+              <button
+                onClick={handleSnapshot}
+                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
+              >
+                <Camera className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+
+          {workspaceMode === "review" && !reviewFeedOpen && (
+            <button
+              onClick={() => setReviewFeedOpen(true)}
+              className="flex items-center gap-1 rounded-md border border-[#e8c87a]/35 bg-[#e8c87a]/10 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/20"
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" /> 备注 ({openNoteCount + resolvedNoteCount})
+            </button>
+          )}
 
           <button
             onClick={handleExportMp4}
@@ -1097,201 +1474,282 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main 3-Column Workspace */}
+      {/* Main Workspace */}
       <div className="flex min-h-0 flex-1">
-        <LeftResourcePanel
-          project={project}
-          timeline={timeline}
-          currentTime={currentTime}
-          activeSceneId={activeTimedScene.scene.id}
-          activeFactionId={activeFactionId}
-          selection={selection}
-          onSelectScene={(_, startSec) => handleScrub(startSec)}
-          onAddScene={() => {
-            const added = addSceneAfter(project, activeTimedScene.scene.id);
-            commitProject(added.project);
-            const nextTl = computeProjectTimeline(added.project);
-            const addedTimed = nextTl.scenes.find((s) => s.scene.id === added.newSceneId);
-            if (addedTimed) handleScrub(addedTimed.startSec + addedTimed.scene.leadSec);
-          }}
-          onDeleteScene={(sid) => commitProject(deleteScene(project, sid))}
-          onSelectFaction={setActiveFactionId}
-          onUpdateFaction={(id, patch) => commitProject(updateFaction(project, id, patch))}
-          onAddFaction={(id, fac: Faction) => commitProject(addFaction(project, id, fac))}
-          onSelectPlace={(placeId) => {
-            const p = project.places.find((pl) => pl.id === placeId);
-            setSelection({ kind: "place", placeId });
-            if (p && engineRef.current) {
-              engineRef.current.setManualCamera({
-                center: [p.lon, p.lat],
-                widthKm: 900,
-                pitchDeg: project.meta.renderMode === "2.5d" ? 40 : 0,
-              });
-              setStatus(engineRef.current.getStatus());
-            }
-          }}
-          onTogglePlaceVisibility={(placeId) =>
-            commitProject(togglePlaceInScene(project, activeTimedScene.scene.id, placeId))
-          }
-          onSelectRoute={(routeId) => setSelection({ kind: "route", routeId })}
-        />
-
-        {/* Center Stage: Interactive WebGPU Canvas + Floating Brush Toolbar */}
-        <main className="relative flex min-w-0 flex-1 items-center justify-center bg-[#090d12]">
-          <FloatingToolbar
-            tool={tool}
-            onSelectTool={(t) => {
-              if (t !== "route" && draftRoutePoints.length > 0) cancelDraftRoute();
-              setTool(t);
+        {workspaceMode === "edit" && (
+          <LeftResourcePanel
+            project={project}
+            timeline={timeline}
+            currentTime={currentTime}
+            activeSceneId={activeTimedScene.scene.id}
+            activeFactionId={activeFactionId}
+            selection={selection}
+            onSelectScene={(_, startSec) => handleScrub(startSec)}
+            onAddScene={() => {
+              const added = addSceneAfter(project, activeTimedScene.scene.id);
+              commitProject(added.project);
+              const nextTl = computeProjectTimeline(added.project);
+              const addedTimed = nextTl.scenes.find((s) => s.scene.id === added.newSceneId);
+              if (addedTimed) handleScrub(addedTimed.startSec + addedTimed.scene.leadSec);
             }}
-            onAddKeyframe={handleAddKeyframe}
-            canUndo={canUndo(history)}
-            canRedo={canRedo(history)}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            draftPointCount={draftRoutePoints.length}
-            draftRouteKind={draftRouteKind}
-            onCycleRouteKind={cycleDraftRouteKind}
-            onFinishRoute={finishDraftRoute}
-            onCancelRoute={cancelDraftRoute}
-            activeFaction={
-              project.factions[activeFactionId]
-                ? { id: activeFactionId, faction: project.factions[activeFactionId]! }
-                : undefined
+            onDeleteScene={(sid) => commitProject(deleteScene(project, sid))}
+            onSelectFaction={setActiveFactionId}
+            onUpdateFaction={(id, patch) => commitProject(updateFaction(project, id, patch))}
+            onAddFaction={(id, fac: Faction) => commitProject(addFaction(project, id, fac))}
+            onSelectPlace={(placeId) => {
+              const p = project.places.find((pl) => pl.id === placeId);
+              setSelection({ kind: "place", placeId });
+              if (p && engineRef.current) {
+                engineRef.current.setManualCamera({
+                  center: [p.lon, p.lat],
+                  widthKm: 900,
+                  pitchDeg: project.meta.renderMode === "2.5d" ? 40 : 0,
+                });
+                setStatus(engineRef.current.getStatus());
+              }
+            }}
+            onTogglePlaceVisibility={(placeId) =>
+              commitProject(togglePlaceInScene(project, activeTimedScene.scene.id, placeId))
             }
-            hoveredRegionName={hoveredRegionName}
-            showCameraPath={showCameraPath}
-            onToggleCameraPath={() => setShowCameraPath((v) => !v)}
+            onSelectRoute={(routeId) => setSelection({ kind: "route", routeId })}
           />
+        )}
+
+        {/* Center Stage: Interactive WebGPU Canvas (+ Floating Brushes in Edit Mode, Region Box Overlay in Review Mode) */}
+        <main ref={stageOuterRef} className="relative flex min-w-0 flex-1 items-center justify-center bg-[#090d12]">
+          {workspaceMode === "edit" && (
+            <FloatingToolbar
+              tool={tool}
+              onSelectTool={(t) => {
+                if (t !== "route" && draftRoutePoints.length > 0) cancelDraftRoute();
+                setTool(t);
+              }}
+              onAddKeyframe={handleAddKeyframe}
+              canUndo={canUndo(history)}
+              canRedo={canRedo(history)}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              draftPointCount={draftRoutePoints.length}
+              draftRouteKind={draftRouteKind}
+              onCycleRouteKind={cycleDraftRouteKind}
+              onFinishRoute={finishDraftRoute}
+              onCancelRoute={cancelDraftRoute}
+              activeFaction={
+                project.factions[activeFactionId]
+                  ? { id: activeFactionId, faction: project.factions[activeFactionId]! }
+                  : undefined
+              }
+              hoveredRegionName={hoveredRegionName}
+              showCameraPath={showCameraPath}
+              onToggleCameraPath={() => setShowCameraPath((v) => !v)}
+            />
+          )}
 
           <div
-            ref={stageContainerRef}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (tool === "route") cycleDraftRouteKind();
-            }}
-            onMouseDown={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const sx = e.clientX - rect.left;
-              const sy = e.clientY - rect.top;
+            ref={stageFrameRef}
+            className={`relative shrink-0 overflow-hidden rounded-lg border border-white/10 shadow-2xl ${cursorClass}`}
+          >
+            <div
+              ref={stageContainerRef}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (workspaceMode === "edit" && tool === "route") cycleDraftRouteKind();
+              }}
+              onMouseDown={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
 
-              // Middle click or right click or pan tool -> pan
-              if (e.button === 1 || e.button === 2 || tool === "pan") {
-                dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
-                return;
-              }
-              if (e.button !== 0) return;
+                // Middle click or right click or pan tool -> pan
+                if (e.button === 1 || e.button === 2 || tool === "pan" || workspaceMode === "review") {
+                  dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
+                  return;
+                }
+                if (e.button !== 0) return;
 
-              if (tool === "select") {
-                const hit = engineRef.current?.hitTestEntityAtScreen(sx, sy) ?? null;
-                if (hit?.kind === "route-waypoint") {
-                  setHistory((prev) => commitHistory(prev, prev.present));
-                  dragRef.current = {
-                    kind: "waypoint",
-                    routeId: hit.routeId,
-                    waypointIndex: hit.waypointIndex,
-                    moved: false,
-                  };
-                  return;
+                if (tool === "select") {
+                  const hit = engineRef.current?.hitTestEntityAtScreen(sx, sy) ?? null;
+                  if (hit?.kind === "route-waypoint") {
+                    setHistory((prev) => commitHistory(prev, prev.present));
+                    dragRef.current = {
+                      kind: "waypoint",
+                      routeId: hit.routeId,
+                      waypointIndex: hit.waypointIndex,
+                      moved: false,
+                    };
+                    return;
+                  }
+                  if (hit?.kind === "place") {
+                    setSelection({ kind: "place", placeId: hit.placeId });
+                    setHistory((prev) => commitHistory(prev, prev.present));
+                    dragRef.current = { kind: "place", placeId: hit.placeId, moved: false };
+                    return;
+                  }
+                  if (hit?.kind === "route") {
+                    setSelection({ kind: "route", routeId: hit.routeId });
+                    return;
+                  }
+                  dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
                 }
-                if (hit?.kind === "place") {
-                  setSelection({ kind: "place", placeId: hit.placeId });
-                  setHistory((prev) => commitHistory(prev, prev.present));
-                  dragRef.current = { kind: "place", placeId: hit.placeId, moved: false };
-                  return;
-                }
-                if (hit?.kind === "route") {
-                  setSelection({ kind: "route", routeId: hit.routeId });
-                  return;
-                }
-                dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
-              }
-            }}
-            onMouseMove={(e) => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const sx = e.clientX - rect.left;
-              const sy = e.clientY - rect.top;
+              }}
+              onMouseMove={(e) => {
+                const engine = engineRef.current;
+                if (!engine) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
 
-              const drag = dragRef.current;
-              if (drag) {
-                if (drag.kind === "pan") {
-                  const dx = e.clientX - drag.lastX;
-                  const dy = e.clientY - drag.lastY;
-                  if (Math.hypot(dx, dy) > 2) drag.moved = true;
-                  drag.lastX = e.clientX;
-                  drag.lastY = e.clientY;
-                  engine.panByPixels(dx, dy);
-                  setStatus(engine.getStatus());
-                  return;
+                const drag = dragRef.current;
+                if (drag) {
+                  if (drag.kind === "pan") {
+                    const dx = e.clientX - drag.lastX;
+                    const dy = e.clientY - drag.lastY;
+                    if (Math.hypot(dx, dy) > 2) drag.moved = true;
+                    drag.lastX = e.clientX;
+                    drag.lastY = e.clientY;
+                    engine.panByPixels(dx, dy);
+                    setStatus(engine.getStatus());
+                    return;
+                  }
+                  const lonLat = engine.screenToLonLat(sx, sy);
+                  if (!lonLat) return;
+                  if (drag.kind === "place") {
+                    drag.moved = true;
+                    previewProjectDuringDrag(
+                      updatePlace(historyRef.current.present, drag.placeId, {
+                        lon: Number(lonLat[0].toFixed(4)),
+                        lat: Number(lonLat[1].toFixed(4)),
+                      }),
+                    );
+                    return;
+                  }
+                  if (drag.kind === "waypoint") {
+                    drag.moved = true;
+                    previewProjectDuringDrag(
+                      moveRouteWaypoint(
+                        historyRef.current.present,
+                        drag.routeId,
+                        drag.waypointIndex,
+                        Number(lonLat[0].toFixed(4)),
+                        Number(lonLat[1].toFixed(4)),
+                      ),
+                    );
+                    return;
+                  }
                 }
-                const lonLat = engine.screenToLonLat(sx, sy);
-                if (!lonLat) return;
-                if (drag.kind === "place") {
-                  drag.moved = true;
-                  previewProjectDuringDrag(
-                    updatePlace(historyRef.current.present, drag.placeId, {
-                      lon: Number(lonLat[0].toFixed(4)),
-                      lat: Number(lonLat[1].toFixed(4)),
-                    }),
-                  );
-                  return;
-                }
-                if (drag.kind === "waypoint") {
-                  drag.moved = true;
-                  previewProjectDuringDrag(
-                    moveRouteWaypoint(
-                      historyRef.current.present,
-                      drag.routeId,
-                      drag.waypointIndex,
-                      Number(lonLat[0].toFixed(4)),
-                      Number(lonLat[1].toFixed(4)),
-                    ),
-                  );
-                  return;
-                }
-              }
 
-              // Hover feedback for Route & Paint brushes
-              if (tool === "route" && draftRoutePoints.length > 0) {
-                const lonLat = engine.screenToLonLat(sx, sy);
-                setDraftRouteCursor(lonLat);
-              } else if (tool === "paint") {
-                const hit = engine.hitTestTerritoryAtScreen(sx, sy);
-                setHoveredRegionName(hit?.name ?? null);
-              } else if (hoveredRegionName) {
+                // Hover feedback for Route & Paint brushes
+                if (workspaceMode === "edit" && tool === "route" && draftRoutePoints.length > 0) {
+                  const lonLat = engine.screenToLonLat(sx, sy);
+                  setDraftRouteCursor(lonLat);
+                } else if (workspaceMode === "edit" && tool === "paint") {
+                  const hit = engine.hitTestTerritoryAtScreen(sx, sy);
+                  setHoveredRegionName(hit?.name ?? null);
+                } else if (hoveredRegionName) {
+                  setHoveredRegionName(null);
+                }
+              }}
+              onMouseUp={(e) => {
+                const drag = dragRef.current;
+                dragRef.current = null;
+                if (drag && drag.moved) return;
+
+                if (
+                  workspaceMode === "edit" &&
+                  e.button === 0 &&
+                  (tool === "place" || tool === "route" || tool === "paint" || tool === "select")
+                ) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  handleCanvasClickPoint(e.clientX - rect.left, e.clientY - rect.top, false);
+                }
+              }}
+              onDoubleClick={(e) => {
+                if (workspaceMode === "edit" && tool === "route") {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  handleCanvasClickPoint(e.clientX - rect.left, e.clientY - rect.top, true);
+                }
+              }}
+              onMouseLeave={() => {
+                dragRef.current = null;
+                setDraftRouteCursor(null);
                 setHoveredRegionName(null);
-              }
-            }}
-            onMouseUp={(e) => {
-              const drag = dragRef.current;
-              dragRef.current = null;
-              if (drag && drag.moved) return;
+              }}
+              onWheel={(e) => {
+                e.preventDefault();
+                engineRef.current?.zoomByFactor(e.deltaY > 0 ? 1.12 : 0.89);
+                setStatus(engineRef.current?.getStatus() ?? null);
+              }}
+              className="h-full w-full"
+            />
 
-              if (e.button === 0 && (tool === "place" || tool === "route" || tool === "paint" || tool === "select")) {
-                const rect = e.currentTarget.getBoundingClientRect();
-                handleCanvasClickPoint(e.clientX - rect.left, e.clientY - rect.top, false);
-              }
-            }}
-            onDoubleClick={(e) => {
-              if (tool === "route") {
-                const rect = e.currentTarget.getBoundingClientRect();
-                handleCanvasClickPoint(e.clientX - rect.left, e.clientY - rect.top, true);
-              }
-            }}
-            onMouseLeave={() => {
-              dragRef.current = null;
-              setDraftRouteCursor(null);
-              setHoveredRegionName(null);
-            }}
-            onWheel={(e) => {
-              e.preventDefault();
-              engineRef.current?.zoomByFactor(e.deltaY > 0 ? 1.12 : 0.89);
-              setStatus(engineRef.current?.getStatus() ?? null);
-            }}
-            className={`relative overflow-hidden rounded-lg border border-white/10 shadow-2xl ${cursorClass}`}
-          />
+            {/* Director Review Region-Box Overlay (SVG sibling outside WebGPU canvas container) */}
+            {(isDrawingRegionBox || visibleRegionOverlay) && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                onMouseDown={(e) => {
+                  if (!isDrawingRegionBox || e.button !== 0) return;
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                  setPlaying(false);
+                  setBoxDragStart([nx, ny]);
+                  setBoxDragCurrent([nx, ny]);
+                }}
+                onMouseMove={(e) => {
+                  if (!isDrawingRegionBox || !boxDragStart) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                  setBoxDragCurrent([nx, ny]);
+                }}
+                onMouseUp={() => {
+                  if (!isDrawingRegionBox || !boxDragStart || !boxDragCurrent) return;
+                  const finalized = clampRegionBox([
+                    Math.min(boxDragStart[0], boxDragCurrent[0]),
+                    Math.min(boxDragStart[1], boxDragCurrent[1]),
+                    Math.max(0.02, Math.abs(boxDragCurrent[0] - boxDragStart[0])),
+                    Math.max(0.02, Math.abs(boxDragCurrent[1] - boxDragStart[1])),
+                  ]);
+                  setDraftRegionBox(finalized);
+                  setBoxDragStart(null);
+                  setBoxDragCurrent(null);
+                  setIsDrawingRegionBox(false);
+                  setReviewFeedOpen(true);
+                  setComposerOpen(true);
+                }}
+                className={`absolute inset-0 z-20 h-full w-full ${
+                  isDrawingRegionBox ? "pointer-events-auto cursor-crosshair bg-black/15" : "pointer-events-none"
+                }`}
+              >
+                {visibleRegionOverlay && (
+                  <>
+                    <rect
+                      x={visibleRegionOverlay.box[0] * 100}
+                      y={visibleRegionOverlay.box[1] * 100}
+                      width={visibleRegionOverlay.box[2] * 100}
+                      height={visibleRegionOverlay.box[3] * 100}
+                      fill={visibleRegionOverlay.fill}
+                      stroke={visibleRegionOverlay.stroke}
+                      strokeWidth="0.45"
+                      strokeDasharray="1.4 0.9"
+                    />
+                    <text
+                      x={visibleRegionOverlay.box[0] * 100 + 0.8}
+                      y={Math.max(3, visibleRegionOverlay.box[1] * 100 - 1.0)}
+                      fill={visibleRegionOverlay.stroke}
+                      fontSize="2.2"
+                      fontFamily="monospace"
+                      fontWeight="bold"
+                    >
+                      {visibleRegionOverlay.label}
+                    </text>
+                  </>
+                )}
+              </svg>
+            )}
+          </div>
 
           {!ready && (
             <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#090d12]/80">
@@ -1321,97 +1779,179 @@ export default function App() {
           )}
         </main>
 
-        <RightInspector
-          project={project}
-          activeScene={activeTimedScene.scene}
-          selection={selection}
-          collisionCount={status?.collisionCount ?? 0}
-          onAutoAvoid={handleAutoAvoid}
-          onUpdatePlace={(placeId, patch: Partial<Place>) => commitProject(updatePlace(project, placeId, patch))}
-          onDeletePlace={(placeId) => {
-            commitProject(deletePlace(project, placeId));
-            setSelection({ kind: "none" });
-          }}
-          onUpdateRoute={(routeId, patch) => commitProject(updateRoute(project, routeId, patch))}
-          onBindRouteKeyword={(routeId, which, keyword) =>
-            commitProject(
-              updateRouteEvent(project, activeTimedScene.scene.id, routeId, { [which]: { keyword } }),
-            )
-          }
-          onDeleteRoute={(routeId) => {
-            commitProject(deleteRoute(project, routeId));
-            setSelection({ kind: "none" });
-          }}
-          onUpdateTerritoryChange={(sceneId, idx, patch: Partial<TerritoryChange>) =>
-            commitProject(updateTerritoryChange(project, sceneId, idx, patch))
-          }
-          onBindTerritoryKeyword={(sceneId, idx, keyword) =>
-            commitProject(updateTerritoryChange(project, sceneId, idx, { at: { keyword } }))
-          }
-          onDeleteTerritoryChange={(sceneId, idx) => {
-            commitProject(deleteTerritoryChange(project, sceneId, idx));
-            setSelection({ kind: "none" });
-          }}
-          onUpdateScene={(sceneId, patch: Partial<Scene>) => commitProject(updateScene(project, sceneId, patch))}
-          getRegionName={(regionId) => engineRef.current?.getRegionName(regionId) ?? regionId}
-          renderMode={project.meta.renderMode}
-          stylePreset={project.map.stylePreset}
-          onChangeStylePreset={(stylePreset) => updateProjectLighting({ stylePreset })}
-          qualityPreset={qualityPreset}
-          onChangeQualityPreset={async (q) => {
-            if (q === qualityPreset) return;
-            setQualityPreset(q);
-            await applyProjectToEngine(project, geoJsonRef.current, q);
-          }}
-          sunAzimuth={project.map.lighting.sunAzimuthDeg}
-          onChangeSunAzimuth={(sunAzimuthDeg) => updateProjectLighting({ sunAzimuthDeg })}
-          sunAltitude={project.map.lighting.sunAltitudeDeg}
-          onChangeSunAltitude={(sunAltitudeDeg) => updateProjectLighting({ sunAltitudeDeg })}
-          exaggeration={project.map.elevation.exaggeration}
-          onChangeExaggeration={(exaggeration) => updateProjectLighting({ exaggeration })}
-          shadowSoftness={project.map.lighting.shadowSoftness}
-          onChangeShadowSoftness={(shadowSoftness) => updateProjectLighting({ shadowSoftness })}
-          ambientOcclusion={project.map.lighting.ambientOcclusion}
-          onChangeAmbientOcclusion={(ambientOcclusion) => updateProjectLighting({ ambientOcclusion })}
-          reliefHeightKm={project.map.elevation.reliefHeightKm}
-          onChangeReliefHeightKm={(reliefHeightKm) => updateProjectLighting({ reliefHeightKm })}
-          encoderLabel={encoderLabel}
-        />
+        {workspaceMode === "review" && reviewFeedOpen && (
+          <ReviewFeedPanel
+            project={project}
+            notes={reviewDoc.notes}
+            currentTime={currentTime}
+            activeSceneId={activeTimedScene.scene.id}
+            activeSceneTitle={activeTimedScene.scene.title}
+            selectedNoteId={selectedNoteId}
+            composerOpen={composerOpen}
+            draftComment={draftComment}
+            draftRegionBox={draftRegionBox}
+            isDrawingBox={isDrawingRegionBox}
+            hotReloadEnabled={hotReloadEnabled}
+            hotReloadStatus={hotReloadStatus}
+            onToggleComposer={(open) => {
+              if (open) setPlaying(false);
+              setComposerOpen(open);
+            }}
+            onChangeDraftComment={setDraftComment}
+            onToggleDrawBox={() => {
+              setPlaying(false);
+              setIsDrawingRegionBox((v) => !v);
+            }}
+            onClearDraftRegionBox={() => setDraftRegionBox(null)}
+            onSubmitNote={handleSubmitReviewNote}
+            onSelectNote={handleSelectReviewNote}
+            onUpdateStatus={(id, nextStatus, reply) =>
+              persistReviewDoc(updateReviewNoteStatus(reviewDoc, id, nextStatus, reply))
+            }
+            onDeleteNote={(id) => {
+              persistReviewDoc(deleteReviewNote(reviewDoc, id));
+              if (selectedNoteId === id) setSelectedNoteId(null);
+            }}
+            onCopyAiPacket={handleCopyAiReviewPacket}
+            onExportNotesJson={handleExportNotesJson}
+            onImportNotesJson={(raw) => {
+              try {
+                const imported = parseReviewNotesJson(raw, project);
+                persistReviewDoc(imported);
+              } catch (err) {
+                alert(`导入备注失败: ${String(err)}`);
+              }
+            }}
+            onToggleHotReload={() => setHotReloadEnabled((v) => !v)}
+            onCollapse={() => setReviewFeedOpen(false)}
+          />
+        )}
+
+        {workspaceMode === "edit" && (
+          <RightInspector
+            project={project}
+            activeScene={activeTimedScene.scene}
+            selection={selection}
+            collisionCount={status?.collisionCount ?? 0}
+            onAutoAvoid={handleAutoAvoid}
+            onUpdatePlace={(placeId, patch: Partial<Place>) => commitProject(updatePlace(project, placeId, patch))}
+            onDeletePlace={(placeId) => {
+              commitProject(deletePlace(project, placeId));
+              setSelection({ kind: "none" });
+            }}
+            onUpdateRoute={(routeId, patch) => commitProject(updateRoute(project, routeId, patch))}
+            onBindRouteKeyword={(routeId, which, keyword) =>
+              commitProject(
+                updateRouteEvent(project, activeTimedScene.scene.id, routeId, { [which]: { keyword } }),
+              )
+            }
+            onDeleteRoute={(routeId) => {
+              commitProject(deleteRoute(project, routeId));
+              setSelection({ kind: "none" });
+            }}
+            onUpdateTerritoryChange={(sceneId, idx, patch: Partial<TerritoryChange>) =>
+              commitProject(updateTerritoryChange(project, sceneId, idx, patch))
+            }
+            onBindTerritoryKeyword={(sceneId, idx, keyword) =>
+              commitProject(updateTerritoryChange(project, sceneId, idx, { at: { keyword } }))
+            }
+            onDeleteTerritoryChange={(sceneId, idx) => {
+              commitProject(deleteTerritoryChange(project, sceneId, idx));
+              setSelection({ kind: "none" });
+            }}
+            onUpdateScene={(sceneId, patch: Partial<Scene>) => commitProject(updateScene(project, sceneId, patch))}
+            getRegionName={(regionId) => engineRef.current?.getRegionName(regionId) ?? regionId}
+            renderMode={project.meta.renderMode}
+            stylePreset={project.map.stylePreset}
+            onChangeStylePreset={(stylePreset) => updateProjectLighting({ stylePreset })}
+            qualityPreset={qualityPreset}
+            onChangeQualityPreset={async (q) => {
+              if (q === qualityPreset) return;
+              setQualityPreset(q);
+              await applyProjectToEngine(project, geoJsonRef.current, q);
+            }}
+            sunAzimuth={project.map.lighting.sunAzimuthDeg}
+            onChangeSunAzimuth={(sunAzimuthDeg) => updateProjectLighting({ sunAzimuthDeg })}
+            sunAltitude={project.map.lighting.sunAltitudeDeg}
+            onChangeSunAltitude={(sunAltitudeDeg) => updateProjectLighting({ sunAltitudeDeg })}
+            exaggeration={project.map.elevation.exaggeration}
+            onChangeExaggeration={(exaggeration) => updateProjectLighting({ exaggeration })}
+            shadowSoftness={project.map.lighting.shadowSoftness}
+            onChangeShadowSoftness={(shadowSoftness) => updateProjectLighting({ shadowSoftness })}
+            ambientOcclusion={project.map.lighting.ambientOcclusion}
+            onChangeAmbientOcclusion={(ambientOcclusion) => updateProjectLighting({ ambientOcclusion })}
+            reliefHeightKm={project.map.elevation.reliefHeightKm}
+            onChangeReliefHeightKm={(reliefHeightKm) => updateProjectLighting({ reliefHeightKm })}
+            encoderLabel={encoderLabel}
+          />
+        )}
       </div>
 
-      {/* Bottom Multi-Track Timeline */}
-      <MultiTrackTimeline
-        project={project}
-        timeline={timeline}
-        activeTimedScene={activeTimedScene}
-        currentTime={currentTime}
-        playing={playing}
-        aspectMode={aspectMode}
-        snapToCaptions={snapToCaptions}
-        selection={selection}
-        onTogglePlay={() => setPlaying((p) => !p)}
-        onScrub={handleScrub}
-        onToggleSnap={() => setSnapToCaptions((v) => !v)}
-        onAddKeyframe={handleAddKeyframe}
-        onResetPortraitCamera={(sid) => commitProject(clearPortraitCameraOverride(project, sid))}
-        onSelectSelection={setSelection}
-        onBindToKeyword={(keyword) => {
-          if (selection.kind === "route") {
-            commitProject(
-              updateRouteEvent(project, activeTimedScene.scene.id, selection.routeId, {
-                from: { keyword },
-              }),
-            );
-          } else if (selection.kind === "territory") {
-            commitProject(
-              updateTerritoryChange(project, selection.sceneId, selection.index, {
-                at: { keyword },
-              }),
-            );
-          }
-        }}
-        getRegionName={(regionId) => engineRef.current?.getRegionName(regionId) ?? regionId}
-      />
+      {/* Bottom Timeline: Minimal Review Timeline (default) vs Precision Multi-Track Timeline (edit) */}
+      {workspaceMode === "review" ? (
+        <MinimalReviewTimeline
+          project={project}
+          timeline={timeline}
+          activeTimedScene={activeTimedScene}
+          currentTime={currentTime}
+          playing={playing}
+          playbackSpeed={playbackSpeed}
+          notes={reviewDoc.notes}
+          selectedNoteId={selectedNoteId}
+          isDrawingBox={isDrawingRegionBox}
+          onTogglePlay={() => setPlaying((p) => !p)}
+          onChangeSpeed={setPlaybackSpeed}
+          onScrub={handleScrub}
+          onStepFrame={(deltaFrames) => {
+            const fps = project.meta.fps || 30;
+            handleScrub(currentTime + deltaFrames / fps);
+          }}
+          onOpenComposer={() => {
+            setPlaying(false);
+            setReviewFeedOpen(true);
+            setComposerOpen(true);
+          }}
+          onToggleDrawBox={() => {
+            setPlaying(false);
+            setReviewFeedOpen(true);
+            setIsDrawingRegionBox((v) => !v);
+          }}
+          onSelectNote={handleSelectReviewNote}
+        />
+      ) : (
+        <MultiTrackTimeline
+          project={project}
+          timeline={timeline}
+          activeTimedScene={activeTimedScene}
+          currentTime={currentTime}
+          playing={playing}
+          aspectMode={aspectMode}
+          snapToCaptions={snapToCaptions}
+          selection={selection}
+          onTogglePlay={() => setPlaying((p) => !p)}
+          onScrub={handleScrub}
+          onToggleSnap={() => setSnapToCaptions((v) => !v)}
+          onAddKeyframe={handleAddKeyframe}
+          onResetPortraitCamera={(sid) => commitProject(clearPortraitCameraOverride(project, sid))}
+          onSelectSelection={setSelection}
+          onBindToKeyword={(keyword) => {
+            if (selection.kind === "route") {
+              commitProject(
+                updateRouteEvent(project, activeTimedScene.scene.id, selection.routeId, {
+                  from: { keyword },
+                }),
+              );
+            } else if (selection.kind === "territory") {
+              commitProject(
+                updateTerritoryChange(project, selection.sceneId, selection.index, {
+                  at: { keyword },
+                }),
+              );
+            }
+          }}
+          getRegionName={(regionId) => engineRef.current?.getRegionName(regionId) ?? regionId}
+        />
+      )}
 
       {covers && (
         <CoverExportModal

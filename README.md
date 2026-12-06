@@ -4,9 +4,10 @@
 >
 > A native, open-source WebGPU desktop editor for creating documentary-grade historical map animations with real elevation data, 60fps real-time 3D hillshade lighting, and hardware-accelerated video export.
 
-**当前阶段**：🎉 **Milestone 1–4（v0.1 → v0.4）全里程碑核心交付全部达标！**
+**当前阶段**：🎉 **Milestone 1–5（v0.1 → v0.5）核心交付全部达标！已进入「极简导演审片台 + Agent 协作改片」阶段**。
 
 - **已完成核心能力**：
+  - **极简导演审片台（M5，默认视图）**：85% 大画布 + 只用于流畅定位/倍速/逐帧与三色插旗的预览时间轴（`M` 一键写备注、`←/→` 逐帧、悬停报时）、`B` 键画布虚线框选（保存归一化 `regionBox` 与像素坐标）、右侧导演审片备注流（🟡待改 / 🟢AI已改待验 / ⚪通过）、一键复制带字幕/框选坐标的 AI 审阅包，以及 Tauri `project_io` 文件热重载监听；顶部可随时一键切换至「精修模式」。
   - **渲染底座（M1）**：4K `z=7`（408 瓦片）Terrarium 高程本地缓存、Natural Earth 岸线/319 湖泊掩码、Cycles 对标版 TSL v2 着色器（`0.5–17.1 ms/帧`）、2D↔2.5D 实时浮雕切换、Rust + FFmpeg `h264_nvenc` / `libx264` 导出。
   - **历史叙事引擎与音频母带（M2）**：一键导入《辛亥革命》39 场工程（27 省边界 + 7 张公有领域历史老照片）、TSL 径向波纹疆域扩散与暖金波前高光、GS(2023)2762 标准南海诸岛联动附图框（实时同步大陆/台湾阵营色）、老照片画中画卡片（Ken Burns 推镜 + 金框字幕）、Rust `audio_mix.rs` 多轨旁白拼接 + BGM 自动包络避让 + 双遍 `-14.0 LUFS` / `<= -1.5 dBTP` 响度混流，以及 `export.rs` HTTP Keep-Alive 帧管道。
   - **可视化编辑器（M3）**：四区工作台、悬浮交互画笔（选择/拖点 `V` · 平移 `H` · 点城市 `P` · 画路线 `R` · 涂省份 `F` · 镜头关键帧 `K`）、80 步撤回/重做与防丢自动保存、四向一键自动避让（`collisionCount -> 0`）、16:9↔9:16 竖屏安全区与独立 `camera916` 运镜覆盖、多轨时间轴字幕关键词一键吸附，以及多比例封面套装（16:9 / 4:3 / 3:4 / 9:16 PNG）一键导出。
@@ -68,12 +69,13 @@ pnpm --filter @mappie/desktop dev
 # 5. 启动完整 Tauri v2 原生桌面端
 pnpm desktop:dev
 
-# 6. 运行自动化 WebGPU 渲染基准与 M2 / M3 / M4 全流程验收
+# 6. 运行自动化 WebGPU 渲染基准与 M2 / M3 / M4 / M5 全流程验收
 pnpm --filter @mappie/desktop build
 pnpm benchmark:export
 pnpm verify:m2
 pnpm verify:m3
 pnpm verify:m4
+pnpm verify:m5
 ```
 
 ---

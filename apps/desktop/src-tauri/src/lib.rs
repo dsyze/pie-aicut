@@ -20,6 +20,8 @@ pub fn run() {
             audio_qc::analyze_audio_qc,
             project_io::read_text_file,
             project_io::write_text_file,
+            project_io::get_file_mtime,
+            project_io::resolve_workspace_review_paths,
             project_io::load_xinhai_sample,
         ])
         .run(tauri::generate_context!())

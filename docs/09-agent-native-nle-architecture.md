@@ -141,11 +141,12 @@ sequenceDiagram
 
 ### Milestone 5（v0.5）：极简「导演审片台」+ 时间轴备注系统
 - **交付**：
-  1. 顶部新增一键切换：**极简审片模式（默认）** ↔ 专业手工微调模式；
-  2. 审片模式重构为 **85% 纯画布 + 极简定位/插旗时间轴（含 `M` 键留备注、`←/→` 逐帧、悬停定位）+ 右侧审片备注流**；
-  3. 支持在画布上随手框选 `regionBox` 并持久化至 `review.notes.json`；
-  4. 新增「一键复制 AI 审阅指令包」（附时间戳、台词、框选坐标与修改意见）及本地工程文件自动热重载监听。
-- **验收 DoD**：打开《辛亥革命》工程，在极简模式下 10 秒内定位 3 个时间点写下备注并框选画面，AI 修改工程 JSON 后画布自动刷新，人类逐条点击绿色旗子复核通过。
+  1. [x] 顶部新增一键切换：**极简审片模式（默认 `review`）** ↔ 精修模式（`edit`），自动触发 `ResizeObserver` 自适应扩展 WebGPU 画布至 ~85% 面积；
+  2. [x] 审片模式重构为极简预览时间轴（`MinimalReviewTimeline`：`M` 键留备注、`←/→` 逐帧、`0.5x–2x` 倍速、悬停报时与三色状态旗子）+ 右侧审片备注流（`ReviewFeedPanel`）；
+  3. [x] 支持在画布上拖拽框选 `regionBox`（独立 SVG 叠加层）并随台词摘要、时间戳持久化至 `review.notes.json`；
+  4. [x] 实现「一键复制给 AI 改片」指令包生成（`buildAiReviewPromptPacket`，附 `1920×1080` / `1080×1920` 像素坐标）及 Rust `project_io`（`get_file_mtime` / `resolve_workspace_review_paths`）外改热重载监听。
+- **验收 DoD**：
+  - [x] 已通过 [`tools/verify-m5.mjs`](../tools/verify-m5.mjs) 无头 WebGPU 全流程自动化验收与视觉复核（`m5-01-director-review-studio.png`、`m5-02-region-box-and-resolved-note.png`，控制台 0 报错；同步复验 `verify-m3.mjs`、`verify-m4.mjs`、Vitest 19/19、Rust `cargo test` 5/5 全部通过）。
 
 ### Milestone 6（v0.6）：内置轻量 MCP Server（8 原语 + 带红框视觉自检）
 - **交付**：

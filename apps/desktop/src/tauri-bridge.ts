@@ -119,6 +119,33 @@ export async function mixAudioAndMux(config: AudioMixConfig): Promise<AudioMixRe
   return invoke<AudioMixResult>("mix_audio_and_mux", { config });
 }
 
+export interface WorkspaceSyncPaths {
+  projectPath: string;
+  notesPath: string;
+}
+
+export async function readTextFile(path: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("readTextFile requires Tauri runtime");
+  }
+  return invoke<string>("read_text_file", { path });
+}
+
+export async function writeTextFile(path: string, content: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("write_text_file", { path, content });
+}
+
+export async function getFileMtime(path: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("get_file_mtime", { path });
+}
+
+export async function resolveWorkspaceReviewPaths(projectId: string): Promise<WorkspaceSyncPaths | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<WorkspaceSyncPaths>("resolve_workspace_review_paths", { projectId });
+}
+
 export async function analyzeAudioQc(path: string): Promise<AudioQcReport> {
   if (!isTauriRuntime()) {
     throw new Error("Rust STFT 音频哨音检测需在 Tauri 桌面端运行");

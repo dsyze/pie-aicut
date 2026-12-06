@@ -1,0 +1,259 @@
+import { useCallback, useRef, useState } from "react";
+import { findSceneAtTime, type MappieProject, type ProjectTimeline, type TimedScene } from "@mappie/schema";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  MessageSquarePlus,
+  Pause,
+  Play,
+  SquareDashedMousePointer,
+} from "lucide-react";
+import { formatTimecode, type ReviewNote } from "../editor/review-notes";
+
+interface MinimalReviewTimelineProps {
+  project: MappieProject;
+  timeline: ProjectTimeline;
+  activeTimedScene: TimedScene;
+  currentTime: number;
+  playing: boolean;
+  playbackSpeed: number;
+  notes: ReviewNote[];
+  selectedNoteId: string | null;
+  isDrawingBox: boolean;
+  onTogglePlay: () => void;
+  onChangeSpeed: (speed: number) => void;
+  onScrub: (tSec: number) => void;
+  onStepFrame: (deltaFrames: number) => void;
+  onOpenComposer: () => void;
+  onToggleDrawBox: () => void;
+  onSelectNote: (note: ReviewNote) => void;
+}
+
+const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
+
+export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const scrubbingRef = useRef(false);
+  const [hoverInfo, setHoverInfo] = useState<{ pct: number; timeSec: number; sceneLabel: string } | null>(null);
+
+  const totalDur = Math.max(0.1, props.timeline.totalDurationSec);
+  const progressPct = Math.max(0, Math.min(100, (props.currentTime / totalDur) * 100));
+
+  const localVoiceSec = props.currentTime - props.activeTimedScene.startSec - props.activeTimedScene.scene.leadSec;
+  const activeCaption =
+    props.activeTimedScene.scene.voice.captions.find(
+      (c) => localVoiceSec >= c.start - 0.15 && localVoiceSec <= c.end + 0.15,
+    )?.text ??
+    props.activeTimedScene.scene.voice.narration.slice(0, 42);
+
+  const timeFromClientX = useCallback(
+    (clientX: number) => {
+      const el = trackRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return null;
+      const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const tSec = pct * totalDur;
+      return { pct: pct * 100, tSec };
+    },
+    [totalDur],
+  );
+
+  return (
+    <footer
+      data-testid="minimal-review-timeline"
+      className="flex h-[108px] shrink-0 flex-col justify-between border-t border-white/10 bg-[#111720] px-5 py-2.5 select-none"
+    >
+      {/* Row 1: Minimal Preview Controls + Scene Context + Quick Review Actions */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            onClick={props.onTogglePlay}
+            title="播放 / 暂停 (Space)"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3f9a8c] text-[#0b1218] transition hover:bg-[#4eb3a3]"
+          >
+            {props.playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
+          </button>
+
+          <div className="flex shrink-0 items-center rounded-md border border-white/10 bg-[#0b1017] p-0.5">
+            <button
+              onClick={() => props.onStepFrame(-1)}
+              title="上一帧 (←)"
+              className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[11px] text-[#cbd5e1] hover:bg-white/10 hover:text-white"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" /> -1帧
+            </button>
+            <button
+              onClick={() => props.onStepFrame(1)}
+              title="下一帧 (→)"
+              className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[11px] text-[#cbd5e1] hover:bg-white/10 hover:text-white"
+            >
+              +1帧 <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <span className="shrink-0 font-mono text-xs font-semibold text-[#f4efe6]">
+            {formatTimecode(props.currentTime)}{" "}
+            <span className="text-[#64748b]">/ {formatTimecode(totalDur)}</span>
+          </span>
+
+          <div className="flex shrink-0 items-center rounded-md border border-white/10 bg-[#0b1017] p-0.5 text-[11px]">
+            {SPEED_OPTIONS.map((sp) => (
+              <button
+                key={sp}
+                onClick={() => props.onChangeSpeed(sp)}
+                className={`rounded px-1.5 py-0.5 font-mono transition ${
+                  props.playbackSpeed === sp
+                    ? "bg-[#222d3b] font-semibold text-[#e8c87a]"
+                    : "text-[#94a3b8] hover:text-white"
+                }`}
+              >
+                {sp}x
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden min-w-0 items-center gap-2 border-l border-white/10 pl-3 md:flex">
+            <span className="shrink-0 rounded bg-[#3f9a8c]/18 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#86d0c2]">
+              {props.activeTimedScene.scene.id}
+              {props.activeTimedScene.scene.title ? ` · ${props.activeTimedScene.scene.title}` : ""}
+            </span>
+            {activeCaption && (
+              <span className="truncate text-xs text-[#94a3b8]">{activeCaption}</span>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Minimal Review Actions (Draw Region Box + Add Note) */}
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            data-testid="btn-draw-region"
+            onClick={props.onToggleDrawBox}
+            title="在画布上框选具体问题区域 (快捷键 B)"
+            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+              props.isDrawingBox
+                ? "border-[#f87171] bg-[#f87171]/20 text-[#fca5a5]"
+                : "border-white/15 bg-[#18202c] text-[#cbd5e1] hover:bg-[#212b3a]"
+            }`}
+          >
+            <SquareDashedMousePointer className="h-3.5 w-3.5" />
+            {props.isDrawingBox ? "拖拽画布中…" : "画布框选 (B)"}
+          </button>
+
+          <button
+            data-testid="btn-add-note"
+            onClick={props.onOpenComposer}
+            title="在当前时间写下导演审片备注 (快捷键 M)"
+            className="flex items-center gap-1.5 rounded-md bg-[#e8c87a] px-3 py-1.5 text-xs font-bold text-[#0b1218] shadow transition hover:bg-[#f2d68d]"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            写备注 (M)
+          </button>
+        </div>
+      </div>
+
+      {/* Row 2: Ultra-Clean Preview Scrubber + 3-Color Review Flags */}
+      <div className="relative flex h-11 items-center">
+        {hoverInfo && (
+          <div
+            style={{ left: `${Math.max(4, Math.min(96, hoverInfo.pct))}%` }}
+            className="pointer-events-none absolute -top-7 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/15 bg-[#0b1017]/95 px-2 py-0.5 font-mono text-[10px] text-[#f4efe6] shadow-lg"
+          >
+            {formatTimecode(hoverInfo.timeSec)} · {hoverInfo.sceneLabel}
+          </div>
+        )}
+
+        <div
+          ref={trackRef}
+          onMouseDown={(e) => {
+            scrubbingRef.current = true;
+            const info = timeFromClientX(e.clientX);
+            if (info) props.onScrub(info.tSec);
+          }}
+          onMouseMove={(e) => {
+            const info = timeFromClientX(e.clientX);
+            if (!info) return;
+            const hit = findSceneAtTime(props.timeline, info.tSec);
+            setHoverInfo({
+              pct: info.pct,
+              timeSec: info.tSec,
+              sceneLabel: hit.scene.title ? `${hit.scene.id} ${hit.scene.title}` : hit.scene.id,
+            });
+            if (scrubbingRef.current) {
+              props.onScrub(info.tSec);
+            }
+          }}
+          onMouseUp={() => {
+            scrubbingRef.current = false;
+          }}
+          onMouseLeave={() => {
+            scrubbingRef.current = false;
+            setHoverInfo(null);
+          }}
+          className="relative h-6 w-full cursor-pointer rounded-md border border-white/10 bg-[#0b1017]"
+        >
+          {/* Scene boundary ticks & active scene highlight */}
+          {props.timeline.scenes.map((ts, idx) => {
+            const leftPct = (ts.startSec / totalDur) * 100;
+            const widthPct = Math.max(0.2, (ts.durationSec / totalDur) * 100);
+            const isCurrent = ts.scene.id === props.activeTimedScene.scene.id;
+            return (
+              <div
+                key={ts.scene.id}
+                style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                className={`pointer-events-none absolute top-0 bottom-0 ${
+                  idx === 0 ? "" : "border-l border-white/10"
+                } ${isCurrent ? "bg-white/[0.06]" : ""}`}
+              />
+            );
+          })}
+
+          {/* Progress bar */}
+          <div
+            style={{ width: `${progressPct}%` }}
+            className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-l-md bg-gradient-to-r from-[#3f9a8c]/35 to-[#3f9a8c]/65"
+          />
+
+          {/* 3-color review flag pins */}
+          {props.notes.map((note) => {
+            const pct = Math.max(0.4, Math.min(99.6, (note.timeSec / totalDur) * 100));
+            const isSelected = note.id === props.selectedNoteId;
+            const colorClass =
+              note.status === "open"
+                ? "border-[#fbbf24] bg-[#f59e0b] text-[#0b1218]"
+                : note.status === "resolved"
+                  ? "border-[#6ee7b7] bg-[#10b981] text-[#0b1218]"
+                  : "border-[#94a3b8] bg-[#475569] text-[#e2e8f0]";
+            return (
+              <button
+                key={note.id}
+                type="button"
+                data-testid={`timeline-flag-${note.id}`}
+                style={{ left: `${pct}%` }}
+                title={`[${note.id}] ${formatTimecode(note.timeSec)} · ${note.comment}`}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onSelectNote(note);
+                }}
+                className={`absolute -top-2 z-10 flex h-5 -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[9px] font-bold shadow transition ${colorClass} ${
+                  isSelected ? "scale-110 ring-2 ring-white" : "opacity-90 hover:scale-105"
+                }`}
+              >
+                <Flag className="h-2.5 w-2.5" />
+                <span>{note.id.replace("r-", "#")}</span>
+              </button>
+            );
+          })}
+
+          {/* Playhead cursor */}
+          <div
+            style={{ left: `${progressPct}%` }}
+            className="pointer-events-none absolute -top-1 -bottom-1 z-20 w-0.5 -translate-x-1/2 bg-[#f8fafc] shadow-[0_0_8px_rgba(255,255,255,0.85)]"
+          />
+        </div>
+      </div>
+    </footer>
+  );
+}
