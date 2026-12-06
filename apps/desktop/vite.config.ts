@@ -65,7 +65,7 @@ function terrariumTileCachePlugin(): Plugin {
     let lastErr: unknown = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const resp = await fetch(remoteUrl);
+        const resp = await fetch(remoteUrl, { signal: AbortSignal.timeout(8000) });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const buf = Buffer.from(await resp.arrayBuffer());
         mkdirSync(cacheDir, { recursive: true });

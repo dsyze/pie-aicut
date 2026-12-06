@@ -8,8 +8,8 @@ mod tiles;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .register_uri_scheme_protocol("mappie-tile", |ctx, request| {
-            tiles::handle_tile_request(ctx.app_handle(), request)
+        .register_asynchronous_uri_scheme_protocol("mappie-tile", |ctx, request, responder| {
+            tiles::handle_tile_request_async(ctx.app_handle().clone(), request, responder);
         })
         .invoke_handler(tauri::generate_handler![
             ffmpeg::probe_ffmpeg,

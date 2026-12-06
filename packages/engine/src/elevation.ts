@@ -54,8 +54,18 @@ export function tauriTerrariumUrl(z: number, x: number, y: number): string {
 
 const memoryTileCache = new Map<string, Promise<DecodedTile>>();
 
-async function loadImageRGBA(url: string): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
-  const resp = await fetch(url, { mode: "cors" });
+async function loadImageRGBA(
+  url: string,
+  timeoutMs = 8000,
+): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let resp: Response;
+  try {
+    resp = await fetch(url, { mode: "cors", signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status} for tile ${url}`);
   }
@@ -87,17 +97,15 @@ async function fetchAndDecodeTile(
   const promise = (async (): Promise<DecodedTile> => {
     let raw: { width: number; height: number; data: Uint8ClampedArray } | null = null;
     let lastErr: unknown = null;
-    for (let attempt = 0; attempt < 2 && !raw; attempt++) {
-      try {
-        raw = await loadImageRGBA(resolveUrl(coord.z, coord.x, coord.y));
-      } catch (err) {
-        lastErr = err;
-        if (fallbackUrl) {
-          try {
-            raw = await loadImageRGBA(fallbackUrl(coord.z, coord.x, coord.y));
-          } catch (fbErr) {
-            lastErr = fbErr;
-          }
+    try {
+      raw = await loadImageRGBA(resolveUrl(coord.z, coord.x, coord.y), 8000);
+    } catch (err) {
+      lastErr = err;
+      if (fallbackUrl) {
+        try {
+          raw = await loadImageRGBA(fallbackUrl(coord.z, coord.x, coord.y), 6000);
+        } catch (fbErr) {
+          lastErr = fbErr;
         }
       }
     }
@@ -267,14 +275,22 @@ export async function buildLaeaElevationGrid(opts: BuildElevationOptions): Promi
   const boundsKm = computeLaeaBoundsFromLonLat(opts.boundsLonLat, opts.lon0, opts.lat0);
   const tiles = tilesCoveringBounds(opts.boundsLonLat, zoom);
 
-  const inHttpBrowser = typeof window !== "undefined" && window.location?.protocol?.startsWith("http");
-  const primaryResolver: TileUrlResolver = opts.isTauri
-    ? tauriTerrariumUrl
-    : inHttpBrowser
-      ? localProxyTerrariumUrl
+  const isLocalHttpServer =
+    typeof window !== "undefined" &&
+    window.location?.protocol === "http:" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  const primaryResolver: TileUrlResolver = isLocalHttpServer
+    ? localProxyTerrariumUrl
+    : opts.isTauri
+      ? tauriTerrariumUrl
       : defaultTerrariumUrl;
-  const fallbackResolver: TileUrlResolver | undefined =
-    opts.isTauri || inHttpBrowser ? defaultTerrariumUrl : undefined;
+  const fallbackResolver: TileUrlResolver | undefined = isLocalHttpServer
+    ? opts.isTauri
+      ? tauriTerrariumUrl
+      : defaultTerrariumUrl
+    : opts.isTauri
+      ? defaultTerrariumUrl
+      : undefined;
 
   let loadedCount = 0;
   const tileMap = new Map<string, DecodedTile>();
@@ -351,6 +367,9 @@ export async function buildLaeaElevationGrid(opts: BuildElevationOptions): Promi
   const hasTiles = tileMap.size > 0;
 
   for (let row = 0; row < height; row++) {
+    if (row > 0 && (row & 127) === 0) {
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
     const v = row * invH1;
     const yKm = minYKm + v * spanY;
     const rowBase = row * width;
