@@ -90,6 +90,7 @@ pnpm verify:m4
 | [06 · 工作台 UI / UX 设计](docs/06-workbench-ui-ux.md) | 四区界面布局、地图画笔、多轨时间轴、16:9↔9:16 竖屏安全区与实时防重叠 |
 | [07 · 路线图与里程碑 (M1–M4)](docs/07-roadmap-and-milestones.md) | 四阶段开发计划、量化验收标准（DoD）与核心技术风险预案 |
 | [08 · 开源许可与合规边界](docs/08-licensing-and-compliance.md) | MIT 许可优势（零 Remotion/Blender 依赖）、自动署名生成与审图合规提示 |
+| [09 · 极简导演审片台与 Agent 协作架构](docs/09-agent-native-nle-architecture.md) | v0.5 → v1.0 极简预览时间轴 + 批注驱动 AI 改片、8 原语 MCP 视觉闭环与通用多图层内核 |
 
 ---
 

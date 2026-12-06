@@ -12,6 +12,7 @@
 6. **[06-workbench-ui-ux.md](06-workbench-ui-ux.md)** — 桌面工作台布局、交互式地图画笔、多轨时间轴、16:9 ↔ 9:16 竖屏一键切换与实时防重叠检查。
 7. **[07-roadmap-and-milestones.md](07-roadmap-and-milestones.md)** — M1–M4 阶段里程碑、硬性验收指标、风险清单与降级预案。
 8. **[08-licensing-and-compliance.md](08-licensing-and-compliance.md)** — 开源协议、数据源许可署名、地图审图合规与独立桌面端分发边界。
+9. **[09-agent-native-nle-architecture.md](09-agent-native-nle-architecture.md)** — **演进蓝图（v0.5 → v1.0）**：极简导演审片台（定位时间轴 + 画布框选备注 + AI 读备注自动改片与热重载）、8 原语 MCP 视觉闭环与多图层底层扩展。
 
 ## 设计原则（开工前冻结的 5 条红线）
 
