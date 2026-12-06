@@ -1,7 +1,7 @@
 import { lonLatToLaeaKm } from "@mappie/geo";
 import type { Faction } from "@mappie/schema";
 import earcut from "earcut";
-import { float, attribute, uniform } from "three/tsl";
+import { attribute, float, length, max, mix, positionLocal, smoothstep, uniform, vec2, vec3 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -38,6 +38,15 @@ interface TerritoryPolygonKm {
   bbox: [number, number, number, number];
 }
 
+export interface TerritoryColorTarget {
+  hex: string;
+  opacity: number;
+  prevHex?: string;
+  prevOpacity?: number;
+  progress?: number;
+  mode?: "fade" | "ripple";
+}
+
 interface TerritoryMeshEntry {
   regionId: string;
   name: string;
@@ -47,8 +56,12 @@ interface TerritoryMeshEntry {
   material: MeshBasicNodeMaterial;
   borderLine: LineSegments;
   borderMat: LineBasicMaterial;
+  uPrevColor: any;
   uColor: any;
+  uPrevOpacity: any;
   uOpacity: any;
+  uProgress: any;
+  uMode: any;
 }
 
 function pointInRing(x: number, y: number, ring: ReadonlyArray<[number, number]>): boolean {
@@ -148,9 +161,49 @@ export class TerritoryLayerManager {
 
       const ownerId = defaultOwners[regionId] ?? String(props["initialOwner"] ?? props["owner"] ?? "qg");
       const hex = initialFactions[ownerId]?.fill ?? "#8a7f68";
-      const c = new Color(hex);
-      const uColor = uniform(c);
-      const uOpacity = uniform(ownerId === "nb" || ownerId === "ru" || ownerId === "other" ? 0.10 : ownerId === "qg" ? 0.24 : 0.38);
+      const initOpacity = ownerId === "nb" || ownerId === "ru" || ownerId === "other" ? 0.10 : ownerId === "qg" ? 0.24 : 0.38;
+
+      // Compute LAEA centroid & max radius for radial ripple transitions
+      let sumX = 0;
+      let sumY = 0;
+      let ptCount = 0;
+      for (const pKm of polygonsKm) {
+        for (const pt of pKm.rings[0] ?? []) {
+          sumX += pt[0];
+          sumY += pt[1];
+          ptCount++;
+        }
+      }
+      const cxKm = ptCount > 0 ? sumX / ptCount : 0;
+      const cyKm = ptCount > 0 ? sumY / ptCount : 0;
+      let maxRadiusKm = 40;
+      for (const pKm of polygonsKm) {
+        for (const pt of pKm.rings[0] ?? []) {
+          const d = Math.hypot(pt[0] - cxKm, pt[1] - cyKm);
+          if (d > maxRadiusKm) maxRadiusKm = d;
+        }
+      }
+
+      const uPrevColor = uniform(new Color(hex));
+      const uColor = uniform(new Color(hex));
+      const uPrevOpacity = uniform(initOpacity);
+      const uOpacity = uniform(initOpacity);
+      const uProgress = uniform(1.0);
+      const uMode = uniform(1.0);
+      const uOriginKm = uniform(vec2(cxKm, cyKm));
+      const uMaxRadiusKm = uniform(maxRadiusKm);
+
+      const distNorm = length(
+        vec2(positionLocal.x.sub(uOriginKm.x), positionLocal.z.negate().sub(uOriginKm.y)),
+      ).div(max(uMaxRadiusKm, float(1.0)));
+      const rippleMask = smoothstep(distNorm.sub(0.16), distNorm.add(0.04), uProgress.mul(1.18));
+      const fadeMask = smoothstep(float(0.0), float(1.0), uProgress);
+      const blendT = mix(fadeMask, rippleMask, uMode);
+      const edgeGlow = rippleMask
+        .mul(float(1.0).sub(rippleMask))
+        .mul(4.0)
+        .mul(uMode)
+        .mul(float(1.0).sub(smoothstep(float(0.92), float(1.0), uProgress)));
 
       const mat = new MeshBasicNodeMaterial();
       mat.side = DoubleSide;
@@ -158,8 +211,8 @@ export class TerritoryLayerManager {
       mat.depthWrite = false;
       mat.depthTest = false;
       mat.blending = NormalBlending;
-      mat.colorNode = uColor;
-      mat.opacityNode = uOpacity;
+      mat.colorNode = mix(uPrevColor, uColor, blendT).add(vec3(0.22, 0.19, 0.08).mul(edgeGlow));
+      mat.opacityNode = mix(uPrevOpacity, uOpacity, blendT);
 
       const mesh = new Mesh(geo, mat);
       mesh.renderOrder = 2;
@@ -187,8 +240,12 @@ export class TerritoryLayerManager {
         material: mat,
         borderLine,
         borderMat,
+        uPrevColor,
         uColor,
+        uPrevOpacity,
         uOpacity,
+        uProgress,
+        uMode,
       });
     }
   }
@@ -231,15 +288,17 @@ export class TerritoryLayerManager {
     return fallbackHit;
   }
 
-  updateColors(
-    regionColors: Record<string, { hex: string; opacity: number }>,
-  ): void {
+  updateColors(regionColors: Record<string, TerritoryColorTarget>): void {
     for (const entry of this.entries) {
       const target = regionColors[entry.regionId];
       if (target) {
+        entry.uPrevColor.value.set(target.prevHex ?? target.hex);
         entry.uColor.value.set(target.hex);
+        entry.uPrevOpacity.value = target.prevOpacity ?? target.opacity;
         entry.uOpacity.value = target.opacity;
-        entry.mesh.visible = target.opacity > 0.01;
+        entry.uProgress.value = target.progress ?? 1.0;
+        entry.uMode.value = target.mode === "fade" ? 0.0 : 1.0;
+        entry.mesh.visible = Math.max(target.opacity, target.prevOpacity ?? 0) > 0.01;
         entry.borderLine.visible = entry.mesh.visible;
       } else {
         entry.mesh.visible = false;

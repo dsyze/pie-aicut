@@ -6,12 +6,20 @@ import { defineConfig, type Plugin } from "vite";
 
 function serveExamplesPlugin(): Plugin {
   const examplesDir = resolve(import.meta.dirname, "../../examples");
+  const mimeOf = (p: string): string => {
+    const low = p.toLowerCase();
+    if (low.endsWith(".jpg") || low.endsWith(".jpeg")) return "image/jpeg";
+    if (low.endsWith(".png")) return "image/png";
+    if (low.endsWith(".webp")) return "image/webp";
+    if (low.endsWith(".mp3")) return "audio/mpeg";
+    return "application/json; charset=utf-8";
+  };
   const handler = (req: any, res: any, next: any) => {
     if (!req.url?.startsWith("/examples/")) return next();
-    const rel = req.url.replace("/examples/", "").split("?")[0];
+    const rel = decodeURIComponent(req.url.replace("/examples/", "").split("?")[0]);
     const target = resolve(examplesDir, rel);
     if (!target.startsWith(examplesDir) || !existsSync(target)) return next();
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Type", mimeOf(target));
     res.end(readFileSync(target));
   };
   return {

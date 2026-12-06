@@ -1,6 +1,21 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MappieProjectSchema, type MappieProject, type Place, type Route, type Scene } from "@mappie/schema";
+import { MappieProjectSchema, type MappieProject, type MediaItem, type Place, type Route, type Scene } from "@mappie/schema";
+
+const XINHAI_PIP_MEDIA: Array<{
+  sceneId: string;
+  id: string;
+  file: string;
+  caption: string;
+}> = [
+  { sceneId: "S03", id: "S03-P01", file: "media/S03-P01.jpg", caption: "孙中山（1905年，东京同盟会成立时期）" },
+  { sceneId: "S12", id: "S12-P01", file: "media/S12-P01.jpg", caption: "黎元洪（湖北军政府都督）" },
+  { sceneId: "S14", id: "S14-P01", file: "media/S14-P01.jpg", caption: "袁世凯（Hubert Vos 油画，1898）" },
+  { sceneId: "S16", id: "S16-P01", file: "media/S16-P01.jpg", caption: "黄兴（战时总司令）" },
+  { sceneId: "S21", id: "S21-P01", file: "media/S21-P01.jpg", caption: "上海光复与江南制造局起义军" },
+  { sceneId: "S29", id: "S29-P01", file: "media/S29-P01.jpg", caption: "孙中山就任中华民国临时大总统" },
+  { sceneId: "S36", id: "S36-P01", file: "media/S36-P01.jpg", caption: "《清帝退位诏书》（1912年2月12日）" },
+];
 
 interface RawVoiceEntry {
   narration: string;
@@ -307,9 +322,21 @@ export function convertXinhaiProject(sourceDir: string): ImportResult {
         to: { pct: re.toPct },
       })),
       visiblePlaces: places.filter((pl) => pl.tier === "capital" || pl.tier === "major").map((pl) => pl.id),
-      pip: [],
+      pip: XINHAI_PIP_MEDIA.filter((m) => m.sceneId === sid).map((m) => ({
+        mediaId: m.id,
+        from: { pct: 0.15 },
+        to: { pct: 0.85 },
+        position: "bottom-right" as const,
+      })),
     };
   });
+
+  const media: MediaItem[] = XINHAI_PIP_MEDIA.map((m) => ({
+    id: m.id,
+    file: m.file,
+    caption: m.caption,
+    license: "Public domain (Wikimedia Commons)",
+  }));
 
   const project = MappieProjectSchema.parse({
     schemaVersion: 1,
@@ -341,7 +368,7 @@ export function convertXinhaiProject(sourceDir: string): ImportResult {
     },
     places,
     routes,
-    media: [],
+    media,
     scenes,
     audio: { targetLufs: -14.0, truePeakDb: -1.5 },
   });
@@ -352,6 +379,13 @@ export function convertXinhaiProject(sourceDir: string): ImportResult {
 export function writeImportedXinhai(sourceDir: string, outDir: string): ImportResult {
   const res = convertXinhaiProject(sourceDir);
   mkdirSync(join(outDir, "geo"), { recursive: true });
+  mkdirSync(join(outDir, "media"), { recursive: true });
+  for (const m of XINHAI_PIP_MEDIA) {
+    const srcImg = join(sourceDir, "public", m.file);
+    if (existsSync(srcImg)) {
+      copyFileSync(srcImg, join(outDir, m.file));
+    }
+  }
   writeFileSync(join(outDir, "project.mappie.json"), JSON.stringify(res.project, null, 2) + "\n", "utf-8");
   writeFileSync(join(outDir, "geo", "territories.geojson"), JSON.stringify(res.territoriesGeoJson) + "\n", "utf-8");
   return res;

@@ -1,3 +1,4 @@
+mod audio_mix;
 mod audio_qc;
 mod export;
 mod ffmpeg;
@@ -15,6 +16,7 @@ pub fn run() {
             export::export_start,
             export::export_finish,
             export::export_cancel,
+            audio_mix::mix_audio_and_mux,
             audio_qc::analyze_audio_qc,
             project_io::read_text_file,
             project_io::write_text_file,

@@ -32,14 +32,17 @@ import {
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
 import {
   renderOverlay2D,
+  type ActivePipState,
   type ActiveRouteState,
   type EditorOverlayHints,
   type RouteHandleScreenPos,
+  type SouthChinaSeaInsetData,
 } from "./overlay-canvas.js";
 import { createTerrainShader, type TerrainUniformHandle } from "./terrain-shader.js";
 import {
   TerritoryLayerManager,
   type GeoJsonFeatureCollection,
+  type TerritoryColorTarget,
   type TerritoryHitResult,
 } from "./territory-layer.js";
 
@@ -103,6 +106,8 @@ export class MapPieEngine {
   private showSafeZone = false;
   private overlayVisible = true;
   private editorHints: EditorOverlayHints = {};
+  private insetData: SouthChinaSeaInsetData | null = null;
+  private mediaImages = new Map<string, HTMLImageElement>();
 
   private lastCollisions: CollisionPair[] = [];
   private lastLabelAnchors: LabelAnchorInput[] = [];
@@ -311,6 +316,33 @@ export class MapPieEngine {
     this.renderCurrent();
   }
 
+  setInsetData(data: SouthChinaSeaInsetData | null): void {
+    this.insetData = data;
+    this.renderCurrent();
+  }
+
+  async preloadProjectMedia(project: MappieProject, baseUrl = ""): Promise<void> {
+    if (typeof Image === "undefined" || project.media.length === 0) return;
+    const prefix = baseUrl.replace(/\/+$/, "");
+    await Promise.all(
+      project.media.map(
+        (m) =>
+          new Promise<void>((resolve) => {
+            const url = m.file.startsWith("http") || m.file.startsWith("/") ? m.file : `${prefix}/${m.file}`;
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.onload = () => {
+              this.mediaImages.set(m.id, img);
+              resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = url;
+          }),
+      ),
+    );
+    this.renderCurrent();
+  }
+
   setManualCamera(override: ManualCameraOverride | null): void {
     this.manualOverride = override;
     this.renderCurrent();
@@ -516,13 +548,13 @@ export class MapPieEngine {
     }
     this.lastActiveCam = activeCam;
 
-    // Update animated territory faction colors across scenes up to currentTimeSec
-    const regionColors: Record<string, { hex: string; opacity: number }> = {};
+    // Update animated territory faction colors (with smooth radial ripple / fade transitions)
+    const regionColors: Record<string, TerritoryColorTarget> = {};
     for (const entry of this.territoryLayer.getRegions()) {
       const faction = this.project.factions[entry.initialOwner];
       if (faction) {
         const op = entry.initialOwner === "nb" || entry.initialOwner === "ru" || entry.initialOwner === "other" ? 0.10 : entry.initialOwner === "qg" ? 0.24 : 0.38;
-        regionColors[entry.regionId] = { hex: faction.fill, opacity: op };
+        regionColors[entry.regionId] = { hex: faction.fill, opacity: op, prevHex: faction.fill, prevOpacity: op, progress: 1.0 };
       }
     }
     for (let sIdx = 0; sIdx <= timed.index; sIdx++) {
@@ -533,7 +565,18 @@ export class MapPieEngine {
         if (this.currentTimeSec >= absStart) {
           const faction = this.project.factions[tc.toFaction];
           if (faction) {
-            regionColors[tc.regionId] = { hex: faction.fill, opacity: tc.toFaction === "pq" ? 0.20 : 0.42 };
+            const prev = regionColors[tc.regionId];
+            const nextOpacity = tc.toFaction === "pq" ? 0.20 : 0.42;
+            const dur = Math.max(0.01, tc.durationSec ?? 0.7);
+            const progress = Math.max(0, Math.min(1, (this.currentTimeSec - absStart) / dur));
+            regionColors[tc.regionId] = {
+              hex: faction.fill,
+              opacity: nextOpacity,
+              prevHex: prev?.hex ?? faction.fill,
+              prevOpacity: prev?.opacity ?? nextOpacity,
+              progress,
+              mode: tc.mode,
+            };
           }
         }
       }
@@ -571,6 +614,36 @@ export class MapPieEngine {
       return [sx, sy, projVec.z >= -1 && projVec.z <= 1];
     };
 
+    // Evaluate active PiP historical photos
+    const activePips: ActivePipState[] = [];
+    for (const pipEv of timed.scene.pip) {
+      const mediaItem = this.project.media.find((m) => m.id === pipEv.mediaId);
+      const image = this.mediaImages.get(pipEv.mediaId);
+      if (!mediaItem || !image) continue;
+      const tFrom = resolveTimeAnchor(pipEv.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tTo = resolveTimeAnchor(pipEv.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      if (localSec < tFrom || localSec > tTo) continue;
+      const span = Math.max(0.1, tTo - tFrom);
+      const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
+      const fadeSec = Math.min(0.35, span * 0.2);
+      const fadeIn = Math.min(1, (localSec - tFrom) / fadeSec);
+      const fadeOut = Math.min(1, (tTo - localSec) / fadeSec);
+      activePips.push({
+        mediaId: pipEv.mediaId,
+        image,
+        caption: mediaItem.caption,
+        position: pipEv.position,
+        progress,
+        opacity: Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut))),
+      });
+    }
+
+    const linkedId = this.project.map.inset.linkedRegionId ?? "zl";
+    const insetColors = {
+      chinaHex: regionColors[linkedId]?.hex ?? this.project.factions["qg"]?.fill ?? "#b9ae99",
+      twHex: regionColors["tw"]?.hex ?? this.project.factions["jpl"]?.fill ?? "#d9508a",
+    };
+
     const ovRes = renderOverlay2D(
       this.overlayCtx,
       this.width,
@@ -581,6 +654,9 @@ export class MapPieEngine {
         localSec,
         widthKm: pose.widthKm,
         activeRoutes,
+        activePips,
+        insetData: this.insetData,
+        insetColors,
         activeCaption,
         showCollisions: this.showCollisions,
         showSafeZone: this.showSafeZone,

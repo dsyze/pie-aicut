@@ -37,7 +37,7 @@ struct ActiveExport {
     out_path: String,
     cancel: Arc<AtomicBool>,
     frames_written: Arc<AtomicU64>,
-    stdin: Mutex<Option<ChildStdin>>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
     child: Mutex<Option<Child>>,
     server_handle: Option<JoinHandle<()>>,
 }
@@ -107,88 +107,131 @@ pub fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     let frames_written = Arc::new(AtomicU64::new(0));
     let expected_bytes = (config.width as usize) * (config.height as usize) * 4;
-
-    let state = Arc::new(ActiveExport {
-        out_path: config.out_path,
-        cancel: cancel.clone(),
-        frames_written: frames_written.clone(),
-        stdin: Mutex::new(Some(stdin)),
-        child: Mutex::new(Some(child)),
-        server_handle: None,
-    });
+    let stdin_arc = Arc::new(Mutex::new(Some(stdin)));
 
     let token_clone = token.clone();
     let cancel_clone = cancel.clone();
     let frames_clone = frames_written.clone();
-    let stdin_ref = Arc::clone(&state);
+    let stdin_ref = Arc::clone(&stdin_arc);
 
     let handle = thread::spawn(move || {
-        for stream_res in listener.incoming() {
+        let mut frame_buf = vec![0u8; expected_bytes];
+        'accept: for stream_res in listener.incoming() {
             if cancel_clone.load(Ordering::Relaxed) {
                 break;
             }
             let Ok(mut stream) = stream_res else { break };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut content_len: usize = 0;
-            let mut auth_ok = false;
-            let mut is_finish = false;
-            let mut line = String::new();
-            let mut first = true;
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-                if first {
-                    first = false;
-                    if trimmed.contains("/finish") {
-                        is_finish = true;
-                    }
-                }
-                if trimmed.is_empty() {
-                    break;
-                }
-                if let Some((k, v)) = trimmed.split_once(':') {
-                    let kl = k.trim().to_ascii_lowercase();
-                    if kl == "content-length" {
-                        content_len = v.trim().parse().unwrap_or(0);
-                    } else if kl == "x-mappie-token" && v.trim() == token_clone {
-                        auth_ok = true;
-                    }
-                }
-                line.clear();
-            }
+            let Ok(stream_clone) = stream.try_clone() else { continue };
+            let mut reader = BufReader::new(stream_clone);
 
-            if !auth_ok {
-                let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
-                continue;
-            }
-            if is_finish {
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-                break;
-            }
-            if content_len == expected_bytes {
-                let mut buf = vec![0u8; content_len];
-                if reader.read_exact(&mut buf).is_ok() {
-                    if let Ok(mut guard) = stdin_ref.stdin.lock() {
-                        if let Some(ref mut pipe) = *guard {
-                            let _ = pipe.write_all(&buf);
-                            frames_clone.fetch_add(1, Ordering::Relaxed);
+            // HTTP/1.1 Keep-Alive loop: handle multiple POST /frame requests over one TCP socket
+            loop {
+                if cancel_clone.load(Ordering::Relaxed) {
+                    break 'accept;
+                }
+                let mut content_len: usize = 0;
+                let mut auth_ok = false;
+                let mut is_finish = false;
+                let mut is_options = false;
+                let mut keep_alive = true;
+                let mut line = String::new();
+                let mut first = true;
+                let mut got_any_line = false;
+
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    got_any_line = true;
+                    let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+                    if first {
+                        first = false;
+                        if trimmed.starts_with("OPTIONS ") {
+                            is_options = true;
+                        }
+                        if trimmed.contains("/finish") {
+                            is_finish = true;
                         }
                     }
-                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n");
+                    if trimmed.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = trimmed.split_once(':') {
+                        let kl = k.trim().to_ascii_lowercase();
+                        let vt = v.trim();
+                        if kl == "content-length" {
+                            content_len = vt.parse().unwrap_or(0);
+                        } else if kl == "x-mappie-token" && vt == token_clone {
+                            auth_ok = true;
+                        } else if kl == "connection" && vt.eq_ignore_ascii_case("close") {
+                            keep_alive = false;
+                        }
+                    }
+                    line.clear();
+                }
+
+                if !got_any_line {
+                    break;
+                }
+
+                if is_options {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-Mappie-Token, Content-Type\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    if !keep_alive {
+                        break;
+                    }
                     continue;
                 }
+
+                if !auth_ok {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    break;
+                }
+
+                if is_finish {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    break 'accept;
+                }
+
+                if content_len == expected_bytes {
+                    if reader.read_exact(&mut frame_buf).is_ok() {
+                        if let Ok(mut guard) = stdin_ref.lock() {
+                            if let Some(ref mut pipe) = *guard {
+                                let _ = pipe.write_all(&frame_buf);
+                                frames_clone.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        let resp = if keep_alive {
+                            b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n"
+                                .as_slice()
+                        } else {
+                            b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                                .as_slice()
+                        };
+                        if stream.write_all(resp).is_err() || !keep_alive {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                );
+                break;
             }
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
         }
     });
 
     // Store active export (replace any stale one)
     let mut global = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
     *global = Some(ActiveExport {
-        out_path: state.out_path.clone(),
+        out_path: config.out_path,
         cancel,
         frames_written,
-        stdin: Mutex::new(state.stdin.lock().unwrap().take()),
-        child: Mutex::new(state.child.lock().unwrap().take()),
+        stdin: stdin_arc,
+        child: Mutex::new(Some(child)),
         server_handle: Some(handle),
     });
     let _ = config.total_frames;

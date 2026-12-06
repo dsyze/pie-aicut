@@ -16,6 +16,25 @@ export interface ActiveRouteState {
   progress: number;
 }
 
+export interface SouthChinaSeaInsetData {
+  w: number;
+  h: number;
+  china: string;
+  tw: string;
+  other: string;
+  dash: string;
+  islands: Array<{ name: string; label: [number, number]; dots: Array<[number, number]> }>;
+}
+
+export interface ActivePipState {
+  mediaId: string;
+  image: HTMLImageElement;
+  caption: string;
+  position: "top-right" | "bottom-right" | "top-left";
+  progress: number;
+  opacity: number;
+}
+
 export interface EditorOverlayHints {
   selectedPlaceId?: string | null;
   selectedRouteId?: string | null;
@@ -34,6 +53,9 @@ export interface OverlayRenderState {
   localSec: number;
   widthKm: number;
   activeRoutes: ActiveRouteState[];
+  activePips?: ActivePipState[];
+  insetData?: SouthChinaSeaInsetData | null;
+  insetColors?: { chinaHex: string; twHex: string };
   activeCaption: string | null;
   showCollisions: boolean;
   showSafeZone: boolean;
@@ -62,6 +84,24 @@ const SERIF_FONT = `"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun
 const SANS_FONT = `"Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif`;
 
 const routeCache = new WeakMap<Route, SampledPolyline>();
+const insetPathCache = new WeakMap<
+  SouthChinaSeaInsetData,
+  { china: Path2D; tw: Path2D; other: Path2D; dash: Path2D }
+>();
+
+function getInsetPaths(data: SouthChinaSeaInsetData) {
+  let cached = insetPathCache.get(data);
+  if (!cached) {
+    cached = {
+      china: new Path2D(data.china),
+      tw: new Path2D(data.tw),
+      other: new Path2D(data.other),
+      dash: new Path2D(data.dash),
+    };
+    insetPathCache.set(data, cached);
+  }
+  return cached;
+}
 
 function getSampledRoute(route: Route, lon0: number, lat0: number): SampledPolyline {
   const cached = routeCache.get(route);
@@ -452,6 +492,147 @@ export function renderOverlay2D(
       curY += 24 * scale;
     }
     ctx.restore();
+  }
+
+  // 3b. Linked South China Sea Inset Box (for wide 16:9 views when project.map.inset.enabled)
+  if (project.map.inset.enabled && state.insetData && width > height && typeof Path2D !== "undefined") {
+    const inset = state.insetData;
+    const paths = getInsetPaths(inset);
+    const boxW = Math.round(210 * scale);
+    const boxH = Math.round(boxW * (inset.h / inset.w));
+    const sxInset = boxW / inset.w;
+    const padX = Math.round(36 * scale);
+    const padY = Math.round(34 * scale);
+    const ix = project.map.inset.position === "bottom-right" ? width - padX - boxW : padX;
+    const iy = height - padY - boxH;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+    ctx.shadowBlur = 14 * scale;
+    ctx.fillStyle = "#142334";
+    ctx.fillRect(ix, iy, boxW, boxH);
+    ctx.shadowBlur = 0;
+
+    ctx.beginPath();
+    ctx.rect(ix, iy, boxW, boxH);
+    ctx.clip();
+
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.scale(sxInset, sxInset);
+
+    ctx.fillStyle = "#5f6b74";
+    ctx.fill(paths.other);
+
+    ctx.fillStyle = state.insetColors?.chinaHex ?? "#b9ae99";
+    ctx.fill(paths.china);
+
+    ctx.fillStyle = state.insetColors?.twHex ?? "#d9508a";
+    ctx.fill(paths.tw);
+
+    ctx.strokeStyle = "#dfd2b4";
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = "round";
+    ctx.stroke(paths.dash);
+
+    ctx.fillStyle = state.insetColors?.chinaHex ?? "#e6d9b8";
+    ctx.font = `600 10.5px ${SERIF_FONT}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (const isl of inset.islands) {
+      for (const [dx, dy] of isl.dots) {
+        ctx.beginPath();
+        ctx.arc(dx, dy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "rgba(12, 20, 30, 0.9)";
+      ctx.strokeText(isl.name, isl.label[0] + 4, isl.label[1]);
+      ctx.fillStyle = "#ebe6dc";
+      ctx.fillText(isl.name, isl.label[0] + 4, isl.label[1]);
+      ctx.fillStyle = state.insetColors?.chinaHex ?? "#e6d9b8";
+    }
+    ctx.restore();
+
+    // Inset title badge & thin gold frame
+    ctx.font = `700 ${Math.round(13 * scale)}px ${SERIF_FONT}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.lineWidth = 3 * scale;
+    ctx.strokeStyle = "rgba(8, 12, 18, 0.85)";
+    ctx.strokeText("南海诸岛", ix + 8 * scale, iy + 7 * scale);
+    ctx.fillStyle = "#e8c87a";
+    ctx.fillText("南海诸岛", ix + 8 * scale, iy + 7 * scale);
+
+    ctx.strokeStyle = "#c9b07a";
+    ctx.lineWidth = 2 * scale;
+    ctx.strokeRect(ix, iy, boxW, boxH);
+    ctx.restore();
+  }
+
+  // 3c. Historical Photo PiP Cards (smooth fade + subtle Ken Burns zoom + gold documentary border)
+  if (state.activePips && state.activePips.length > 0) {
+    for (const pip of state.activePips) {
+      if (pip.opacity <= 0.01 || !pip.image.complete || pip.image.naturalWidth === 0) continue;
+      const cardW = Math.round(520 * scale);
+      const cardH = Math.round(292 * scale);
+      const marginX = Math.round(44 * scale);
+      let cx = width - marginX - cardW;
+      let cy = height - Math.round(145 * scale) - cardH;
+      if (pip.position === "top-right") {
+        cy = Math.round(38 * scale);
+      } else if (pip.position === "top-left") {
+        cx = marginX;
+        cy = Math.round(38 * scale);
+      }
+
+      ctx.save();
+      ctx.globalAlpha = pip.opacity;
+      ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+      ctx.shadowBlur = 24 * scale;
+      ctx.shadowOffsetY = 8 * scale;
+      ctx.fillStyle = "#0b0f14";
+      ctx.fillRect(cx, cy, cardW, cardH);
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cx, cy, cardW, cardH);
+      ctx.clip();
+
+      // Cover fit + subtle Ken Burns zoom (1.0 -> 1.07)
+      const zoom = 1.0 + 0.07 * pip.progress;
+      const imgAspect = pip.image.naturalWidth / Math.max(1, pip.image.naturalHeight);
+      const boxAspect = cardW / cardH;
+      let drawW = cardW * zoom;
+      let drawH = cardH * zoom;
+      if (imgAspect > boxAspect) {
+        drawW = drawH * imgAspect;
+      } else {
+        drawH = drawW / imgAspect;
+      }
+      const drawX = cx + (cardW - drawW) / 2;
+      const drawY = cy + (cardH - drawH) / 2;
+      ctx.drawImage(pip.image, drawX, drawY, drawW, drawH);
+
+      if (pip.caption) {
+        const barH = Math.round(32 * scale);
+        ctx.fillStyle = "rgba(10, 14, 20, 0.78)";
+        ctx.fillRect(cx, cy + cardH - barH, cardW, barH);
+        ctx.font = `600 ${Math.round(14 * scale)}px ${SANS_FONT}`;
+        ctx.fillStyle = "#f4efe6";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(pip.caption, cx + 12 * scale, cy + cardH - barH / 2);
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = "#e8c87a";
+      ctx.lineWidth = 3 * scale;
+      ctx.strokeRect(cx, cy, cardW, cardH);
+      ctx.restore();
+    }
   }
 
   // 4. Bottom documentary subtitle caption

@@ -1305,7 +1305,50 @@
       "widthPx": 4.5
     }
   ],
-  "media": [],
+  "media": [
+    {
+      "id": "S03-P01",
+      "file": "media/S03-P01.jpg",
+      "caption": "孙中山（1905年，东京同盟会成立时期）",
+      "license": "Public domain (Wikimedia Commons)"
+    },
+    {
+      "id": "S12-P01",
+      "file": "media/S12-P01.jpg",
+      "caption": "黎元洪（湖北军政府都督）",
+      "license": "Public domain (Wikimedia Commons)"
+    },
+    {
+      "id": "S14-P01",
+      "file": "media/S14-P01.jpg",
+      "caption": "袁世凯（Hubert Vos 油画，1898）",
+      "license": "Public domain (Wikimedia Commons)"
+    },
+    {
+      "id": "S16-P01",
+      "file": "media/S16-P01.jpg",
+      "caption": "黄兴（战时总司令）",
+      "license": "Public domain (Wikimedia Commons)"
+    },
+    {
+      "id": "S21-P01",
+      "file": "media/S21-P01.jpg",
+      "caption": "上海光复与江南制造局起义军",
+      "license": "Public domain (Wikimedia Commons)"
+    },
+    {
+      "id": "S29-P01",
+      "file": "media/S29-P01.jpg",
+      "caption": "孙中山就任中华民国临时大总统",
+      "license": "Public domain (Wikimedia Commons)"
+    },
+    {
+      "id": "S36-P01",
+      "file": "media/S36-P01.jpg",
+      "caption": "《清帝退位诏书》（1912年2月12日）",
+      "license": "Public domain (Wikimedia Commons)"
+    }
+  ],
   "scenes": [
     {
       "id": "S01",
@@ -1685,7 +1728,18 @@
         "chongqing",
         "chengdu"
       ],
-      "pip": []
+      "pip": [
+        {
+          "mediaId": "S03-P01",
+          "from": {
+            "pct": 0.15
+          },
+          "to": {
+            "pct": 0.85
+          },
+          "position": "bottom-right"
+        }
+      ]
     },
     {
       "id": "S04",
@@ -2809,7 +2863,18 @@
         "chongqing",
         "chengdu"
       ],
-      "pip": []
+      "pip": [
+        {
+          "mediaId": "S12-P01",
+          "from": {
+            "pct": 0.15
+          },
+          "to": {
+            "pct": 0.85
+          },
+          "position": "bottom-right"
+        }
+      ]
     },
     {
       "id": "S13",
@@ -3044,7 +3109,18 @@
         "chongqing",
         "chengdu"
       ],
-      "pip": []
+      "pip": [
+        {
+          "mediaId": "S14-P01",
+          "from": {
+            "pct": 0.15
+          },
+          "to": {
+            "pct": 0.85
+          },
+          "position": "bottom-right"
+        }
+      ]
     },
     {
       "id": "S15",
@@ -3309,7 +3385,18 @@
         "chongqing",
         "chengdu"
       ],
-      "pip": []
+      "pip": [
+        {
+          "mediaId": "S16-P01",
+          "from": {
+            "pct": 0.15
+          },
+          "to": {
+            "pct": 0.85
+          },
+          "position": "bottom-right"
+        }
+      ]
     },
     {
       "id": "S17",
@@ -4002,7 +4089,18 @@
         "chongqing",
         "chengdu"
       ],
-      "pip": []
+      "pip": [
+        {
+          "mediaId": "S21-P01",
+          "from": {
+            "pct": 0.15
+          },
+          "to": {
+            "pct": 0.85
+          },
+          "position": "bottom-right"
+        }
+      ]
     },
     {
       "id": "S22",
@@ -5045,7 +5143,18 @@
         "chongqing",
         "chengdu"
       ],
-      "pip": []
+      "pip": [
+        {
+          "mediaId": "S29-P01",
+          "from": {
+            "pct": 0.15
+          },
+          "to": {
+            "pct": 0.85
+          },
+          "position": "bottom-right"
+        }
+      ]
     },
     {
       "id": "S30",
@@ -5922,7 +6031,18 @@
         "chongqing",
         "chengdu"
       ],
-      "pip": []
+      "pip": [
+        {
+          "mediaId": "S36-P01",
+          "from": {
+            "pct": 0.15
+          },
+          "to": {
+            "pct": 0.85
+          },
+          "position": "bottom-right"
+        }
+      ]
     },
     {
       "id": "S37",

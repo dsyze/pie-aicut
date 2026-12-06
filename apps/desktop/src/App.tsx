@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MapPieEngine, type EngineStatus, type GeoJsonFeatureCollection, type WaterGeoPack } from "@mappie/engine";
+import {
+  MapPieEngine,
+  type EngineStatus,
+  type GeoJsonFeatureCollection,
+  type SouthChinaSeaInsetData,
+  type WaterGeoPack,
+} from "@mappie/engine";
 import {
   computeProjectTimeline,
   createChinaStarterProject,
@@ -94,6 +100,16 @@ function loadAsiaWaterPack(): Promise<WaterGeoPack | null> {
       .catch(() => null);
   }
   return waterPackPromise;
+}
+
+let insetPackPromise: Promise<SouthChinaSeaInsetData | null> | null = null;
+function loadSouthChinaSeaInset(): Promise<SouthChinaSeaInsetData | null> {
+  if (!insetPackPromise) {
+    insetPackPromise = fetch("/geodata/south-china-sea-inset.json")
+      .then((r) => (r.ok ? (r.json() as Promise<SouthChinaSeaInsetData>) : null))
+      .catch(() => null);
+  }
+  return insetPackPromise;
 }
 
 type DragInteraction =
@@ -222,7 +238,12 @@ export default function App() {
   }, [project, ready]);
 
   const applyProjectToEngine = useCallback(
-    async (nextProject: MappieProject, geoJson: GeoJsonFeatureCollection | null, qOverride?: QualityPreset) => {
+    async (
+      nextProject: MappieProject,
+      geoJson: GeoJsonFeatureCollection | null,
+      qOverride?: QualityPreset,
+      mediaBaseUrl = "",
+    ) => {
       const engine = engineRef.current;
       if (!engine) return;
       const q = qOverride ?? qualityRef.current;
@@ -232,7 +253,8 @@ export default function App() {
 
       setReady(false);
       setLoadingMsg(`正在加载 Natural Earth 水系与 Terrarium ${cfg.label} 高程瓦片...`);
-      const waterGeo = await loadAsiaWaterPack();
+      const [waterGeo, insetData] = await Promise.all([loadAsiaWaterPack(), loadSouthChinaSeaInset()]);
+      engine.setInsetData(insetData);
       const grid = await engine.loadProject(nextProject, geoJson, {
         isTauri: isTauriRuntime(),
         gridWidth: cfg.width,
@@ -243,6 +265,7 @@ export default function App() {
           setLoadingMsg(`正在加载 Terrarium 高程瓦片 (${loaded}/${total})...`);
         },
       });
+      await engine.preloadProjectMedia(nextProject, mediaBaseUrl);
       const freshHist = createHistory(nextProject);
       historyRef.current = freshHist;
       setHistory(freshHist);
@@ -502,7 +525,7 @@ export default function App() {
             const bundle = await loadXinhaiFromHost();
             const parsed = MappieProjectSchema.parse(JSON.parse(bundle.projectJson));
             const geo = bundle.territoriesGeojson ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection) : null;
-            await applyProjectToEngine(parsed, geo);
+            await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported");
           }
           setSampleKey(key);
           return engine.getStatus();
@@ -752,7 +775,7 @@ export default function App() {
       const parsed = MappieProjectSchema.parse(JSON.parse(bundle.projectJson));
       const geo = bundle.territoriesGeojson ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection) : null;
       setSampleKey("xinhai");
-      await applyProjectToEngine(parsed, geo);
+      await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported");
     } catch (err) {
       alert(String(err));
     }

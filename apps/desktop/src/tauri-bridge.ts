@@ -66,6 +66,42 @@ export async function finishExportSession(): Promise<ExportResult> {
   return invoke<ExportResult>("export_finish");
 }
 
+export interface VoiceClipSpec {
+  file: string;
+  startSec: number;
+  durationSec: number;
+}
+
+export interface BgmSpec {
+  file: string;
+  loopBgm?: boolean;
+  duckGain?: number;
+  openGain?: number;
+  fadeSec?: number;
+}
+
+export interface AudioMixConfig {
+  videoPath: string;
+  outPath: string;
+  outNoBgmPath?: string;
+  totalDurationSec: number;
+  voiceClips: VoiceClipSpec[];
+  bgm?: BgmSpec;
+  targetLufs?: number;
+  truePeakDb?: number;
+}
+
+export interface AudioMixResult {
+  outPath: string;
+  outNoBgmPath: string | null;
+  integratedLufs: number;
+  truePeakDb: number;
+}
+
 export async function cancelExportSession(): Promise<void> {
   return invoke<void>("export_cancel");
+}
+
+export async function mixAudioAndMux(config: AudioMixConfig): Promise<AudioMixResult> {
+  return invoke<AudioMixResult>("mix_audio_and_mux", { config });
 }
