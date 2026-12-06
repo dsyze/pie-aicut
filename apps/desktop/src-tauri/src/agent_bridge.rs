@@ -1,0 +1,798 @@
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeInfo {
+    pub running: bool,
+    pub port: u16,
+    pub url: String,
+    pub mcp_url: String,
+    pub discovery_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeRequestEvent {
+    pub request_id: String,
+    pub command: String,
+    pub params: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct BridgeReply {
+    pub ok: bool,
+    pub data: Value,
+    pub error: Option<String>,
+}
+
+pub struct HttpOut {
+    pub status_code: u16,
+    pub status_text: &'static str,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+}
+
+static BRIDGE_INFO: Mutex<Option<BridgeInfo>> = Mutex::new(None);
+static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
+
+fn pending_map() -> &'static Mutex<HashMap<String, mpsc::Sender<BridgeReply>>> {
+    static MAP: OnceLock<Mutex<HashMap<String, mpsc::Sender<BridgeReply>>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn discovery_file_path() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    home.join(".mappie-studio").join("bridge.json")
+}
+
+/// Start the embedded local HTTP + MCP bridge on 127.0.0.1:17420 (or fallback free port).
+pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
+    if let Ok(guard) = BRIDGE_INFO.lock() {
+        if guard.is_some() {
+            return;
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:17420")
+        .or_else(|_| TcpListener::bind("127.0.0.1:0"));
+    let Ok(listener) = listener else {
+        eprintln!("[agent_bridge] Failed to bind local loopback port");
+        return;
+    };
+
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(17420);
+    let url = format!("http://127.0.0.1:{port}");
+    let mcp_url = format!("{url}/mcp");
+    let disc_path = discovery_file_path();
+
+    let info = BridgeInfo {
+        running: true,
+        port,
+        url: url.clone(),
+        mcp_url: mcp_url.clone(),
+        discovery_path: disc_path.to_string_lossy().to_string(),
+    };
+
+    if let Some(parent) = disc_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let disc_payload = json!({
+        "running": true,
+        "port": port,
+        "url": url,
+        "mcpUrl": mcp_url,
+        "restEndpoints": [
+            "GET /api/health",
+            "GET /api/review/notes?status=open",
+            "GET /api/project/context?t=241.6",
+            "GET /api/frame?t=241.6&noteId=r-001&format=png",
+            "GET /api/strip?start=235&end=255&count=4&format=png",
+            "POST /api/project/patch",
+            "POST /api/review/notes/{id}/resolve",
+            "GET /api/qc",
+            "POST /mcp"
+        ],
+        "pid": std::process::id()
+    });
+    let _ = fs::write(
+        &disc_path,
+        serde_json::to_string_pretty(&disc_payload).unwrap_or_default(),
+    );
+
+    if let Ok(mut guard) = BRIDGE_INFO.lock() {
+        *guard = Some(info);
+    }
+
+    thread::spawn(move || {
+        for stream_res in listener.incoming() {
+            let Ok(stream) = stream_res else { break };
+            let app_clone = app.clone();
+            thread::spawn(move || {
+                serve_connection(stream, move |command, params| {
+                    dispatch_to_frontend(&app_clone, command, params)
+                });
+            });
+        }
+    });
+}
+
+fn dispatch_to_frontend<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    params: Value,
+) -> BridgeReply {
+    let seq = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
+    let req_id = format!("bridge-{}-{seq}", std::process::id());
+    let (tx, rx) = mpsc::channel::<BridgeReply>();
+
+    if let Ok(mut map) = pending_map().lock() {
+        map.insert(req_id.clone(), tx);
+    } else {
+        return BridgeReply {
+            ok: false,
+            data: Value::Null,
+            error: Some("Pending bridge mutex poisoned".into()),
+        };
+    }
+
+    let evt = BridgeRequestEvent {
+        request_id: req_id.clone(),
+        command: command.to_string(),
+        params,
+    };
+
+    if let Err(err) = app.emit("mappie://bridge-request", evt) {
+        if let Ok(mut map) = pending_map().lock() {
+            map.remove(&req_id);
+        }
+        return BridgeReply {
+            ok: false,
+            data: Value::Null,
+            error: Some(format!("Failed to emit bridge event to UI: {err}")),
+        };
+    }
+
+    match rx.recv_timeout(Duration::from_secs(15)) {
+        Ok(reply) => reply,
+        Err(_) => {
+            if let Ok(mut map) = pending_map().lock() {
+                map.remove(&req_id);
+            }
+            BridgeReply {
+                ok: false,
+                data: Value::Null,
+                error: Some("Timed out waiting for Studio frontend response".into()),
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_bridge_info() -> Option<BridgeInfo> {
+    BRIDGE_INFO.lock().ok().and_then(|g| g.clone())
+}
+
+#[tauri::command]
+pub fn agent_bridge_respond(
+    request_id: String,
+    ok: bool,
+    data: Value,
+    error: Option<String>,
+) -> Result<(), String> {
+    let sender = {
+        let mut map = pending_map()
+            .lock()
+            .map_err(|_| "Pending bridge mutex poisoned".to_string())?;
+        map.remove(&request_id)
+    };
+    if let Some(tx) = sender {
+        let _ = tx.send(BridgeReply { ok, data, error });
+    }
+    Ok(())
+}
+
+pub fn serve_connection<F>(mut stream: TcpStream, dispatch: F)
+where
+    F: Fn(&str, Value) -> BridgeReply,
+{
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let Ok(cloned) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(cloned);
+
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let req_trimmed = request_line.trim_end_matches(&['\r', '\n'][..]);
+    let mut parts = req_trimmed.split_whitespace();
+    let method = parts.next().unwrap_or("GET");
+    let path_and_query = parts.next().unwrap_or("/");
+
+    let mut content_len: usize = 0;
+    let mut line = String::new();
+    while reader.read_line(&mut line).unwrap_or(0) > 0 {
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            }
+        }
+        line.clear();
+    }
+
+    let mut body = vec![0u8; content_len.min(16 * 1024 * 1024)];
+    if !body.is_empty() && reader.read_exact(&mut body).is_err() {
+        let _ = write_http_response(
+            &mut stream,
+            json_out(400, "Bad Request", json!({ "ok": false, "error": "Incomplete body" })),
+        );
+        return;
+    }
+
+    let out = handle_http_request(method, path_and_query, &body, &dispatch);
+    let _ = write_http_response(&mut stream, out);
+}
+
+fn write_http_response(stream: &mut TcpStream, out: HttpOut) -> std::io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\nConnection: close\r\n\r\n",
+        out.status_code,
+        out.status_text,
+        out.content_type,
+        out.body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(&out.body)?;
+    stream.flush()
+}
+
+fn json_out(status_code: u16, status_text: &'static str, value: Value) -> HttpOut {
+    HttpOut {
+        status_code,
+        status_text,
+        content_type: "application/json; charset=utf-8",
+        body: serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+    }
+}
+
+fn parse_query(query: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        map.insert(percent_decode(k), percent_decode(v));
+    }
+    map
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut val: u32 = 0;
+    let mut valb: i32 = -8;
+    for &b in input.as_bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let d = match b {
+            b'A'..=b'Z' => (b - b'A') as u32,
+            b'a'..=b'z' => (b - b'a' + 26) as u32,
+            b'0'..=b'9' => (b - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err(format!("Invalid base64 byte: {b}")),
+        };
+        val = (val << 6) | d;
+        valb += 6;
+        if valb >= 0 {
+            out.push(((val >> valb) & 0xFF) as u8);
+            valb -= 8;
+        }
+    }
+    Ok(out)
+}
+
+pub fn mcp_tools_schema() -> Value {
+    json!([
+        {
+            "name": "studio_health",
+            "description": "Inspect MapPie Studio live state, active project, aspect ratio, open review note count, and label collision count.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "review_list_notes",
+            "description": "List director review notes written on the timeline, including timestamps, caption context, normalized canvas regionBox, and status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "status": { "type": "string", "enum": ["open", "resolved", "approved", "all"], "default": "open" }
+                }
+            }
+        },
+        {
+            "name": "project_get_context",
+            "description": "Get compact JSON context (scene config, camera keyframes, visible places, active routes, factions) around a given timeSec or sceneId.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeSec": { "type": "number" },
+                    "sceneId": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "render_frame_at",
+            "description": "Render the real WebGPU frame at timeSec as PNG. If noteId has a regionBox, overlays a crisp dashed box for visual inspection.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeSec": { "type": "number" },
+                    "noteId": { "type": "string" },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
+                    "width": { "type": "integer", "default": 1280 }
+                },
+                "required": ["timeSec"]
+            }
+        },
+        {
+            "name": "render_strip",
+            "description": "Render a 2-column storyboard contact sheet PNG across [startSec, endSec] to inspect motion and transitions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "startSec": { "type": "number" },
+                    "endSec": { "type": "number" },
+                    "count": { "type": "integer", "default": 4 },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16"] }
+                },
+                "required": ["startSec", "endSec"]
+            }
+        },
+        {
+            "name": "project_apply_patch",
+            "description": "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack and refreshing the WebGPU canvas immediately).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ops": { "type": "array", "items": { "type": "object" } },
+                    "summary": { "type": "string" }
+                },
+                "required": ["ops"]
+            }
+        },
+        {
+            "name": "review_mark_resolved",
+            "description": "Mark a director review note as resolved (green flag waiting for human approval) and attach agentReply.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "noteId": { "type": "string" },
+                    "reply": { "type": "string" },
+                    "status": { "type": "string", "enum": ["open", "resolved", "approved"], "default": "resolved" }
+                },
+                "required": ["noteId", "reply"]
+            }
+        },
+        {
+            "name": "qc_check",
+            "description": "Run deterministic collision detection and historical narration polyphone pre-flight scan.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeSec": { "type": "number" }
+                }
+            }
+        }
+    ])
+}
+
+pub fn handle_http_request<F>(
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+    dispatch: &F,
+) -> HttpOut
+where
+    F: Fn(&str, Value) -> BridgeReply,
+{
+    if method.eq_ignore_ascii_case("OPTIONS") {
+        return HttpOut {
+            status_code: 204,
+            status_text: "No Content",
+            content_type: "text/plain",
+            body: Vec::new(),
+        };
+    }
+
+    let (path, query_str) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
+    let q = parse_query(query_str);
+
+    // 1. Standard MCP JSON-RPC 2.0 endpoint
+    if method.eq_ignore_ascii_case("POST") && path == "/mcp" {
+        let Ok(rpc) = serde_json::from_slice::<Value>(body) else {
+            return json_out(
+                400,
+                "Bad Request",
+                json!({ "jsonrpc": "2.0", "id": Value::Null, "error": { "code": -32700, "message": "Invalid JSON" } }),
+            );
+        };
+        let rpc_id = rpc.get("id").cloned().unwrap_or(Value::Null);
+        let rpc_method = rpc.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        let rpc_params = rpc.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        if rpc_method == "notifications/initialized" {
+            return HttpOut {
+                status_code: 202,
+                status_text: "Accepted",
+                content_type: "application/json",
+                body: Vec::new(),
+            };
+        }
+        if rpc_method == "initialize" {
+            return json_out(
+                200,
+                "OK",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": { "tools": {} },
+                        "serverInfo": { "name": "mappie-studio", "version": "0.6.0" }
+                    }
+                }),
+            );
+        }
+        if rpc_method == "tools/list" {
+            return json_out(
+                200,
+                "OK",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": { "tools": mcp_tools_schema() }
+                }),
+            );
+        }
+        if rpc_method == "tools/call" {
+            let tool_name = rpc_params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = rpc_params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let reply = dispatch(tool_name, args);
+            if !reply.ok {
+                return json_out(
+                    200,
+                    "OK",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "isError": true,
+                            "content": [{ "type": "text", "text": reply.error.unwrap_or_else(|| "Bridge error".into()) }]
+                        }
+                    }),
+                );
+            }
+
+            if (tool_name == "render_frame_at" || tool_name == "render_strip")
+                && reply.data.get("base64").and_then(|v| v.as_str()).is_some()
+            {
+                let b64 = reply.data.get("base64").and_then(|v| v.as_str()).unwrap_or("");
+                let mut meta = reply.data.clone();
+                if let Some(obj) = meta.as_object_mut() {
+                    obj.remove("base64");
+                }
+                return json_out(
+                    200,
+                    "OK",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "content": [
+                                { "type": "image", "data": b64, "mimeType": "image/png" },
+                                { "type": "text", "text": serde_json::to_string_pretty(&meta).unwrap_or_default() }
+                            ]
+                        }
+                    }),
+                );
+            }
+
+            return json_out(
+                200,
+                "OK",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "content": [{ "type": "text", "text": serde_json::to_string_pretty(&reply.data).unwrap_or_default() }]
+                    }
+                }),
+            );
+        }
+
+        return json_out(
+            200,
+            "OK",
+            json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "error": { "code": -32601, "message": format!("Method not found: {rpc_method}") }
+            }),
+        );
+    }
+
+    // 2. Concise REST endpoints for direct curl / script Agents
+    if method.eq_ignore_ascii_case("GET") && path == "/api/health" {
+        let reply = dispatch("studio_health", json!({}));
+        if reply.ok {
+            return json_out(200, "OK", reply.data);
+        }
+        return json_out(
+            200,
+            "OK",
+            json!({ "ok": true, "bridgeReady": true, "frontendReady": false, "note": reply.error }),
+        );
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/review/notes" {
+        let status = q.get("status").cloned().unwrap_or_else(|| "open".to_string());
+        return rest_reply(dispatch("review_list_notes", json!({ "status": status })));
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/project/context" {
+        let mut p = serde_json::Map::new();
+        if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
+            p.insert("timeSec".to_string(), json!(t));
+        }
+        if let Some(sid) = q.get("sceneId") {
+            p.insert("sceneId".to_string(), json!(sid));
+        }
+        return rest_reply(dispatch("project_get_context", Value::Object(p)));
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/frame" {
+        let mut p = serde_json::Map::new();
+        if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
+            p.insert("timeSec".to_string(), json!(t));
+        }
+        if let Some(nid) = q.get("noteId") {
+            p.insert("noteId".to_string(), json!(nid));
+        }
+        if let Some(asp) = q.get("aspect") {
+            p.insert("aspect".to_string(), json!(asp));
+        }
+        if let Some(w) = q.get("width").and_then(|s| s.parse::<u64>().ok()) {
+            p.insert("width".to_string(), json!(w));
+        }
+        let reply = dispatch("render_frame_at", Value::Object(p));
+        let want_png = q.get("format").map(|f| f == "png").unwrap_or(false);
+        if want_png && reply.ok {
+            if let Some(b64) = reply.data.get("base64").and_then(|v| v.as_str()) {
+                if let Ok(png_bytes) = decode_base64(b64) {
+                    return HttpOut {
+                        status_code: 200,
+                        status_text: "OK",
+                        content_type: "image/png",
+                        body: png_bytes,
+                    };
+                }
+            }
+        }
+        return rest_reply(reply);
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/strip" {
+        let start = q.get("start").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+        let end = q.get("end").and_then(|s| s.parse::<f64>().ok()).unwrap_or(start + 10.0);
+        let count = q.get("count").and_then(|s| s.parse::<u64>().ok()).unwrap_or(4);
+        let mut p = json!({ "startSec": start, "endSec": end, "count": count });
+        if let Some(asp) = q.get("aspect") {
+            if let Some(obj) = p.as_object_mut() {
+                obj.insert("aspect".to_string(), json!(asp));
+            }
+        }
+        let reply = dispatch("render_strip", p);
+        let want_png = q.get("format").map(|f| f == "png").unwrap_or(false);
+        if want_png && reply.ok {
+            if let Some(b64) = reply.data.get("base64").and_then(|v| v.as_str()) {
+                if let Ok(png_bytes) = decode_base64(b64) {
+                    return HttpOut {
+                        status_code: 200,
+                        status_text: "OK",
+                        content_type: "image/png",
+                        body: png_bytes,
+                    };
+                }
+            }
+        }
+        return rest_reply(reply);
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/project/patch" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("project_apply_patch", params));
+    }
+
+    if method.eq_ignore_ascii_case("POST")
+        && path.starts_with("/api/review/notes/")
+        && path.ends_with("/resolve")
+    {
+        let note_id = path
+            .trim_start_matches("/api/review/notes/")
+            .trim_end_matches("/resolve")
+            .trim_matches('/');
+        let mut params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        if let Some(obj) = params.as_object_mut() {
+            obj.insert("noteId".to_string(), json!(note_id));
+        }
+        return rest_reply(dispatch("review_mark_resolved", params));
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/qc" {
+        let mut p = serde_json::Map::new();
+        if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
+            p.insert("timeSec".to_string(), json!(t));
+        }
+        return rest_reply(dispatch("qc_check", Value::Object(p)));
+    }
+
+    json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
+}
+
+fn rest_reply(reply: BridgeReply) -> HttpOut {
+    if reply.ok {
+        json_out(200, "OK", reply.data)
+    } else {
+        json_out(
+            400,
+            "Bad Request",
+            json!({ "ok": false, "error": reply.error.unwrap_or_else(|| "Bridge error".into()) }),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_base64_png_signature() {
+        let raw = decode_base64("iVBORw0KGgo=").expect("valid base64");
+        assert_eq!(&raw[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+    }
+
+    #[test]
+    fn mcp_initialize_and_tools_list_return_eight_tools() {
+        let noop = |_cmd: &str, _p: Value| BridgeReply {
+            ok: true,
+            data: json!({ "ok": true }),
+            error: None,
+        };
+        let init_out = handle_http_request(
+            "POST",
+            "/mcp",
+            br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            &noop,
+        );
+        assert_eq!(init_out.status_code, 200);
+        let init_val: Value = serde_json::from_slice(&init_out.body).unwrap();
+        assert_eq!(init_val["result"]["serverInfo"]["name"], "mappie-studio");
+
+        let list_out = handle_http_request(
+            "POST",
+            "/mcp",
+            br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            &noop,
+        );
+        let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
+        let tools = list_val["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 8);
+    }
+
+    #[test]
+    fn http_roundtrip_serves_rest_png_and_mcp_tool_call() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                serve_connection(stream, |cmd, _params| {
+                    if cmd == "render_frame_at" {
+                        BridgeReply {
+                            ok: true,
+                            data: json!({
+                                "mimeType": "image/png",
+                                "base64": "iVBORw0KGgo=",
+                                "width": 1280,
+                                "height": 720
+                            }),
+                            error: None,
+                        }
+                    } else {
+                        BridgeReply {
+                            ok: true,
+                            data: json!({ "count": 1, "notes": [{ "id": "r-001" }] }),
+                            error: None,
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut s1 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        s1.write_all(b"GET /api/frame?t=10&format=png HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut resp1 = Vec::new();
+        s1.read_to_end(&mut resp1).unwrap();
+        let split_pos = resp1.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let hdr1 = std::str::from_utf8(&resp1[..split_pos]).unwrap();
+        let body1 = &resp1[split_pos + 4..];
+        assert!(hdr1.contains("200 OK"));
+        assert!(hdr1.contains("image/png"));
+        assert_eq!(&body1[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let mut s2 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        let rpc_body = br#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"review_list_notes","arguments":{"status":"open"}}}"#;
+        let req2 = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            rpc_body.len()
+        );
+        s2.write_all(req2.as_bytes()).unwrap();
+        s2.write_all(rpc_body).unwrap();
+        let mut resp2 = String::new();
+        s2.read_to_string(&mut resp2).unwrap();
+        assert!(resp2.contains("200 OK"));
+        assert!(resp2.contains("r-001"));
+
+        srv.join().unwrap();
+    }
+}

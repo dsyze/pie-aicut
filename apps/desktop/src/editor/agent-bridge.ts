@@ -1,0 +1,391 @@
+import {
+  computeProjectTimeline,
+  findSceneAtTime,
+  MappieProjectSchema,
+  type CameraKeyframe,
+  type Faction,
+  type LabelOffset,
+  type MappieProject,
+  type Place,
+  type Scene,
+  type StylePreset,
+} from "@mappie/schema";
+import { scanProjectPolyphones } from "./polyphone-qc";
+import {
+  addPlaceToScene,
+  applyPlaceLabelOffsets,
+  updateFaction,
+  updatePlace,
+  updateScene,
+} from "./project-ops";
+import {
+  findCaptionAtTime,
+  type RegionBox,
+  type ReviewNote,
+  type ReviewNotesDocument,
+  type ReviewNoteStatus,
+} from "./review-notes";
+
+export type ProjectPatchOp =
+  | { op: "auto_avoid_labels" }
+  | { op: "update_place"; placeId: string; patch: Partial<Place> }
+  | { op: "add_place"; sceneId: string; place: Place }
+  | { op: "update_scene"; sceneId: string; patch: Partial<Scene> }
+  | {
+      op: "update_camera_keyframe";
+      sceneId: string;
+      index: number;
+      patch: Partial<CameraKeyframe>;
+      aspect?: "16:9" | "9:16";
+    }
+  | { op: "update_faction"; factionId: string; patch: Partial<Faction> }
+  | {
+      op: "update_lighting";
+      patch: {
+        renderMode?: "2d" | "2.5d";
+        stylePreset?: StylePreset;
+        sunAzimuthDeg?: number;
+        sunAltitudeDeg?: number;
+        exaggeration?: number;
+        reliefHeightKm?: number;
+        shadowSoftness?: number;
+        ambientOcclusion?: number;
+      };
+    }
+  | { op: "replace_project"; project: MappieProject };
+
+export interface BridgeActivityEntry {
+  id: string;
+  timestamp: string;
+  command: string;
+  summary: string;
+  ok: boolean;
+}
+
+export interface AgentBridgeHost {
+  getProject: () => MappieProject;
+  commitProject: (next: MappieProject, summary?: string) => void;
+  getAutoAvoidOffsets: () => Record<string, LabelOffset>;
+  getCollisionCount: () => number;
+  getReviewDoc: () => ReviewNotesDocument;
+  updateReviewStatus: (
+    noteId: string,
+    status: ReviewNoteStatus,
+    agentReply?: string,
+  ) => ReviewNote | null;
+  captureFrameForAgent: (
+    timeSec: number,
+    opts?: {
+      aspect?: "16:9" | "9:16";
+      width?: number;
+      highlightBox?: RegionBox;
+      highlightLabel?: string;
+      showCollisions?: boolean;
+    },
+  ) => { base64: string; width: number; height: number; collisionCount: number };
+  captureStoryboardStrip: (
+    startSec: number,
+    endSec: number,
+    count?: number,
+    aspect?: "16:9" | "9:16",
+  ) => { base64: string; width: number; height: number; timestamps: number[] };
+  getCurrentTimeSec: () => number;
+  renderAt: (timeSec: number) => number;
+  getAspectMode: () => "16:9" | "9:16";
+  getWorkspaceMode: () => "review" | "edit";
+}
+
+export function applyProjectPatchOps(
+  project: MappieProject,
+  ops: ProjectPatchOp[],
+  getAutoAvoidOffsets?: () => Record<string, LabelOffset>,
+): { ok: true; project: MappieProject; appliedCount: number } | { ok: false; error: string } {
+  let cur = project;
+  for (const op of ops) {
+    if (op.op === "auto_avoid_labels") {
+      if (getAutoAvoidOffsets) {
+        cur = applyPlaceLabelOffsets(cur, getAutoAvoidOffsets());
+      }
+    } else if (op.op === "update_place") {
+      cur = updatePlace(cur, op.placeId, op.patch);
+    } else if (op.op === "add_place") {
+      cur = addPlaceToScene(cur, op.sceneId, op.place);
+    } else if (op.op === "update_scene") {
+      cur = updateScene(cur, op.sceneId, op.patch);
+    } else if (op.op === "update_camera_keyframe") {
+      const targetAspect = op.aspect ?? "16:9";
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) => {
+          if (sc.id !== op.sceneId) return sc;
+          const track = targetAspect === "9:16" ? [...(sc.camera916 ?? sc.camera)] : [...sc.camera];
+          const existing = track[op.index];
+          if (!existing) return sc;
+          track[op.index] = { ...existing, ...op.patch };
+          return targetAspect === "9:16"
+            ? { ...sc, camera916: track }
+            : { ...sc, camera: track };
+        }),
+      };
+    } else if (op.op === "update_faction") {
+      cur = updateFaction(cur, op.factionId, op.patch);
+    } else if (op.op === "update_lighting") {
+      cur = {
+        ...cur,
+        meta: {
+          ...cur.meta,
+          renderMode: op.patch.renderMode ?? cur.meta.renderMode,
+        },
+        map: {
+          ...cur.map,
+          stylePreset: op.patch.stylePreset ?? cur.map.stylePreset,
+          elevation: {
+            ...cur.map.elevation,
+            exaggeration: op.patch.exaggeration ?? cur.map.elevation.exaggeration,
+            reliefHeightKm: op.patch.reliefHeightKm ?? cur.map.elevation.reliefHeightKm,
+          },
+          lighting: {
+            sunAzimuthDeg: op.patch.sunAzimuthDeg ?? cur.map.lighting.sunAzimuthDeg,
+            sunAltitudeDeg: op.patch.sunAltitudeDeg ?? cur.map.lighting.sunAltitudeDeg,
+            shadowSoftness: op.patch.shadowSoftness ?? cur.map.lighting.shadowSoftness,
+            ambientOcclusion: op.patch.ambientOcclusion ?? cur.map.lighting.ambientOcclusion,
+          },
+        },
+      };
+    } else if (op.op === "replace_project") {
+      cur = op.project;
+    }
+  }
+
+  const parsed = MappieProjectSchema.safeParse(cur);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+      .join("; ");
+    return { ok: false, error: `工程校验失败: ${details}` };
+  }
+
+  return { ok: true, project: parsed.data, appliedCount: ops.length };
+}
+
+export function executeAgentBridgeCommand(
+  command: string,
+  params: Record<string, unknown>,
+  host: AgentBridgeHost,
+): { ok: true; data: unknown; summary: string } | { ok: false; error: string } {
+  const project = host.getProject();
+  const reviewDoc = host.getReviewDoc();
+
+  if (command === "studio_health" || command === "health") {
+    const tl = computeProjectTimeline(project);
+    return {
+      ok: true,
+      data: {
+        ok: true,
+        bridgeReady: true,
+        frontendReady: true,
+        projectId: project.meta.id,
+        projectTitle: project.meta.title,
+        sceneCount: project.scenes.length,
+        totalDurationSec: Number(tl.totalDurationSec.toFixed(2)),
+        currentTimeSec: Number(host.getCurrentTimeSec().toFixed(2)),
+        aspect: host.getAspectMode(),
+        workspaceMode: host.getWorkspaceMode(),
+        openReviewNotes: reviewDoc.notes.filter((n) => n.status === "open").length,
+        resolvedReviewNotes: reviewDoc.notes.filter((n) => n.status === "resolved").length,
+        collisionCount: host.getCollisionCount(),
+      },
+      summary: "健康状态检查",
+    };
+  }
+
+  if (command === "review_list_notes") {
+    const rawStatus = typeof params.status === "string" ? params.status : "open";
+    const notes =
+      rawStatus === "all"
+        ? reviewDoc.notes
+        : reviewDoc.notes.filter((n) => n.status === rawStatus);
+    return {
+      ok: true,
+      data: {
+        projectId: reviewDoc.projectId,
+        projectTitle: reviewDoc.projectTitle,
+        filter: rawStatus,
+        count: notes.length,
+        notes,
+      },
+      summary: `读取审片备注 (${rawStatus}: ${notes.length} 条)`,
+    };
+  }
+
+  if (command === "project_get_context") {
+    const tl = computeProjectTimeline(project);
+    const reqSceneId = typeof params.sceneId === "string" ? params.sceneId : undefined;
+    const reqTime = typeof params.timeSec === "number" ? params.timeSec : host.getCurrentTimeSec();
+    const timed = reqSceneId
+      ? (tl.scenes.find((s) => s.scene.id === reqSceneId) ?? findSceneAtTime(tl, reqTime))
+      : findSceneAtTime(tl, reqTime);
+
+    const visibleSet = new Set(timed.scene.visiblePlaces);
+    const visiblePlaces = project.places.filter((p) => visibleSet.has(p.id));
+    const routeIds = new Set(timed.scene.routeEvents.map((e) => e.routeId));
+    const activeRoutes = project.routes.filter((r) => routeIds.has(r.id));
+
+    return {
+      ok: true,
+      data: {
+        projectId: project.meta.id,
+        projectTitle: project.meta.title,
+        renderMode: project.meta.renderMode,
+        stylePreset: project.map.stylePreset,
+        totalDurationSec: Number(tl.totalDurationSec.toFixed(2)),
+        window: {
+          startSec: Number(timed.startSec.toFixed(2)),
+          endSec: Number(timed.endSec.toFixed(2)),
+          durationSec: Number(timed.durationSec.toFixed(2)),
+        },
+        scene: timed.scene,
+        visiblePlaces,
+        activeRoutes,
+        factions: project.factions,
+        collisionCount: host.getCollisionCount(),
+      },
+      summary: `读取场景上下文 (${timed.scene.id})`,
+    };
+  }
+
+  if (command === "render_frame_at") {
+    const timeSec =
+      typeof params.timeSec === "number" && Number.isFinite(params.timeSec)
+        ? Math.max(0, params.timeSec)
+        : host.getCurrentTimeSec();
+    const noteId = typeof params.noteId === "string" && params.noteId.trim() ? params.noteId.trim() : undefined;
+    const note = noteId ? reviewDoc.notes.find((n) => n.id === noteId) : undefined;
+    const aspect =
+      params.aspect === "9:16" || params.aspect === "16:9"
+        ? params.aspect
+        : note?.aspect ?? host.getAspectMode();
+    const width =
+      typeof params.width === "number" && Number.isFinite(params.width) ? params.width : 1280;
+
+    const frame = host.captureFrameForAgent(timeSec, {
+      aspect,
+      width,
+      highlightBox: note?.regionBox,
+      highlightLabel: note ? `${note.id} (${note.sceneId})` : undefined,
+      showCollisions: true,
+    });
+    const ctx = findCaptionAtTime(project, timeSec);
+    return {
+      ok: true,
+      data: {
+        mimeType: "image/png",
+        base64: frame.base64,
+        width: frame.width,
+        height: frame.height,
+        timeSec: Number(timeSec.toFixed(2)),
+        sceneId: ctx.sceneId,
+        sceneTitle: ctx.sceneTitle,
+        captionExcerpt: ctx.captionExcerpt,
+        noteId: note?.id ?? null,
+        collisionCount: frame.collisionCount,
+      },
+      summary: `渲染帧截图 @ ${timeSec.toFixed(1)}s${note ? ` (叠加 ${note.id} 框选)` : ""}`,
+    };
+  }
+
+  if (command === "render_strip") {
+    const tl = computeProjectTimeline(project);
+    const startSec =
+      typeof params.startSec === "number" && Number.isFinite(params.startSec)
+        ? Math.max(0, params.startSec)
+        : 0;
+    const endSec =
+      typeof params.endSec === "number" && Number.isFinite(params.endSec)
+        ? Math.min(tl.totalDurationSec, Math.max(startSec + 0.2, params.endSec))
+        : Math.min(tl.totalDurationSec, startSec + 10);
+    const count =
+      typeof params.count === "number" && Number.isFinite(params.count) ? params.count : 4;
+    const aspect =
+      params.aspect === "9:16" || params.aspect === "16:9" ? params.aspect : host.getAspectMode();
+    const strip = host.captureStoryboardStrip(startSec, endSec, count, aspect);
+    return {
+      ok: true,
+      data: {
+        mimeType: "image/png",
+        base64: strip.base64,
+        width: strip.width,
+        height: strip.height,
+        timestamps: strip.timestamps,
+      },
+      summary: `生成分镜预览条 (${strip.timestamps.length} 帧: ${startSec.toFixed(1)}s~${endSec.toFixed(1)}s)`,
+    };
+  }
+
+  if (command === "project_apply_patch") {
+    const ops = Array.isArray(params.ops) ? (params.ops as ProjectPatchOp[]) : [];
+    const summary =
+      typeof params.summary === "string" && params.summary.trim()
+        ? params.summary.trim()
+        : `AI 执行 ${ops.length} 项修改`;
+    if (ops.length === 0) {
+      return { ok: false, error: "ops 数组不能为空" };
+    }
+    const patched = applyProjectPatchOps(project, ops, host.getAutoAvoidOffsets);
+    if (!patched.ok) {
+      return patched;
+    }
+    host.commitProject(patched.project, summary);
+    return {
+      ok: true,
+      data: {
+        ok: true,
+        appliedCount: patched.appliedCount,
+        collisionCount: host.getCollisionCount(),
+        summary,
+      },
+      summary,
+    };
+  }
+
+  if (command === "review_mark_resolved") {
+    const noteId = typeof params.noteId === "string" ? params.noteId.trim() : "";
+    if (!noteId) return { ok: false, error: "缺少 noteId" };
+    const status: ReviewNoteStatus =
+      params.status === "open" || params.status === "approved" ? params.status : "resolved";
+    const reply =
+      typeof params.reply === "string" && params.reply.trim() ? params.reply.trim() : "AI 已完成修改";
+    const updated = host.updateReviewStatus(noteId, status, reply);
+    if (!updated) {
+      return { ok: false, error: `未找到审片备注 ${noteId}` };
+    }
+    return {
+      ok: true,
+      data: updated,
+      summary: `更新备注 ${noteId} 为 ${status}`,
+    };
+  }
+
+  if (command === "qc_check") {
+    const timeSec =
+      typeof params.timeSec === "number" && Number.isFinite(params.timeSec)
+        ? params.timeSec
+        : undefined;
+    const collisionCount =
+      timeSec !== undefined ? host.renderAt(timeSec) : host.getCollisionCount();
+    const polyphones = scanProjectPolyphones(project);
+    const highRiskCount = polyphones.filter((p) => p.severity === "high").length;
+    return {
+      ok: true,
+      data: {
+        collisionCount,
+        polyphoneCount: polyphones.length,
+        highRiskCount,
+        polyphones: polyphones.slice(0, 30),
+      },
+      summary: `质检完成 (碰撞 ${collisionCount}, 多音字 ${polyphones.length})`,
+    };
+  }
+
+  return { ok: false, error: `未知 Bridge 指令: ${command}` };
+}

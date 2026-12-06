@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export interface FfmpegCapabilities {
   available: boolean;
@@ -144,6 +145,49 @@ export async function getFileMtime(path: string): Promise<number> {
 export async function resolveWorkspaceReviewPaths(projectId: string): Promise<WorkspaceSyncPaths | null> {
   if (!isTauriRuntime()) return null;
   return invoke<WorkspaceSyncPaths>("resolve_workspace_review_paths", { projectId });
+}
+
+export interface BridgeInfo {
+  running: boolean;
+  port: number;
+  url: string;
+  mcpUrl: string;
+  discoveryPath: string;
+}
+
+export interface BridgeRequestPayload {
+  requestId: string;
+  command: string;
+  params: Record<string, unknown>;
+}
+
+export async function getBridgeInfo(): Promise<BridgeInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<BridgeInfo | null>("get_bridge_info");
+}
+
+export async function respondToBridgeRequest(payload: {
+  requestId: string;
+  ok: boolean;
+  data: unknown;
+  error?: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("agent_bridge_respond", {
+    requestId: payload.requestId,
+    ok: payload.ok,
+    data: payload.data ?? null,
+    error: payload.error ?? null,
+  });
+}
+
+export async function listenBridgeRequests(
+  handler: (req: BridgeRequestPayload) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<BridgeRequestPayload>("mappie://bridge-request", (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function analyzeAudioQc(path: string): Promise<AudioQcReport> {

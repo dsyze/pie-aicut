@@ -32,6 +32,7 @@ import {
   Monitor,
   Mountain,
   PanelRightOpen,
+  Radio,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -40,6 +41,7 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
+import { AgentBridgeModal } from "./components/AgentBridgeModal";
 import { AiCoCreateModal } from "./components/AiCoCreateModal";
 import { AudioPolyphoneQcModal } from "./components/AudioPolyphoneQcModal";
 import { CoverExportModal } from "./components/CoverExportModal";
@@ -50,6 +52,11 @@ import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
 import { WikimediaPickerModal } from "./components/WikimediaPickerModal";
+import {
+  executeAgentBridgeCommand,
+  type AgentBridgeHost,
+  type BridgeActivityEntry,
+} from "./editor/agent-bridge";
 import {
   addReviewNote,
   buildAiReviewPromptPacket,
@@ -109,14 +116,18 @@ import {
 } from "./editor/types";
 import {
   finishExportSession,
+  getBridgeInfo,
   getFileMtime,
   isTauriRuntime,
+  listenBridgeRequests,
   loadXinhaiFromHost,
   probeFfmpeg,
   readTextFile,
   resolveWorkspaceReviewPaths,
+  respondToBridgeRequest,
   startExportSession,
   writeTextFile,
+  type BridgeInfo,
   type WorkspaceSyncPaths,
 } from "./tauri-bridge";
 
@@ -218,7 +229,10 @@ export default function App() {
   const [snapToCaptions, setSnapToCaptions] = useState(true);
   const [showCameraPath, setShowCameraPath] = useState(true);
   const [covers, setCovers] = useState<CoverRenderItem[] | null>(null);
-  const [activeModal, setActiveModal] = useState<"none" | "ai" | "qc" | "wikimedia">("none");
+  const [activeModal, setActiveModal] = useState<"none" | "ai" | "qc" | "wikimedia" | "bridge">("none");
+  const [bridgeInfo, setBridgeInfo] = useState<BridgeInfo | null>(null);
+  const [bridgeActivities, setBridgeActivities] = useState<BridgeActivityEntry[]>([]);
+  const [agentToast, setAgentToast] = useState<string | null>(null);
 
   const qualityRef = useRef<QualityPreset>("z7");
   const geoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
@@ -875,6 +889,148 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [commitProject, hotReloadEnabled, persistReviewDoc, ready]);
 
+  // Milestone 6: Live Local Port Agent Bridge (Tauri native HTTP/MCP or Vite preview long-poll mirror)
+  useEffect(() => {
+    let disposed = false;
+    let toastTimer: number | null = null;
+
+    const showToast = (msg: string) => {
+      setAgentToast(msg);
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => setAgentToast(null), 4500);
+    };
+
+    const runCommand = (command: string, params: Record<string, unknown>) => {
+      const host: AgentBridgeHost = {
+        getProject: () => historyRef.current.present,
+        commitProject: (next) => {
+          commitProject(next);
+          engineRef.current?.renderAt(currentTimeRef.current);
+        },
+        getAutoAvoidOffsets: () => engineRef.current?.computeAutoAvoidOffsets() ?? {},
+        getCollisionCount: () => engineRef.current?.getStatus().collisionCount ?? 0,
+        getReviewDoc: () => reviewDocRef.current,
+        updateReviewStatus: (noteId, nextStatus, agentReply) => {
+          const updatedDoc = updateReviewNoteStatus(reviewDocRef.current, noteId, nextStatus, agentReply);
+          persistReviewDoc(updatedDoc);
+          return updatedDoc.notes.find((n) => n.id === noteId) ?? null;
+        },
+        captureFrameForAgent: (tSec, opts) => {
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          return engineRef.current.captureFrameForAgent(tSec, opts);
+        },
+        captureStoryboardStrip: (s0, s1, count, aspect) => {
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          return engineRef.current.captureStoryboardStrip(s0, s1, count, aspect);
+        },
+        getCurrentTimeSec: () => currentTimeRef.current,
+        renderAt: (tSec) => {
+          const st = engineRef.current?.renderAt(tSec);
+          if (st) setStatus(st);
+          return st?.collisionCount ?? 0;
+        },
+        getAspectMode: () => aspectRef.current,
+        getWorkspaceMode: () => workspaceModeRef.current,
+      };
+
+      const res = executeAgentBridgeCommand(command, params, host);
+      const ts = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      setBridgeActivities((prev) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: ts,
+          command,
+          summary: res.ok ? res.summary : res.error,
+          ok: res.ok,
+        },
+        ...prev.slice(0, 29),
+      ]);
+      if (res.ok && (command === "project_apply_patch" || command === "review_mark_resolved")) {
+        showToast(`AI 直连更新：${res.summary}（Ctrl+Z 可撤回）`);
+      }
+      return res;
+    };
+
+    if (isTauriRuntime()) {
+      let unlisten: (() => void) | null = null;
+      void (async () => {
+        unlisten = await listenBridgeRequests(async (req) => {
+          const res = runCommand(req.command, req.params ?? {});
+          await respondToBridgeRequest({
+            requestId: req.requestId,
+            ok: res.ok,
+            data: res.ok ? res.data : null,
+            error: res.ok ? undefined : res.error,
+          });
+        });
+        const info = await getBridgeInfo();
+        if (!disposed && info) {
+          setBridgeInfo(info);
+        }
+      })();
+      return () => {
+        disposed = true;
+        if (toastTimer !== null) window.clearTimeout(toastTimer);
+        if (unlisten) unlisten();
+      };
+    }
+
+    // Browser dev/preview fallback: long-poll Vite middleware so `node tools/verify-m6.mjs` or curl works seamlessly
+    const origin = window.location.origin;
+    const portNum = Number(window.location.port) || 5176;
+    setBridgeInfo({
+      running: true,
+      port: portNum,
+      url: origin,
+      mcpUrl: `${origin}/mcp`,
+      discoveryPath: "Browser Preview Mirror Bridge",
+    });
+
+    const ctrl = new AbortController();
+    void (async () => {
+      while (!disposed) {
+        try {
+          const resp = await fetch("/__bridge/poll", { signal: ctrl.signal });
+          if (disposed) break;
+          if (resp.status === 204 || !resp.ok) {
+            if (!resp.ok) await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          const job = (await resp.json()) as {
+            requestId: string;
+            command: string;
+            params: Record<string, unknown>;
+          };
+          const res = runCommand(job.command, job.params ?? {});
+          await fetch("/__bridge/reply", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              requestId: job.requestId,
+              ok: res.ok,
+              data: res.ok ? res.data : null,
+              error: res.ok ? undefined : res.error,
+            }),
+            signal: ctrl.signal,
+          });
+        } catch {
+          if (disposed || ctrl.signal.aborted) break;
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+      ctrl.abort();
+    };
+  }, [commitProject, persistReviewDoc]);
+
   // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1466,6 +1622,16 @@ export default function App() {
           )}
 
           <button
+            data-testid="btn-bridge-modal"
+            onClick={() => setActiveModal("bridge")}
+            title="本地 AI 端口直连 & 内置 MCP Server 控制台"
+            className="flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300 hover:bg-emerald-500/20"
+          >
+            <Radio className="h-3 w-3 text-emerald-400" />
+            <span>Bridge :{bridgeInfo?.port ?? 17420}</span>
+          </button>
+
+          <button
             onClick={handleExportMp4}
             className="flex items-center gap-1.5 rounded-md bg-[#3f9a8c] px-3 py-1 font-semibold text-[#0b1218] hover:bg-[#4eb3a3]"
           >
@@ -1777,6 +1943,15 @@ export default function App() {
               {exportProgress}
             </div>
           )}
+
+          {agentToast && (
+            <div
+              data-testid="agent-live-toast"
+              className="pointer-events-none absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-md border border-emerald-400/50 bg-[#0d171c]/95 px-4 py-1.5 font-mono text-xs text-emerald-200 shadow-lg backdrop-blur"
+            >
+              {agentToast}
+            </div>
+          )}
         </main>
 
         {workspaceMode === "review" && reviewFeedOpen && (
@@ -2001,6 +2176,14 @@ export default function App() {
               });
             }
           }}
+          onClose={() => setActiveModal("none")}
+        />
+      )}
+
+      {activeModal === "bridge" && bridgeInfo && (
+        <AgentBridgeModal
+          bridgeInfo={bridgeInfo}
+          activities={bridgeActivities}
           onClose={() => setActiveModal("none")}
         />
       )}

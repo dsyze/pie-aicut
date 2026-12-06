@@ -148,11 +148,13 @@ sequenceDiagram
 - **验收 DoD**：
   - [x] 已通过 [`tools/verify-m5.mjs`](../tools/verify-m5.mjs) 无头 WebGPU 全流程自动化验收与视觉复核（`m5-01-director-review-studio.png`、`m5-02-region-box-and-resolved-note.png`，控制台 0 报错；同步复验 `verify-m3.mjs`、`verify-m4.mjs`、Vitest 19/19、Rust `cargo test` 5/5 全部通过）。
 
-### Milestone 6（v0.6）：内置轻量 MCP Server（8 原语 + 带红框视觉自检）
+### Milestone 6（v0.6）：内置本地端口 Agent Bridge & 轻量 MCP Server（8 原语 + 视觉自检）
 - **交付**：
-  1. Tauri Rust 后端内置 `mcp_server.rs`（支持 stdio / 本地 Token HTTP）；
-  2. 打通 `review_list_notes` → `render_frame_at`（带红框标注）→ `project_apply_patch`（带 Undo 事务）→ `review_mark_resolved` 完整免复制闭环。
-- **验收 DoD**：外部 AI Agent 零人工复制粘贴，自动读取 3 条审片备注、查看对应渲染帧截图、完成工程修改并将备注状态更新为待复核，全程控制台 0 报错。
+  1. [x] Tauri Rust 后端内置 [agent_bridge.rs](../apps/desktop/src-tauri/src/agent_bridge.rs)，启动自动绑定 `127.0.0.1:17420`（回退随机端口）并写入发现文件 `~/.mappie-studio/bridge.json`，同时暴露标准 `POST /mcp` JSON-RPC 2.0 与 REST `/api/*` 双协议（开发预览模式由 Vite 中间件镜像提供完全一致的 `/mcp` + `/api/*` 契约）；
+  2. [x] 完整打通 `review_list_notes` → `project_get_context` → `render_frame_at`（支持 `noteId` 自动叠画红框与 PNG 二进制/多模态返回）→ `render_strip`（2×2 分镜条带）→ `project_apply_patch`（Zod 校验 + `Ctrl+Z` 撤销栈 + 实时刷新）→ `review_mark_resolved` → `qc_check` 闭环；
+  3. [x] 桌面端顶栏内置实时 `Bridge` 状态徽标、[AgentBridgeModal](../apps/desktop/src/components/AgentBridgeModal.tsx) 一键配置面板、实时 AI 通信日志与画布实时修改提示条。
+- **验收 DoD**：
+  - [x] 已通过 [`tools/verify-m6.mjs`](../tools/verify-m6.mjs) 模拟真实外部 Agent 纯走 HTTP / MCP JSON-RPC 完成端到端闭环验收：MCP `initialize` & 8 工具枚举、读取 `r-001` 备注、拉取带红框 `r-001 (S12)` PNG（`m6-01-mcp-rendered-frame-with-box.png`，682.9 KB）、拉取 2×2 分镜条带（`m6-02-mcp-storyboard-strip.png`，913.0 KB）、MCP 自动四向避让消除冲突并标绿待验、实时通信日志弹窗复核（`m6-03-bridge-modal-and-live-sync.png`），全流程控制台 0 报错；同步通过 `pnpm test` 21/21 与 Rust `cargo test` 9/9。
 
 ### Milestone 7（v1.0）：通用多图层内核扩展（视频 + 科普动效 + 自动粗剪）
 - **交付**：

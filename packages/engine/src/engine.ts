@@ -700,6 +700,191 @@ export class MapPieEngine {
   /**
    * Capture a clean multi-aspect cover PNG without editor hints, safe-zone overlays, or collision red boxes.
    */
+  /**
+   * Render a clean frame at `timeSec` for an external AI Agent, optionally overlaying a review
+   * `regionBox` ([x, y, w, h] normalized) so multimodal models see exact director pinpoints.
+   */
+  captureFrameForAgent(
+    timeSec: number,
+    opts?: {
+      aspect?: "16:9" | "9:16";
+      width?: number;
+      highlightBox?: [number, number, number, number];
+      highlightLabel?: string;
+      showCollisions?: boolean;
+    },
+  ): { base64: string; width: number; height: number; collisionCount: number } {
+    const prevTime = this.currentTimeSec;
+    const prevAspect = this.activeAspect;
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevManual = this.manualOverride;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+    const prevCols = this.showCollisions;
+
+    const aspect = opts?.aspect ?? prevAspect;
+    const reqW = Math.max(320, Math.min(1920, Math.round(opts?.width ?? 1280)));
+    const tw = aspect === "9:16" ? Math.round((reqW * 9) / 16) : reqW;
+    const th = aspect === "9:16" ? reqW : Math.round((reqW * 9) / 16);
+
+    try {
+      this.manualOverride = null;
+      this.editorHints = {};
+      this.showSafeZone = false;
+      this.activeAspect = aspect;
+      this.showCollisions = opts?.showCollisions ?? true;
+      this.resize(tw, th);
+      this.renderAt(timeSec);
+      const collisionCount = this.lastCollisions.length;
+
+      this.compositeCtx.clearRect(0, 0, tw, th);
+      if (this.renderer) {
+        this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
+      }
+      if (this.overlayVisible) {
+        this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, tw, th);
+      }
+
+      if (opts?.highlightBox) {
+        const [nx, ny, nw, nh] = opts.highlightBox;
+        const bx = nx * tw;
+        const by = ny * th;
+        const bw = nw * tw;
+        const bh = nh * th;
+        const ctx = this.compositeCtx;
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 77, 79, 0.14)";
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = "#ff4d4f";
+        ctx.lineWidth = Math.max(2.5, tw / 360);
+        ctx.setLineDash([10, 6]);
+        ctx.strokeRect(bx, by, bw, bh);
+
+        const label = opts.highlightLabel ?? "Review Region";
+        const fontPx = Math.max(13, Math.round(tw / 64));
+        ctx.setLineDash([]);
+        ctx.font = `700 ${fontPx}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+        const textW = ctx.measureText(label).width;
+        const tagW = textW + 14;
+        const tagH = fontPx + 10;
+        const tagY = Math.max(4, by - tagH - 4);
+        ctx.fillStyle = "#ff4d4f";
+        ctx.fillRect(bx, tagY, tagW, tagH);
+        ctx.fillStyle = "#ffffff";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, bx + 7, tagY + tagH * 0.5);
+        ctx.restore();
+      }
+
+      const dataUrl = this.compositeCanvas.toDataURL("image/png");
+      const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+      return { base64, width: tw, height: th, collisionCount };
+    } finally {
+      this.manualOverride = prevManual;
+      this.editorHints = prevHints;
+      this.showSafeZone = prevSafe;
+      this.showCollisions = prevCols;
+      this.activeAspect = prevAspect;
+      this.resize(prevW, prevH);
+      this.renderAt(prevTime);
+    }
+  }
+
+  /**
+   * Render a 2-column storyboard contact sheet across [startSec, endSec] so multimodal Agents can inspect pacing.
+   */
+  captureStoryboardStrip(
+    startSec: number,
+    endSec: number,
+    count = 4,
+    aspect?: "16:9" | "9:16",
+  ): { base64: string; width: number; height: number; timestamps: number[] } {
+    const n = Math.max(2, Math.min(6, Math.round(count)));
+    const s0 = Math.max(0, startSec);
+    const s1 = Math.max(s0 + 0.1, endSec);
+    const timestamps = Array.from({ length: n }, (_, i) =>
+      Number((s0 + ((s1 - s0) * i) / Math.max(1, n - 1)).toFixed(2)),
+    );
+
+    const useAspect = aspect ?? this.activeAspect;
+    const cellW = useAspect === "9:16" ? 360 : 640;
+    const cellH = useAspect === "9:16" ? 640 : 360;
+    const cols = 2;
+    const rows = Math.ceil(n / cols);
+    const gap = 8;
+    const stripW = cols * cellW + (cols + 1) * gap;
+    const stripH = rows * cellH + (rows + 1) * gap;
+
+    const stripCanvas = document.createElement("canvas");
+    stripCanvas.width = stripW;
+    stripCanvas.height = stripH;
+    const stripCtx = stripCanvas.getContext("2d");
+    if (!stripCtx) {
+      throw new Error("2D context unavailable for storyboard strip");
+    }
+    stripCtx.fillStyle = "#0b1017";
+    stripCtx.fillRect(0, 0, stripW, stripH);
+
+    const prevTime = this.currentTimeSec;
+    const prevAspect = this.activeAspect;
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevManual = this.manualOverride;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+    const prevCols = this.showCollisions;
+
+    try {
+      this.manualOverride = null;
+      this.editorHints = {};
+      this.showSafeZone = false;
+      this.activeAspect = useAspect;
+      this.showCollisions = true;
+      this.resize(cellW, cellH);
+
+      for (let i = 0; i < timestamps.length; i++) {
+        const t = timestamps[i]!;
+        this.renderAt(t);
+        this.compositeCtx.clearRect(0, 0, cellW, cellH);
+        if (this.renderer) {
+          this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, cellW, cellH);
+        }
+        if (this.overlayVisible) {
+          this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, cellW, cellH);
+        }
+
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const dx = gap + col * (cellW + gap);
+        const dy = gap + row * (cellH + gap);
+        stripCtx.drawImage(this.compositeCanvas, dx, dy, cellW, cellH);
+
+        const mins = Math.floor(t / 60);
+        const rem = (t - mins * 60).toFixed(1).padStart(4, "0");
+        const tcLabel = `#${i + 1} · ${String(mins).padStart(2, "0")}:${rem}`;
+        stripCtx.fillStyle = "rgba(11, 16, 23, 0.85)";
+        stripCtx.fillRect(dx + 10, dy + 10, 122, 26);
+        stripCtx.fillStyle = "#e8c87a";
+        stripCtx.font = "bold 13px monospace";
+        stripCtx.textBaseline = "middle";
+        stripCtx.fillText(tcLabel, dx + 18, dy + 23);
+      }
+
+      const dataUrl = stripCanvas.toDataURL("image/png");
+      const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+      return { base64, width: stripW, height: stripH, timestamps };
+    } finally {
+      this.manualOverride = prevManual;
+      this.editorHints = prevHints;
+      this.showSafeZone = prevSafe;
+      this.showCollisions = prevCols;
+      this.activeAspect = prevAspect;
+      this.resize(prevW, prevH);
+      this.renderAt(prevTime);
+    }
+  }
+
   captureCoverPNG(targetW: number, targetH: number): string {
     const prevW = this.width;
     const prevH = this.height;

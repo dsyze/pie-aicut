@@ -18,7 +18,8 @@
     "verify:m2": "node tools/verify-m2.mjs",
     "verify:m3": "node tools/verify-m3.mjs",
     "verify:m4": "node tools/verify-m4.mjs",
-    "verify:m5": "node tools/verify-m5.mjs"
+    "verify:m5": "node tools/verify-m5.mjs",
+    "verify:m6": "node tools/verify-m6.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

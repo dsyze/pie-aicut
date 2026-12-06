@@ -1,3 +1,4 @@
+mod agent_bridge;
 mod audio_mix;
 mod audio_qc;
 mod export;
@@ -8,6 +9,10 @@ mod tiles;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            agent_bridge::start_agent_bridge(app.handle().clone());
+            Ok(())
+        })
         .register_asynchronous_uri_scheme_protocol("mappie-tile", |ctx, request, responder| {
             tiles::handle_tile_request_async(ctx.app_handle().clone(), request, responder);
         })
@@ -23,6 +28,8 @@ pub fn run() {
             project_io::get_file_mtime,
             project_io::resolve_workspace_review_paths,
             project_io::load_xinhai_sample,
+            agent_bridge::get_bridge_info,
+            agent_bridge::agent_bridge_respond,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MapPie Studio");
