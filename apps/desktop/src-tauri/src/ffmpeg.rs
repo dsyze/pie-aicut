@@ -21,8 +21,23 @@ const ENCODER_PRIORITY: &[&str] = &[
     "libx264",
 ];
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn build_command(bin: &PathBuf) -> Command {
+    let mut cmd = Command::new(bin);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn is_executable_ffmpeg(candidate: &PathBuf) -> bool {
-    Command::new(candidate)
+    build_command(candidate)
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -43,6 +58,62 @@ fn candidate_ffmpeg_paths() -> Vec<PathBuf> {
 
     // Standard PATH lookup first
     candidates.push(PathBuf::from("ffmpeg"));
+
+    // Bundled / adjacent binary next to the desktop executable (sidecar or portable drop-in)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            #[cfg(target_os = "windows")]
+            {
+                candidates.push(dir.join("ffmpeg.exe"));
+                candidates.push(dir.join("bin").join("ffmpeg.exe"));
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                candidates.push(dir.join("ffmpeg"));
+                candidates.push(dir.join("bin").join("ffmpeg"));
+            }
+        }
+    }
+
+    // Windows common package manager & manual install locations
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
+            let la = PathBuf::from(&local_app);
+            // App-managed binary cache
+            candidates.push(la.join("pie-aicut").join("bin").join("ffmpeg.exe"));
+            // winget shim link
+            candidates.push(la.join("Microsoft").join("WinGet").join("Links").join("ffmpeg.exe"));
+            // Direct winget package directory fallback (Gyan.FFmpeg / BtbN.FFmpeg)
+            let pkg_root = la.join("Microsoft").join("WinGet").join("Packages");
+            if let Ok(entries) = std::fs::read_dir(&pkg_root) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let name_lc = name.to_string_lossy().to_ascii_lowercase();
+                    if !name_lc.contains("ffmpeg") {
+                        continue;
+                    }
+                    let pkg_dir = entry.path();
+                    candidates.push(pkg_dir.join("bin").join("ffmpeg.exe"));
+                    if let Ok(sub_entries) = std::fs::read_dir(&pkg_dir) {
+                        for sub in sub_entries.flatten() {
+                            if sub.path().is_dir() {
+                                candidates.push(sub.path().join("bin").join("ffmpeg.exe"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            let h = PathBuf::from(home);
+            candidates.push(h.join("scoop").join("shims").join("ffmpeg.exe"));
+            candidates.push(h.join("ffmpeg").join("bin").join("ffmpeg.exe"));
+        }
+        candidates.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"));
+        candidates.push(PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"));
+        candidates.push(PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"));
+    }
 
     // macOS GUI apps launched from Finder/Spotlight do not inherit shell PATH
     // (e.g. Homebrew on Apple Silicon / Intel or user-local installs).
@@ -75,7 +146,11 @@ pub fn install_hint_message() -> String {
     {
         "未检测到 FFmpeg。请在终端运行 `brew install ffmpeg` 安装，或在环境变量 PIE_AICUT_FFMPEG 中指定路径后重启应用。".to_string()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        "未检测到 FFmpeg。请在终端运行 `winget install Gyan.FFmpeg` 安装，或将 ffmpeg.exe 加入系统 PATH / 设置 PIE_AICUT_FFMPEG 环境变量后重启应用。".to_string()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         "未检测到 FFmpeg。请安装 FFmpeg 并将其加入系统 PATH，或设置 PIE_AICUT_FFMPEG 环境变量。".to_string()
     }
@@ -97,14 +172,59 @@ pub fn resolve_ffmpeg_path() -> Option<PathBuf> {
     None
 }
 
-/// Create a `Command` bound to the resolved FFmpeg binary, or return a user-friendly install hint.
+/// Create a `Command` bound to the resolved FFmpeg binary (with `CREATE_NO_WINDOW` on Windows),
+/// or return a user-friendly install hint.
 pub fn ffmpeg_command() -> Result<Command, String> {
     let bin = resolve_ffmpeg_path().ok_or_else(install_hint_message)?;
-    Ok(Command::new(bin))
+    Ok(build_command(&bin))
+}
+
+fn is_hardware_encoder(enc: &str) -> bool {
+    matches!(
+        enc,
+        "h264_nvenc" | "h264_videotoolbox" | "h264_amf" | "h264_qsv"
+    )
+}
+
+/// Smoke-test a hardware encoder with a single 256x256 black frame so Windows builds
+/// that compile in nvenc/amf/qsv do not falsely pick a GPU encoder absent on the host.
+fn verify_encoder_runtime(bin: &PathBuf, encoder: &str) -> bool {
+    if !is_hardware_encoder(encoder) {
+        return true;
+    }
+    build_command(bin)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=256x256:d=0.04",
+            "-frames:v",
+            "1",
+            "-c:v",
+            encoder,
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 #[tauri::command]
 pub fn probe_ffmpeg() -> FfmpegCapabilities {
+    static CACHED_CAPS: OnceLock<FfmpegCapabilities> = OnceLock::new();
+    if let Some(caps) = CACHED_CAPS.get() {
+        return caps.clone();
+    }
+
     let Some(bin) = resolve_ffmpeg_path() else {
         return FfmpegCapabilities {
             available: false,
@@ -115,7 +235,7 @@ pub fn probe_ffmpeg() -> FfmpegCapabilities {
         };
     };
 
-    let out = match Command::new(&bin).args(["-hide_banner", "-encoders"]).output() {
+    let out = match build_command(&bin).args(["-hide_banner", "-encoders"]).output() {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
         _ => {
             return FfmpegCapabilities {
@@ -130,7 +250,7 @@ pub fn probe_ffmpeg() -> FfmpegCapabilities {
 
     let mut found = Vec::new();
     for enc in ENCODER_PRIORITY {
-        if out.contains(enc) {
+        if out.contains(enc) && verify_encoder_runtime(&bin, enc) {
             found.push((*enc).to_string());
         }
     }
@@ -139,13 +259,15 @@ pub fn probe_ffmpeg() -> FfmpegCapabilities {
         .cloned()
         .unwrap_or_else(|| "libx264".to_string());
 
-    FfmpegCapabilities {
+    let caps = FfmpegCapabilities {
         available: true,
         preferred_encoder: preferred,
         available_encoders: found,
         binary_path: Some(bin.to_string_lossy().to_string()),
         install_hint: None,
-    }
+    };
+    let _ = CACHED_CAPS.set(caps.clone());
+    caps
 }
 
 #[cfg(test)]
@@ -158,5 +280,25 @@ mod tests {
         assert!(list.iter().any(|p| p == &PathBuf::from("ffmpeg")));
         #[cfg(target_os = "macos")]
         assert!(list.iter().any(|p| p == &PathBuf::from("/opt/homebrew/bin/ffmpeg")));
+        #[cfg(target_os = "windows")]
+        {
+            assert!(list
+                .iter()
+                .any(|p| p == &PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe")));
+            assert!(list
+                .iter()
+                .any(|p| p.to_string_lossy().to_ascii_lowercase().contains("winget")));
+        }
+    }
+
+    #[test]
+    fn probe_ffmpeg_returns_valid_preferred_encoder_when_installed() {
+        let caps = probe_ffmpeg();
+        if caps.available {
+            assert!(ENCODER_PRIORITY.contains(&caps.preferred_encoder.as_str()));
+            assert!(caps.binary_path.is_some());
+        } else {
+            assert!(caps.install_hint.is_some());
+        }
     }
 }
