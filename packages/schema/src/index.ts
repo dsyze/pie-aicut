@@ -183,6 +183,9 @@ export const MotionCardItemSchema = z.object({
   /** Optional: when omitted the active project theme accent is used. */
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   backdropDim: z.number().min(0).max(0.9).default(0),
+  /** Optional SFX ID from `sfx_search` (e.g. "pop-soft", "marker-swipe") triggered when the card enters. */
+  sfx: z.string().min(1).optional(),
+  sfxVolume: z.number().min(0).max(2).optional(),
   from: TimeAnchorSchema,
   to: TimeAnchorSchema,
 });
@@ -222,6 +225,9 @@ export const IconStickerSchema = z.object({
   /** Optional short caption rendered beneath the sticker. */
   label: z.string().optional(),
   animation: IconStickerAnimationSchema.default("pop"),
+  /** Optional SFX ID from `sfx_search` (e.g. "pop-soft", "ding-bright") triggered when the sticker appears. */
+  sfx: z.string().min(1).optional(),
+  sfxVolume: z.number().min(0).max(2).optional(),
   from: TimeAnchorSchema,
   to: TimeAnchorSchema,
 });
@@ -248,10 +254,28 @@ export const TransformSpecSchema = z.object({
 });
 export type TransformSpec = z.infer<typeof TransformSpecSchema>;
 
+export const SfxEventSchema = z.object({
+  id: z.string().min(1),
+  /** Built-in SFX ID from `sfx_search` (e.g. "boom-hit", "whoosh-fast") or external audio file path. */
+  sfx: z.string().min(1),
+  /** Exact trigger point on the scene timeline (supports sec, pct, or caption keyword alignment!). */
+  at: TimeAnchorSchema,
+  /** Relative gain multiplier (default uses preset's balanced defaultVolume ~0.55). */
+  volume: z.number().min(0).max(2).optional(),
+  /** Optional pitch multiplier for built-in DSP sounds (0.5..2.0, default 1.0). */
+  pitch: z.number().min(0.5).max(2).optional(),
+  /** Optional custom duration override in seconds for built-in DSP sounds (0.04..4.0). */
+  durationSec: z.number().min(0.04).max(4).optional(),
+});
+export type SfxEvent = z.infer<typeof SfxEventSchema>;
+
 export const SceneTransitionSchema = z.object({
   asset: z.string().min(1).default("asset://official/transition-crossfade"),
   durationSec: z.number().min(0.05).max(4).default(0.5),
   params: z.record(z.string(), z.unknown()).default({}),
+  /** Optional SFX ID from `sfx_search` (e.g. "whoosh-fast", "whip-pan", "ink-brush") aligned to the transition. */
+  sfx: z.string().min(1).optional(),
+  sfxVolume: z.number().min(0).max(2).optional(),
 });
 export type SceneTransition = z.infer<typeof SceneTransitionSchema>;
 
@@ -283,6 +307,7 @@ export const SceneSchema = z.object({
   pip: z.array(PipEventSchema).default([]),
   motionCards: z.array(MotionCardItemSchema).optional(),
   iconStickers: z.array(IconStickerSchema).optional(),
+  sfxEvents: z.array(SfxEventSchema).optional(),
   videoClips: z.array(VideoClipOverlaySchema).optional(),
   transform: TransformSpecSchema.optional(),
   transitionOut: SceneTransitionSchema.optional(),
@@ -373,6 +398,7 @@ export type MappieProject = z.infer<typeof MappieProjectSchema>;
 
 export * from "./assets.js";
 export * from "./icons.js";
+export * from "./sfx.js";
 export * from "./themes.js";
 export * from "./timing.js";
 export * from "./starter.js";

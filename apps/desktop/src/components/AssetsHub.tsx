@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
 import { AssetPreviewModal } from "./AssetPreviewModal";
+import { SfxBrowser } from "./SfxBrowser";
 import { SvgIconsBrowser } from "./SvgIconsBrowser";
 import { useI18n } from "../i18n";
 import {
@@ -31,9 +32,10 @@ import {
   uninstallAsset,
 } from "../editor/asset-manager";
 
-const KIND_TABS: Array<{ id: "all" | "icons" | AssetKind; label: [string, string] }> = [
+const KIND_TABS: Array<{ id: "all" | "icons" | "sfx" | AssetKind; label: [string, string] }> = [
   { id: "all", label: ["全部", "All"] },
   { id: "icons", label: ["SVG 图标", "SVG Icons"] },
+  { id: "sfx", label: ["音效库", "SFX"] },
   { id: "transition", label: ["转场", "Transitions"] },
   { id: "effect", label: ["特效与调色", "Effects"] },
   { id: "motion", label: ["动效组件", "Motion"] },
@@ -73,10 +75,11 @@ export function AssetsHub() {
   const [registries, setRegistries] = useState<RegistrySourceConfig[]>([]);
   const [rootDir, setRootDir] = useState("~/.pie-aicut/assets");
 
-  const [kindFilter, setKindFilter] = useState<"all" | "icons" | AssetKind>("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "icons" | "sfx" | AssetKind>("all");
   const [sourceFilter, setSourceFilter] = useState<"all" | AssetSource>("all");
   const [query, setQuery] = useState("");
   const [iconQuery, setIconQuery] = useState("");
+  const [sfxQuery, setSfxQuery] = useState("");
   const [copiedUri, setCopiedUri] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
@@ -121,7 +124,7 @@ export function AssetsHub() {
       map.set(inst.uri, inst);
     }
     return filterAssets(Array.from(map.values()), {
-      kind: kindFilter === "all" || kindFilter === "icons" ? undefined : kindFilter,
+      kind: kindFilter === "all" || kindFilter === "icons" || kindFilter === "sfx" ? undefined : kindFilter,
       source: sourceFilter === "all" ? undefined : sourceFilter,
       query,
     });
@@ -439,7 +442,7 @@ export function AssetsHub() {
             ))}
           </div>
 
-          {kindFilter !== "icons" && (
+          {kindFilter !== "icons" && kindFilter !== "sfx" && (
             <div className="flex items-center gap-2">
               <div className="flex items-center rounded-full bg-[#1e1f20] p-0.5">
                 {SOURCE_TABS.map((s) => (
@@ -470,9 +473,11 @@ export function AssetsHub() {
           )}
         </div>
 
-        {/* SVG Vector Icons Browser or Assets Grid */}
+        {/* SVG Vector Icons Browser, SFX Browser, or Assets Grid */}
         {kindFilter === "icons" ? (
           <SvgIconsBrowser query={iconQuery} onQueryChange={setIconQuery} />
+        ) : kindFilter === "sfx" ? (
+          <SfxBrowser query={sfxQuery} onQueryChange={setSfxQuery} />
         ) : mergedAssets.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-10 text-center text-xs text-[#8e918f]">
             {t(
@@ -497,12 +502,18 @@ export function AssetsHub() {
                     type="button"
                     data-testid={`btn-preview-asset-${item.id}`}
                     onClick={() =>
-                      item.id === "iconpack-builtin-svg" ? setKindFilter("icons") : setPreviewAsset(item)
+                      item.id === "iconpack-builtin-svg"
+                        ? setKindFilter("icons")
+                        : item.id === "sfxpack-builtin-dsp"
+                          ? setKindFilter("sfx")
+                          : setPreviewAsset(item)
                     }
                     title={
                       item.id === "iconpack-builtin-svg"
                         ? t("打开 SVG 图标浏览器", "Open SVG Icons Browser")
-                        : t("点击打开大图实时调参预览", "Click to open live parameter preview")
+                        : item.id === "sfxpack-builtin-dsp"
+                          ? t("打开音效库试听波形", "Open SFX Audition Browser")
+                          : t("点击打开大图实时调参预览", "Click to open live parameter preview")
                     }
                     className="relative aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-[#131314] text-left"
                   >
@@ -560,11 +571,19 @@ export function AssetsHub() {
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() =>
-                              item.id === "iconpack-builtin-svg" ? setKindFilter("icons") : setPreviewAsset(item)
+                              item.id === "iconpack-builtin-svg"
+                                ? setKindFilter("icons")
+                                : item.id === "sfxpack-builtin-dsp"
+                                  ? setKindFilter("sfx")
+                                  : setPreviewAsset(item)
                             }
                             className="rounded-full bg-[#131314] px-2.5 py-0.5 text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                           >
-                            {item.id === "iconpack-builtin-svg" ? t("浏览图标", "Browse Icons") : t("预览", "Preview")}
+                            {item.id === "iconpack-builtin-svg"
+                              ? t("浏览图标", "Browse Icons")
+                              : item.id === "sfxpack-builtin-dsp"
+                                ? t("试听音效", "Browse SFX")
+                                : t("预览", "Preview")}
                           </button>
                           {item.builtin ? (
                             <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#8e918f]">

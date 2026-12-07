@@ -1,4 +1,5 @@
 import type { CaptionCue, MappieProject, Scene, TimeAnchor } from "./index.js";
+import { getSfxById } from "./sfx.js";
 
 export interface AnchorResolution {
   sec: number;
@@ -87,4 +88,116 @@ export function findSceneAtTime(timeline: ProjectTimeline, timeSec: number): Tim
     }
   }
   return timeline.scenes[0]!;
+}
+
+export interface ResolvedSfxCue {
+  id: string;
+  sceneId: string;
+  /** Built-in SFX preset ID or external file path */
+  sfx: string;
+  /** True when `sfx` matches a built-in deterministic DSP preset */
+  builtin: boolean;
+  /** Absolute trigger time on the project timeline (seconds) */
+  timeSec: number;
+  /** Expected duration (seconds) */
+  durationSec: number;
+  /** Relative gain (0..2) */
+  volume: number;
+  /** Optional pitch multiplier for built-in DSP sounds */
+  pitch: number;
+  origin: "event" | "motion-card" | "icon-sticker" | "transition";
+}
+
+/**
+ * Collect and time-resolve every SFX cue in a project:
+ *  - Explicit `scene.sfxEvents` (supports sec, pct, and caption keyword anchors)
+ *  - Declarative `motionCard.sfx` (aligned to card `from`)
+ *  - Declarative `iconSticker.sfx` (aligned to sticker `from`)
+ *  - Declarative `scene.transitionOut.sfx` (centered on scene boundary, matching transition duration)
+ */
+export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] {
+  const tl = computeProjectTimeline(project);
+  const cues: ResolvedSfxCue[] = [];
+
+  for (let i = 0; i < tl.scenes.length; i++) {
+    const ts = tl.scenes[i]!;
+    const sc = ts.scene;
+    const captions = sc.voice.captions;
+
+    // 1. Explicit scene SFX events
+    for (const ev of sc.sfxEvents ?? []) {
+      const localSec = resolveTimeAnchor(ev.at, ts.durationSec, captions, sc.leadSec).sec;
+      const preset = getSfxById(ev.sfx);
+      cues.push({
+        id: `sfx:${sc.id}:${ev.id}`,
+        sceneId: sc.id,
+        sfx: preset ? preset.id : ev.sfx,
+        builtin: Boolean(preset),
+        timeSec: Math.max(0, ts.startSec + localSec),
+        durationSec: ev.durationSec ?? preset?.durationSec ?? 0.5,
+        volume: ev.volume ?? preset?.defaultVolume ?? 0.55,
+        pitch: ev.pitch ?? 1.0,
+        origin: "event",
+      });
+    }
+
+    // 2. Motion card entrance SFX
+    for (const mc of sc.motionCards ?? []) {
+      if (!mc.sfx) continue;
+      const localSec = resolveTimeAnchor(mc.from, ts.durationSec, captions, sc.leadSec).sec;
+      const preset = getSfxById(mc.sfx);
+      cues.push({
+        id: `sfx:${sc.id}:card:${mc.id}`,
+        sceneId: sc.id,
+        sfx: preset ? preset.id : mc.sfx,
+        builtin: Boolean(preset),
+        timeSec: Math.max(0, ts.startSec + localSec),
+        durationSec: preset?.durationSec ?? 0.35,
+        volume: mc.sfxVolume ?? preset?.defaultVolume ?? 0.55,
+        pitch: 1.0,
+        origin: "motion-card",
+      });
+    }
+
+    // 3. Icon sticker entrance SFX
+    for (const st of sc.iconStickers ?? []) {
+      if (!st.sfx) continue;
+      const localSec = resolveTimeAnchor(st.from, ts.durationSec, captions, sc.leadSec).sec;
+      const preset = getSfxById(st.sfx);
+      cues.push({
+        id: `sfx:${sc.id}:sticker:${st.id}`,
+        sceneId: sc.id,
+        sfx: preset ? preset.id : st.sfx,
+        builtin: Boolean(preset),
+        timeSec: Math.max(0, ts.startSec + localSec),
+        durationSec: preset?.durationSec ?? 0.25,
+        volume: st.sfxVolume ?? preset?.defaultVolume ?? 0.55,
+        pitch: 1.0,
+        origin: "icon-sticker",
+      });
+    }
+
+    // 4. Scene transition SFX (aligned to transitionOut window before scene end)
+    if (sc.transitionOut?.sfx && i < tl.scenes.length - 1) {
+      const preset = getSfxById(sc.transitionOut.sfx);
+      const transDur = sc.transitionOut.durationSec ?? 0.5;
+      const dur = preset ? Math.max(0.15, Math.min(2.0, transDur)) : transDur;
+      // Start slightly before the scene boundary so the whoosh/impact peaks right on the cut
+      const triggerSec = Math.max(0, ts.endSec - dur * 0.55);
+      cues.push({
+        id: `sfx:${sc.id}:transition`,
+        sceneId: sc.id,
+        sfx: preset ? preset.id : sc.transitionOut.sfx,
+        builtin: Boolean(preset),
+        timeSec: triggerSec,
+        durationSec: dur,
+        volume: sc.transitionOut.sfxVolume ?? preset?.defaultVolume ?? 0.58,
+        pitch: 1.0,
+        origin: "transition",
+      });
+    }
+  }
+
+  cues.sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id));
+  return cues;
 }

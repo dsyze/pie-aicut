@@ -269,6 +269,22 @@ const MCP_TOOLS_SCHEMA = [
     },
   },
   {
+    name: "sfx_search",
+    description:
+      "Search the built-in 42 deterministic DSP sound effects catalog (CC0-1.0) by English or Chinese keywords and category. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        q: { type: "string", description: "English or Chinese keywords (e.g. '转场', '弹出', '盖章', 'whoosh', 'pop', 'drum')" },
+        category: {
+          type: "string",
+          enum: ["transition", "ui", "accent", "documentary", "data"],
+        },
+        limit: { type: "number", minimum: 1, maximum: 50, default: 15 },
+      },
+    },
+  },
+  {
     name: "project_open_file",
     description:
       "Open an external Agent-managed .mappie.json project file directly by disk path without copying project media into Pie AICut.",
@@ -994,6 +1010,15 @@ function agentBridgePreviewPlugin(): Plugin {
       if (u.searchParams.get("style")) p.style = u.searchParams.get("style");
       if (u.searchParams.has("limit")) p.limit = Number(u.searchParams.get("limit"));
       const reply = await dispatchToBrowser("icons_search", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "GET" && path === "/api/sfx") {
+      const p: Record<string, unknown> = {};
+      const qStr = u.searchParams.get("q") ?? u.searchParams.get("query");
+      if (qStr) p.q = qStr;
+      if (u.searchParams.get("category")) p.category = u.searchParams.get("category");
+      if (u.searchParams.has("limit")) p.limit = Number(u.searchParams.get("limit"));
+      const reply = await dispatchToBrowser("sfx_search", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if (req.method === "POST" && path === "/api/project/open") {

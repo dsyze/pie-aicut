@@ -120,6 +120,7 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/assets/install",
             "POST /api/assets/local",
             "GET /api/icons?q=&category=&style=&limit=15",
+            "GET /api/sfx?q=&category=&limit=15",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -507,6 +508,18 @@ pub fn mcp_tools_schema() -> Value {
             }
         },
         {
+            "name": "sfx_search",
+            "description": "Search the built-in 42 deterministic DSP sound effects catalog (CC0-1.0) by English or Chinese keywords and category. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "description": "English or Chinese keywords (e.g. '转场', '弹出', '盖章', 'whoosh', 'pop', 'drum')" },
+                    "category": { "type": "string", "enum": ["transition", "ui", "accent", "documentary", "data"] },
+                    "limit": { "type": "number", "minimum": 1, "maximum": 50, "default": 15 }
+                }
+            }
+        },
+        {
             "name": "project_open_file",
             "description": "Open an external Agent-managed .mappie.json project file directly by disk path without copying project media into Pie AICut.",
             "inputSchema": {
@@ -889,6 +902,20 @@ where
             p.insert("limit".to_string(), json!(limit));
         }
         return rest_reply(dispatch("icons_search", Value::Object(p)));
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/sfx" {
+        let mut p = serde_json::Map::new();
+        if let Some(query) = q.get("q").or_else(|| q.get("query")).filter(|s| !s.is_empty()) {
+            p.insert("q".to_string(), json!(query));
+        }
+        if let Some(cat) = q.get("category").filter(|s| !s.is_empty()) {
+            p.insert("category".to_string(), json!(cat));
+        }
+        if let Some(limit) = q.get("limit").and_then(|s| s.parse::<u64>().ok()) {
+            p.insert("limit".to_string(), json!(limit));
+        }
+        return rest_reply(dispatch("sfx_search", Value::Object(p)));
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/project/open" {

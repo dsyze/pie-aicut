@@ -682,5 +682,14 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "包含 1,593 枚 Lucide 线性图标（ISC）与 48 枚 CC0 实心徽章图标，自动跟随主题色并支持同步 Path2D 渲染。AI 请调用 icons_search / GET /api/icons 按中英文关键词按需检索，再将图标 ID 填入动效卡片 `icon` 或场景 `iconStickers`。",
       ["svg", "icon", "vector", "lucide", "cc0", "sticker", "badge"],
     ),
+
+    // Built-in Procedural DSP SFX Library (searchable via sfx_search / GET /api/sfx)
+    official(
+      "media",
+      "sfxpack-builtin-dsp",
+      "内置确定性音效库 (42 组 DSP SFX)",
+      "包含 42 组覆盖转场、动效 UI、提示强调、纪录片历史与财经数据的 CC0-1.0 程序化合成音效，零体积膨胀且预览与导出一致。AI 请调用 sfx_search / GET /api/sfx 检索后填入卡片/贴纸/转场 `sfx` 或场景 `sfxEvents`（支持字幕关键词对齐）。",
+      ["sfx", "audio", "sound", "whoosh", "pop", "drum", "cc0", "dsp"],
+    ),
   ];
 }

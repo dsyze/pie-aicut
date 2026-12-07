@@ -7,6 +7,7 @@ import {
   MappieProjectSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
   searchIcons,
+  searchSfx,
   upcastV1ToV2,
   type AssetKind,
   type AssetRecord,
@@ -20,6 +21,7 @@ import {
   type MotionCardItem,
   type Place,
   type Scene,
+  type SfxEvent,
   type StylePreset,
   type ThemeOverrides,
 } from "@mappie/schema";
@@ -69,6 +71,8 @@ export type ProjectPatchOp =
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
   | { op: "upsert_icon_sticker"; sceneId: string; sticker: IconSticker }
   | { op: "delete_icon_sticker"; sceneId: string; stickerId: string }
+  | { op: "upsert_sfx_event"; sceneId: string; event: SfxEvent }
+  | { op: "delete_sfx_event"; sceneId: string; eventId: string }
   | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
   | { op: "load_template"; template: string }
@@ -262,6 +266,30 @@ export function applyProjectPatchOps(
             : sc,
         ),
       };
+    } else if (op.op === "upsert_sfx_event") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) => {
+          if (sc.id !== op.sceneId) return sc;
+          const existing = sc.sfxEvents ?? [];
+          const has = existing.some((e) => e.id === op.event.id);
+          return {
+            ...sc,
+            sfxEvents: has
+              ? existing.map((e) => (e.id === op.event.id ? op.event : e))
+              : [...existing, op.event],
+          };
+        }),
+      };
+    } else if (op.op === "delete_sfx_event") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) =>
+          sc.id === op.sceneId
+            ? { ...sc, sfxEvents: (sc.sfxEvents ?? []).filter((e) => e.id !== op.eventId) }
+            : sc,
+        ),
+      };
     } else if (op.op === "set_project_effects") {
       cur = {
         ...cur,
@@ -341,6 +369,18 @@ export function executeAgentBridgeCommand(
       ok: true,
       data: res,
       summary: `搜索内置 SVG 图标 (${res.icons.length}/${res.matched}，总库 ${res.totalCatalog})`,
+    };
+  }
+
+  if (command === "sfx_search") {
+    const q = typeof params.q === "string" ? params.q : typeof params.query === "string" ? params.query : undefined;
+    const category = typeof params.category === "string" ? params.category : undefined;
+    const limit = typeof params.limit === "number" ? params.limit : undefined;
+    const res = searchSfx({ q, category, limit });
+    return {
+      ok: true,
+      data: res,
+      summary: `搜索内置 DSP 音效 (${res.sfx.length}/${res.matched}，总库 ${res.totalCatalog})`,
     };
   }
 

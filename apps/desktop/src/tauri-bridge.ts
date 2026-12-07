@@ -90,6 +90,12 @@ export interface BgmSpec {
   fadeSec?: number;
 }
 
+export interface SfxClipSpec {
+  file: string;
+  startSec: number;
+  gain?: number;
+}
+
 export interface AudioMixConfig {
   videoPath: string;
   outPath: string;
@@ -97,6 +103,7 @@ export interface AudioMixConfig {
   totalDurationSec: number;
   voiceClips: VoiceClipSpec[];
   bgm?: BgmSpec;
+  sfxClips?: SfxClipSpec[];
   targetLufs?: number;
   truePeakDb?: number;
 }
@@ -340,7 +347,7 @@ export async function tauriDeleteInstalledAsset(
 
 export interface AudioSliceTrackDto {
   id: string;
-  kind: "voice" | "bgm";
+  kind: "voice" | "bgm" | "sfx";
   file: string;
   startSec: number;
   durationSec: number;

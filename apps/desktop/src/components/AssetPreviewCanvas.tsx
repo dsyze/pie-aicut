@@ -730,7 +730,11 @@ function drawMediaPlaceholderPreview(ctx: CanvasRenderingContext2D, w: number, h
   ctx.fillStyle = "#9aa0a6";
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
-  ctx.fillText(asset.name, w * 0.5, h - 18 * s);
+  ctx.fillText(
+    asset.id === "sfxpack-builtin-dsp" ? "42 DETERMINISTIC DSP SFX · CC0-1.0" : asset.name,
+    w * 0.5,
+    h - 18 * s,
+  );
 }
 
 function renderAssetFrame(

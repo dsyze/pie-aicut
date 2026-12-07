@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  encodePcmToWavBase64,
   MapPieEngine,
+  sharedSfxPlayer,
+  synthesizeSfxPcm,
   type EngineStatus,
   type GeoJsonFeatureCollection,
   type SouthChinaSeaInsetData,
   type WaterGeoPack,
 } from "@mappie/engine";
 import {
+  collectProjectSfxCues,
   computeProjectTimeline,
   createAiScienceDemoProject,
   createBlankStudioProject,
@@ -188,6 +192,71 @@ function resolveProjectAudioTracks(
       durationSec: tl.totalDurationSec,
       gain: project.audio.bgm.duckGain ?? project.audio.bgm.openGain ?? 0.25,
     });
+  }
+  return tracks;
+}
+
+const materializedSfxWavCache = new Map<string, string>();
+
+async function resolveProjectAudioTracksWithSfx(
+  project: MappieProject,
+  projectFilePath?: string,
+): Promise<AudioSliceTrackDto[]> {
+  const tracks = resolveProjectAudioTracks(project, projectFilePath);
+  const normProj = projectFilePath ? projectFilePath.replace(/\\/g, "/") : "";
+  const baseDir = normProj.includes("/") ? normProj.slice(0, normProj.lastIndexOf("/")) : "";
+  const resolveFile = (f: string) => {
+    const trimmed = f.trim();
+    if (!trimmed) return "";
+    if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/)/.test(trimmed) || !baseDir) return trimmed;
+    return `${baseDir}/${trimmed.replace(/^\.\//, "")}`;
+  };
+
+  const cues = collectProjectSfxCues(project);
+  for (const cue of cues) {
+    if (cue.builtin) {
+      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}`;
+      let wavPath = materializedSfxWavCache.get(cacheKey);
+      if (!wavPath) {
+        const pcm = synthesizeSfxPcm(cue.sfx, {
+          sampleRate: 48000,
+          pitch: cue.pitch,
+          durationSec: cue.durationSec,
+        });
+        if (pcm) {
+          try {
+            const b64 = encodePcmToWavBase64(pcm);
+            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}`, "wav", b64);
+            wavPath = written.filePath;
+            materializedSfxWavCache.set(cacheKey, wavPath);
+          } catch {
+            // Skip if scratch disk write is unavailable
+          }
+        }
+      }
+      if (wavPath) {
+        tracks.push({
+          id: cue.id,
+          kind: "sfx",
+          file: wavPath,
+          startSec: cue.timeSec,
+          durationSec: cue.durationSec,
+          gain: cue.volume,
+        });
+      }
+    } else {
+      const resolved = resolveFile(cue.sfx);
+      if (resolved) {
+        tracks.push({
+          id: cue.id,
+          kind: "sfx",
+          file: resolved,
+          startSec: cue.timeSec,
+          durationSec: cue.durationSec,
+          gain: cue.volume,
+        });
+      }
+    }
   }
   return tracks;
 }
@@ -1190,7 +1259,7 @@ export default function App() {
         },
         writeScratchBase64: (prefix, ext, base64) => inspectWriteScratchBase64(prefix, ext, base64),
         renderAudioClip: async ({ startSec, endSec, sampleRate }) => {
-          const tracks = resolveProjectAudioTracks(
+          const tracks = await resolveProjectAudioTracksWithSfx(
             historyRef.current.present,
             syncPathsRef.current?.projectPath,
           );
@@ -1208,7 +1277,7 @@ export default function App() {
           let audioWavPath: string | undefined;
           let hasSourceAudio = false;
           if (withAudio !== false) {
-            const tracks = resolveProjectAudioTracks(
+            const tracks = await resolveProjectAudioTracksWithSfx(
               historyRef.current.present,
               syncPathsRef.current?.projectPath,
             );
@@ -1238,7 +1307,10 @@ export default function App() {
         runAudioQc: async ({ startSec, endSec }) => {
           const curProj = historyRef.current.present;
           const base = buildFallbackTimelineAudioQc(curProj, startSec, endSec);
-          const allTracks = resolveProjectAudioTracks(curProj, syncPathsRef.current?.projectPath);
+          const allTracks = await resolveProjectAudioTracksWithSfx(
+            curProj,
+            syncPathsRef.current?.projectPath,
+          );
           const w0 = base.window.startSec;
           const w1 = base.window.endSec;
           const scopedTracks = allTracks.filter(
@@ -1440,7 +1512,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleScrub, handleUndo]);
 
-  // Playback loop (supports review speed multiplier)
+  // Playback loop (supports review speed multiplier + live SFX cues)
   useEffect(() => {
     if (!playing || !ready) return;
     let rafId = 0;
@@ -1451,6 +1523,10 @@ export default function App() {
       setCurrentTime((prev) => {
         const next = prev + dt;
         const wrapped = next >= timeline.totalDurationSec ? 0 : next;
+        if (wrapped > prev) {
+          const cues = collectProjectSfxCues(historyRef.current.present);
+          sharedSfxPlayer.triggerWindow(prev, wrapped, cues);
+        }
         const engine = engineRef.current;
         if (engine) {
           engine.setManualCamera(null);

@@ -38,6 +38,19 @@ fn default_fade_sec() -> f64 {
     0.35
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SfxClipSpec {
+    pub file: String,
+    pub start_sec: f64,
+    #[serde(default = "default_sfx_gain")]
+    pub gain: f64,
+}
+
+fn default_sfx_gain() -> f64 {
+    0.55
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioMixConfig {
@@ -47,6 +60,8 @@ pub struct AudioMixConfig {
     pub total_duration_sec: f64,
     pub voice_clips: Vec<VoiceClipSpec>,
     pub bgm: Option<BgmSpec>,
+    #[serde(default)]
+    pub sfx_clips: Vec<SfxClipSpec>,
     pub target_lufs: Option<f64>,
     pub true_peak_db: Option<f64>,
 }
@@ -109,10 +124,12 @@ pub fn build_bgm_ducking_expr(
 }
 
 /// Build the FFmpeg `-filter_complex_script` graph for multi-clip voice assembly,
-/// optional BGM envelope ducking, and the requested loudnorm stage.
+/// optional BGM envelope ducking (triggered only by voice, never SFX),
+/// optional independent SFX bus, and the requested loudnorm stage.
 pub fn build_mix_filter_complex(
     voice_clips: &[VoiceClipSpec],
     bgm: Option<&BgmSpec>,
+    sfx_clips: &[SfxClipSpec],
     total_duration_sec: f64,
     audio_input_offset: usize,
     loudnorm_stage: &str,
@@ -143,8 +160,12 @@ pub fn build_mix_filter_complex(
         }
     }
 
+    let mut mix_buses: Vec<&str> = vec!["[voice]"];
+    let mut next_input_idx = audio_input_offset + voice_clips.len();
+
     if let Some(bgm_spec) = bgm {
-        let bgm_idx = audio_input_offset + voice_clips.len();
+        let bgm_idx = next_input_idx;
+        next_input_idx += 1;
         let duck_expr = build_bgm_ducking_expr(
             voice_clips,
             bgm_spec.duck_gain,
@@ -154,12 +175,39 @@ pub fn build_mix_filter_complex(
         lines.push(format!(
             "[{bgm_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=duration={dur:.3},asetpts=PTS-STARTPTS,volume='{duck_expr}':eval=frame[bgm]"
         ));
-        lines.push(format!(
-            "[voice][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,atrim=duration={dur:.3},{loudnorm_stage}[aout]"
-        ));
-    } else {
+        mix_buses.push("[bgm]");
+    }
+
+    if !sfx_clips.is_empty() {
+        for (idx, sfx) in sfx_clips.iter().enumerate() {
+            let in_idx = next_input_idx + idx;
+            let delay_ms = (sfx.start_sec.max(0.0) * 1000.0).round() as u64;
+            let gain = sfx.gain.clamp(0.0, 2.0);
+            lines.push(format!(
+                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume={gain:.4},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[sfx{idx}]"
+            ));
+        }
+        if sfx_clips.len() == 1 {
+            lines.push("[sfx0]anull[sfx]".to_string());
+        } else {
+            let inputs: String = (0..sfx_clips.len()).map(|i| format!("[sfx{i}]")).collect();
+            lines.push(format!(
+                "{inputs}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0[sfx]",
+                sfx_clips.len()
+            ));
+        }
+        mix_buses.push("[sfx]");
+    }
+
+    if mix_buses.len() == 1 {
         lines.push(format!(
             "[voice]atrim=duration={dur:.3},{loudnorm_stage}[aout]"
+        ));
+    } else {
+        let buses: String = mix_buses.iter().copied().collect();
+        lines.push(format!(
+            "{buses}amix=inputs={}:duration=first:dropout_transition=0:normalize=0,atrim=duration={dur:.3},{loudnorm_stage}[aout]",
+            mix_buses.len()
         ));
     }
 
@@ -242,7 +290,12 @@ fn temp_script_path(tag: &str) -> PathBuf {
     ))
 }
 
-fn push_audio_inputs(args: &mut Vec<String>, voice_clips: &[VoiceClipSpec], bgm: Option<&BgmSpec>) {
+fn push_audio_inputs(
+    args: &mut Vec<String>,
+    voice_clips: &[VoiceClipSpec],
+    bgm: Option<&BgmSpec>,
+    sfx_clips: &[SfxClipSpec],
+) {
     for clip in voice_clips {
         args.push("-i".to_string());
         args.push(clip.file.clone());
@@ -255,6 +308,10 @@ fn push_audio_inputs(args: &mut Vec<String>, voice_clips: &[VoiceClipSpec], bgm:
         args.push("-i".to_string());
         args.push(bgm_spec.file.clone());
     }
+    for sfx in sfx_clips {
+        args.push("-i".to_string());
+        args.push(sfx.file.clone());
+    }
 }
 
 fn run_two_pass_mix(
@@ -263,6 +320,7 @@ fn run_two_pass_mix(
     total_duration_sec: f64,
     voice_clips: &[VoiceClipSpec],
     bgm: Option<&BgmSpec>,
+    sfx_clips: &[SfxClipSpec],
     target_lufs: f64,
     true_peak_db: f64,
 ) -> Result<(f64, f64), String> {
@@ -272,13 +330,13 @@ fn run_two_pass_mix(
 
     // Pass 1: Measure loudness across the full mixed track
     let pass1_stage = format!("loudnorm=I={target_lufs:.2}:TP={true_peak_db:.2}:LRA=11:print_format=json");
-    let pass1_graph = build_mix_filter_complex(voice_clips, bgm, total_duration_sec, 0, &pass1_stage);
+    let pass1_graph = build_mix_filter_complex(voice_clips, bgm, sfx_clips, total_duration_sec, 0, &pass1_stage);
     let pass1_script = temp_script_path("pass1");
     fs::write(&pass1_script, &pass1_graph)
         .map_err(|e| format!("Failed to write pass1 filter script: {e}"))?;
 
     let mut args1: Vec<String> = vec!["-hide_banner".to_string(), "-nostats".to_string()];
-    push_audio_inputs(&mut args1, voice_clips, bgm);
+    push_audio_inputs(&mut args1, voice_clips, bgm, sfx_clips);
     args1.extend([
         "-filter_complex_script".to_string(),
         pass1_script.to_string_lossy().to_string(),
@@ -310,7 +368,7 @@ fn run_two_pass_mix(
         measured.input_thresh,
         measured.target_offset
     );
-    let pass2_graph = build_mix_filter_complex(voice_clips, bgm, total_duration_sec, 1, &pass2_stage);
+    let pass2_graph = build_mix_filter_complex(voice_clips, bgm, sfx_clips, total_duration_sec, 1, &pass2_stage);
     let pass2_script = temp_script_path("pass2");
     fs::write(&pass2_script, &pass2_graph)
         .map_err(|e| format!("Failed to write pass2 filter script: {e}"))?;
@@ -322,7 +380,7 @@ fn run_two_pass_mix(
         "-i".to_string(),
         video_path.to_string(),
     ];
-    push_audio_inputs(&mut args2, voice_clips, bgm);
+    push_audio_inputs(&mut args2, voice_clips, bgm, sfx_clips);
     args2.extend([
         "-filter_complex_script".to_string(),
         pass2_script.to_string_lossy().to_string(),
@@ -385,6 +443,7 @@ pub fn mix_audio_and_mux(config: AudioMixConfig) -> Result<AudioMixResult, Strin
         config.total_duration_sec,
         &config.voice_clips,
         config.bgm.as_ref(),
+        &config.sfx_clips,
         target_lufs,
         true_peak_db,
     )?;
@@ -396,6 +455,7 @@ pub fn mix_audio_and_mux(config: AudioMixConfig) -> Result<AudioMixResult, Strin
             config.total_duration_sec,
             &config.voice_clips,
             None,
+            &config.sfx_clips,
             target_lufs,
             true_peak_db,
         )?;
@@ -460,6 +520,7 @@ mod tests {
         let graph = build_mix_filter_complex(
             &clips,
             Some(&bgm),
+            &[],
             10.0,
             1,
             "loudnorm=I=-14.00:TP=-1.50:LRA=11:print_format=json",
@@ -470,6 +531,24 @@ mod tests {
         assert!(graph.contains("[3:a]"));
         assert!(graph.contains("amix=inputs=2:duration=first"));
         assert!(graph.contains("[aout]"));
+
+        // Verify 3-bus graph with independent SFX bus (does not duck BGM)
+        let sfx = vec![SfxClipSpec {
+            file: "pop.wav".into(),
+            start_sec: 2.0,
+            gain: 0.6,
+        }];
+        let graph3 = build_mix_filter_complex(
+            &clips,
+            Some(&bgm),
+            &sfx,
+            10.0,
+            1,
+            "loudnorm=I=-14.00:TP=-1.50:LRA=11:print_format=json",
+        );
+        assert!(graph3.contains("[4:a]"));
+        assert!(graph3.contains("[sfx]"));
+        assert!(graph3.contains("[voice][bgm][sfx]amix=inputs=3:duration=first"));
     }
 
     #[test]
