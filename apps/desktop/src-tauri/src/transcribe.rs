@@ -282,13 +282,106 @@ fn find_sidecar_subtitle(media_path: &Path) -> Option<PathBuf> {
     None
 }
 
+#[cfg(target_os = "macos")]
+fn augmented_macos_path() -> String {
+    let mut dirs: Vec<String> = Vec::new();
+    if let Some(ff) = crate::ffmpeg::resolve_ffmpeg_path() {
+        if let Some(parent) = ff.parent() {
+            let p = parent.to_string_lossy().to_string();
+            if !p.is_empty() {
+                dirs.push(p);
+            }
+        }
+    }
+    dirs.push("/opt/homebrew/bin".to_string());
+    dirs.push("/usr/local/bin".to_string());
+    if let Some(home) = std::env::var_os("HOME") {
+        let h = PathBuf::from(home);
+        dirs.push(h.join(".local/bin").to_string_lossy().to_string());
+        dirs.push(h.join(".pyenv/shims").to_string_lossy().to_string());
+        dirs.push(h.join(".pie-aicut/venv/bin").to_string_lossy().to_string());
+    }
+    if let Ok(existing) = std::env::var("PATH") {
+        for seg in existing.split(':') {
+            if !seg.is_empty() && !dirs.iter().any(|d| d == seg) {
+                dirs.push(seg.to_string());
+            }
+        }
+    }
+    dirs.join(":")
+}
+
 fn silent_cmd(program: &str) -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    #[cfg(target_os = "macos")]
+    {
+        cmd.env("PATH", augmented_macos_path());
+    }
     cmd
+}
+
+fn python_candidates() -> Vec<(String, &'static [&'static str])> {
+    let mut list: Vec<(String, &'static [&'static str])> = Vec::new();
+    if let Some(explicit) = std::env::var_os("PIE_AICUT_PYTHON") {
+        let s = explicit.to_string_lossy().trim().to_string();
+        if !s.is_empty() {
+            list.push((s, &[]));
+        }
+    }
+    if cfg!(target_os = "windows") {
+        list.push(("python".to_string(), &[]));
+        list.push(("py".to_string(), &["-3"]));
+        list.push(("python3".to_string(), &[]));
+    } else {
+        list.push(("python3".to_string(), &[]));
+        list.push(("python".to_string(), &[]));
+        #[cfg(target_os = "macos")]
+        {
+            // macOS GUI apps launched via Finder do not inherit shell PATH
+            list.push(("/opt/homebrew/bin/python3".to_string(), &[]));
+            list.push(("/usr/local/bin/python3".to_string(), &[]));
+            if let Some(home) = std::env::var_os("HOME") {
+                let h = PathBuf::from(home);
+                for rel in [
+                    ".pie-aicut/venv/bin/python3",
+                    ".pyenv/shims/python3",
+                    ".local/bin/python3",
+                    "miniforge3/bin/python3",
+                    "miniconda3/bin/python3",
+                    "anaconda3/bin/python3",
+                ] {
+                    list.push((h.join(rel).to_string_lossy().to_string(), &[]));
+                }
+            }
+            list.push(("/opt/anaconda3/bin/python3".to_string(), &[]));
+        }
+    }
+    list
+}
+
+fn whisper_cli_candidates() -> Vec<String> {
+    let mut list = vec!["whisper".to_string()];
+    #[cfg(target_os = "macos")]
+    {
+        list.push("/opt/homebrew/bin/whisper".to_string());
+        list.push("/usr/local/bin/whisper".to_string());
+        if let Some(home) = std::env::var_os("HOME") {
+            let h = PathBuf::from(home);
+            for rel in [
+                ".pie-aicut/venv/bin/whisper",
+                ".local/bin/whisper",
+                ".pyenv/shims/whisper",
+            ] {
+                list.push(h.join(rel).to_string_lossy().to_string());
+            }
+        }
+    }
+    list
 }
 
 fn try_run_faster_whisper_python(
@@ -321,19 +414,13 @@ for s in segs:
 print(json.dumps({"language": getattr(info, "language", lang or "zh"), "segments": out_segs}, ensure_ascii=False))
 "#;
 
-    let candidates = if cfg!(target_os = "windows") {
-        vec!["python", "py", "python3"]
-    } else {
-        vec!["python3", "python"]
-    };
+    let candidates = python_candidates();
     let lang_arg = language.unwrap_or("auto");
 
     let mut last_err = String::from("No Python interpreter with faster-whisper found");
-    for bin in candidates {
-        let mut cmd = silent_cmd(bin);
-        if bin == "py" {
-            cmd.arg("-3");
-        }
+    for (bin, prefix) in candidates {
+        let mut cmd = silent_cmd(&bin);
+        cmd.args(prefix);
         cmd.args(["-c", py_script, media_path, model, lang_arg]);
         match cmd.output() {
             Ok(out) if out.status.success() => {
@@ -362,21 +449,34 @@ fn try_run_openai_whisper_cli(
 ) -> Result<(String, Vec<TranscriptSegment>), String> {
     let out_dir = transcript_cache_dir().join(format!("whisper-run-{}", std::process::id()));
     let _ = fs::create_dir_all(&out_dir);
-    let mut cmd = silent_cmd("whisper");
-    cmd.arg(media_path)
-        .args(["--model", model, "--output_format", "json", "--word_timestamps", "True"])
-        .arg("--output_dir")
-        .arg(&out_dir);
-    if let Some(lang) = language.filter(|l| !l.is_empty() && *l != "auto") {
-        cmd.args(["--language", lang]);
+    let mut last_err = String::from("whisper CLI not found");
+    let mut ran = false;
+    for bin in whisper_cli_candidates() {
+        let mut cmd = silent_cmd(&bin);
+        cmd.arg(media_path)
+            .args(["--model", model, "--output_format", "json", "--word_timestamps", "True"])
+            .arg("--output_dir")
+            .arg(&out_dir);
+        if let Some(lang) = language.filter(|l| !l.is_empty() && *l != "auto") {
+            cmd.args(["--language", lang]);
+        }
+        match cmd.output() {
+            Ok(out) if out.status.success() => {
+                ran = true;
+                break;
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                last_err = format!("whisper CLI failed: {}", stderr.trim());
+            }
+            Err(e) => {
+                last_err = format!("whisper CLI not found: {e}");
+            }
+        }
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("whisper CLI not found: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
+    if !ran {
         let _ = fs::remove_dir_all(&out_dir);
-        return Err(format!("whisper CLI failed: {}", stderr.trim()));
+        return Err(last_err);
     }
     let stem = Path::new(media_path)
         .file_stem()
@@ -515,20 +615,9 @@ pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
     let mut python_bin: Option<String> = None;
     let mut faster_whisper_available = false;
 
-    let py_candidates: &[(&str, &[&str])] = if cfg!(target_os = "windows") {
-        &[("python", &[]), ("py", &["-3"]), ("python3", &[])]
-    } else {
-        &[("python3", &[]), ("python", &[])]
-    };
-
-    for (bin, prefix) in py_candidates {
-        let mut cmd = Command::new(bin);
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.args(*prefix)
+    for (bin, prefix) in python_candidates() {
+        let mut cmd = silent_cmd(&bin);
+        cmd.args(prefix)
             .args([
                 "-c",
                 "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)",
@@ -539,7 +628,7 @@ pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
             if status.success() {
                 faster_whisper_available = true;
                 python_bin = Some(if prefix.is_empty() {
-                    (*bin).to_string()
+                    bin
                 } else {
                     format!("{bin} {}", prefix.join(" "))
                 });
@@ -549,17 +638,13 @@ pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
     }
 
     let mut whisper_cli_available = false;
-    {
-        let mut cmd = Command::new("whisper");
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
+    for bin in whisper_cli_candidates() {
+        let mut cmd = silent_cmd(&bin);
         cmd.arg("--help").stdout(Stdio::null()).stderr(Stdio::null());
         if let Ok(status) = cmd.status() {
             if status.success() {
                 whisper_cli_available = true;
+                break;
             }
         }
     }
@@ -643,5 +728,17 @@ mod tests {
         assert_eq!(segs.len(), 1);
         assert_eq!(segs[0].words.as_ref().unwrap().len(), 2);
         assert_eq!(segs[0].words.as_ref().unwrap()[0].text, "核心效率");
+    }
+
+    #[test]
+    fn candidates_include_macos_gui_paths() {
+        let py = python_candidates();
+        assert!(py.iter().any(|(b, _)| b == "python3"));
+        #[cfg(target_os = "macos")]
+        {
+            assert!(py.iter().any(|(b, _)| b == "/opt/homebrew/bin/python3"));
+            let w = whisper_cli_candidates();
+            assert!(w.iter().any(|b| b == "/opt/homebrew/bin/whisper"));
+        }
     }
 }

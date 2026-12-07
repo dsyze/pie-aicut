@@ -32,6 +32,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn build_command(bin: &PathBuf) -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new(bin);
     #[cfg(target_os = "windows")]
     {
