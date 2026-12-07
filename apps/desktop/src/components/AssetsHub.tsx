@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
 import { AssetPreviewModal } from "./AssetPreviewModal";
+import { useI18n } from "../i18n";
 import {
   addCommunityRegistry,
   createLocalAsset,
@@ -29,41 +30,42 @@ import {
   uninstallAsset,
 } from "../editor/asset-manager";
 
-const KIND_TABS: Array<{ id: "all" | AssetKind; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "transition", label: "转场" },
-  { id: "effect", label: "特效与调色" },
-  { id: "motion", label: "动效组件" },
-  { id: "geopack", label: "地理包" },
-  { id: "template", label: "模板" },
-  { id: "media", label: "公共素材" },
-  { id: "theme", label: "主题" },
+const KIND_TABS: Array<{ id: "all" | AssetKind; label: [string, string] }> = [
+  { id: "all", label: ["全部", "All"] },
+  { id: "transition", label: ["转场", "Transitions"] },
+  { id: "effect", label: ["特效与调色", "Effects"] },
+  { id: "motion", label: ["动效组件", "Motion"] },
+  { id: "geopack", label: ["地理包", "Geopacks"] },
+  { id: "template", label: ["模板", "Templates"] },
+  { id: "media", label: ["公共素材", "Media"] },
+  { id: "theme", label: ["主题", "Themes"] },
 ];
 
-const SOURCE_TABS: Array<{ id: "all" | AssetSource; label: string }> = [
-  { id: "all", label: "全部来源" },
-  { id: "official", label: "官方" },
-  { id: "local", label: "本地自建" },
-  { id: "community", label: "社区" },
+const SOURCE_TABS: Array<{ id: "all" | AssetSource; label: [string, string] }> = [
+  { id: "all", label: ["全部来源", "All"] },
+  { id: "official", label: ["官方", "Official"] },
+  { id: "local", label: ["本地自建", "Local"] },
+  { id: "community", label: ["社区", "Community"] },
 ];
 
-const KIND_LABELS: Record<AssetKind, string> = {
-  template: "模板",
-  geopack: "地理包",
-  motion: "动效",
-  transition: "转场",
-  effect: "特效",
-  media: "公共素材",
-  theme: "主题",
+const KIND_LABELS: Record<AssetKind, [string, string]> = {
+  template: ["模板", "Template"],
+  geopack: ["地理包", "Geopack"],
+  motion: ["动效", "Motion"],
+  transition: ["转场", "Transition"],
+  effect: ["特效", "Effect"],
+  media: ["公共素材", "Media"],
+  theme: ["主题", "Theme"],
 };
 
-const SOURCE_LABELS: Record<AssetSource, string> = {
-  official: "官方",
-  local: "自建",
-  community: "社区",
+const SOURCE_LABELS: Record<AssetSource, [string, string]> = {
+  official: ["官方", "Official"],
+  local: ["自建", "Local"],
+  community: ["社区", "Community"],
 };
 
 export function AssetsHub() {
+  const { t } = useI18n();
   const [installedAssets, setInstalledAssets] = useState<AssetRecord[]>([]);
   const [remoteAssets, setRemoteAssets] = useState<AssetRecord[]>([]);
   const [registries, setRegistries] = useState<RegistrySourceConfig[]>([]);
@@ -228,9 +230,11 @@ export function AssetsHub() {
         {/* Top Row: Title + Path + Actions */}
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0 max-w-2xl flex-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-[#e3e3e3]">资产库</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-[#e3e3e3]">{t("资产库", "Assets Hub")}</h1>
             <p className="mt-1 text-xs leading-relaxed text-[#8e918f]">
-              仅存放跨项目复用的转场、特效、动效与地理包（<code className="font-mono text-[#c4c7c5]">{rootDir}</code>）· 单项目音视频素材留存在各自工作目录，零服务器静态社区源按需订阅
+              {t("仅存放跨项目复用的转场、特效、动效与地理包（", "Stores reusable transitions, effects, motion packs & geopacks (")}
+              <code className="font-mono text-[#c4c7c5]">{rootDir}</code>
+              {t("）· 单项目音视频素材留存在各自工作目录，零服务器静态社区源按需订阅", ") · Per-project media stays in your project folder; subscribe to zero-server static registries on demand")}
             </p>
           </div>
 
@@ -244,7 +248,7 @@ export function AssetsHub() {
                   : "border-white/[0.08] bg-[#1e1f20] text-[#c4c7c5] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
               }`}
             >
-              <Globe className="h-3.5 w-3.5" /> 管理源 ({registries.length})
+              <Globe className="h-3.5 w-3.5" /> {t("管理源", "Registries")} ({registries.length})
             </button>
 
             <button
@@ -256,7 +260,7 @@ export function AssetsHub() {
                   : "bg-[#a8c7fa] text-[#062e6f] hover:bg-[#c2d9fc]"
               }`}
             >
-              <FolderPlus className="h-3.5 w-3.5" /> 新建本地资产
+              <FolderPlus className="h-3.5 w-3.5" /> {t("新建本地资产", "New Local Asset")}
             </button>
           </div>
         </div>
@@ -417,17 +421,17 @@ export function AssetsHub() {
         {/* Filter & Search Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            {KIND_TABS.map((t) => (
+            {KIND_TABS.map((tab) => (
               <button
-                key={t.id}
-                onClick={() => setKindFilter(t.id)}
+                key={tab.id}
+                onClick={() => setKindFilter(tab.id)}
                 className={`rounded-full px-3 py-1 text-xs transition ${
-                  kindFilter === t.id
+                  kindFilter === tab.id
                     ? "bg-[#004a77] font-medium text-[#c2e7ff]"
                     : "bg-[#1e1f20] text-[#9aa0a6] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                 }`}
               >
-                {t.label}
+                {t(tab.label[0], tab.label[1])}
               </button>
             ))}
           </div>
@@ -444,7 +448,7 @@ export function AssetsHub() {
                       : "text-[#8e918f] hover:text-[#e3e3e3]"
                   }`}
                 >
-                  {s.label}
+                  {t(s.label[0], s.label[1])}
                 </button>
               ))}
             </div>
@@ -454,7 +458,7 @@ export function AssetsHub() {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索资产名称 / URI..."
+                placeholder={t("搜索资产名称 / URI...", "Search assets / URI...")}
                 className="w-48 rounded-full border border-white/[0.08] bg-[#1e1f20] py-1.5 pr-3 pl-8 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa]"
               />
             </div>
@@ -464,7 +468,10 @@ export function AssetsHub() {
         {/* Assets Grid */}
         {mergedAssets.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-10 text-center text-xs text-[#8e918f]">
-            没有匹配的资产。可以点击右上角「新建本地资产」或「管理源」接入社区资产。
+            {t(
+              "没有匹配的资产。可以点击右上角「新建本地资产」或「管理源」接入社区资产。",
+              "No matching assets. Click 'New Local Asset' or 'Registries' above to add community packs.",
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -483,7 +490,7 @@ export function AssetsHub() {
                     type="button"
                     data-testid={`btn-preview-asset-${item.id}`}
                     onClick={() => setPreviewAsset(item)}
-                    title="点击打开大图实时调参预览"
+                    title={t("点击打开大图实时调参预览", "Click to open live parameter preview")}
                     className="relative aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-[#131314] text-left"
                   >
                     <AssetPreviewCanvas
@@ -494,10 +501,10 @@ export function AssetsHub() {
                     />
                     <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5 text-[10px]">
                       <span className="rounded-full bg-[#131314]/85 px-2 py-0.5 font-medium text-[#e3e3e3] backdrop-blur-sm">
-                        {KIND_LABELS[item.kind]}
+                        {t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}
                       </span>
                       <span className="rounded-full bg-[#131314]/75 px-2 py-0.5 text-[#c4c7c5] backdrop-blur-sm">
-                        {SOURCE_LABELS[item.source]}
+                        {t(SOURCE_LABELS[item.source][0], SOURCE_LABELS[item.source][1])}
                       </span>
                     </div>
                     <div className="pointer-events-none absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full bg-[#131314]/85 px-2.5 py-1 text-[10px] font-medium text-[#e3e3e3] opacity-0 backdrop-blur-sm transition group-hover:opacity-100">
@@ -506,7 +513,7 @@ export function AssetsHub() {
                       ) : (
                         <Eye className="h-3 w-3 text-[#a8c7fa]" />
                       )}
-                      <span>调参预览</span>
+                      <span>{t("调参预览", "Preview")}</span>
                     </div>
                   </button>
 
@@ -524,7 +531,7 @@ export function AssetsHub() {
                     <div className="mt-3.5 space-y-2 border-t border-white/[0.06] pt-2.5">
                       <button
                         onClick={() => void handleCopyUri(item.uri)}
-                        title="复制 asset:// URI"
+                        title={t("复制 asset:// URI", "Copy asset:// URI")}
                         className="flex w-full items-center justify-between gap-2 rounded-lg bg-[#131314] px-2.5 py-1.5 font-mono text-[10px] text-[#c4c7c5] transition hover:bg-[#282a2c]"
                       >
                         <span className="truncate">{item.uri}</span>
@@ -542,23 +549,25 @@ export function AssetsHub() {
                             onClick={() => setPreviewAsset(item)}
                             className="rounded-full bg-[#131314] px-2.5 py-0.5 text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                           >
-                            预览
+                            {t("预览", "Preview")}
                           </button>
                           {item.builtin ? (
-                            <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#8e918f]">核心内置</span>
+                            <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#8e918f]">
+                              {t("核心内置", "Built-in")}
+                            </span>
                           ) : item.installed ? (
                             <button
                               onClick={() => void handleUninstall(item)}
                               className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[#9aa0a6] hover:bg-[#311817] hover:text-[#f28b82]"
                             >
-                              <Trash2 className="h-3 w-3" /> 移除
+                              <Trash2 className="h-3 w-3" /> {t("移除", "Remove")}
                             </button>
                           ) : (
                             <button
                               onClick={() => void handleInstallRemote(item)}
                               className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
                             >
-                              <Download className="h-3 w-3" /> 安装
+                              <Download className="h-3 w-3" /> {t("安装", "Install")}
                             </button>
                           )}
                         </div>

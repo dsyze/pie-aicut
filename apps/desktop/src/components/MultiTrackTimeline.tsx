@@ -7,6 +7,7 @@ import {
 import { Film, KeyRound, Magnet, Pause, Play, RotateCcw, Route as RouteIcon, ZoomIn, ZoomOut } from "lucide-react";
 import { useRef, useState } from "react";
 import type { SelectionState } from "../editor/types";
+import { useI18n } from "../i18n";
 
 interface MultiTrackTimelineProps {
   project: MappieProject;
@@ -34,6 +35,7 @@ function formatTimecode(sec: number): string {
 }
 
 export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
+  const { t } = useI18n();
   const [timelineZoom, setTimelineZoom] = useState(1);
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
@@ -65,7 +67,7 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
         <div className="flex items-center gap-2.5">
           <button
             onClick={props.onTogglePlay}
-            title="播放 / 暂停 (Space)"
+            title={t("播放 / 暂停 (Space)", "Play / Pause (Space)")}
             className="flex h-6 w-6 items-center justify-center rounded bg-[#3f9a8c] text-[#0b1218] hover:bg-[#52b8a8]"
           >
             {props.playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -79,11 +81,15 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
 
           {props.aspectMode === "9:16" && (
             <div className="flex items-center gap-1 rounded border border-[#e8c87a]/40 bg-[#e8c87a]/10 px-1.5 py-0.5 text-[10px] text-[#e8c87a]">
-              <span>{isPortraitTrack ? "9:16 独立运镜" : "9:16 跟随横屏（打帧即覆盖）"}</span>
+              <span>
+                {isPortraitTrack
+                  ? t("9:16 独立运镜", "9:16 Custom Camera")
+                  : t("9:16 跟随横屏（打帧即覆盖）", "9:16 Follows 16:9 (K to override)")}
+              </span>
               {isPortraitTrack && (
                 <button
                   onClick={() => props.onResetPortraitCamera(scene.id)}
-                  title="删除 9:16 独立运镜并跟随 16:9"
+                  title={t("删除 9:16 独立运镜并跟随 16:9", "Reset 9:16 camera to follow 16:9")}
                   className="ml-1 rounded bg-white/10 p-0.5 hover:bg-white/20"
                 >
                   <RotateCcw className="h-2.5 w-2.5" />
@@ -96,21 +102,21 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
         <div className="flex items-center gap-2 text-[11px]">
           <button
             onClick={props.onToggleSnap}
-            title="开启后点击字幕块可直接将所选路线/变色绑定到字幕关键词"
+            title={t("开启后点击字幕块可直接将所选路线/变色绑定到字幕关键词", "Click any caption block to bind selected route/territory to its keyword")}
             className={`flex items-center gap-1 rounded border px-2 py-0.5 transition ${
               props.snapToCaptions
                 ? "border-[#3f9a8c]/60 bg-[#3f9a8c]/15 text-[#86d0c2]"
                 : "border-white/10 text-[#94a3b8] hover:text-white"
             }`}
           >
-            <Magnet className="h-3 w-3" /> 吸附字幕关键词
+            <Magnet className="h-3 w-3" /> {t("吸附字幕关键词", "Snap Captions")}
           </button>
 
           <button
             onClick={props.onAddKeyframe}
             className="flex items-center gap-1 rounded bg-[#e8c87a]/15 px-2 py-0.5 font-semibold text-[#e8c87a] hover:bg-[#e8c87a]/25"
           >
-            <KeyRound className="h-3 w-3" /> + 关键帧 (K)
+            <KeyRound className="h-3 w-3" /> {t("+ 关键帧 (K)", "+ Keyframe (K)")}
           </button>
 
           <div className="flex items-center gap-1 rounded border border-white/10 bg-[#0c1117] px-1.5 py-0.5">
@@ -189,7 +195,7 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
           {/* Lane 1: Camera Keyframes */}
           <div className="relative flex h-6 items-center rounded bg-[#141c27] px-2">
             <span className="pointer-events-none z-10 w-16 shrink-0 text-[10px] font-semibold text-[#e8c87a]">
-              {isPortraitTrack ? "🎥 竖屏帧" : "🎥 镜头轨"}
+              {isPortraitTrack ? t("🎥 竖屏帧", "🎥 9:16 Cam") : t("🎥 镜头轨", "🎥 Camera")}
             </span>
             <div className="relative h-full flex-1">
               <div className="absolute top-1/2 right-0 left-0 h-0.5 -translate-y-1/2 bg-[#e8c87a]/25" />
@@ -230,7 +236,7 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
           {/* Lane 2: Territory Changes */}
           <div className="relative flex h-6 items-center rounded bg-[#141c27] px-2">
             <span className="pointer-events-none z-10 w-16 shrink-0 text-[10px] font-semibold text-[#86d0c2]">
-              🗺️ 疆域轨
+              {t("🗺️ 疆域轨", "🗺️ Region")}
             </span>
             <div className="relative h-full flex-1">
               {scene.territoryChanges.map((tc, idx) => {
@@ -266,7 +272,7 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
           {/* Lane 3: Route Animations */}
           <div className="relative flex h-6 items-center rounded bg-[#141c27] px-2">
             <span className="pointer-events-none z-10 w-16 shrink-0 text-[10px] font-semibold text-[#fca5a5]">
-              ➡️ 路线轨
+              {t("➡️ 路线轨", "➡️ Route")}
             </span>
             <div className="relative h-full flex-1">
               {scene.routeEvents.map((ev) => {
@@ -301,7 +307,7 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
           {/* Lane 4: Voice / Captions (Click to seek or Snap Selected Entity to Keyword) */}
           <div className="relative flex h-6 items-center rounded bg-[#141c27] px-2">
             <span className="pointer-events-none z-10 w-16 shrink-0 text-[10px] font-semibold text-[#cbd5e1]">
-              🎙️ 字幕轨
+              {t("🎙️ 字幕轨", "🎙️ Captions")}
             </span>
             <div className="relative h-full flex-1">
               {scene.voice.captions.map((cue, idx) => {

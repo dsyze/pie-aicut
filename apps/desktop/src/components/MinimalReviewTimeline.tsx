@@ -10,6 +10,7 @@ import {
   SquareDashedMousePointer,
 } from "lucide-react";
 import { formatTimecode, type ReviewNote } from "../editor/review-notes";
+import { useI18n } from "../i18n";
 
 interface MinimalReviewTimelineProps {
   project: MappieProject;
@@ -33,6 +34,7 @@ interface MinimalReviewTimelineProps {
 const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
 
 export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
+  const { t } = useI18n();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
   const [hoverInfo, setHoverInfo] = useState<{ pct: number; timeSec: number; sceneLabel: string } | null>(null);
@@ -70,7 +72,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             onClick={props.onTogglePlay}
-            title="播放 / 暂停 (Space)"
+            title={t("播放 / 暂停 (Space)", "Play / Pause (Space)")}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#a8c7fa] text-[#062e6f] transition hover:bg-[#c2d9fc]"
           >
             {props.playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
@@ -79,17 +81,17 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
           <div className="flex shrink-0 items-center rounded-full bg-[#131314] p-0.5">
             <button
               onClick={() => props.onStepFrame(-1)}
-              title="上一帧 (←)"
+              title={t("上一帧 (←)", "Previous frame (←)")}
               className="flex items-center gap-0.5 rounded-full px-2.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
-              <ChevronLeft className="h-3.5 w-3.5" /> -1帧
+              <ChevronLeft className="h-3.5 w-3.5" /> {t("-1帧", "-1f")}
             </button>
             <button
               onClick={() => props.onStepFrame(1)}
-              title="下一帧 (→)"
+              title={t("下一帧 (→)", "Next frame (→)")}
               className="flex items-center gap-0.5 rounded-full px-2.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
-              +1帧 <ChevronRight className="h-3.5 w-3.5" />
+              {t("+1帧", "+1f")} <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -130,7 +132,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
           <button
             data-testid="btn-draw-region"
             onClick={props.onToggleDrawBox}
-            title="在画布上框选具体问题区域 (快捷键 B)"
+            title={t("在画布上框选具体问题区域 (快捷键 B)", "Draw a red highlight box on the canvas (B)")}
             className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
               props.isDrawingBox
                 ? "border-[#f28b82]/60 bg-[#311817] text-[#f28b82]"
@@ -138,17 +140,17 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
             }`}
           >
             <SquareDashedMousePointer className="h-3.5 w-3.5" />
-            {props.isDrawingBox ? "拖拽画布中…" : "画布框选 (B)"}
+            {props.isDrawingBox ? t("拖拽画布中…", "Drag on canvas…") : t("画布框选 (B)", "Region Box (B)")}
           </button>
 
           <button
             data-testid="btn-add-note"
             onClick={props.onOpenComposer}
-            title="在当前时间写下审片备注 (快捷键 M)"
+            title={t("在当前时间写下审片备注 (快捷键 M)", "Add a review note at current time (M)")}
             className="flex items-center gap-1.5 rounded-full bg-[#a8c7fa] px-4 py-1.5 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
-            写备注 (M)
+            {t("写备注 (M)", "Add Note (M)")}
           </button>
         </div>
       </div>

@@ -15,19 +15,33 @@ import {
   type QualityPreset,
   type SelectionState,
 } from "../editor/types";
+import { useI18n } from "../i18n";
 
-const STYLE_PRESETS: Array<{ id: StylePreset; name: string; desc: string; swatch: string }> = [
-  { id: "mappie-classic-dark", name: "经典历史暗调", desc: "深海蓝 + 暖棕高程，地图饼主频道质感", swatch: "from-[#1d3147] via-[#756a54] to-[#d6cfc2]" },
-  { id: "parchment-antique", name: "羊皮纸古图", desc: "暖纸底 + 墨棕晕渲，适合古代史叙事", swatch: "from-[#c2c7bf] via-[#dfcfb7] to-[#a38a6b]" },
-  { id: "tactical-slate", name: "冷峻战术版", desc: "低饱和冷灰浮雕，突出阵营与箭头路线", swatch: "from-[#171f2b] via-[#464c52] to-[#8a8f94]" },
+const STYLE_PRESETS: Array<{ id: StylePreset; name: [string, string]; desc: [string, string]; swatch: string }> = [
+  { id: "mappie-classic-dark", name: ["经典历史暗调", "Classic Dark"], desc: ["深海蓝 + 暖棕高程，地图饼主频道质感", "Deep ocean blue + warm brown terrain"], swatch: "from-[#1d3147] via-[#756a54] to-[#d6cfc2]" },
+  { id: "parchment-antique", name: ["羊皮纸古图", "Antique Parchment"], desc: ["暖纸底 + 墨棕晕渲，适合古代史叙事", "Warm paper + sepia hillshade for history"], swatch: "from-[#c2c7bf] via-[#dfcfb7] to-[#a38a6b]" },
+  { id: "tactical-slate", name: ["冷峻战术版", "Tactical Slate"], desc: ["低饱和冷灰浮雕，突出阵营与箭头路线", "Muted slate relief highlighting routes & factions"], swatch: "from-[#171f2b] via-[#464c52] to-[#8a8f94]" },
 ];
 
-const LABEL_DIRECTIONS: Array<{ id: LabelOffset; label: string }> = [
-  { id: "left", label: "左" },
-  { id: "right", label: "右" },
-  { id: "top", label: "上" },
-  { id: "bottom", label: "下" },
+const LABEL_DIRECTIONS: Array<{ id: LabelOffset; label: [string, string] }> = [
+  { id: "left", label: ["左", "Left"] },
+  { id: "right", label: ["右", "Right"] },
+  { id: "top", label: ["上", "Top"] },
+  { id: "bottom", label: ["下", "Bottom"] },
 ];
+
+const ROUTE_KIND_EN: Record<Route["kind"], string> = {
+  attack: "Attack",
+  retreat: "Retreat",
+  dashed: "Dashed",
+  railway: "Railway",
+};
+
+const QUALITY_LABELS_EN: Record<QualityPreset, string> = {
+  z5: "z5 Fast",
+  z6: "z6 3K",
+  z7: "z7 4K",
+};
 
 function formatAnchor(a: TimeAnchor): string {
   if ("keyword" in a) return `词:${a.keyword}`;
@@ -72,6 +86,7 @@ interface RightInspectorProps {
 }
 
 export function RightInspector(props: RightInspectorProps) {
+  const { isEn, t } = useI18n();
   const sel = props.selection;
   const selectedPlace =
     sel.kind === "place"
@@ -96,14 +111,15 @@ export function RightInspector(props: RightInspectorProps) {
         <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs">
           <div className="flex items-center justify-between text-rose-300">
             <span className="flex items-center gap-1.5 font-semibold">
-              <AlertTriangle className="h-3.5 w-3.5" /> 检测到 {props.collisionCount} 处标签遮挡
+              <AlertTriangle className="h-3.5 w-3.5" />{" "}
+              {t(`检测到 ${props.collisionCount} 处标签遮挡`, `${props.collisionCount} label collision(s) detected`)}
             </span>
           </div>
           <button
             onClick={props.onAutoAvoid}
             className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md bg-rose-500/85 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
           >
-            <Sparkles className="h-3.5 w-3.5" /> 一键四向自动避让
+            <Sparkles className="h-3.5 w-3.5" /> {t("一键四向自动避让", "Auto-Avoid Labels")}
           </button>
         </div>
       )}
@@ -112,17 +128,17 @@ export function RightInspector(props: RightInspectorProps) {
       {selectedPlace ? (
         <div className="mb-4 space-y-2.5 rounded-lg border border-[#3f9a8c]/40 bg-[#151d28] p-3 text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-[#86d0c2]">城市地名属性</span>
+            <span className="font-semibold text-[#86d0c2]">{t("城市地名属性", "Place Properties")}</span>
             <button
               onClick={() => props.onDeletePlace(selectedPlace.id)}
               className="rounded p-1 text-[#94a3b8] hover:bg-white/10 hover:text-rose-400"
-              title="删除地名"
+              title={t("删除地名", "Delete place")}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-[#94a3b8]">名称</label>
+            <label className="mb-1 block text-[11px] text-[#94a3b8]">{t("名称", "Name")}</label>
             <input
               value={selectedPlace.name}
               onChange={(e) => props.onUpdatePlace(selectedPlace.id, { name: e.target.value })}
@@ -131,7 +147,7 @@ export function RightInspector(props: RightInspectorProps) {
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1 block text-[11px] text-[#94a3b8]">等级</label>
+              <label className="mb-1 block text-[11px] text-[#94a3b8]">{t("等级", "Tier")}</label>
               <select
                 value={selectedPlace.tier}
                 onChange={(e) =>
@@ -139,22 +155,22 @@ export function RightInspector(props: RightInspectorProps) {
                 }
                 className="w-full rounded border border-white/10 bg-[#0d1218] px-1.5 py-1 text-xs text-white"
               >
-                <option value="capital">首都 / 核心</option>
-                <option value="major">大城市</option>
-                <option value="city">普通城市</option>
-                <option value="battle">战地点</option>
-                <option value="region">地理区</option>
+                <option value="capital">{t("首都 / 核心", "Capital")}</option>
+                <option value="major">{t("大城市", "Major City")}</option>
+                <option value="city">{t("普通城市", "City")}</option>
+                <option value="battle">{t("战地点", "Battle")}</option>
+                <option value="region">{t("地理区", "Region")}</option>
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#94a3b8]">经纬度</label>
+              <label className="mb-1 block text-[11px] text-[#94a3b8]">{t("经纬度", "Lon / Lat")}</label>
               <div className="rounded border border-white/5 bg-[#0d1218] px-2 py-1 font-mono text-[10px] text-[#cbd5e1]">
                 {selectedPlace.lon.toFixed(2)}, {selectedPlace.lat.toFixed(2)}
               </div>
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-[#94a3b8]">四向避让方位</label>
+            <label className="mb-1 block text-[11px] text-[#94a3b8]">{t("四向避让方位", "Label Direction")}</label>
             <div className="grid grid-cols-4 gap-1">
               {LABEL_DIRECTIONS.map((d) => {
                 const active = (selectedPlace.labelOffset ?? "right") === d.id;
@@ -166,7 +182,7 @@ export function RightInspector(props: RightInspectorProps) {
                       active ? "bg-[#3f9a8c] font-semibold text-[#0b1218]" : "bg-[#0d1218] text-[#cbd5e1] hover:bg-white/10"
                     }`}
                   >
-                    {d.label}
+                    {t(d.label[0], d.label[1])}
                   </button>
                 );
               })}
@@ -176,11 +192,11 @@ export function RightInspector(props: RightInspectorProps) {
       ) : selectedRoute ? (
         <div className="mb-4 space-y-2.5 rounded-lg border border-[#e8c87a]/40 bg-[#151d28] p-3 text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-[#e8c87a]">行军路线 ({selectedRoute.id})</span>
+            <span className="font-semibold text-[#e8c87a]">{t("行军路线", "Route")} ({selectedRoute.id})</span>
             <button
               onClick={() => props.onDeleteRoute(selectedRoute.id)}
               className="rounded p-1 text-[#94a3b8] hover:bg-white/10 hover:text-rose-400"
-              title="删除路线"
+              title={t("删除路线", "Delete route")}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -196,13 +212,13 @@ export function RightInspector(props: RightInspectorProps) {
                     : "bg-[#0d1218] text-[#cbd5e1] hover:bg-white/10"
                 }`}
               >
-                {ROUTE_KIND_LABELS[k]}
+                {isEn ? ROUTE_KIND_EN[k] : ROUTE_KIND_LABELS[k]}
               </button>
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1 block text-[11px] text-[#94a3b8]">所属阵营</label>
+              <label className="mb-1 block text-[11px] text-[#94a3b8]">{t("所属阵营", "Faction")}</label>
               <select
                 value={selectedRoute.faction}
                 onChange={(e) => props.onUpdateRoute(selectedRoute.id, { faction: e.target.value })}
@@ -216,7 +232,7 @@ export function RightInspector(props: RightInspectorProps) {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#94a3b8]">线宽 ({selectedRoute.widthPx}px)</label>
+              <label className="mb-1 block text-[11px] text-[#94a3b8]">{t("线宽", "Width")} ({selectedRoute.widthPx}px)</label>
               <input
                 type="range"
                 min={2}
@@ -316,18 +332,18 @@ export function RightInspector(props: RightInspectorProps) {
         </div>
       ) : (
         <div className="mb-4 space-y-2 rounded-lg border border-white/10 bg-[#151d28] p-2.5 text-xs">
-          <div className="font-semibold text-[#e8c87a]">场次属性 ({props.activeScene.id})</div>
+          <div className="font-semibold text-[#e8c87a]">{t("场次属性", "Scene Properties")} ({props.activeScene.id})</div>
           <div className="grid grid-cols-2 gap-1.5">
             <input
               value={props.activeScene.yearLabel}
               onChange={(e) => props.onUpdateScene(props.activeScene.id, { yearLabel: e.target.value })}
-              placeholder="年份如 1911"
+              placeholder={t("年份如 1911", "Year e.g. 1911")}
               className="rounded border border-white/10 bg-[#0d1218] px-2 py-1 text-[11px] text-white outline-none"
             />
             <input
               value={props.activeScene.dateLabel}
               onChange={(e) => props.onUpdateScene(props.activeScene.id, { dateLabel: e.target.value })}
-              placeholder="日期备注"
+              placeholder={t("日期备注", "Date label")}
               className="rounded border border-white/10 bg-[#0d1218] px-2 py-1 text-[11px] text-white outline-none"
             />
           </div>
@@ -345,7 +361,7 @@ export function RightInspector(props: RightInspectorProps) {
       )}
 
       <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
-        <Layers className="h-3.5 w-3.5 text-[#3f9a8c]" /> 风格预设（光影与设色解耦）
+        <Layers className="h-3.5 w-3.5 text-[#3f9a8c]" /> {t("风格预设（光影与设色解耦）", "Map Style Presets")}
       </div>
       <div className="space-y-1.5">
         {STYLE_PRESETS.map((preset) => (
@@ -360,8 +376,8 @@ export function RightInspector(props: RightInspectorProps) {
           >
             <div className={`h-7 w-7 shrink-0 rounded bg-gradient-to-br ${preset.swatch}`} />
             <div>
-              <div className="text-xs font-semibold text-[#f4efe6]">{preset.name}</div>
-              <div className="text-[10px] text-[#94a3b8]">{preset.desc}</div>
+              <div className="text-xs font-semibold text-[#f4efe6]">{t(preset.name[0], preset.name[1])}</div>
+              <div className="text-[10px] text-[#94a3b8]">{t(preset.desc[0], preset.desc[1])}</div>
             </div>
           </button>
         ))}
@@ -370,7 +386,7 @@ export function RightInspector(props: RightInspectorProps) {
       <div className="my-3.5 border-t border-white/10" />
 
       <div className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
-        <Mountain className="h-3.5 w-3.5 text-[#3f9a8c]" /> 地形精度
+        <Mountain className="h-3.5 w-3.5 text-[#3f9a8c]" /> {t("地形精度", "Terrain Resolution")}
       </div>
       <div className="mb-3.5 grid grid-cols-3 gap-1 rounded-md border border-white/10 bg-[#0d1218] p-1 text-[11px]">
         {(["z5", "z6", "z7"] as QualityPreset[]).map((q) => (
@@ -383,33 +399,33 @@ export function RightInspector(props: RightInspectorProps) {
                 : "text-[#94a3b8] hover:text-white"
             }`}
           >
-            {QUALITY_CONFIG[q].label}
+            {isEn ? QUALITY_LABELS_EN[q] : QUALITY_CONFIG[q].label}
           </button>
         ))}
       </div>
 
       <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#9ca3af]">
-        <Sun className="h-3.5 w-3.5 text-[#e8c87a]" /> 实时 3D 地形光照（TSL 零重渲）
+        <Sun className="h-3.5 w-3.5 text-[#e8c87a]" /> {t("实时 3D 地形光照（TSL 零重渲）", "Live 3D Terrain Lighting")}
       </div>
       <div className="space-y-2.5 text-xs">
-        <SliderRow label="太阳方位角" value={props.sunAzimuth} min={0} max={360} step={1} unit="°" onChange={props.onChangeSunAzimuth} />
-        <SliderRow label="太阳高度角" value={props.sunAltitude} min={8} max={80} step={1} unit="°" onChange={props.onChangeSunAltitude} />
-        <SliderRow label="地形立体夸张" value={props.exaggeration} min={0.5} max={6.0} step={0.1} unit="x" onChange={props.onChangeExaggeration} />
-        <SliderRow label="软阴影强度" value={props.shadowSoftness} min={0} max={1} step={0.05} unit="" onChange={props.onChangeShadowSoftness} />
-        <SliderRow label="山谷 AO 遮蔽" value={props.ambientOcclusion} min={0} max={1} step={0.05} unit="" onChange={props.onChangeAmbientOcclusion} />
+        <SliderRow label={t("太阳方位角", "Sun Azimuth")} value={props.sunAzimuth} min={0} max={360} step={1} unit="°" onChange={props.onChangeSunAzimuth} />
+        <SliderRow label={t("太阳高度角", "Sun Altitude")} value={props.sunAltitude} min={8} max={80} step={1} unit="°" onChange={props.onChangeSunAltitude} />
+        <SliderRow label={t("地形立体夸张", "Elevation Exaggeration")} value={props.exaggeration} min={0.5} max={6.0} step={0.1} unit="x" onChange={props.onChangeExaggeration} />
+        <SliderRow label={t("软阴影强度", "Shadow Softness")} value={props.shadowSoftness} min={0} max={1} step={0.05} unit="" onChange={props.onChangeShadowSoftness} />
+        <SliderRow label={t("山谷 AO 遮蔽", "Horizon AO")} value={props.ambientOcclusion} min={0} max={1} step={0.05} unit="" onChange={props.onChangeAmbientOcclusion} />
         {props.renderMode === "2.5d" && (
-          <SliderRow label="2.5D 浮雕高度" value={props.reliefHeightKm} min={5} max={80} step={1} unit="km" onChange={props.onChangeReliefHeightKm} />
+          <SliderRow label={t("2.5D 浮雕高度", "2.5D Relief Height")} value={props.reliefHeightKm} min={5} max={80} step={1} unit="km" onChange={props.onChangeReliefHeightKm} />
         )}
       </div>
 
       <div className="mt-3.5 space-y-1 rounded-lg border border-white/10 bg-[#151d28] p-2.5 text-[11px] text-[#94a3b8]">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1 font-semibold text-[#cbd5e1]">
-            <Sliders className="h-3 w-3" /> 编码器状态
+            <Sliders className="h-3 w-3" /> {t("编码器状态", "Encoder")}
           </span>
           <span className="font-mono text-[#86d0c2]">{props.encoderLabel}</span>
         </div>
-        <div>按住滚轮/右键或切换到 H 平移 · 滚轮无极推拉</div>
+        <div>{t("按住滚轮/右键或切换到 H 平移 · 滚轮无极推拉", "Middle/Right drag or H to pan · Scroll to zoom")}</div>
       </div>
     </aside>
   );

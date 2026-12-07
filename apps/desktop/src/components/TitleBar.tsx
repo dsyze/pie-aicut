@@ -4,19 +4,21 @@ import {
   Check,
   Copy,
   FolderKanban,
+  Globe,
   Minus,
   Package,
   PanelRightOpen,
   Square,
   X,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { isMacOS, isTauriRuntime, type BridgeInfo } from "../tauri-bridge";
 import { PieLogo } from "./PieLogo";
 
 interface TitleBarProps {
   view: "hub" | "studio";
   hubTab: "projects" | "assets";
-  onGoHome: () => void;
+  onOpenAbout: () => void;
   onSelectHubTab: (tab: "projects" | "assets") => void;
   onBackToHub: () => void;
   // Studio context
@@ -46,6 +48,7 @@ function formatCompactDuration(sec: number): string {
 }
 
 export function TitleBar(props: TitleBarProps) {
+  const { locale, toggleLocale, t } = useI18n();
   const inDesktop = isTauriRuntime();
   const macDesktop = inDesktop && isMacOS();
   const [isMaximized, setIsMaximized] = useState(false);
@@ -139,12 +142,13 @@ export function TitleBar(props: TitleBarProps) {
         macDesktop && !isFullscreen ? "pl-[80px]" : "pl-3.5"
       }`}
     >
-      {/* Left Zone: Brand Monogram Badge + Back Nav */}
+      {/* Left Zone: Brand Monogram Badge (opens About) + Back Nav */}
       <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
         <button
           type="button"
-          onClick={props.onGoHome}
-          title="返回项目大厅"
+          data-testid="btn-about-logo"
+          onClick={props.onOpenAbout}
+          title={t("关于 Pie AICut", "About Pie AICut")}
           className="group flex shrink-0 items-center gap-2 rounded-xl py-1 pr-2 text-left transition hover:opacity-95"
         >
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#19162d] ring-1 ring-white/[0.12] transition group-hover:ring-white/[0.22]">
@@ -165,7 +169,7 @@ export function TitleBar(props: TitleBarProps) {
               onClick={props.onBackToHub}
               className="flex shrink-0 items-center gap-1 rounded-full bg-[#1e1f20] px-2.5 py-1 text-[11px] font-medium text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
-              <ArrowLeft className="h-3 w-3" /> 项目
+              <ArrowLeft className="h-3 w-3" /> {t("项目", "Projects")}
             </button>
           </>
         )}
@@ -185,7 +189,7 @@ export function TitleBar(props: TitleBarProps) {
                   : "text-[#8e918f] hover:text-[#e3e3e3]"
               }`}
             >
-              <FolderKanban className="h-3.5 w-3.5" /> 项目
+              <FolderKanban className="h-3.5 w-3.5" /> {t("项目", "Projects")}
             </button>
             <button
               type="button"
@@ -197,7 +201,7 @@ export function TitleBar(props: TitleBarProps) {
                   : "text-[#8e918f] hover:text-[#e3e3e3]"
               }`}
             >
-              <Package className="h-3.5 w-3.5" /> 资产库
+              <Package className="h-3.5 w-3.5" /> {t("资产库", "Assets")}
             </button>
           </div>
         ) : (
@@ -209,18 +213,18 @@ export function TitleBar(props: TitleBarProps) {
             <span className="truncate font-medium text-[#e3e3e3]">{props.projectTitle}</span>
             <span className="h-3 w-px shrink-0 bg-white/[0.1]" aria-hidden="true" />
             <span className="shrink-0 text-[#8e918f]">
-              {props.mapEnabled ? "4K 地图" : "纯画布"} · {formatCompactDuration(props.totalDurationSec)}
+              {props.mapEnabled ? t("4K 地图", "4K Map") : t("纯画布", "Canvas")} · {formatCompactDuration(props.totalDurationSec)}
             </span>
             {props.openNoteCount > 0 && (
               <span className="shrink-0 rounded-full bg-[#2b220d] px-1.5 py-0.5 text-[10px] font-medium text-[#fdd663]">
-                待改 {props.openNoteCount}
+                {t(`待改 ${props.openNoteCount}`, `${props.openNoteCount} Open`)}
               </span>
             )}
           </div>
         )}
       </div>
 
-      {/* Right Zone: Review Toggle + Brand-Synced AI Connect Pill + Native Window Controls */}
+      {/* Right Zone: Review Toggle + Language Switcher + Brand-Synced AI Connect Pill + Native Window Controls */}
       <div
         data-tauri-drag-region
         className={`flex items-center justify-end gap-2 ${inDesktop && !macDesktop ? "pr-0" : "pr-3.5"}`}
@@ -232,9 +236,20 @@ export function TitleBar(props: TitleBarProps) {
             onClick={props.onOpenReviewFeed}
             className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#282a2c] px-3 py-1 text-[11px] font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
           >
-            <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> 备注 ({props.openNoteCount + props.resolvedNoteCount})
+            <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> {t("备注", "Notes")} ({props.openNoteCount + props.resolvedNoteCount})
           </button>
         )}
+
+        <button
+          type="button"
+          data-testid="btn-toggle-locale"
+          onClick={toggleLocale}
+          title={t("切换为 English", "Switch to 简体中文")}
+          className="flex shrink-0 items-center gap-1 rounded-full border border-white/[0.08] bg-[#1b1c1e] px-2.5 py-1 text-[11px] font-medium text-[#c4c7c5] transition hover:border-white/[0.18] hover:bg-[#282a2c] hover:text-white"
+        >
+          <Globe className="h-3 w-3 text-[#9aa0a6]" />
+          <span>{locale === "en" ? "EN" : "中文"}</span>
+        </button>
 
         {/* Global Persistent AI Status + Brand-Synced Gradient Connect CTA */}
         <div
@@ -245,7 +260,7 @@ export function TitleBar(props: TitleBarProps) {
             type="button"
             data-testid="btn-bridge-modal"
             onClick={props.onOpenBridgeModal}
-            title="查看本地 AI 端点详情与实时通信日志"
+            title={t("查看本地 AI 端点详情与实时通信日志", "View local AI bridge endpoints & live activity log")}
             className="flex items-center gap-1.5 rounded-full px-1.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
           >
             <span className="relative flex h-2 w-2 shrink-0">
@@ -264,18 +279,21 @@ export function TitleBar(props: TitleBarProps) {
             type="button"
             data-testid="btn-copy-agent-prompt"
             onClick={props.onCopyConnectPrompt}
-            title="把包含当前运行端点与接口契约的固定提示词复制给本地 AI Agent，即可直接协作"
+            title={t(
+              "把包含当前运行端点与接口契约的固定提示词复制给本地 AI Agent，即可直接协作",
+              "Copy the ready-to-use prompt with live port & API contract for your local AI Agent",
+            )}
             className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] px-3 py-1 text-[11px] font-semibold text-white shadow-[0_0_16px_rgba(142,107,255,0.28)] transition hover:brightness-110"
           >
             {props.copiedConnectPrompt ? (
               <>
                 <Check className="h-3 w-3" />
-                <span>已复制，发给本地 AI</span>
+                <span>{t("已复制，发给本地 AI", "Copied for AI Agent")}</span>
               </>
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                <span>复制提示词给本地 AI 协作</span>
+                <span>{t("复制提示词给本地 AI 协作", "Copy AI Agent Prompt")}</span>
               </>
             )}
           </button>
@@ -288,7 +306,7 @@ export function TitleBar(props: TitleBarProps) {
               type="button"
               data-testid="win-btn-minimize"
               onClick={() => void handleMinimize()}
-              title="最小化"
+              title={t("最小化", "Minimize")}
               className="flex h-12 w-11 items-center justify-center text-[#9aa0a6] transition hover:bg-white/[0.06] hover:text-[#e3e3e3]"
             >
               <Minus className="h-3.5 w-3.5" />
@@ -297,7 +315,7 @@ export function TitleBar(props: TitleBarProps) {
               type="button"
               data-testid="win-btn-maximize"
               onClick={() => void handleToggleMaximize()}
-              title={isMaximized ? "还原窗口" : "最大化"}
+              title={isMaximized ? t("还原窗口", "Restore") : t("最大化", "Maximize")}
               className="flex h-12 w-11 items-center justify-center text-[#9aa0a6] transition hover:bg-white/[0.06] hover:text-[#e3e3e3]"
             >
               {isMaximized ? (
@@ -313,7 +331,7 @@ export function TitleBar(props: TitleBarProps) {
               type="button"
               data-testid="win-btn-close"
               onClick={() => void handleClose()}
-              title="关闭"
+              title={t("关闭", "Close")}
               className="flex h-12 w-11 items-center justify-center text-[#9aa0a6] transition hover:bg-[#c42b1c] hover:text-white"
             >
               <X className="h-4 w-4" />

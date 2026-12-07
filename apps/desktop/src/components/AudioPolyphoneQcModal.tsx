@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { MappieProject } from "@mappie/schema";
 import { Activity, AlertTriangle, CheckCircle2, Copy, FileAudio, ShieldCheck, X } from "lucide-react";
 import { buildAttributionSummary, scanProjectPolyphones } from "../editor/polyphone-qc";
+import { useI18n } from "../i18n";
 import { analyzeAudioQc, isTauriRuntime, type AudioQcReport } from "../tauri-bridge";
 
 interface AudioPolyphoneQcModalProps {
@@ -11,6 +12,7 @@ interface AudioPolyphoneQcModalProps {
 }
 
 export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
+  const { t } = useI18n();
   const polyphoneHits = useMemo(() => scanProjectPolyphones(props.project), [props.project]);
   const attributionText = useMemo(() => buildAttributionSummary(props.project), [props.project]);
   const [audioPath, setAudioPath] = useState("");
@@ -52,9 +54,11 @@ export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="h-4 w-4 text-[#e8c87a]" />
-            <h2 className="text-sm font-bold text-white">脚本多音字预检 · Rust STFT 哨音质检 · 合规署名</h2>
+            <h2 className="text-sm font-bold text-white">
+              {t("脚本多音字预检 · Rust STFT 哨音质检 · 合规署名", "Polyphone Check · Rust STFT Audio QC · Attribution")}
+            </h2>
             <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-[#cbd5e1]">
-              {polyphoneHits.length} 处多音字提示（高危 {highCount}）
+              {t(`${polyphoneHits.length} 处多音字提示（高危 ${highCount}）`, `${polyphoneHits.length} alerts (${highCount} high)`)}
             </span>
           </div>
           <button
@@ -69,14 +73,14 @@ export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
           {/* Left: Polyphone Pre-flight Check */}
           <div className="col-span-7 flex flex-col gap-2.5">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold text-[#e8c87a]">1. 历史旁白多音字预检高亮</h3>
-              <span className="text-[11px] text-[#94a3b8]">点击任意条目直接定位至该场次</span>
+              <h3 className="text-xs font-bold text-[#e8c87a]">{t("1. 历史旁白多音字预检高亮", "1. Narration Polyphone Pre-flight")}</h3>
+              <span className="text-[11px] text-[#94a3b8]">{t("点击任意条目直接定位至该场次", "Click any item to jump to its scene")}</span>
             </div>
 
             {polyphoneHits.length === 0 ? (
               <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" />
-                当前工程全部场次旁白未检出高风险历史多音字。
+                {t("当前工程全部场次旁白未检出高风险历史多音字。", "No high-risk polyphones detected across scenes.")}
               </div>
             ) : (
               <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
@@ -124,16 +128,19 @@ export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
           <div className="col-span-5 flex flex-col gap-4">
             <div className="flex flex-col gap-2 rounded-lg border border-white/10 bg-[#0d131c] p-3.5">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#e8c87a]">
-                <Activity className="h-3.5 w-3.5" /> 2. Rust STFT 旁白哨音质检（1.2–2.2 kHz）
+                <Activity className="h-3.5 w-3.5" /> {t("2. Rust STFT 旁白哨音质检（1.2–2.2 kHz）", "2. Rust STFT Whistle QC (1.2–2.2 kHz)")}
               </div>
               <p className="text-[11px] text-[#94a3b8]">
-                使用内置纯 Rust `rustfft` + `symphonia` 扫描 TTS/录音中的窄带尖啸伪影（零 Python 依赖）。
+                {t(
+                  "使用内置纯 Rust `rustfft` + `symphonia` 扫描 TTS/录音中的窄带尖啸伪影（零 Python 依赖）。",
+                  "Scans voiceover audio for narrow-band whistle artifacts via pure Rust `rustfft` + `symphonia`.",
+                )}
               </p>
               <div className="flex gap-2">
                 <input
                   value={audioPath}
                   onChange={(e) => setAudioPath(e.target.value)}
-                  placeholder="输入本地音频绝对路径（.mp3 / .wav）"
+                  placeholder={t("输入本地音频绝对路径（.mp3 / .wav）", "Local audio file path (.mp3 / .wav)")}
                   className="flex-1 rounded border border-white/15 bg-[#090d14] px-2.5 py-1.5 font-mono text-[11px] text-white outline-none focus:border-[#3f9a8c]"
                 />
                 <button
@@ -141,12 +148,15 @@ export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
                   disabled={qcBusy || !audioPath.trim()}
                   className="flex items-center gap-1 rounded bg-[#3f9a8c] px-2.5 py-1.5 text-xs font-semibold text-[#0b1218] hover:bg-[#4eb3a3] disabled:opacity-40"
                 >
-                  <FileAudio className="h-3.5 w-3.5" /> {qcBusy ? "分析中…" : "检测"}
+                  <FileAudio className="h-3.5 w-3.5" /> {qcBusy ? t("分析中…", "Scanning…") : t("检测", "Scan")}
                 </button>
               </div>
               {!isTauriRuntime() && (
                 <div className="text-[10px] text-[#e8c87a]/80">
-                  当前为浏览器预览模式；本地音频文件 STFT 频谱扫描在 Tauri 桌面端自动启用。
+                  {t(
+                    "当前为浏览器预览模式；本地音频文件 STFT 频谱扫描在 Tauri 桌面端自动启用。",
+                    "Web preview mode: local audio STFT scanning is enabled automatically in the Tauri desktop app.",
+                  )}
                 </div>
               )}
               {qcError && (
@@ -176,12 +186,12 @@ export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
 
             <div className="flex flex-1 flex-col gap-2 rounded-lg border border-white/10 bg-[#0d131c] p-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#e8c87a]">3. 合规署名与素材来源清单</span>
+                <span className="text-xs font-bold text-[#e8c87a]">{t("3. 合规署名与素材来源清单", "3. Attribution & Credits")}</span>
                 <button
                   onClick={() => void handleCopyCredits()}
                   className="flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-white/15"
                 >
-                  <Copy className="h-3 w-3" /> {copiedCredits ? "已复制" : "一键复制"}
+                  <Copy className="h-3 w-3" /> {copiedCredits ? t("已复制", "Copied") : t("一键复制", "Copy")}
                 </button>
               </div>
               <pre className="max-h-56 flex-1 overflow-auto rounded bg-[#090d14] p-2.5 font-mono text-[10px] leading-relaxed text-[#cbd5e1]">

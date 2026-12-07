@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AssetParamDef, AssetRecord } from "@mappie/schema";
 import { Check, Columns2, Copy, Pause, Play, RotateCcw, X } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
+import { useI18n } from "../i18n";
 
 interface AssetPreviewModalProps {
   asset: AssetRecord;
@@ -80,6 +81,7 @@ function buildUsageSnippet(asset: AssetRecord, params: Record<string, unknown>):
 }
 
 export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
+  const { t } = useI18n();
   const [params, setParams] = useState<Record<string, unknown>>(() => buildInitialParams(asset));
   const [playing, setPlaying] = useState<boolean>(
     asset.kind === "transition" || asset.kind === "motion" || asset.kind === "effect",
@@ -154,7 +156,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
             data-testid="btn-close-asset-preview"
             onClick={onClose}
             className="rounded-full p-2 text-[#9aa0a6] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
-            title="关闭预览 (Esc)"
+            title={t("关闭预览 (Esc)", "Close preview (Esc)")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -188,17 +190,17 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
               >
                 {playing && manualProgress === null ? (
                   <>
-                    <Pause className="h-3.5 w-3.5" /> 暂停
+                    <Pause className="h-3.5 w-3.5" /> {t("暂停", "Pause")}
                   </>
                 ) : (
                   <>
-                    <Play className="h-3.5 w-3.5" /> 播放
+                    <Play className="h-3.5 w-3.5" /> {t("播放", "Play")}
                   </>
                 )}
               </button>
 
               <div className="flex min-w-[140px] flex-1 items-center gap-2">
-                <span className="shrink-0 text-[11px] text-[#8e918f]">进度</span>
+                <span className="shrink-0 text-[11px] text-[#8e918f]">{t("进度", "Progress")}</span>
                 <input
                   type="range"
                   min={0}
@@ -226,7 +228,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
                         : "bg-[#282a2c] text-[#9aa0a6] hover:text-[#e3e3e3]"
                     }`}
                   >
-                    <Columns2 className="h-3 w-3" /> 前后对比
+                    <Columns2 className="h-3 w-3" /> {t("前后对比", "Before / After")}
                   </button>
                   {compareEnabled && (
                     <input
@@ -237,7 +239,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
                       value={splitPos}
                       onChange={(e) => setSplitPos(Number(e.target.value))}
                       className="h-1.5 w-20 cursor-pointer accent-[#a8c7fa]"
-                      title="拖动对比分割线"
+                      title={t("拖动对比分割线", "Drag split divider")}
                     />
                   )}
                 </div>
@@ -250,7 +252,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
             {/* URI Row */}
             <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-3.5">
               <div className="mb-1.5 text-[10px] font-medium tracking-wider text-[#8e918f] uppercase">
-                资产 URI
+                {t("资产 URI", "Asset URI")}
               </div>
               <button
                 onClick={() => void handleCopy("uri", asset.uri)}
@@ -269,21 +271,21 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
             <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-3.5">
               <div className="mb-2.5 flex items-center justify-between">
                 <span className="text-[10px] font-medium tracking-wider text-[#8e918f] uppercase">
-                  实时参数调试
+                  {t("实时参数调试", "Live Parameters")}
                 </span>
                 {paramEntries.length > 0 && (
                   <button
                     onClick={() => setParams(buildInitialParams(asset))}
                     className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] text-[#9aa0a6] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                   >
-                    <RotateCcw className="h-2.5 w-2.5" /> 恢复默认
+                    <RotateCcw className="h-2.5 w-2.5" /> {t("恢复默认", "Reset")}
                   </button>
                 )}
               </div>
 
               {paramEntries.length === 0 ? (
                 <div className="py-2 text-xs text-[#8e918f]">
-                  该资产开箱即用，无需额外调节参数。
+                  {t("该资产开箱即用，无需额外调节参数。", "Ready to use out of the box — no extra parameters needed.")}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -382,7 +384,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
             <div className="flex min-h-0 flex-1 flex-col rounded-2xl border border-white/[0.06] bg-[#131314] p-3.5">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-[10px] font-medium tracking-wider text-[#8e918f] uppercase">
-                  工程 / AI 补丁配置片段
+                  {t("工程 / AI 补丁配置片段", "Project / AI Patch Snippet")}
                 </span>
                 <button
                   data-testid="btn-copy-asset-snippet"
@@ -391,11 +393,11 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
                 >
                   {copiedField === "snippet" ? (
                     <>
-                      <Check className="h-3 w-3" /> 已复制配置
+                      <Check className="h-3 w-3" /> {t("已复制配置", "Copied JSON")}
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3 w-3" /> 复制配置 JSON
+                      <Copy className="h-3 w-3" /> {t("复制配置 JSON", "Copy JSON")}
                     </>
                   )}
                 </button>

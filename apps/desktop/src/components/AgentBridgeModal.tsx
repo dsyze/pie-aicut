@@ -1,11 +1,19 @@
 import { useState } from "react";
 import { Activity, Check, Copy, Sparkles, X } from "lucide-react";
 import type { BridgeActivityEntry } from "../editor/agent-bridge";
+import { useI18n, type Locale } from "../i18n";
 import { isMacOS, type BridgeInfo } from "../tauri-bridge";
 
 export function buildAgentConnectPrompt(
   info: Pick<BridgeInfo, "url" | "mcpUrl" | "contractUrl">,
+  locale: Locale = "en",
 ): string {
+  if (locale === "en") {
+    return [
+      "You are collaborating with a locally running Pie AICut studio to edit video.",
+      `First fetch ${info.contractUrl} to read the live API contract for this build, then use ${info.url} (REST ${info.url}/api/* or MCP ${info.mcpUrl}) to list open review notes, inspect rendered frames/clips/audio, patch the project, and mark notes resolved — no manual copy-pasting needed.`,
+    ].join("\n");
+  }
   return [
     "你正在与本机运行的 Pie AICut 协作剪辑视频。",
     `请先访问 ${info.contractUrl} 读取当前版本的完整接口契约，再直接通过 ${info.url}（REST ${info.url}/api/* 或 MCP ${info.mcpUrl}）查看待改审片备注、拉取实时画面、修改工程并标记待验收，无需我手动复制备注。`,
@@ -19,8 +27,9 @@ interface AgentBridgeModalProps {
 }
 
 export function AgentBridgeModal(props: AgentBridgeModalProps) {
+  const { locale, t } = useI18n();
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const connectPrompt = buildAgentConnectPrompt(props.bridgeInfo);
+  const connectPrompt = buildAgentConnectPrompt(props.bridgeInfo, locale);
 
   const copyText = async (id: string, text: string) => {
     try {
@@ -41,14 +50,16 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
         {/* Header: Calm neutral chrome + subtle live dot */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
           <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold text-[#e3e3e3]">本地 AI 协作端口</h2>
+            <h2 className="text-sm font-semibold text-[#e3e3e3]">{t("本地 AI 协作端口", "Local AI Bridge")}</h2>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#282a2c] px-2.5 py-0.5 font-mono text-[11px] text-[#c4c7c5]">
               <span
                 className={`h-2 w-2 rounded-full ${
                   props.bridgeInfo.running ? "bg-[#81c995]" : "bg-[#8e918f]"
                 }`}
               />
-              {props.bridgeInfo.running ? `运行中 · :${props.bridgeInfo.port}` : "未启动"}
+              {props.bridgeInfo.running
+                ? t(`运行中 · :${props.bridgeInfo.port}`, `Live · :${props.bridgeInfo.port}`)
+                : t("未启动", "Stopped")}
             </span>
           </div>
           <button
@@ -66,10 +77,13 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
             <div className="rounded-2xl border border-[#4285f4]/40 bg-gradient-to-b from-[#1a2234] via-[#171b24] to-[#131314] p-4 shadow-[0_0_28px_rgba(66,133,244,0.12)]">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#e3e3e3]">
                 <Sparkles className="h-3.5 w-3.5 text-[#a8c7fa]" />
-                <span>复制这段提示词给本地 AI Agent</span>
+                <span>{t("复制这段提示词给本地 AI Agent", "Copy this prompt to your local AI Agent")}</span>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[#9aa0a6]">
-                提示词包含当前实时契约端点与运行端口，新对话发送一次即可开始协作，后续无需再复制备注。
+                {t(
+                  "提示词包含当前实时契约端点与运行端口，新对话发送一次即可开始协作，后续无需再复制备注。",
+                  "Includes the live contract URL and port. Send once in any new AI chat to start collaborating directly.",
+                )}
               </p>
 
               <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#131314]/90 p-3 text-[11px] leading-relaxed text-[#e3e3e3] select-all">
@@ -83,11 +97,11 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
               >
                 {copiedId === "prompt" ? (
                   <>
-                    <Check className="h-3.5 w-3.5" /> 已复制，直接发给本地 AI Agent
+                    <Check className="h-3.5 w-3.5" /> {t("已复制，直接发给本地 AI Agent", "Copied — paste to your AI Agent")}
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" /> 一键复制接入提示词
+                    <Copy className="h-3.5 w-3.5" /> {t("一键复制接入提示词", "Copy Connect Prompt")}
                   </>
                 )}
               </button>
@@ -96,20 +110,20 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
             {/* Secondary Calm Monochrome Reference Info */}
             <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-4 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-medium text-[#9aa0a6]">端点与运行信息</span>
+                <span className="font-medium text-[#9aa0a6]">{t("端点与运行信息", "Endpoints & Runtime")}</span>
                 <span className="font-mono text-[10px] text-[#6e7275]">127.0.0.1 Loopback</span>
               </div>
 
               <div className="mt-3 space-y-2 font-mono text-[11px]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 text-[#6e7275]">实时契约</span>
+                  <span className="shrink-0 text-[#6e7275]">{t("实时契约", "Contract")}</span>
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate text-[#c4c7c5]" title={props.bridgeInfo.contractUrl}>
                       {props.bridgeInfo.contractUrl}
                     </span>
                     <button
                       onClick={() => void copyText("contract", props.bridgeInfo.contractUrl)}
-                      title="复制契约 URL"
+                      title={t("复制契约 URL", "Copy contract URL")}
                       className="shrink-0 rounded-full p-1 text-[#6e7275] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                     >
                       {copiedId === "contract" ? <Check className="h-3 w-3 text-[#81c995]" /> : <Copy className="h-3 w-3" />}
@@ -118,17 +132,17 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 text-[#6e7275]">REST 接口</span>
+                  <span className="shrink-0 text-[#6e7275]">{t("REST 接口", "REST API")}</span>
                   <span className="truncate text-[#c4c7c5]">{props.bridgeInfo.url}/api/*</span>
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 text-[#6e7275]">MCP 端点</span>
+                  <span className="shrink-0 text-[#6e7275]">{t("MCP 端点", "MCP Endpoint")}</span>
                   <span className="truncate text-[#c4c7c5]">{props.bridgeInfo.mcpUrl}</span>
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 text-[#6e7275]">发现文件</span>
+                  <span className="shrink-0 text-[#6e7275]">{t("发现文件", "Discovery")}</span>
                   <span className="truncate text-[#8e918f]" title={props.bridgeInfo.discoveryPath}>
                     {props.bridgeInfo.discoveryPath}
                   </span>
@@ -141,16 +155,19 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
           <div className="col-span-6 flex flex-col rounded-2xl border border-white/[0.06] bg-[#131314] p-4">
             <div className="mb-3 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-xs font-medium text-[#c4c7c5]">
-                <Activity className="h-3.5 w-3.5 text-[#8e918f]" /> 实时 AI 通信日志 ({props.activities.length})
+                <Activity className="h-3.5 w-3.5 text-[#8e918f]" /> {t("实时 AI 通信日志", "Live AI Activity")} ({props.activities.length})
               </span>
-              <span className="text-[10px] text-[#6e7275]">修改自动进 {isMacOS() ? "⌘Z" : "Ctrl+Z"} 撤销栈</span>
+              <span className="text-[10px] text-[#6e7275]">
+                {t(`修改自动进 ${isMacOS() ? "⌘Z" : "Ctrl+Z"} 撤销栈`, `Edits push to ${isMacOS() ? "⌘Z" : "Ctrl+Z"} undo`)}
+              </span>
             </div>
 
             {props.activities.length === 0 ? (
               <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-white/[0.08] p-5 text-center text-xs leading-relaxed text-[#6e7275]">
-                尚无外部 Agent 调用记录。
-                <br />
-                把左侧提示词发给本地 AI 后，每次读取备注、拉取截图与改片修改均在此实时留痕。
+                {t(
+                  "尚无外部 Agent 调用记录。把左侧提示词发给本地 AI 后，每次读取备注、拉取截图与改片修改均在此实时留痕。",
+                  "No external agent calls yet. Paste the prompt on the left into your AI agent — every note lookup, frame render, and patch will appear here live.",
+                )}
               </div>
             ) : (
               <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">

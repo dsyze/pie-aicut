@@ -1,73 +1,76 @@
 # Pie AICut
 
-> 面向 AI Agent 时代的开源原生 WebGPU 视频审片与渲染桌面客户端（Tauri v2 + Three.js WebGPU + TSL · **GPL-3.0-or-later**）。
->
-> An open-source, Agent-native WebGPU desktop client for AI-driven video editing and minimalist human review (motion graphics, video layers, transitions/effects, optional 4K maps, and hardware-accelerated export).
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-**当前状态**：已完成从极简导演审片台到 **17 项能力自适应多模态 AI 协作端口 + 统一资产管理与转场特效管线 + 纯路径书签工作区** 的全链路演进，所有 TypeScript / Rust 单元测试与真实 Headless Chrome WebGPU 端到端验证全部通过。
+> An open-source, Agent-native WebGPU desktop client for AI-driven video editing and minimalist human review (Tauri v2 + Three.js WebGPU + TSL · **GPL-3.0-or-later**).
 
----
-
-## 核心特性
-
-- **极简审片台 & Gemini 暗色项目大厅**
-  - 默认落地「项目大厅 + 资产库」，**非地图项目 0 地图瓦片秒开**；顶部常驻全局运行状态与一键复制给本地 AI Agent 的协作接入提示词。
-  - **零媒体垃圾堆原则**：视频工程与单项目音视频素材完全保留在用户 / AI Agent 各自工作目录中，Pie AICut 通过 `project_open_file` 或本地打开直接读取，最近项目列表仅存轻量路径书签，绝不拷贝囤积项目副本。
-  - 审片台专注 85% 大画布 + 定位/倍速/逐帧/三色插旗预览时间轴 + `B` 键画布框选红框 + 导演备注流（🟡待改 / 🟢AI已改待验 / ⚪通过）。
-
-- **能力自适应多模态 AI 本地端口（17 项 MCP 工具 + 等价 REST `/api/*`）**
-  - 启动即在 `127.0.0.1:17420` 监听并写入 `~/.pie-aicut/bridge.json`，通过 `GET /api/contract`（或 `/llms.txt`）实时下发与当前版本严格一致的 Markdown 接口契约。
-  - **L0 无视觉 / 外挂工具**：`layout_dump`（全量元素像素与归一化边界框、重叠 IoU、出界告警、画布占比）+ `render_frame_at` / `render_strip` 支持 `output="path"` 落盘到自动清理临时目录（`<tmpdir>/pie-aicut-inspect/`，上限 24 文件）。
-  - **L1 / L2 图像模态**：`render_frame_at`（实时 WebGPU 渲染帧 + 备注红框叠画）与 `render_strip`（2–12 帧带时间码分镜联系表）。
-  - **L3 原生 4D 视频模态**：`render_preview_clip` 快速导出轻量 **H.264 + AAC MP4** 预览短片，供视频原生多模态 AI（如 Gemini）直接审看运镜节奏、转场体感与音画同步。
-  - **音频模态（听觉 + 非听觉体检）**：`render_audio_clip` 切片混音输出 16-bit PCM WAV 供原生音频模型直接审听；`audio_qc_check` 接入 Rust 本地 DSP 输出 RMS/Peak dBFS、削波点、1.2–2.2kHz 哨音、长静音空洞与字幕超长漂移 JSON，让非听觉模型也能精准修音。
-  - **原子改片与撤销栈**：`project_apply_patch` 自动校验 Schema、进入 `Ctrl+Z` 撤销栈并即时刷新画布；`review_mark_resolved` 回写待验绿旗。
-
-- **统一资产管理、内置转场特效与零服务器社区生态**
-  - 支持 7 类统一资产（`template / geopack / motion / transition / effect / media / theme`）与 `asset://<source>/<id>[@version]` URI，涵盖 **官方内置（18 项）+ 本地自建 (`~/.pie-aicut/assets/local/`) + 零服务器静态社区源 (`~/.pie-aicut/registries.json`)**。
-  - **无需自建社区服务器**：采用 GitHub 仓库 + PR / Actions 自动校验 + Releases + 静态 `index.json` 模式，客户端下载时由 Rust 执行纯本地 SHA-256 校验与路径穿越防护。
-  - **确定性基础变换 + 转场 + 特效管线**：内置 `scene.transform`、7 种场景转场（叠化、淡黑、闪白、推入、光束擦除、缩放、故障闪切）与 5 种特效/背景（暗角、科技网格、确定性胶片颗粒、复古暖调、赛博色差），预览与导出像素级一致。
-
-- **多图层通用内核 & 可选 4K WebGPU 地理引擎**
-  - Schema v2 多轨 DAG 求值器（支持 `afterClip` / `captionKeyword` 依赖链）、`MotionGraphicsLayer`（标题/公式/流程图/柱状图/代码逐行揭示）、`VideoLayer` 实拍混合叠画。
-  - 历史地图类项目按需启用 4K `z=7` Terrarium 高程、Three.js WebGPU + TSL v2 实时 32 步软阴影 + Horizon AO、2D↔2.5D 立体浮雕、动态疆域扩散与南海诸岛联动附图框；Rust + FFmpeg `h264_nvenc` / `libx264` 高速硬件导出与 `-14 LUFS` 自动 Ducking 混音。
+**Current Status**: Full end-to-end architecture delivered — minimalist Director Review Studio, **17 capability-adaptive multimodal AI tools (MCP + REST)**, **39 built-in official presets** (Theme Token system, 12 motion components, 6 themes, 6 project templates, 10 transitions, 8 effects, East Asia 4K geopack), pointer-only workspace, and native Windows / macOS (Apple Silicon) builds. All TypeScript & Rust tests and headless WebGPU visual verification suites pass.
 
 ---
 
-## 工作区结构
+## Core Capabilities
 
-| 包 / 目录 | 职责 |
+- **Minimalist Director Review Studio & Gemini-Dark Project Hub**
+  - Launches into the **Project Hub + Assets Hub** with **zero map-tile overhead** for non-map projects; persistent header bar shows live local bridge status and one-click AI agent connect prompt.
+  - **Zero Media Bloat**: project JSON and per-project audio/video media stay inside your (or your AI agent's) own working directory. Pie AICut reads directly by path via `project_open_file` and stores only lightweight path bookmarks — never copies or hoards media.
+  - Review mode focuses on an ~85% WebGPU canvas, scrub/rate/frame-step timeline, `B`-key red region box annotation, and a 3-state director review feed (🟡 Open / 🟢 Resolved / ⚪ Approved).
+
+- **Capability-Adaptive Multimodal Local AI Port (17 MCP Tools + Equivalent REST `/api/*`)**
+  - Starts automatically on `127.0.0.1:17420`, writes discovery metadata to `~/.pie-aicut/bridge.json`, and serves an always-in-sync Markdown API contract at `GET /api/contract` (or `/llms.txt`).
+  - **L0 Text / Non-Visual / External Vision**: `layout_dump` (pixel & normalized bounding boxes, overlap IoU, out-of-bounds warnings, canvas coverage) + `output="path"` for `render_frame_at` / `render_strip` into an auto-pruned temp folder (`<tmpdir>/pie-aicut-inspect/`).
+  - **L1 / L2 Image Modality**: `render_frame_at` (live WebGPU frame with optional review red-box overlay) and `render_strip` (2–12 frame timecoded storyboard contact sheet).
+  - **L3 Native 4D Video Modality**: `render_preview_clip` exports lightweight **H.264 + AAC MP4** review clips so native video models (e.g. Gemini) can inspect camera pacing, transitions, and A/V sync directly.
+  - **Audio Modality (Native Listening + DSP QC)**: `render_audio_clip` outputs 16-bit PCM WAV slices for audio-native models; `audio_qc_check` runs Rust local DSP for RMS/Peak dBFS, clipping, 1.2–2.2 kHz whistle detection, long silences, and subtitle drift.
+  - **Atomic Patching & Undo Stack**: `project_apply_patch` validates against Zod schemas, pushes cleanly onto the human `Ctrl+Z` undo stack, and hot-refreshes the canvas; `review_mark_resolved` turns timeline flags green for human sign-off.
+
+- **Official Presets, Theme Tokens & Zero-Server Asset Ecosystem**
+  - 7 unified asset kinds (`template / geopack / motion / transition / effect / media / theme`) referenced via `asset://<source>/<id>[@version]`, spanning **39 built-in official assets**, local user assets (`~/.pie-aicut/assets/local/`), and zero-server Git-hosted community registries (`~/.pie-aicut/registries.json`) with Rust SHA-256 verification.
+  - **Theme Token × Motion Graphics**: 6 official themes (`theme-gemini-obsidian`, `theme-parchment-antique`, `theme-editorial-paper`, `theme-documentary-noir`, `theme-blackboard-math`, `theme-swiss-mono`) uniformly drive 12 motion components (`title-hero`, `formula-callout`, `flow-steps`, `metric-bars`, `code-card`, `chapter-card`, `lower-third`, `quote-highlight`, `kpi-counter`, `compare-split`, `timeline-axis`, `line-chart`) with dedicated 16:9 and 9:16 layouts.
+  - **Deterministic Transforms, Transitions & Effects**: `scene.transform`, 10 transitions (including `whip-pan`, `slide-up`, `ink-wash`), and 8 effects (including `paper-texture`, `aurora-gradient`, `letterbox`), pixel-identical between live preview and offline FFmpeg export.
+
+- **Multi-Layer General Engine & Optional 4K WebGPU Geo Engine**
+  - Schema v2 multi-track DAG evaluator (`afterClip` / `captionKeyword` anchors), `MotionGraphicsLayer`, and `VideoLayer` compositing.
+  - Opt-in 4K `z=7` Terrarium DEM elevation, Three.js WebGPU + TSL v2 32-step soft shadows + Horizon AO, 2D↔2.5D relief, territory ripple animations, and hardware-accelerated FFmpeg export (`h264_nvenc` / `h264_videotoolbox` / `h264_amf` / `h264_qsv` / `libx264`) with `-14 LUFS` auto-ducking audio mixdown and cross-platform FFmpeg auto-discovery.
+
+---
+
+## Workspace Structure
+
+| Package / Directory | Responsibility |
 |---|---|
-| `packages/schema` | `@mappie/schema`：Zod v1/v2 工程规范、时间轴与 DAG 求值、统一资产 Schema 与内置官方目录、默认演示模板 |
-| `packages/geo` | `@mappie/geo`：球面 LAEA 正反算、Terrarium 高程编解码、Catmull-Rom 路线插值、对数推镜与 AABB 碰撞检测 |
-| `packages/engine` | `@mappie/engine`：WebGPU + TSL 地形着色器、动效/视频图层、确定性转场与后处理管线、L0 布局分析与 L3 预览采样 |
-| `packages/importers` | `@mappie/importers`：从 `mappie-toolkit` 工程一键转换为 `project.mappie.json` + GeoJSON |
-| `apps/desktop` | `@mappie/desktop`：React 19 + Tailwind v4（Gemini 暗色大厅/资产库/极简审片台）+ Tauri v2 Rust 后端（AI Bridge、资产与 SHA-256 校验、多模态临时渲染与音频 DSP 质检、FFmpeg 导出管道） |
-| `examples/xinhai-imported` | 39 场《辛亥革命》历史地图基准工程 |
+| `packages/schema` | `@mappie/schema`: Zod v1/v2 project schemas, timeline & DAG evaluator, Theme Tokens, unified asset catalog (39 built-in), and official project templates |
+| `packages/geo` | `@mappie/geo`: spherical LAEA projection, Terrarium elevation codec, Catmull-Rom spline interpolation, logarithmic camera zoom, and AABB collision detection |
+| `packages/engine` | `@mappie/engine`: WebGPU + TSL terrain shader, motion graphics & video layers, deterministic transitions & post-effects pipeline, L0 layout analyzer, and L3 clip sampler |
+| `packages/importers` | `@mappie/importers`: one-click converter from legacy `mappie-toolkit` projects to `project.mappie.json` + GeoJSON |
+| `apps/desktop` | `@mappie/desktop`: React 19 + Tailwind v4 UI (bilingual EN/ZH, Project Hub, Assets Hub, Director Review Studio) + Tauri v2 Rust backend (AI Bridge, asset SHA-256 verifier, multimodal temp renderer, audio DSP QC, FFmpeg export pipeline) |
+| `examples/xinhai-imported` | 39-scene *Xinhai Revolution* historical map benchmark project |
 
 ---
 
-## 快速开始
+## Quick Start
 
-需要 **Node.js ≥ 20**、**pnpm ≥ 9**、**Rust Toolchain**（运行 Tauri 桌面端时），以及本地 **`ffmpeg` / `ffprobe`**。
+Requires **Node.js ≥ 20**, **pnpm ≥ 9**, **Rust Toolchain** (for Tauri desktop), and local **`ffmpeg` / `ffprobe`** (`winget install Gyan.FFmpeg` on Windows or `brew install ffmpeg` on macOS).
 
-```powershell
-# 1. 安装依赖
+```bash
+# 1. Install dependencies
 pnpm install
 
-# 2. 类型检查与全仓单元测试（TS + Rust）
+# 2. Typecheck & unit tests (TypeScript + Rust)
 pnpm typecheck
 pnpm test
 pnpm desktop:test
 
-# 3. 启动 Web 开发预览（http://localhost:5176）
+# 3. Run web dev preview (http://localhost:5176)
 pnpm --filter @mappie/desktop dev
 
-# 4. 启动完整 Tauri v2 原生桌面端
-pnpm desktop:dev
+# 4. Run full Tauri v2 native desktop app
+pnpm tauri:dev
 
-# 5. 构建并运行 WebGPU 自动化端到端验收
+# 5. Build & run headless WebGPU verification suites
 pnpm --filter @mappie/desktop build
+pnpm verify:presets
 pnpm verify:m5
 pnpm verify:m6
 pnpm verify:m7
@@ -75,25 +78,26 @@ pnpm verify:m7
 
 ---
 
-## 深度设计与架构文档（[`docs/`](docs/README.md)）
+## Architecture & Design Docs ([`docs/`](docs/README.md))
 
-| 文档 | 核心内容 |
+| Document | Summary |
 |---|---|
-| [01 · 产品定位与生态边界](docs/01-product-vision.md) | 痛点拆解、目标用户与生态分工 |
-| [02 · 总体系统架构](docs/02-architecture.md) | pnpm Monorepo 分包、Tauri v2 Rust ↔ Frontend IPC 契约、性能预算 |
-| [03 · WebGPU + TSL 渲染引擎](docs/03-webgpu-rendering-engine.md) | 6 通道确定性管线、TSL 实时 3D 晕渲与 Horizon AO、2D↔2.5D 浮雕 |
-| [04 · 开放工程规范 (`project.mappie.json`)](docs/04-project-schema.md) | 人类与 AI 共编的统一 JSON Schema 与时间锚点 |
-| [05 · 高速导出与音频质检](docs/05-video-export-and-audio.md) | GPU Readback → Rust 管道 → FFmpeg 硬件编码、自动 Ducking 与 Rust 哨音检测 |
-| [06 · 工作台 UI / UX 设计](docs/06-workbench-ui-ux.md) | 极简审片与精修工作台、多轨时间轴与 9:16 安全区 |
-| [07 · 路线图与里程碑](docs/07-roadmap-and-milestones.md) | 里程碑验收标准与技术风险预案 |
-| [08 · 开源许可（GPLv3+）与合规边界](docs/08-licensing-and-compliance.md) | GPLv3+ 协议边界、创作者作品自由、数据源署名与审图提示 |
-| [09 · Agent-Native 审片与多图层演进架构](docs/09-agent-native-nle-architecture.md) | 极简导演审片台、MCP 闭环与 Schema v2 多图层内核 |
-| [10 · 统一资产管理、转场特效与零服务器社区生态](docs/10-asset-management-system.md) | 7 类资产 URI、内置转场/特效、项目素材边界与静态 Git 社区索引 |
-| [11 · 多模态 Agent 审片协议与工作目录边界](docs/11-multimodal-agent-inspection.md) | L0–L3 视觉 + 音频模态分层检视、临时清理策略与纯路径书签 |
-| [实时接口契约 (`AGENT_API_CONTRACT.md`)](docs/AGENT_API_CONTRACT.md) | 运行时经 `GET /api/contract` 下发的全部 17 项 MCP / REST 接口说明 |
+| [01 · Product Vision & Ecosystem](docs/01-product-vision.md) | Problem framing, target users, and ecosystem boundaries |
+| [02 · System Architecture](docs/02-architecture.md) | pnpm monorepo layout, Tauri v2 Rust ↔ Frontend IPC, performance budgets |
+| [03 · WebGPU + TSL Rendering Engine](docs/03-webgpu-rendering-engine.md) | 6-pass deterministic pipeline, TSL 3D hillshade & Horizon AO, 2D↔2.5D relief |
+| [04 · Open Project Schema (`project.mappie.json`)](docs/04-project-schema.md) | Shared declarative JSON schema & semantic time anchors for humans and AI |
+| [05 · Video Export & Audio QC](docs/05-video-export-and-audio.md) | GPU Readback → Rust pipe → FFmpeg hardware encoding, auto-ducking & whistle detection |
+| [06 · Workbench UI / UX](docs/06-workbench-ui-ux.md) | Minimalist review & fine-edit workbench, multi-track timeline & 9:16 safe zones |
+| [07 · Roadmap & Milestones](docs/07-roadmap-and-milestones.md) | Milestone DoDs and technical risk mitigations |
+| [08 · Licensing (GPLv3+) & Compliance](docs/08-licensing-and-compliance.md) | GPLv3+ boundaries, creator output freedom, attribution & map compliance |
+| [09 · Agent-Native NLE Architecture](docs/09-agent-native-nle-architecture.md) | Director Review Studio, MCP loop & Schema v2 multi-layer core |
+| [10 · Unified Assets, Transitions & Zero-Server Registry](docs/10-asset-management-system.md) | 7 asset kinds, URI spec, project-vs-asset boundary & static Git community index |
+| [11 · Multimodal Agent Inspection Protocol](docs/11-multimodal-agent-inspection.md) | L0–L3 visual + audio inspection, temp auto-cleanup & path-only bookmarks |
+| [12 · Official Presets Wave 1](docs/12-official-presets.md) | Theme Token contract, 7 editorial motion components, 6 themes & 4 templates |
+| [Live API Contract (`AGENT_API_CONTRACT.md`)](docs/AGENT_API_CONTRACT.md) | Complete 17-tool MCP / REST contract served live at `GET /api/contract` |
 
 ---
 
-## 许可协议
+## License
 
-源代码采用 [GNU GPL v3.0 or later (GPLv3+)](LICENSE) 开源，与 Blender 保持一致；使用本软件创作的视频作品与外部 AI Agent 经端口协作均不受 GPL 传染。
+Source code is licensed under [GNU GPL v3.0 or later (GPLv3+)](LICENSE) (same model as Blender). Videos created with Pie AICut and external AI agents communicating over the local HTTP/MCP port are completely free from copyleft restrictions.

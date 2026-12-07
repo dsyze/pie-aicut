@@ -23,7 +23,9 @@ import {
   type TerritoryChange,
   type TimeAnchor,
 } from "@mappie/schema";
+import { AboutModal } from "./components/AboutModal";
 import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBridgeModal";
+import { useI18n } from "./i18n";
 import { AssetsHub } from "./components/AssetsHub";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { FloatingToolbar } from "./components/FloatingToolbar";
@@ -229,6 +231,7 @@ type DragInteraction =
   | null;
 
 export default function App() {
+  const { locale } = useI18n();
   const stageOuterRef = useRef<HTMLElement | null>(null);
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
@@ -281,6 +284,7 @@ export default function App() {
   const [showCameraPath, setShowCameraPath] = useState(true);
   const [covers, setCovers] = useState<CoverRenderItem[] | null>(null);
   const [bridgeModalOpen, setBridgeModalOpen] = useState(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [bridgeInfo, setBridgeInfo] = useState<BridgeInfo | null>(null);
   const [bridgeActivities, setBridgeActivities] = useState<BridgeActivityEntry[]>([]);
   const [agentToast, setAgentToast] = useState<string | null>(null);
@@ -1601,7 +1605,7 @@ export default function App() {
 
   const handleCopyAgentConnectPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(buildAgentConnectPrompt(activeBridgeInfo));
+      await navigator.clipboard.writeText(buildAgentConnectPrompt(activeBridgeInfo, locale));
       setCopiedConnectPrompt(true);
       window.setTimeout(() => setCopiedConnectPrompt(false), 2200);
     } catch {
@@ -1625,12 +1629,7 @@ export default function App() {
       <TitleBar
         view={view}
         hubTab={hubTab}
-        onGoHome={() => {
-          setPlaying(false);
-          viewRef.current = "hub";
-          setView("hub");
-          setHubTab("projects");
-        }}
+        onOpenAbout={() => setAboutModalOpen(true)}
         onSelectHubTab={setHubTab}
         onBackToHub={() => {
           setPlaying(false);
@@ -2145,6 +2144,15 @@ export default function App() {
           bridgeInfo={bridgeInfo}
           activities={bridgeActivities}
           onClose={() => setBridgeModalOpen(false)}
+        />
+      )}
+
+      {aboutModalOpen && (
+        <AboutModal
+          bridgeInfo={activeBridgeInfo}
+          encoderLabel={encoderLabel}
+          onOpenBridgeModal={() => setBridgeModalOpen(true)}
+          onClose={() => setAboutModalOpen(false)}
         />
       )}
     </div>

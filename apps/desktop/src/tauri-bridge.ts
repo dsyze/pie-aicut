@@ -242,6 +242,14 @@ export async function detectAudioSilences(
   });
 }
 
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("open_external_url", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export async function ensureVideoProxy(sourcePath: string): Promise<ProxyResult> {
   if (!isTauriRuntime()) {
     throw new Error("FFmpeg 代理转码需在 Tauri 桌面端运行");

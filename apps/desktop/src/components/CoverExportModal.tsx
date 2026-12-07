@@ -1,5 +1,6 @@
 import { Download, Image as ImageIcon, RefreshCw, X } from "lucide-react";
 import type { CoverRenderItem } from "../editor/types";
+import { useI18n } from "../i18n";
 
 interface CoverExportModalProps {
   projectId: string;
@@ -16,6 +17,7 @@ function downloadDataUrl(url: string, filename: string) {
 }
 
 export function CoverExportModal(props: CoverExportModalProps) {
+  const { t } = useI18n();
   const handleDownloadAll = () => {
     for (const cover of props.covers) {
       downloadDataUrl(cover.dataUrl, `${props.projectId}-cover-${cover.id.replace(":", "x")}.png`);
@@ -28,7 +30,9 @@ export function CoverExportModal(props: CoverExportModalProps) {
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <ImageIcon className="h-4 w-4 text-[#e8c87a]" />
-            <h2 className="text-sm font-bold text-white">多比例高清封面套装（WebGPU 实时渲染）</h2>
+            <h2 className="text-sm font-bold text-white">
+              {t("多比例高清封面套装（WebGPU 实时渲染）", "Multi-Aspect Cover Suite (Live WebGPU)")}
+            </h2>
             <span className="rounded bg-[#3f9a8c]/20 px-2 py-0.5 font-mono text-[10px] text-[#86d0c2]">
               16:9 · 4:3 · 3:4 · 9:16
             </span>
@@ -38,13 +42,13 @@ export function CoverExportModal(props: CoverExportModalProps) {
               onClick={props.onRegenerate}
               className="flex items-center gap-1 rounded-md border border-white/15 bg-[#1a2433] px-2.5 py-1 text-xs text-[#cbd5e1] hover:bg-[#223044]"
             >
-              <RefreshCw className="h-3.5 w-3.5" /> 重新渲染当前机位
+              <RefreshCw className="h-3.5 w-3.5" /> {t("重新渲染当前机位", "Re-render View")}
             </button>
             <button
               onClick={handleDownloadAll}
               className="flex items-center gap-1.5 rounded-md bg-[#3f9a8c] px-3 py-1 text-xs font-semibold text-[#0b1218] hover:bg-[#4eb3a3]"
             >
-              <Download className="h-3.5 w-3.5" /> 一键导出全部 4 张 PNG
+              <Download className="h-3.5 w-3.5" /> {t("一键导出全部 4 张 PNG", "Download All 4 PNGs")}
             </button>
             <button
               onClick={props.onClose}
@@ -77,7 +81,7 @@ export function CoverExportModal(props: CoverExportModalProps) {
                     }
                     className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-white hover:bg-white/20"
                   >
-                    下载
+                    {t("下载", "Download")}
                   </button>
                 </div>
               </div>

@@ -6,6 +6,7 @@ import {
   diagnoseAndRepairProjectJson,
   type AiRepairResult,
 } from "../editor/ai-project-repair";
+import { useI18n } from "../i18n";
 
 interface AiCoCreateModalProps {
   onLoadProject: (project: MappieProject) => void;
@@ -56,6 +57,7 @@ const SAMPLE_BROKEN_AI_JSON = `好的！这是为你生成的《赤壁之战》�
 \`\`\``;
 
 export function AiCoCreateModal(props: AiCoCreateModalProps) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"repair" | "prompt">("repair");
   const [rawInput, setRawInput] = useState("");
   const [result, setResult] = useState<AiRepairResult | null>(null);
@@ -89,7 +91,9 @@ export function AiCoCreateModal(props: AiCoCreateModalProps) {
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-4 w-4 text-[#e8c87a]" />
-            <h2 className="text-sm font-bold text-white">AI 协创中心 · 提示词模板 & JSON 自动修复向导</h2>
+            <h2 className="text-sm font-bold text-white">
+              {t("AI 协创中心 · 提示词模板 & JSON 自动修复向导", "AI Co-Create · Prompt Template & JSON Repair Wizard")}
+            </h2>
             <span className="rounded bg-[#e8c87a]/15 px-2 py-0.5 font-mono text-[10px] text-[#e8c87a]">
               schema v1
             </span>
@@ -101,7 +105,7 @@ export function AiCoCreateModal(props: AiCoCreateModalProps) {
                 tab === "repair" ? "bg-[#3f9a8c] text-[#0b1218]" : "bg-white/5 text-[#cbd5e1] hover:bg-white/10"
               }`}
             >
-              JSON 校验与修复
+              {t("JSON 校验与修复", "Validate & Repair JSON")}
             </button>
             <button
               onClick={() => setTab("prompt")}
@@ -109,7 +113,7 @@ export function AiCoCreateModal(props: AiCoCreateModalProps) {
                 tab === "prompt" ? "bg-[#3f9a8c] text-[#0b1218]" : "bg-white/5 text-[#cbd5e1] hover:bg-white/10"
               }`}
             >
-              AI 提示词模板
+              {t("AI 提示词模板", "Prompt Template")}
             </button>
             <button
               onClick={props.onClose}
@@ -123,13 +127,18 @@ export function AiCoCreateModal(props: AiCoCreateModalProps) {
         {tab === "prompt" ? (
           <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-5">
             <div className="flex items-center justify-between text-xs text-[#cbd5e1]">
-              <span>将下方提示词发给 DeepSeek / Claude / Gemini / GPT，再把回复整段粘贴到“JSON 校验与修复”标签页即可一键生成可编辑工程。</span>
+              <span>
+                {t(
+                  "将下方提示词发给 DeepSeek / Claude / Gemini / GPT，再把回复整段粘贴到“JSON 校验与修复”标签页即可一键生成可编辑工程。",
+                  "Send this prompt to Claude / Gemini / GPT / DeepSeek, then paste the JSON reply into 'Validate & Repair JSON' to load an editable project.",
+                )}
+              </span>
               <button
                 onClick={() => void handleCopyPrompt()}
                 className="flex shrink-0 items-center gap-1.5 rounded-md bg-[#3f9a8c] px-3 py-1.5 text-xs font-semibold text-[#0b1218] hover:bg-[#4eb3a3]"
               >
                 <Copy className="h-3.5 w-3.5" />
-                {copied ? "已复制提示词" : "一键复制提示词"}
+                {copied ? t("已复制提示词", "Copied") : t("一键复制提示词", "Copy Prompt")}
               </button>
             </div>
             <pre className="flex-1 overflow-auto rounded-lg border border-white/10 bg-[#0b1017] p-4 font-mono text-[11px] leading-relaxed text-[#e2e8f0]">
@@ -148,7 +157,12 @@ export function AiCoCreateModal(props: AiCoCreateModalProps) {
               className="flex flex-col gap-2"
             >
               <div className="flex items-center justify-between text-xs text-[#94a3b8]">
-                <span>直接粘贴外部 AI 的回复（支持自动剥离 Markdown 代码块）或拖入 `.mappie.json` 文件：</span>
+                <span>
+                  {t(
+                    "直接粘贴外部 AI 的回复（支持自动剥离 Markdown 代码块）或拖入 `.mappie.json` 文件：",
+                    "Paste any AI reply (Markdown code fences are stripped automatically) or drop a `.mappie.json` file:",
+                  )}
+                </span>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => {
@@ -157,7 +171,7 @@ export function AiCoCreateModal(props: AiCoCreateModalProps) {
                     }}
                     className="rounded border border-[#e8c87a]/40 bg-[#e8c87a]/10 px-2.5 py-1 text-[11px] text-[#e8c87a] hover:bg-[#e8c87a]/20"
                   >
-                    填入《赤壁之战》AI 残缺示例
+                    {t("填入《赤壁之战》AI 残缺示例", "Load Broken Sample")}
                   </button>
                   <label className="flex cursor-pointer items-center gap-1 rounded border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-[#cbd5e1] hover:bg-white/10">
                     <Upload className="h-3 w-3" /> 选择文件

@@ -16,6 +16,7 @@ import {
   type ReviewNote,
   type ReviewNoteStatus,
 } from "../editor/review-notes";
+import { useI18n } from "../i18n";
 
 interface ReviewFeedPanelProps {
   project: MappieProject;
@@ -41,6 +42,7 @@ interface ReviewFeedPanelProps {
 }
 
 export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState<"all" | ReviewNoteStatus>("all");
 
   const counts = {
@@ -61,19 +63,19 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
       <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
         <div className="flex items-center gap-2">
           <Flag className="h-4 w-4 text-[#a8c7fa]" />
-          <span className="text-xs font-medium tracking-wide text-[#e3e3e3]">审片备注</span>
+          <span className="text-xs font-medium tracking-wide text-[#e3e3e3]">{t("审片备注", "Review Notes")}</span>
           <span className="rounded-full bg-[#2b220d] px-2 py-0.5 font-mono text-[10px] font-medium text-[#fdd663]">
-            待改 {counts.open}
+            {t(`待改 ${counts.open}`, `Open ${counts.open}`)}
           </span>
           {counts.resolved > 0 && (
             <span className="rounded-full bg-[#0f291e] px-2 py-0.5 font-mono text-[10px] font-medium text-[#81c995]">
-              待验 {counts.resolved}
+              {t(`待验 ${counts.resolved}`, `Review ${counts.resolved}`)}
             </span>
           )}
         </div>
         <button
           onClick={props.onCollapse}
-          title="收起备注栏"
+          title={t("收起备注栏", "Collapse notes panel")}
           className="rounded-full p-1.5 text-[#9aa0a6] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
         >
           <PanelRightClose className="h-4 w-4" />
@@ -84,10 +86,10 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
       <div className="flex items-center gap-1 border-b border-white/[0.08] px-3.5 py-2 text-[11px]">
         {(
           [
-            ["all", `全部 (${props.notes.length})`],
-            ["open", `待改 (${counts.open})`],
-            ["resolved", `待验 (${counts.resolved})`],
-            ["approved", `通过 (${counts.approved})`],
+            ["all", `${t("全部", "All")} (${props.notes.length})`],
+            ["open", `${t("待改", "Open")} (${counts.open})`],
+            ["resolved", `${t("待验", "Resolved")} (${counts.resolved})`],
+            ["approved", `${t("通过", "Approved")} (${counts.approved})`],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -126,7 +128,7 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
               onClick={() => props.onToggleComposer(false)}
               className="rounded-full px-2 py-0.5 text-[11px] text-[#9aa0a6] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
-              取消
+              {t("取消", "Cancel")}
             </button>
           </div>
 
@@ -134,13 +136,13 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
             {props.draftRegionBox ? (
               <div className="flex flex-1 items-center justify-between rounded-full border border-[#f28b82]/35 bg-[#311817] px-3 py-1 font-mono text-[#f28b82]">
                 <span>
-                  已框选 [{props.draftRegionBox.map((n) => n.toFixed(2)).join(", ")}]
+                  {t("已框选", "Region")} [{props.draftRegionBox.map((n) => n.toFixed(2)).join(", ")}]
                 </span>
                 <button
                   onClick={props.onClearDraftRegionBox}
                   className="ml-2 text-[#f28b82] hover:text-white"
                 >
-                  清除
+                  {t("清除", "Clear")}
                 </button>
               </div>
             ) : (
@@ -153,7 +155,7 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
                 }`}
               >
                 <SquareDashedMousePointer className="h-3 w-3" />
-                {props.isDrawingBox ? "请在左侧画布拖出红框…" : "附带画布圈选区 (B)"}
+                {props.isDrawingBox ? t("请在左侧画布拖出红框…", "Drag a box on the canvas…") : t("附带画布圈选区 (B)", "Attach Region Box (B)")}
               </button>
             )}
           </div>
@@ -170,19 +172,24 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
                 if (props.draftComment.trim()) props.onSubmitNote();
               }
             }}
-            placeholder="写下修改意见，例如：这里镜头推太快、文字位置略挤..."
+            placeholder={t(
+              "写下修改意见，例如：这里镜头推太快、文字位置略挤...",
+              "Describe what to change, e.g. slow down the camera push or adjust overlapping labels...",
+            )}
             className="w-full rounded-2xl border border-white/[0.1] bg-[#1e1f20] p-3 text-xs text-[#e3e3e3] placeholder-[#8e918f] outline-none transition focus:border-[#a8c7fa]"
           />
 
           <div className="mt-2.5 flex items-center justify-between">
-            <span className="text-[10px] text-[#8e918f]">Enter 保存 · Shift+Enter 换行</span>
+            <span className="text-[10px] text-[#8e918f]">
+              {t("Enter 保存 · Shift+Enter 换行", "Enter to save · Shift+Enter newline")}
+            </span>
             <button
               data-testid="btn-submit-note"
               disabled={!props.draftComment.trim()}
               onClick={props.onSubmitNote}
               className="rounded-full bg-[#a8c7fa] px-4 py-1.5 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc] disabled:opacity-35"
             >
-              保存备注
+              {t("保存备注", "Save Note")}
             </button>
           </div>
         </div>
@@ -192,7 +199,8 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
             onClick={() => props.onToggleComposer(true)}
             className="flex w-full items-center justify-center gap-1.5 rounded-full border border-[#a8c7fa]/30 bg-[#004a77]/35 py-2 text-xs font-medium text-[#a8c7fa] transition hover:bg-[#004a77]/55"
           >
-            <MessageSquarePlus className="h-3.5 w-3.5" /> 在当前时间 {formatTimecode(props.currentTime)} 写备注 (M)
+            <MessageSquarePlus className="h-3.5 w-3.5" />{" "}
+            {t(`在当前时间 ${formatTimecode(props.currentTime)} 写备注 (M)`, `Add note at ${formatTimecode(props.currentTime)} (M)`)}
           </button>
         </div>
       )}
@@ -201,19 +209,20 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
         {visibleNotes.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-5 text-center text-xs leading-relaxed text-[#9aa0a6]">
-            当前暂无{filter === "all" ? "" : "该状态"}审片备注。
-            <br />
-            播放或拖动下方时间轴，按 <kbd className="rounded-md bg-[#282a2c] px-1.5 py-0.5 font-mono text-[10px] text-[#a8c7fa]">M</kbd> 随时记下修改意见，AI 将通过本地接口直接读取并修改。
+            {t(
+              `当前暂无${filter === "all" ? "" : "该状态"}审片备注。播放或拖动下方时间轴，按 M 随时记下修改意见，AI 将通过本地接口直接读取并修改。`,
+              "No review notes yet. Scrub the timeline and press M to leave feedback — your AI agent will read and apply patches directly.",
+            )}
           </div>
         ) : (
           visibleNotes.map((note) => {
             const isSelected = note.id === props.selectedNoteId;
             const badge =
               note.status === "open"
-                ? { text: "待 AI 改", cls: "bg-[#2b220d] text-[#fdd663]" }
+                ? { text: t("待 AI 改", "Open"), cls: "bg-[#2b220d] text-[#fdd663]" }
                 : note.status === "resolved"
-                  ? { text: "AI 已改待验", cls: "bg-[#0f291e] text-[#81c995]" }
-                  : { text: "已通过", cls: "bg-[#282a2c] text-[#9aa0a6]" };
+                  ? { text: t("AI 已改待验", "Resolved"), cls: "bg-[#0f291e] text-[#81c995]" }
+                  : { text: t("已通过", "Approved"), cls: "bg-[#282a2c] text-[#9aa0a6]" };
 
             return (
               <div
@@ -267,10 +276,10 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
                   {note.status === "open" && (
                     <button
                       data-testid={`btn-resolve-${note.id}`}
-                      onClick={() => props.onUpdateStatus(note.id, "resolved", "已人工/AI 标记完成修改")}
+                      onClick={() => props.onUpdateStatus(note.id, "resolved", t("已人工/AI 标记完成修改", "Marked resolved"))}
                       className="flex items-center gap-1 rounded-full bg-[#0f291e] px-2.5 py-1 text-[10px] font-medium text-[#81c995] transition hover:bg-[#173d2d]"
                     >
-                      <CheckCircle2 className="h-3 w-3" /> 标记已改
+                      <CheckCircle2 className="h-3 w-3" /> {t("标记已改", "Resolve")}
                     </button>
                   )}
 
@@ -281,13 +290,13 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
                         onClick={() => props.onUpdateStatus(note.id, "approved")}
                         className="flex items-center gap-1 rounded-full bg-[#81c995] px-3 py-1 text-[10px] font-semibold text-[#0c2616] transition hover:bg-[#9cd7ac]"
                       >
-                        <Check className="h-3 w-3" /> 验收通过
+                        <Check className="h-3 w-3" /> {t("验收通过", "Approve")}
                       </button>
                       <button
                         onClick={() => props.onUpdateStatus(note.id, "open")}
                         className="flex items-center gap-1 rounded-full bg-[#2b220d] px-2.5 py-1 text-[10px] text-[#fdd663] transition hover:bg-[#3d3014]"
                       >
-                        <RotateCcw className="h-3 w-3" /> 打回
+                        <RotateCcw className="h-3 w-3" /> {t("打回", "Reopen")}
                       </button>
                     </>
                   )}
@@ -297,13 +306,13 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
                       onClick={() => props.onUpdateStatus(note.id, "open")}
                       className="flex items-center gap-1 rounded-full bg-[#282a2c] px-2.5 py-1 text-[10px] text-[#c4c7c5] transition hover:bg-[#333537]"
                     >
-                      <RotateCcw className="h-3 w-3" /> 重开
+                      <RotateCcw className="h-3 w-3" /> {t("重开", "Reopen")}
                     </button>
                   )}
 
                   <button
                     onClick={() => props.onDeleteNote(note.id)}
-                    title="删除此备注"
+                    title={t("删除此备注", "Delete note")}
                     className="rounded-full p-1.5 text-[#8e918f] transition hover:bg-[#311817] hover:text-[#f28b82]"
                   >
                     <Trash2 className="h-3 w-3" />
