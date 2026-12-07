@@ -99,7 +99,7 @@ export function AssetsHub() {
   const [copiedUri, setCopiedUri] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
-  const [installingUri, setInstallingUri] = useState<string | null>(null);
+  const [installingUris, setInstallingUris] = useState<string[]>([]);
   const autoSyncedRef = useRef(false);
 
   const [panelMode, setPanelMode] = useState<"none" | "registry" | "create">("none");
@@ -238,7 +238,7 @@ export function AssetsHub() {
   };
 
   const handleInstallRemote = async (record: AssetRecord) => {
-    setInstallingUri(record.uri);
+    setInstallingUris((prev) => (prev.includes(record.uri) ? prev : [...prev, record.uri]));
     try {
       const parts = record.uri.replace(/^asset:\/\/(official|community)\//i, "").split("/");
       const ns = record.source === "community" && parts.length >= 2 ? parts[0] : undefined;
@@ -254,7 +254,7 @@ export function AssetsHub() {
     } catch (err) {
       flashStatus(`安装失败: ${String(err)}`);
     } finally {
-      setInstallingUri((cur) => (cur === record.uri ? null : cur));
+      setInstallingUris((prev) => prev.filter((u) => u !== record.uri));
     }
   };
 
@@ -652,15 +652,15 @@ export function AssetsHub() {
                           ) : (
                             <button
                               onClick={() => void handleInstallRemote(item)}
-                              disabled={installingUri === item.uri}
+                              disabled={installingUris.includes(item.uri)}
                               className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc] disabled:opacity-60"
                             >
-                              {installingUri === item.uri ? (
+                              {installingUris.includes(item.uri) ? (
                                 <RefreshCw className="h-3 w-3 animate-spin" />
                               ) : (
                                 <Download className="h-3 w-3" />
                               )}
-                              {installingUri === item.uri ? t("下载中...", "Downloading...") : t("安装", "Install")}
+                              {installingUris.includes(item.uri) ? t("下载中...", "Downloading...") : t("安装", "Install")}
                             </button>
                           )}
                         </div>

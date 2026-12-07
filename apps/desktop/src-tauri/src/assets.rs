@@ -415,21 +415,27 @@ pub fn assets_save_registries(registries: Vec<RegistrySourceConfig>) -> Result<V
 }
 
 #[tauri::command]
-pub fn assets_fetch_registry(url: String) -> Result<Value, String> {
+pub async fn assets_fetch_registry(url: String) -> Result<Value, String> {
     if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") && !url.starts_with("http://localhost") {
         return Err("仅允许通过 HTTPS 或本地环回地址拉取社区源 registry.json".to_string());
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
-        .build();
-    let resp = agent
-        .get(&url)
-        .call()
-        .map_err(|e| format!("拉取源索引失败: {e}"))?;
-    let text = resp
-        .into_string()
-        .map_err(|e| format!("读取源响应失败: {e}"))?;
-    serde_json::from_str::<Value>(&text).map_err(|e| format!("解析 registry.json 失败: {e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(8))
+            .timeout(Duration::from_secs(15))
+            .build();
+        let resp = agent
+            .get(&url)
+            .call()
+            .map_err(|e| format!("拉取源索引失败: {e}"))?;
+        let text = resp
+            .into_string()
+            .map_err(|e| format!("读取源响应失败: {e}"))?;
+        let clean = text.trim_start_matches('\u{feff}');
+        serde_json::from_str::<Value>(clean).map_err(|e| format!("解析 registry.json 失败: {e}"))
+    })
+    .await
+    .map_err(|e| format!("拉取源索引线程异常: {e}"))?
 }
 
 #[tauri::command]
@@ -441,7 +447,7 @@ pub fn assets_create_local(
 }
 
 #[tauri::command]
-pub fn assets_install_remote(
+pub async fn assets_install_remote(
     source: String,
     namespace: Option<String>,
     mut manifest: Value,
@@ -465,67 +471,71 @@ pub fn assets_install_remote(
         }
     }
 
-    let mut target_dir = assets_root_in(&pie_home_dir()).join(&source);
-    if let Some(ref ns) = namespace {
-        target_dir = target_dir.join(ns);
-    }
-    target_dir = target_dir.join(&id);
-    fs::create_dir_all(&target_dir).map_err(|e| format!("创建安装目录失败: {e}"))?;
-
-    if let Some(url) = download_url.filter(|u| !u.trim().is_empty()) {
-        if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") && !url.starts_with("http://localhost") {
-            return Err("仅允许从 HTTPS 或本地环回地址下载资产".to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut target_dir = assets_root_in(&pie_home_dir()).join(&source);
+        if let Some(ref ns) = namespace {
+            target_dir = target_dir.join(ns);
         }
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(15))
-            .timeout(Duration::from_secs(120))
-            .build();
-        let resp = agent
-            .get(&url)
-            .call()
-            .map_err(|e| format!("下载资产负载失败: {e}"))?;
-        let mut bytes = Vec::new();
-        use std::io::Read;
-        resp.into_reader()
-            .take(128 * 1024 * 1024)
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("读取下载字节流失败: {e}"))?;
+        target_dir = target_dir.join(&id);
+        fs::create_dir_all(&target_dir).map_err(|e| format!("创建安装目录失败: {e}"))?;
 
-        let actual_hash = sha256_hex(&bytes);
-        if let Some(expected) = expected_sha256.filter(|s| !s.trim().is_empty()) {
-            if !actual_hash.eq_ignore_ascii_case(expected.trim()) {
-                return Err(format!(
-                    "SHA-256 校验失败: 期望 {expected}, 实际 {actual_hash}"
-                ));
+        if let Some(url) = download_url.filter(|u| !u.trim().is_empty()) {
+            if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") && !url.starts_with("http://localhost") {
+                return Err("仅允许从 HTTPS 或本地环回地址下载资产".to_string());
+            }
+            let agent = ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(15))
+                .timeout(Duration::from_secs(120))
+                .build();
+            let resp = agent
+                .get(&url)
+                .call()
+                .map_err(|e| format!("下载资产负载失败: {e}"))?;
+            let mut bytes = Vec::new();
+            use std::io::Read;
+            resp.into_reader()
+                .take(128 * 1024 * 1024)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("读取下载字节流失败: {e}"))?;
+
+            let actual_hash = sha256_hex(&bytes);
+            if let Some(expected) = expected_sha256.filter(|s| !s.trim().is_empty()) {
+                if !actual_hash.eq_ignore_ascii_case(expected.trim()) {
+                    return Err(format!(
+                        "SHA-256 校验失败: 期望 {expected}, 实际 {actual_hash}"
+                    ));
+                }
+            }
+            let entry_name = manifest
+                .get("entry")
+                .and_then(|v| v.as_str())
+                .filter(|s| is_safe_segment(s))
+                .unwrap_or("payload.bin");
+            fs::write(target_dir.join(entry_name), &bytes)
+                .map_err(|e| format!("写入下载文件失败: {e}"))?;
+            if let Some(obj) = manifest.as_object_mut() {
+                obj.insert("sha256".to_string(), json!(actual_hash));
             }
         }
-        let entry_name = manifest
-            .get("entry")
-            .and_then(|v| v.as_str())
-            .filter(|s| is_safe_segment(s))
-            .unwrap_or("payload.bin");
-        fs::write(target_dir.join(entry_name), &bytes)
-            .map_err(|e| format!("写入下载文件失败: {e}"))?;
-        if let Some(obj) = manifest.as_object_mut() {
-            obj.insert("sha256".to_string(), json!(actual_hash));
-        }
-    }
 
-    let pretty = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
-    fs::write(target_dir.join("asset.json"), format!("{pretty}\n"))
-        .map_err(|e| format!("写入 asset.json 失败: {e}"))?;
+        let pretty = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+        fs::write(target_dir.join("asset.json"), format!("{pretty}\n"))
+            .map_err(|e| format!("写入 asset.json 失败: {e}"))?;
 
-    let uri = match &namespace {
-        Some(ns) => format!("asset://{source}/{ns}/{id}"),
-        None => format!("asset://{source}/{id}"),
-    };
-    Ok(InstalledDiskAsset {
-        source,
-        namespace,
-        uri,
-        local_path: target_dir.to_string_lossy().to_string(),
-        manifest,
+        let uri = match &namespace {
+            Some(ns) => format!("asset://{source}/{ns}/{id}"),
+            None => format!("asset://{source}/{id}"),
+        };
+        Ok(InstalledDiskAsset {
+            source,
+            namespace,
+            uri,
+            local_path: target_dir.to_string_lossy().to_string(),
+            manifest,
+        })
     })
+    .await
+    .map_err(|e| format!("安装资产线程异常: {e}"))?
 }
 
 #[tauri::command]
