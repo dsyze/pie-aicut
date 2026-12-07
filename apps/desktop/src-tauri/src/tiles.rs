@@ -49,7 +49,6 @@ fn find_workspace_cached_tile(z: u32, x: u32, y: u32) -> Option<Vec<u8>> {
         PathBuf::from(".cache/terrarium"),
         PathBuf::from("../../.cache/terrarium"),
         PathBuf::from("../../../.cache/terrarium"),
-        PathBuf::from("E:/mappie-studio/.cache/terrarium"),
     ];
     let z_s = z.to_string();
     let x_s = x.to_string();

@@ -51,7 +51,7 @@ pub fn resolve_workspace_review_paths(project_id: String) -> Result<WorkspaceSyn
         let candidates = [
             PathBuf::from("examples/xinhai-imported"),
             PathBuf::from("../../examples/xinhai-imported"),
-            PathBuf::from("E:/mappie-studio/examples/xinhai-imported"),
+            PathBuf::from("../../../examples/xinhai-imported"),
         ];
         for dir in candidates {
             if dir.join("project.mappie.json").is_file() {
@@ -69,7 +69,7 @@ pub fn resolve_workspace_review_paths(project_id: String) -> Result<WorkspaceSyn
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
         .collect();
     let final_id = if safe_id.is_empty() { "project".to_string() } else { safe_id };
-    let cwd = std::env::current_dir().map_err(|e| format!("cwd failed: {e}"))?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
     let base_root = if cwd.ends_with("src-tauri") {
         cwd.parent().and_then(|p| p.parent()).unwrap_or(&cwd).to_path_buf()
     } else if cwd.ends_with("desktop") {
@@ -77,7 +77,18 @@ pub fn resolve_workspace_review_paths(project_id: String) -> Result<WorkspaceSyn
     } else {
         cwd
     };
-    let review_dir = base_root.join("out").join("review");
+    // When launched as a bundled macOS .app from Finder, cwd can be `/` (read-only).
+    // Only write under `<repo>/out/review` when running inside a writable dev workspace;
+    // otherwise fall back to `~/.pie-aicut/workspaces`.
+    let review_dir = if base_root.join("package.json").is_file() {
+        base_root.join("out").join("review")
+    } else {
+        let home = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        home.join(".pie-aicut").join("workspaces")
+    };
     Ok(WorkspaceSyncPaths {
         project_path: review_dir.join(format!("{final_id}.mappie.json")).to_string_lossy().to_string(),
         notes_path: review_dir.join(format!("{final_id}.review.notes.json")).to_string_lossy().to_string(),
@@ -89,7 +100,7 @@ pub fn load_xinhai_sample() -> Result<LoadedProjectBundle, String> {
     let candidates = [
         PathBuf::from("examples/xinhai-imported"),
         PathBuf::from("../../examples/xinhai-imported"),
-        PathBuf::from("E:/mappie-studio/examples/xinhai-imported"),
+        PathBuf::from("../../../examples/xinhai-imported"),
     ];
     for dir in candidates {
         let p = dir.join("project.mappie.json");

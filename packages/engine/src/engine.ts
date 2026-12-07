@@ -943,7 +943,7 @@ export class MapPieEngine {
         const label = opts.highlightLabel ?? "Review Region";
         const fontPx = Math.max(13, Math.round(tw / 64));
         ctx.setLineDash([]);
-        ctx.font = `700 ${fontPx}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+        ctx.font = `700 ${fontPx}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
         const textW = ctx.measureText(label).width;
         const tagW = textW + 14;
         const tagH = fontPx + 10;

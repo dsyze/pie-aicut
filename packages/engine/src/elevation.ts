@@ -48,8 +48,19 @@ export function localProxyTerrariumUrl(z: number, x: number, y: number): string 
   return `/tile-cache/terrarium/${z}/${x}/${y}.png`;
 }
 
+function isWindowsWebView(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Windows/i.test(navigator.userAgent || "");
+}
+
 export function tauriTerrariumUrl(z: number, x: number, y: number): string {
-  return `http://mappie-tile.localhost/terrarium/${z}/${x}/${y}.png`;
+  // Tauri v2 custom URI scheme mapping:
+  // - Windows (WebView2): http://<scheme>.localhost/<path>
+  // - macOS (WKWebView) & Linux (WebKitGTK): <scheme>://localhost/<path>
+  if (isWindowsWebView()) {
+    return `http://mappie-tile.localhost/terrarium/${z}/${x}/${y}.png`;
+  }
+  return `mappie-tile://localhost/terrarium/${z}/${x}/${y}.png`;
 }
 
 const memoryTileCache = new Map<string, Promise<DecodedTile>>();

@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -290,7 +289,7 @@ fn run_two_pass_mix(
         "-".to_string(),
     ]);
 
-    let out1 = Command::new("ffmpeg")
+    let out1 = crate::ffmpeg::ffmpeg_command()?
         .args(&args1)
         .output()
         .map_err(|e| format!("Failed to run ffmpeg pass1: {e}"))?;
@@ -345,7 +344,7 @@ fn run_two_pass_mix(
         out_path.to_string(),
     ]);
 
-    let out2 = Command::new("ffmpeg")
+    let out2 = crate::ffmpeg::ffmpeg_command()?
         .args(&args2)
         .output()
         .map_err(|e| format!("Failed to run ffmpeg pass2: {e}"))?;

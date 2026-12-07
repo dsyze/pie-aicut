@@ -1,8 +1,8 @@
-use crate::ffmpeg::probe_ffmpeg;
+use crate::ffmpeg::{ffmpeg_command, probe_ffmpeg};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -44,10 +44,22 @@ struct ActiveExport {
 
 static EXPORT_STATE: Mutex<Option<ActiveExport>> = Mutex::new(None);
 
-fn encoder_args(encoder: &str) -> Vec<&'static str> {
+fn encoder_args(encoder: &str, width: u32, height: u32) -> Vec<&'static str> {
+    let is_uhd = width >= 2560 || height >= 1440;
     match encoder {
         "h264_nvenc" => vec!["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p"],
-        "h264_videotoolbox" => vec!["-c:v", "h264_videotoolbox", "-b:v", "16M", "-pix_fmt", "yuv420p"],
+        "h264_videotoolbox" => vec![
+            "-c:v",
+            "h264_videotoolbox",
+            "-b:v",
+            if is_uhd { "32M" } else { "16M" },
+            "-profile:v",
+            "high",
+            "-allow_sw",
+            "1",
+            "-pix_fmt",
+            "yuv420p",
+        ],
         "h264_amf" => vec!["-c:v", "h264_amf", "-quality", "quality", "-pix_fmt", "yuv420p"],
         "h264_qsv" => vec!["-c:v", "h264_qsv", "-global_quality", "18", "-pix_fmt", "yuv420p"],
         _ => vec!["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p"],
@@ -58,7 +70,9 @@ fn encoder_args(encoder: &str) -> Vec<&'static str> {
 pub fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, String> {
     let caps = probe_ffmpeg();
     if !caps.available {
-        return Err("FFmpeg was not found in system PATH".into());
+        return Err(caps
+            .install_hint
+            .unwrap_or_else(|| "FFmpeg was not found in system PATH".into()));
     }
     let encoder = config.encoder.unwrap_or(caps.preferred_encoder);
     let size_arg = format!("{}x{}", config.width, config.height);
@@ -81,10 +95,10 @@ pub fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, String> {
         "-i",
         "pipe:0",
     ];
-    args.extend(encoder_args(&encoder));
+    args.extend(encoder_args(&encoder, config.width, config.height));
     args.extend(["-movflags", "+faststart", &config.out_path]);
 
-    let mut child = Command::new("ffmpeg")
+    let mut child = ffmpeg_command()?
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

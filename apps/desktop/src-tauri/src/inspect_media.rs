@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent_bridge::decode_base64;
@@ -330,7 +330,7 @@ pub fn inspect_render_audio_clip(
         out_path.to_string_lossy().to_string(),
     ]);
 
-    let status = Command::new("ffmpeg")
+    let status = crate::ffmpeg::ffmpeg_command()?
         .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -429,7 +429,7 @@ pub fn inspect_encode_preview_clip(
         out_path.to_string_lossy().to_string(),
     ]);
 
-    let mut child = Command::new("ffmpeg")
+    let mut child = crate::ffmpeg::ffmpeg_command()?
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

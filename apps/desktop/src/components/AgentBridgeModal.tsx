@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Activity, Check, Copy, Sparkles, X } from "lucide-react";
 import type { BridgeActivityEntry } from "../editor/agent-bridge";
-import type { BridgeInfo } from "../tauri-bridge";
+import { isMacOS, type BridgeInfo } from "../tauri-bridge";
 
 export function buildAgentConnectPrompt(
   info: Pick<BridgeInfo, "url" | "mcpUrl" | "contractUrl">,
@@ -143,7 +143,7 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
               <span className="flex items-center gap-1.5 text-xs font-medium text-[#c4c7c5]">
                 <Activity className="h-3.5 w-3.5 text-[#8e918f]" /> 实时 AI 通信日志 ({props.activities.length})
               </span>
-              <span className="text-[10px] text-[#6e7275]">修改自动进 Ctrl+Z 撤销栈</span>
+              <span className="text-[10px] text-[#6e7275]">修改自动进 {isMacOS() ? "⌘Z" : "Ctrl+Z"} 撤销栈</span>
             </div>
 
             {props.activities.length === 0 ? (

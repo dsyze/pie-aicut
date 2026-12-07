@@ -1,7 +1,6 @@
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,7 +69,7 @@ pub fn ensure_video_proxy(source_path: String) -> Result<ProxyResult, String> {
         });
     }
 
-    let status = Command::new("ffmpeg")
+    let status = crate::ffmpeg::ffmpeg_command()?
         .args([
             "-y",
             "-hide_banner",

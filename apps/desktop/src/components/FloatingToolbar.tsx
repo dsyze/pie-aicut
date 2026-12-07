@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { ROUTE_KIND_LABELS, type EditorTool } from "../editor/types";
+import { isMacOS } from "../tauri-bridge";
 
 interface FloatingToolbarProps {
   tool: EditorTool;
@@ -99,7 +100,7 @@ export function FloatingToolbar(props: FloatingToolbarProps) {
         <button
           onClick={props.onUndo}
           disabled={!props.canUndo}
-          title="撤销 (Ctrl+Z)"
+          title={isMacOS() ? "撤销 (⌘Z)" : "撤销 (Ctrl+Z)"}
           className="shrink-0 rounded-lg p-1.5 text-[#cbd5e1] transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Undo2 className="h-3.5 w-3.5" />
@@ -107,7 +108,7 @@ export function FloatingToolbar(props: FloatingToolbarProps) {
         <button
           onClick={props.onRedo}
           disabled={!props.canRedo}
-          title="重做 (Ctrl+Y / Ctrl+Shift+Z)"
+          title={isMacOS() ? "重做 (⇧⌘Z)" : "重做 (Ctrl+Y / Ctrl+Shift+Z)"}
           className="shrink-0 rounded-lg p-1.5 text-[#cbd5e1] transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Redo2 className="h-3.5 w-3.5" />

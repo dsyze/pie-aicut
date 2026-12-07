@@ -114,6 +114,7 @@ import {
   inspectEncodePreviewClip,
   inspectRenderAudioClip,
   inspectWriteScratchBase64,
+  isMacOS,
   isTauriRuntime,
   listenBridgeRequests,
   loadXinhaiFromHost,
@@ -851,6 +852,9 @@ export default function App() {
       const ff = await probeFfmpeg();
       if (!disposed) {
         setEncoderLabel(ff.available ? ff.preferredEncoder : isTauriRuntime() ? "未找到 FFmpeg" : "浏览器预览模式");
+        if (isTauriRuntime() && !ff.available && ff.installHint) {
+          setAgentToast(ff.installHint);
+        }
       }
 
       // Automation / headless benchmark & verification debug bridge
@@ -1237,7 +1241,7 @@ export default function App() {
         ...prev.slice(0, 29),
       ]);
       if (res.ok && (command === "project_apply_patch" || command === "review_mark_resolved")) {
-        showToast(`AI 直连更新：${res.summary}（Ctrl+Z 可撤回）`);
+        showToast(`AI 直连更新：${res.summary}（${isMacOS() ? "⌘Z" : "Ctrl+Z"} 可撤回）`);
       }
       return res;
     };

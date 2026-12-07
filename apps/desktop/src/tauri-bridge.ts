@@ -5,6 +5,8 @@ export interface FfmpegCapabilities {
   available: boolean;
   preferredEncoder: string;
   availableEncoders: string[];
+  binaryPath?: string | null;
+  installHint?: string | null;
 }
 
 export interface ExportSessionInfo {
@@ -25,6 +27,13 @@ export interface LoadedProjectBundle {
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+}
+
+export function isMacOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const plat = (navigator as unknown as { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "";
+  return /mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua);
 }
 
 export async function probeFfmpeg(): Promise<FfmpegCapabilities> {

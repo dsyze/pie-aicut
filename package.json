@@ -8,6 +8,8 @@
   "scripts": {
     "dev": "pnpm --filter @mappie/desktop dev",
     "tauri:dev": "pnpm --filter @mappie/desktop tauri dev",
+    "tauri:build:mac": "CI=true pnpm --filter @mappie/desktop tauri build --target aarch64-apple-darwin",
+    "tauri:build:mac:signed": "bash tools/build-mac-signed.sh",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",

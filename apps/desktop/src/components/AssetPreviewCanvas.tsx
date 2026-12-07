@@ -135,17 +135,17 @@ function drawSampleScene(
 
   ctx.fillStyle = variant === "A" ? "#a8c7fa" : "#d7aefb";
   ctx.fillRect(cx + 16 * s, cy + 18 * s, 32 * s, 3.5 * s);
-  ctx.font = `700 ${Math.round(18 * s)}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+  ctx.font = `700 ${Math.round(18 * s)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
   ctx.fillStyle = "#f1f5f9";
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.fillText(variant === "A" ? "SCENE 01" : "SCENE 02", cx + 16 * s, cy + 30 * s);
-  ctx.font = `500 ${Math.round(12 * s)}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+  ctx.font = `500 ${Math.round(12 * s)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
   ctx.fillStyle = "#9aa0a6";
   ctx.fillText(variant === "A" ? "开场画面 · 原始镜头" : "切入画面 · 下一场次", cx + 16 * s, cy + 56 * s);
 
   // Subtle bottom caption mock
-  ctx.font = `600 ${Math.round(14 * s)}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+  ctx.font = `600 ${Math.round(14 * s)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
   ctx.fillStyle = "rgba(248, 250, 252, 0.9)";
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
@@ -394,7 +394,7 @@ function drawThemePreview(ctx: CanvasRenderingContext2D, w: number, h: number, a
   ctx.lineWidth = 1.5 * s;
   ctx.stroke();
 
-  ctx.font = `700 ${Math.round(24 * s)}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+  ctx.font = `700 ${Math.round(24 * s)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
   ctx.fillStyle = text;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
@@ -445,7 +445,7 @@ function drawTemplatePreview(ctx: CanvasRenderingContext2D, w: number, h: number
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.font = `600 ${Math.round(18 * s)}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+  ctx.font = `600 ${Math.round(18 * s)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
   ctx.fillStyle = "#c4c7c5";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -559,7 +559,7 @@ function renderAssetFrame(
         ctx.strokeStyle = "rgba(168, 199, 250, 0.35)";
         ctx.lineWidth = 1.5 * s;
         ctx.stroke();
-        ctx.font = `600 ${Math.round(15 * s)}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+        ctx.font = `600 ${Math.round(15 * s)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
         ctx.fillStyle = "#e3e3e3";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";

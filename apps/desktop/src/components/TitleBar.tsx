@@ -10,7 +10,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { isTauriRuntime, type BridgeInfo } from "../tauri-bridge";
+import { isMacOS, isTauriRuntime, type BridgeInfo } from "../tauri-bridge";
 import { PieLogo } from "./PieLogo";
 
 interface TitleBarProps {
@@ -47,27 +47,38 @@ function formatCompactDuration(sec: number): string {
 
 export function TitleBar(props: TitleBarProps) {
   const inDesktop = isTauriRuntime();
+  const macDesktop = inDesktop && isMacOS();
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     if (!inDesktop) return;
     let disposed = false;
     let unlistenResize: (() => void) | null = null;
 
+    const syncWindowState = async (win: Awaited<ReturnType<typeof import("@tauri-apps/api/window")["getCurrentWindow"]>>) => {
+      try {
+        const [maxed, full] = await Promise.all([
+          win.isMaximized(),
+          macDesktop ? win.isFullscreen() : Promise.resolve(false),
+        ]);
+        if (!disposed) {
+          setIsMaximized(maxed);
+          setIsFullscreen(full);
+        }
+      } catch {
+        // ignore transient state errors
+      }
+    };
+
     void (async () => {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const win = getCurrentWindow();
-        if (!disposed) {
-          setIsMaximized(await win.isMaximized());
-        }
+        await syncWindowState(win);
         unlistenResize = await win.onResized(async () => {
           if (!disposed) {
-            try {
-              setIsMaximized(await win.isMaximized());
-            } catch {
-              // ignore transient state errors
-            }
+            await syncWindowState(win);
           }
         });
       } catch {
@@ -79,7 +90,7 @@ export function TitleBar(props: TitleBarProps) {
       disposed = true;
       if (unlistenResize) unlistenResize();
     };
-  }, [inDesktop]);
+  }, [inDesktop, macDesktop]);
 
   const handleMinimize = async () => {
     try {
@@ -124,7 +135,9 @@ export function TitleBar(props: TitleBarProps) {
         if (target?.closest("button, a, input")) return;
         void handleToggleMaximize();
       }}
-      className="grid h-12 shrink-0 select-none grid-cols-[1fr_auto_1fr] items-center border-b border-white/[0.07] bg-[#131314] pl-3.5 text-[#e3e3e3]"
+      className={`grid h-12 shrink-0 select-none grid-cols-[1fr_auto_1fr] items-center border-b border-white/[0.07] bg-[#131314] text-[#e3e3e3] ${
+        macDesktop && !isFullscreen ? "pl-[80px]" : "pl-3.5"
+      }`}
     >
       {/* Left Zone: Brand Monogram Badge + Back Nav */}
       <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
@@ -210,7 +223,7 @@ export function TitleBar(props: TitleBarProps) {
       {/* Right Zone: Review Toggle + Brand-Synced AI Connect Pill + Native Window Controls */}
       <div
         data-tauri-drag-region
-        className={`flex items-center justify-end gap-2 ${inDesktop ? "pr-0" : "pr-3.5"}`}
+        className={`flex items-center justify-end gap-2 ${inDesktop && !macDesktop ? "pr-0" : "pr-3.5"}`}
       >
         {props.view === "studio" && props.workspaceMode === "review" && !props.reviewFeedOpen && (
           <button
@@ -268,8 +281,8 @@ export function TitleBar(props: TitleBarProps) {
           </button>
         </div>
 
-        {/* Native Frameless Window Controls (Desktop Tauri only) */}
-        {inDesktop && (
+        {/* Native Frameless Window Controls (Windows / Linux Desktop Tauri only; macOS uses native traffic lights) */}
+        {inDesktop && !macDesktop && (
           <div className="ml-1 flex h-12 shrink-0 items-center border-l border-white/[0.08]">
             <button
               type="button"
