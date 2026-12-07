@@ -68,9 +68,19 @@ function teardownVideoElement(video: HTMLVideoElement): void {
 }
 
 export class VideoLayerManager {
-  private mediaPool = new Map<string, { video: HTMLVideoElement; url: string; lastClipId?: string }>();
+  private mediaPool = new Map<
+    string,
+    { video: HTMLVideoElement; url: string; lastClipId?: string; pendingNotify?: () => void }
+  >();
   private clipPoolKey = new Map<string, string>();
   private onFrameReady: (() => void) | null = null;
+
+  private clearPendingNotify(entry: { video: HTMLVideoElement; pendingNotify?: () => void }): void {
+    if (entry.pendingNotify) {
+      entry.video.removeEventListener("seeked", entry.pendingNotify);
+      entry.pendingNotify = undefined;
+    }
+  }
 
   setOnFrameReady(cb: (() => void) | null): void {
     this.onFrameReady = cb;
@@ -184,6 +194,9 @@ export class VideoLayerManager {
               return;
             }
             const { video } = entry;
+            // Cancel any stale drawSingleClip seek-complete callback (e.g. from a prior frame capture's
+            // finally { renderAt(prevTime) }) so it cannot snap video.currentTime back when our seek finishes!
+            this.clearPendingNotify(entry);
             if (video.readyState < 1 || video.error) {
               resolve();
               return;
@@ -206,8 +219,6 @@ export class VideoLayerManager {
             const cleanup = () => {
               window.clearTimeout(timer);
               video.removeEventListener("seeked", checkReady);
-              video.removeEventListener("canplay", checkReady);
-              video.removeEventListener("loadeddata", checkReady);
               video.removeEventListener("error", done);
             };
             const done = () => {
@@ -225,8 +236,6 @@ export class VideoLayerManager {
             };
             const timer = window.setTimeout(done, timeoutMs);
             video.addEventListener("seeked", checkReady);
-            video.addEventListener("canplay", checkReady);
-            video.addEventListener("loadeddata", checkReady);
             video.addEventListener("error", done);
             try {
               video.currentTime = targetSec;
@@ -261,6 +270,7 @@ export class VideoLayerManager {
     for (const [poolKey, entry] of this.mediaPool.entries()) {
       const active = activeByPool.get(poolKey);
       const { video } = entry;
+      this.clearPendingNotify(entry);
       if (!active) {
         if (!video.paused) {
           try {
@@ -352,18 +362,20 @@ export class VideoLayerManager {
     const entry = this.getEntryForClip(clip.id);
     const video = entry?.video;
     const ready = Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
-    if (ready && video) {
+    if (ready && video && entry) {
       const targetSec = clampVideoTargetSec(video, mediaTimeSec);
       if (video.paused && !video.seeking && Math.abs(video.currentTime - targetSec) > 0.04) {
+        this.clearPendingNotify(entry);
         const notifyReady = () => {
-          video.removeEventListener("seeked", notifyReady);
+          this.clearPendingNotify(entry);
           this.onFrameReady?.();
         };
+        entry.pendingNotify = notifyReady;
         video.addEventListener("seeked", notifyReady, { once: true });
         try {
           video.currentTime = targetSec;
         } catch {
-          video.removeEventListener("seeked", notifyReady);
+          this.clearPendingNotify(entry);
         }
       }
     }
