@@ -13,12 +13,12 @@ export function buildAgentConnectPrompt(
   if (locale === "en") {
     return [
       "You are collaborating with a locally running Pie AICut studio to edit video.",
-      `First fetch ${info.contractUrl} to read the live API contract for this build, then use ${info.url} (REST ${info.url}/api/* or MCP ${info.mcpUrl}) to list open review notes, inspect rendered frames/clips/audio, patch the project, and mark notes resolved — no manual copy-pasting needed.`,
+      `First fetch ${info.contractUrl} to read the live API contract for this build, then interact with it via ${info.url} (REST: ${info.url}/api/* or MCP: ${info.mcpUrl}).`,
     ].join("\n");
   }
   return [
     "你正在与本机运行的 Pie AICut 协作剪辑视频。",
-    `请先访问 ${info.contractUrl} 读取当前版本的完整接口契约，再直接通过 ${info.url}（REST ${info.url}/api/* 或 MCP ${info.mcpUrl}）查看待改审片备注、拉取实时画面、修改工程并标记待验收，无需我手动复制备注。`,
+    `请先访问 ${info.contractUrl} 读取当前版本的完整接口契约，再直接通过 ${info.url} (REST: ${info.url}/api/* 或 MCP: ${info.mcpUrl}) 与客户端交互。`,
   ].join("\n");
 }
 

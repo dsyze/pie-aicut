@@ -35,6 +35,7 @@ import { AssetsHub } from "./components/AssetsHub";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { EnvironmentNotice } from "./components/EnvironmentNotice";
 import { FloatingToolbar } from "./components/FloatingToolbar";
+import { HubNoticeBanner } from "./components/HubNoticeBanner";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
@@ -82,6 +83,26 @@ import {
   type ReviewNote,
   type ReviewNotesDocument,
 } from "./editor/review-notes";
+import {
+  bucketFromInstallHash,
+  buildTelemetryPayload,
+  dismissNoticeId,
+  fetchBootstrap,
+  getInstallHash,
+  hasSentTelemetryToday,
+  HUB_API_BASE,
+  isHubOfflineEffective,
+  loadDismissedNoticeIds,
+  loadHubPrefs,
+  mapPolicyToTelemetryChannel,
+  markTelemetrySentToday,
+  normalizeEncoderKind,
+  saveHubPrefs,
+  sendTelemetryPing,
+  type BootstrapData,
+  type HubPreferences,
+  type TelemetryPingPayload,
+} from "./editor/hub-client";
 import {
   canRedo,
   canUndo,
@@ -132,6 +153,7 @@ import {
   ensureVideoProxy,
   getBridgeInfo,
   getFileMtime,
+  getHubRuntimeInfo,
   inspectAudioTracksQc,
   inspectEncodePreviewClip,
   inspectProbeMedia,
@@ -152,6 +174,7 @@ import {
   type AudioSliceTrackDto,
   type BridgeInfo,
   type FfmpegCapabilities,
+  type HubRuntimeInfoDto,
   type WorkspaceSyncPaths,
 } from "./tauri-bridge";
 
@@ -426,8 +449,31 @@ export default function App() {
   const bridgeInfoRef = useRef<BridgeInfo | null>(null);
   bridgeInfoRef.current = bridgeInfo;
   const [bridgeActivities, setBridgeActivities] = useState<BridgeActivityEntry[]>([]);
+  const bridgeActivitiesCountRef = useRef(0);
+  bridgeActivitiesCountRef.current = bridgeActivities.length;
+  const renderBackendRef = useRef<"webgpu" | "webgl2">("webgpu");
+  renderBackendRef.current = renderBackend;
   const [agentToast, setAgentToast] = useState<string | null>(null);
   const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
+
+  // DeskFamiliar Hub (updates, notices & optional zero-PII telemetry)
+  const [hubRuntime, setHubRuntime] = useState<HubRuntimeInfoDto>(() => ({
+    version: "0.1.0",
+    os: detectHostPlatform(),
+    arch: "x86_64",
+    offlineEnv: false,
+    apiBaseOverride: null,
+  }));
+  const [hubRuntimeLoaded, setHubRuntimeLoaded] = useState(false);
+  const [hubPrefs, setHubPrefs] = useState<HubPreferences>(() => loadHubPrefs());
+  const [hubBootstrap, setHubBootstrap] = useState<BootstrapData | null>(null);
+  const [hubChecking, setHubChecking] = useState(false);
+  const [hubCheckFailed, setHubCheckFailed] = useState(false);
+  const [dismissedNoticeIds, setDismissedNoticeIds] = useState<number[]>(() =>
+    loadDismissedNoticeIds(),
+  );
+  const [telemetryPreview, setTelemetryPreview] = useState<TelemetryPingPayload | null>(null);
+  const hubStartupRanRef = useRef(false);
 
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
@@ -2034,6 +2080,201 @@ export default function App() {
     }
   };
 
+  // Load DeskFamiliar Hub runtime info (version, os, arch, PIE_AICUT_OFFLINE env)
+  useEffect(() => {
+    let cancelled = false;
+    void getHubRuntimeInfo()
+      .then((info) => {
+        if (!cancelled) {
+          setHubRuntime(info);
+          setHubRuntimeLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHubRuntimeLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const runHubBootstrap = useCallback(
+    async (opts?: { manual?: boolean; prefsOverride?: HubPreferences }) => {
+      const activePrefs = opts?.prefsOverride ?? hubPrefs;
+      if (isHubOfflineEffective(activePrefs, hubRuntime.offlineEnv)) {
+        return null;
+      }
+      if (!opts?.manual && activePrefs.updateChannel === "off") {
+        return null;
+      }
+      const policy = activePrefs.updateChannel === "off" ? "stable" : activePrefs.updateChannel;
+      const baseUrl = hubRuntime.apiBaseOverride || HUB_API_BASE;
+
+      setHubChecking(true);
+      setHubCheckFailed(false);
+      try {
+        let bucket: number | undefined;
+        if (activePrefs.telemetryEnabled) {
+          try {
+            const hash = await getInstallHash();
+            bucket = bucketFromInstallHash(hash);
+          } catch {
+            bucket = undefined;
+          }
+        }
+        const data = await fetchBootstrap({
+          version: hubRuntime.version,
+          os: hubRuntime.os,
+          arch: hubRuntime.arch,
+          policy,
+          lang: locale === "zh" ? "zh-CN" : "en",
+          bucket,
+          baseUrl,
+          timeoutMs: 5000,
+        });
+        if (data) {
+          setHubBootstrap(data);
+        } else if (opts?.manual) {
+          setHubCheckFailed(true);
+        }
+        return data;
+      } finally {
+        setHubChecking(false);
+      }
+    },
+    [hubPrefs, hubRuntime, locale],
+  );
+
+  // Startup delayed async bootstrap (4s delay, never blocks editor startup) + daily zero-PII telemetry
+  useEffect(() => {
+    if (!hubRuntimeLoaded || hubStartupRanRef.current) return;
+    hubStartupRanRef.current = true;
+
+    const effectiveOffline = isHubOfflineEffective(hubPrefs, hubRuntime.offlineEnv);
+    if (effectiveOffline) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const bootstrap =
+          hubPrefs.updateChannel !== "off" ? await runHubBootstrap({ manual: false }) : null;
+
+        const serverAllowsTelemetry = bootstrap ? bootstrap.telemetry_enabled !== false : true;
+        if (
+          !isHubOfflineEffective(hubPrefs, hubRuntime.offlineEnv) &&
+          hubPrefs.telemetryEnabled &&
+          serverAllowsTelemetry &&
+          !hasSentTelemetryToday()
+        ) {
+          try {
+            const installHash = await getInstallHash();
+            const ff = ffmpegCapsRef.current;
+            const payload = buildTelemetryPayload({
+              installHash,
+              appVersion: hubRuntime.version,
+              channel: mapPolicyToTelemetryChannel(hubPrefs.updateChannel),
+              os: hubRuntime.os,
+              arch: hubRuntime.arch,
+              locale: locale === "zh" ? "zh-CN" : "en-US",
+              renderer: renderBackendRef.current,
+              hasFfmpeg: Boolean(ff?.available),
+              encoder: normalizeEncoderKind(ff?.preferredEncoder, Boolean(ff?.available)),
+              mcpBridgeUsed: bridgeActivitiesCountRef.current > 0,
+              exportOk: 0,
+              exportErr: 0,
+            });
+            const ok = await sendTelemetryPing({
+              payload,
+              baseUrl: hubRuntime.apiBaseOverride || HUB_API_BASE,
+              timeoutMs: 5000,
+            });
+            if (ok) {
+              markTelemetrySentToday();
+            }
+          } catch {
+            // Silent ignore per contract
+          }
+        }
+      })();
+    }, 4000);
+
+    return () => window.clearTimeout(timer);
+  }, [hubPrefs, hubRuntime, hubRuntimeLoaded, locale, runHubBootstrap]);
+
+  // Build transparent plaintext telemetry payload preview when About/Settings modal is open
+  useEffect(() => {
+    if (!aboutModalOpen) return;
+    let cancelled = false;
+    void (async () => {
+      const hash = hubPrefs.telemetryEnabled
+        ? await getInstallHash().catch(() => "0".repeat(64))
+        : "<disabled — not generated or sent>";
+      if (cancelled) return;
+      const ff = ffmpegCaps;
+      setTelemetryPreview(
+        buildTelemetryPayload({
+          installHash: hash,
+          appVersion: hubRuntime.version,
+          channel: mapPolicyToTelemetryChannel(hubPrefs.updateChannel),
+          os: hubRuntime.os,
+          arch: hubRuntime.arch,
+          locale: locale === "zh" ? "zh-CN" : "en-US",
+          renderer: renderBackend,
+          hasFfmpeg: Boolean(ff?.available),
+          encoder: normalizeEncoderKind(ff?.preferredEncoder, Boolean(ff?.available)),
+          mcpBridgeUsed: bridgeActivities.length > 0,
+          exportOk: 0,
+          exportErr: 0,
+        }),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    aboutModalOpen,
+    bridgeActivities.length,
+    ffmpegCaps,
+    hubPrefs.telemetryEnabled,
+    hubPrefs.updateChannel,
+    hubRuntime,
+    locale,
+    renderBackend,
+  ]);
+
+  const handleUpdateHubPrefs = useCallback(
+    (patch: Partial<HubPreferences>) => {
+      const next = saveHubPrefs({ ...hubPrefs, ...patch });
+      setHubPrefs(next);
+      if (isHubOfflineEffective(next, hubRuntime.offlineEnv)) {
+        setHubCheckFailed(false);
+        return;
+      }
+      if (
+        (patch.updateChannel && patch.updateChannel !== "off") ||
+        patch.networkMode === "online"
+      ) {
+        void runHubBootstrap({ manual: false, prefsOverride: next });
+      }
+    },
+    [hubPrefs, hubRuntime.offlineEnv, runHubBootstrap],
+  );
+
+  const handleDismissHubNotice = useCallback((noticeId: number) => {
+    setDismissedNoticeIds(dismissNoticeId(noticeId));
+  }, []);
+
+  const visibleHubNotices = useMemo(() => {
+    if (isHubOfflineEffective(hubPrefs, hubRuntime.offlineEnv)) return [];
+    const notices = hubBootstrap?.notices ?? [];
+    return notices.filter((n) => !n.dismissible || !dismissedNoticeIds.includes(n.id));
+  }, [dismissedNoticeIds, hubBootstrap, hubPrefs, hubRuntime.offlineEnv]);
+
+  const hubUpdateVersion = useMemo(() => {
+    if (isHubOfflineEffective(hubPrefs, hubRuntime.offlineEnv)) return null;
+    if (!hubBootstrap?.has_update || !hubBootstrap.latest_release) return null;
+    return hubBootstrap.latest_release.version;
+  }, [hubBootstrap, hubPrefs, hubRuntime.offlineEnv]);
+
   return (
     <div
       onDragOver={(e) => e.preventDefault()}
@@ -2073,7 +2314,13 @@ export default function App() {
         onCopyConnectPrompt={() => void handleCopyAgentConnectPrompt()}
         envIssues={envIssues}
         onOpenEnvModal={openEnvModal}
+        hubUpdateVersion={hubUpdateVersion}
+        hubUpdateLevel={hubBootstrap?.update_level}
       />
+
+      {visibleHubNotices.length > 0 && (
+        <HubNoticeBanner notices={visibleHubNotices} onDismiss={handleDismissHubNotice} />
+      )}
 
       {/* Project Hub / Assets Hub (Default Start Screen) */}
       {view === "hub" && hubTab === "projects" && (
@@ -2599,6 +2846,14 @@ export default function App() {
           onRecheckEnv={() => void refreshEnvironment(true)}
           onOpenEnvModal={openEnvModal}
           onOpenBridgeModal={() => setBridgeModalOpen(true)}
+          hubRuntime={hubRuntime}
+          hubPrefs={hubPrefs}
+          hubBootstrap={hubBootstrap}
+          hubChecking={hubChecking}
+          hubCheckFailed={hubCheckFailed}
+          telemetryPreview={telemetryPreview}
+          onUpdateHubPrefs={handleUpdateHubPrefs}
+          onCheckUpdatesNow={() => void runHubBootstrap({ manual: true })}
           onClose={() => setAboutModalOpen(false)}
         />
       )}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
+  ArrowUpCircle,
   Check,
   Copy,
   FolderKanban,
@@ -12,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
+import type { UpdateLevel } from "../editor/hub-client";
 import { useI18n } from "../i18n";
 import { isMacOS, isTauriRuntime, type BridgeInfo } from "../tauri-bridge";
 import { EnvironmentNotice } from "./EnvironmentNotice";
@@ -42,6 +44,9 @@ interface TitleBarProps {
   // Unified environment notices
   envIssues: EnvironmentIssue[];
   onOpenEnvModal: (issueId?: EnvironmentIssueId) => void;
+  // Optional Hub update indicator
+  hubUpdateVersion?: string | null;
+  hubUpdateLevel?: UpdateLevel;
 }
 
 function formatCompactDuration(sec: number): string {
@@ -245,6 +250,26 @@ export function TitleBar(props: TitleBarProps) {
             className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#282a2c] px-3 py-1 text-[11px] font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
           >
             <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> {t("备注", "Notes")} ({props.openNoteCount + props.resolvedNoteCount})
+          </button>
+        )}
+
+        {props.hubUpdateVersion && (
+          <button
+            type="button"
+            data-testid="titlebar-hub-update-pill"
+            onClick={props.onOpenAbout}
+            title={t(
+              `发现新版本 v${props.hubUpdateVersion}，点击查看更新详情`,
+              `New version v${props.hubUpdateVersion} available — click for details`,
+            )}
+            className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+              props.hubUpdateLevel === "required"
+                ? "border-[#f28b82]/45 bg-[#311817]/90 text-[#f28b82] hover:bg-[#3e1e1c]"
+                : "border-[#81c995]/35 bg-[#16271d]/90 text-[#81c995] hover:border-[#81c995]/60 hover:bg-[#1e3627]"
+            }`}
+          >
+            <ArrowUpCircle className="h-3 w-3" />
+            <span className="font-mono">v{props.hubUpdateVersion}</span>
           </button>
         )}
 

@@ -65,6 +65,39 @@ fn setup_macos_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HubRuntimeInfo {
+    version: String,
+    os: String,
+    arch: String,
+    offline_env: bool,
+    api_base_override: Option<String>,
+}
+
+#[tauri::command]
+fn get_hub_runtime_info() -> HubRuntimeInfo {
+    let offline_env = std::env::var("PIE_AICUT_OFFLINE")
+        .ok()
+        .map(|v| {
+            let trimmed = v.trim().to_ascii_lowercase();
+            matches!(trimmed.as_str(), "1" | "true" | "yes" | "on")
+        })
+        .unwrap_or(false);
+    let api_base_override = std::env::var("PIE_AICUT_HUB_URL")
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| v.starts_with("http://") || v.starts_with("https://"));
+
+    HubRuntimeInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        offline_env,
+        api_base_override,
+    }
+}
+
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
@@ -147,6 +180,7 @@ pub fn run() {
             tiles::handle_tile_request_async(ctx.app_handle().clone(), request, responder);
         })
         .invoke_handler(tauri::generate_handler![
+            get_hub_runtime_info,
             open_external_url,
             reveal_in_explorer,
             ffmpeg::probe_ffmpeg,

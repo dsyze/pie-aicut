@@ -51,6 +51,59 @@ export function isMacOS(): boolean {
   return detectHostPlatform() === "macos";
 }
 
+export interface HubRuntimeInfoDto {
+  version: string;
+  os: HostPlatform;
+  arch: "x86_64" | "aarch64";
+  offlineEnv: boolean;
+  apiBaseOverride?: string | null;
+}
+
+function normalizeHubOs(raw: string | undefined): HostPlatform {
+  const low = (raw ?? "").toLowerCase();
+  if (low === "macos" || low === "darwin" || low === "osx" || low === "mac") return "macos";
+  if (low === "linux") return "linux";
+  return "windows";
+}
+
+function normalizeHubArch(raw: string | undefined): "x86_64" | "aarch64" {
+  const low = (raw ?? "").toLowerCase();
+  if (low === "aarch64" || low === "arm64") return "aarch64";
+  return "x86_64";
+}
+
+export async function getHubRuntimeInfo(): Promise<HubRuntimeInfoDto> {
+  if (isTauriRuntime()) {
+    try {
+      const info = await invoke<{
+        version: string;
+        os: string;
+        arch: string;
+        offlineEnv: boolean;
+        apiBaseOverride?: string | null;
+      }>("get_hub_runtime_info");
+      return {
+        version: info.version || "0.1.0",
+        os: normalizeHubOs(info.os),
+        arch: normalizeHubArch(info.arch),
+        offlineEnv: Boolean(info.offlineEnv),
+        apiBaseOverride: info.apiBaseOverride ?? null,
+      };
+    } catch {
+      // Fallback below
+    }
+  }
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const isArm = /arm64|aarch64/i.test(ua);
+  return {
+    version: "0.1.0",
+    os: detectHostPlatform(),
+    arch: isArm ? "aarch64" : "x86_64",
+    offlineEnv: false,
+    apiBaseOverride: null,
+  };
+}
+
 export interface AsrCapabilities {
   available: boolean;
   preferredEngine: "faster-whisper" | "whisper-cli" | "none";
