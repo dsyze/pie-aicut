@@ -132,7 +132,7 @@ function AnimatedIconStickerPreview({
       ref={canvasRef}
       width={160}
       height={112}
-      className="h-20 w-28 shrink-0 rounded-xl border border-white/[0.08] bg-[#131314]"
+      className="h-24 w-36 shrink-0 rounded-xl border border-white/[0.08] bg-[#131314]"
     />
   );
 }
@@ -276,7 +276,7 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
                     setStyle(opt.id);
                     setPageSize(120);
                   }}
-                  className={`rounded-full px-2.5 py-1 text-[11px] transition ${
+                  className={`rounded-full px-3 py-1 text-xs transition ${
                     style === opt.id
                       ? "bg-[#282a2c] font-medium text-[#e3e3e3]"
                       : "text-[#8e918f] hover:text-[#e3e3e3]"
@@ -287,7 +287,7 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
               ))}
             </div>
 
-            <span className="text-[11px] text-[#8e918f]">
+            <span className="text-xs text-[#9aa0a6]">
               {t(
                 `匹配 ${result.matched} 枚（点击图标可复制 ID 或查看详情）`,
                 `${result.matched} matched (click any icon to copy ID or inspect)`,
@@ -332,24 +332,24 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
               bgShape={previewBgShape}
             />
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-sm font-semibold text-[#e3e3e3]">{selected.id}</span>
-                <span className="rounded-full bg-[#282a2c] px-2 py-0.5 text-[10px] text-[#c4c7c5]">
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono text-base font-semibold text-[#e3e3e3]">{selected.id}</span>
+                <span className="rounded-full bg-[#282a2c] px-2.5 py-0.5 text-xs text-[#c4c7c5]">
                   {selected.style === "fill" ? "CC0-1.0 · Solid" : "Lucide · ISC"}
                 </span>
-                <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[10px] text-[#8e918f]">
+                <span className="rounded-full bg-[#131314] px-2.5 py-0.5 text-xs text-[#9aa0a6]">
                   {t(CATEGORY_LABELS[selected.category][0], CATEGORY_LABELS[selected.category][1])}
                 </span>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-[#8e918f]">{t("配色：", "Color:")}</span>
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-[#9aa0a6]">{t("配色：", "Color:")}</span>
                   {PREVIEW_COLORS.map((col) => (
                     <button
                       key={col}
                       type="button"
                       onClick={() => setPreviewColor(col)}
-                      className={`h-4 w-4 rounded-full border transition ${
+                      className={`h-5 w-5 rounded-full border transition ${
                         previewColor === col ? "scale-110 border-white" : "border-white/20"
                       }`}
                       style={{ backgroundColor: col }}
@@ -358,17 +358,17 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
                   ))}
                 </div>
 
-                <div className="flex items-center gap-1">
-                  <span className="text-[11px] text-[#8e918f]">{t("动效：", "Motion:")}</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-[#9aa0a6]">{t("动效：", "Motion:")}</span>
                   {STICKER_ANIMATIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => setPreviewAnim(opt.id)}
-                      className={`rounded-full px-2 py-0.5 text-[10px] transition ${
+                      className={`rounded-full px-3 py-1 text-xs transition ${
                         previewAnim === opt.id
                           ? "bg-[#004a77] font-medium text-[#c2e7ff]"
-                          : "bg-[#131314] text-[#8e918f] hover:text-[#e3e3e3]"
+                          : "bg-[#131314] text-[#9aa0a6] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                       }`}
                     >
                       {t(opt.label[0], opt.label[1])}
@@ -376,17 +376,17 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
                   ))}
                 </div>
 
-                <div className="flex items-center gap-1">
-                  <span className="text-[11px] text-[#8e918f]">{t("底形：", "Badge:")}</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-[#9aa0a6]">{t("底形：", "Badge:")}</span>
                   {STICKER_SHAPES.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => setPreviewBgShape(opt.id)}
-                      className={`rounded-full px-2 py-0.5 text-[10px] transition ${
+                      className={`rounded-full px-3 py-1 text-xs transition ${
                         previewBgShape === opt.id
                           ? "bg-[#282a2c] font-medium text-[#e3e3e3]"
-                          : "bg-[#131314] text-[#8e918f] hover:text-[#e3e3e3]"
+                          : "bg-[#131314] text-[#9aa0a6] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                       }`}
                     >
                       {t(opt.label[0], opt.label[1])}
@@ -500,16 +500,16 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
                   }`}
                 >
                   {icon.style === "fill" && (
-                    <span className="absolute top-1.5 right-1.5 rounded bg-[#282a2c] px-1 py-0.2 text-[9px] font-medium text-[#f6c945]">
+                    <span className="absolute top-1.5 right-1.5 rounded bg-[#282a2c] px-1.5 py-0.5 text-[10px] font-medium text-[#f6c945]">
                       CC0
                     </span>
                   )}
                   <IconGlyph
                     icon={icon}
-                    className="h-6 w-6 transition-transform group-hover:scale-110"
+                    className="h-7 w-7 transition-transform group-hover:scale-110"
                     color={isSelected ? "#a8c7fa" : "currentColor"}
                   />
-                  <span className="w-full truncate text-center font-mono text-[10px] text-[#9aa0a6] group-hover:text-[#e3e3e3]">
+                  <span className="w-full truncate text-center font-mono text-xs text-[#a8adb3] group-hover:text-[#e3e3e3]">
                     {isCopied ? t("已复制!", "Copied!") : icon.id}
                   </span>
                 </button>

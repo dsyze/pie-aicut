@@ -57,6 +57,7 @@ import {
   getSessionProject,
   loadRecentProjects,
   removeRecentProject,
+  togglePinRecentProject,
   upsertRecentProject,
   type RecentProjectEntry,
 } from "./editor/recent-projects";
@@ -1826,6 +1827,7 @@ export default function App() {
           onCopyConnectPrompt={() => void handleCopyAgentConnectPrompt()}
           onSelectTemplate={(key) => void openSampleTemplate(key)}
           onOpenRecent={(entry) => void openRecentEntry(entry)}
+          onTogglePinRecent={(id) => setRecentProjects(togglePinRecentProject(id))}
           onRemoveRecent={(id) => setRecentProjects(removeRecentProject(id))}
           onImportJsonFile={(raw) => void handleImportJsonText(raw)}
           onOpenBridgeModal={() => setBridgeModalOpen(true)}

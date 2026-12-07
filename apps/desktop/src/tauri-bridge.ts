@@ -267,6 +267,14 @@ export async function openExternalUrl(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+export async function revealInExplorer(path: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  await invoke<void>("reveal_in_explorer", { path });
+  return true;
+}
+
 export async function ensureVideoProxy(sourcePath: string): Promise<ProxyResult> {
   if (!isTauriRuntime()) {
     throw new Error("FFmpeg 代理转码需在 Tauri 桌面端运行");

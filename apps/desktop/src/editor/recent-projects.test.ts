@@ -4,6 +4,7 @@ import {
   getSessionProject,
   loadRecentProjects,
   removeRecentProject,
+  togglePinRecentProject,
   upsertRecentProject,
 } from "./recent-projects";
 
@@ -57,5 +58,27 @@ describe("pointer-only recent projects bookmarks", () => {
     removeRecentProject(proj.meta.id);
     expect(getSessionProject(proj.meta.id)).toBeNull();
     expect(loadRecentProjects()).toHaveLength(0);
+  });
+
+  it("pins and unpins recent projects while keeping pinned items at the top", () => {
+    const p1 = createBlankStudioProject();
+    p1.meta.id = "proj-1";
+    p1.meta.title = "Project 1";
+    const p2 = createBlankStudioProject();
+    p2.meta.id = "proj-2";
+    p2.meta.title = "Project 2";
+
+    upsertRecentProject(p1, { filePath: "D:/v/p1.mappie.json" });
+    upsertRecentProject(p2, { filePath: "D:/v/p2.mappie.json" });
+    const pinned = togglePinRecentProject("proj-1");
+    expect(pinned[0]!.id).toBe("proj-1");
+    expect(pinned[0]!.pinned).toBe(true);
+
+    // Re-opening p2 keeps p1 pinned at index 0
+    const afterReopen = upsertRecentProject(p2, { filePath: "D:/v/p2.mappie.json" });
+    expect(afterReopen[0]!.id).toBe("proj-1");
+
+    const unpinned = togglePinRecentProject("proj-1");
+    expect(unpinned.find((x) => x.id === "proj-1")?.pinned).toBe(false);
   });
 });

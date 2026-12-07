@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -7,9 +7,14 @@ import {
   Copy,
   Film,
   FolderOpen,
+  FolderSearch,
   Globe2,
   Layers,
   Map,
+  MoreHorizontal,
+  Pin,
+  PinOff,
+  Play,
   Radio,
   Smartphone,
   Sparkles,
@@ -19,6 +24,7 @@ import {
 import type { RecentProjectEntry } from "../editor/recent-projects";
 import type { SampleKey } from "../editor/types";
 import { useI18n } from "../i18n";
+import { revealInExplorer } from "../tauri-bridge";
 import { GeminiSparkle } from "./GeminiSparkle";
 
 interface ProjectHubProps {
@@ -29,6 +35,7 @@ interface ProjectHubProps {
   onCopyConnectPrompt: () => void;
   onSelectTemplate: (key: SampleKey) => void;
   onOpenRecent: (entry: RecentProjectEntry) => void;
+  onTogglePinRecent: (id: string) => void;
   onRemoveRecent: (id: string) => void;
   onImportJsonFile: (rawText: string) => void;
   onOpenBridgeModal: () => void;
@@ -176,6 +183,91 @@ function formatRelativeTime(iso: string, isEn: boolean): string {
 export function ProjectHub(props: ProjectHubProps) {
   const { isEn, t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    item: RecentProjectEntry;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => {
+      setToastMsg((cur) => (cur === msg ? null : cur));
+    }, 2200);
+  };
+
+  // Clamp context menu inside viewport bounds once measured
+  useLayoutEffect(() => {
+    if (!contextMenu) return;
+    const pad = 12;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rect = menuRef.current?.getBoundingClientRect();
+    const mw = rect?.width ?? 248;
+    const mh = rect?.height ?? 280;
+    const left = Math.max(pad, Math.min(contextMenu.x, vw - mw - pad));
+    const top = Math.max(pad, Math.min(contextMenu.y, vh - mh - pad));
+    setMenuPos({ left, top });
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        close();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [contextMenu]);
+
+  const copyProjectAgentPrompt = async (item: RecentProjectEntry) => {
+    const prompt = item.filePath
+      ? `请连接本地 Pie AICut（地址 http://127.0.0.1:${props.bridgePort}，接口契约 ${props.contractUrl}），先调用 project_open_file 打开工程 "${item.filePath}"，然后读取待改审片备注并协助继续剪辑「${item.title}」。`
+      : `请连接本地 Pie AICut（地址 http://127.0.0.1:${props.bridgePort}，接口契约 ${props.contractUrl}），先读取当前工程上下文与审片备注，协助继续剪辑「${item.title}」。`;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      showToast(t("已复制该项目 AI 协作提示词", "Copied AI prompt for this project"));
+    } catch {
+      showToast(t("复制失败，请检查剪贴板权限", "Clipboard copy failed"));
+    }
+  };
+
+  const copyFilePath = async (filePath: string) => {
+    try {
+      await navigator.clipboard.writeText(filePath);
+      showToast(t("已复制工程路径", "Copied project path"));
+    } catch {
+      showToast(t("复制失败", "Copy failed"));
+    }
+  };
+
+  const handleRevealInExplorer = async (filePath: string) => {
+    try {
+      const ok = await revealInExplorer(filePath);
+      if (!ok) {
+        await navigator.clipboard.writeText(filePath);
+        showToast(t("浏览器预览态已复制路径到剪贴板", "Web preview: copied path to clipboard"));
+      }
+    } catch {
+      showToast(t("无法定位该文件，请检查路径是否存在", "File not found on disk"));
+    }
+  };
 
   return (
     <div
@@ -332,17 +424,35 @@ export function ProjectHub(props: ProjectHubProps) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {props.recentProjects.map((item) => {
                 const openNotes = props.getOpenNoteCount(item.id);
+                const isMenuOpen = contextMenu?.item.id === item.id;
                 return (
                   <div
                     key={item.id}
                     data-testid={`hub-recent-${item.id}`}
                     onClick={() => props.onOpenRecent(item)}
-                    className="group flex cursor-pointer flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-4 transition duration-150 hover:border-[#a8c7fa]/35 hover:bg-[#282a2c]"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({ item, x: e.clientX, y: e.clientY });
+                    }}
+                    className={`group flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition duration-150 ${
+                      isMenuOpen
+                        ? "border-[#a8c7fa]/60 bg-[#282a2c] ring-1 ring-[#a8c7fa]/25"
+                        : "border-white/[0.06] bg-[#1e1f20] hover:border-[#a8c7fa]/35 hover:bg-[#282a2c]"
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-[#e3e3e3] group-hover:text-white">
-                          {item.title}
+                        <div className="flex items-center gap-1.5">
+                          {item.pinned && (
+                            <Pin
+                              className="h-3.5 w-3.5 shrink-0 text-[#fdd663]"
+                              aria-label={t("已置顶", "Pinned")}
+                            />
+                          )}
+                          <div className="truncate text-sm font-medium text-[#e3e3e3] group-hover:text-white">
+                            {item.title}
+                          </div>
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[#9aa0a6]">
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#131314] px-2 py-0.5 text-[10px] text-[#c4c7c5]">
@@ -365,14 +475,19 @@ export function ProjectHub(props: ProjectHubProps) {
                         )}
                       </div>
                       <button
+                        type="button"
+                        data-testid={`hub-recent-menu-btn-${item.id}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          props.onRemoveRecent(item.id);
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setContextMenu({ item, x: rect.right - 220, y: rect.bottom + 6 });
                         }}
-                        title={t("从最近列表移除", "Remove from recents")}
-                        className="rounded-full p-1.5 text-[#8e918f] opacity-0 transition hover:bg-[#311817] hover:text-[#f28b82] group-hover:opacity-100"
+                        title={t("更多操作（也可右键点击卡片）", "More actions (or right-click card)")}
+                        className={`rounded-full p-1.5 text-[#8e918f] transition hover:bg-white/[0.08] hover:text-[#e3e3e3] ${
+                          isMenuOpen ? "bg-white/[0.08] text-[#e3e3e3] opacity-100" : "opacity-0 group-hover:opacity-100"
+                        }`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <MoreHorizontal className="h-4 w-4" />
                       </button>
                     </div>
 
@@ -393,6 +508,149 @@ export function ProjectHub(props: ProjectHubProps) {
           )}
         </section>
       </div>
+
+      {/* Recent Project Context Menu */}
+      {contextMenu && (
+        <div
+          ref={menuRef}
+          role="menu"
+          data-testid="hub-recent-context-menu"
+          style={{ left: menuPos.left, top: menuPos.top }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-50 w-60 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#1e1f20]/95 p-1.5 text-[13px] text-[#e3e3e3] shadow-[0_18px_48px_rgba(0,0,0,0.58)] backdrop-blur-xl"
+        >
+          {/* Context header */}
+          <div className="mb-1 flex items-center justify-between gap-2 border-b border-white/[0.06] px-2.5 py-2">
+            <span className="truncate text-xs font-semibold text-[#f1f3f4]">{contextMenu.item.title}</span>
+            <span className="shrink-0 rounded-full bg-[#131314] px-2 py-0.5 text-[10px] text-[#9aa0a6]">
+              {contextMenu.item.pointerKind === "file"
+                ? t("本地工程", "Local")
+                : contextMenu.item.pointerKind === "sample"
+                  ? t("官方模板", "Template")
+                  : t("临时会话", "Session")}
+            </span>
+          </div>
+
+          {/* Group 1: Open & Pin */}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.item;
+              setContextMenu(null);
+              props.onOpenRecent(target);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left font-medium text-[#c2e7ff] transition hover:bg-[#004a77]/45"
+          >
+            <Play className="h-4 w-4 shrink-0 text-[#a8c7fa]" />
+            <span>{t("打开审片", "Open in Studio")}</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = contextMenu.item.id;
+              const wasPinned = Boolean(contextMenu.item.pinned);
+              setContextMenu(null);
+              props.onTogglePinRecent(id);
+              showToast(
+                wasPinned
+                  ? t("已取消置顶", "Unpinned project")
+                  : t("已置顶到最近项目首位", "Pinned to top"),
+              );
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[#e3e3e3] transition hover:bg-white/[0.08]"
+          >
+            {contextMenu.item.pinned ? (
+              <>
+                <PinOff className="h-4 w-4 shrink-0 text-[#fdd663]" />
+                <span>{t("取消置顶", "Unpin Project")}</span>
+              </>
+            ) : (
+              <>
+                <Pin className="h-4 w-4 shrink-0 text-[#9aa0a6]" />
+                <span>{t("置顶项目", "Pin to Top")}</span>
+              </>
+            )}
+          </button>
+
+          {/* Group 2: AI Collaboration & File Location */}
+          <div className="my-1 border-t border-white/[0.06]" />
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.item;
+              setContextMenu(null);
+              void copyProjectAgentPrompt(target);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[#e3e3e3] transition hover:bg-white/[0.08]"
+          >
+            <Sparkles className="h-4 w-4 shrink-0 text-[#a8c7fa]" />
+            <span>{t("复制 AI 协作提示词", "Copy AI Agent Prompt")}</span>
+          </button>
+
+          {contextMenu.item.filePath && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const fp = contextMenu.item.filePath!;
+                  setContextMenu(null);
+                  void handleRevealInExplorer(fp);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[#e3e3e3] transition hover:bg-white/[0.08]"
+              >
+                <FolderSearch className="h-4 w-4 shrink-0 text-[#9aa0a6]" />
+                <span>{t("在资源管理器中显示", "Reveal in Explorer")}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const fp = contextMenu.item.filePath!;
+                  setContextMenu(null);
+                  void copyFilePath(fp);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[#e3e3e3] transition hover:bg-white/[0.08]"
+              >
+                <Copy className="h-4 w-4 shrink-0 text-[#9aa0a6]" />
+                <span>{t("复制工程路径", "Copy File Path")}</span>
+              </button>
+            </>
+          )}
+
+          {/* Group 3: Remove bookmark (non-destructive) */}
+          <div className="my-1 border-t border-white/[0.06]" />
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = contextMenu.item.id;
+              setContextMenu(null);
+              props.onRemoveRecent(id);
+            }}
+            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[#f28b82] transition hover:bg-[#311817]"
+          >
+            <span className="flex items-center gap-2.5">
+              <Trash2 className="h-4 w-4 shrink-0" />
+              <span>{t("从最近列表移除", "Remove from Recents")}</span>
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Lightweight Action Feedback Toast */}
+      {toastMsg && (
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/[0.1] bg-[#1e1f20]/95 px-4 py-2 text-xs font-medium text-[#e3e3e3] shadow-2xl backdrop-blur-md">
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }

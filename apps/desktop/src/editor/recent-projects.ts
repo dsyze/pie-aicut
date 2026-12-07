@@ -24,6 +24,8 @@ export interface RecentProjectEntry {
   filePath?: string;
   /** Built-in template sample key, if opened from a template. */
   sourceSample?: SampleKey;
+  /** Keep this project pinned at the top of the Recent Projects list. */
+  pinned?: boolean;
 }
 
 // Ephemeral RAM-only map for browser drag-and-drop sessions that lack a real OS disk path.
@@ -49,6 +51,27 @@ export function clearLegacyProjectBlobs(): void {
   }
 }
 
+function sortRecentEntries(list: RecentProjectEntry[]): RecentProjectEntry[] {
+  return [...list].sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+}
+
+function persistRecentEntries(entries: RecentProjectEntry[]): RecentProjectEntry[] {
+  const sorted = sortRecentEntries(entries).slice(0, MAX_RECENT);
+  const store = getStorage();
+  if (store) {
+    try {
+      store.setItem(RECENT_STORAGE_KEY, JSON.stringify(sorted));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return sorted;
+}
+
 export function loadRecentProjects(): RecentProjectEntry[] {
   clearLegacyProjectBlobs();
   const store = getStorage();
@@ -58,16 +81,18 @@ export function loadRecentProjects(): RecentProjectEntry[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is RecentProjectEntry =>
-        Boolean(
-          item &&
-            typeof item.id === "string" &&
-            typeof item.title === "string" &&
-            (item.pointerKind === "file" ||
-              item.pointerKind === "sample" ||
-              item.pointerKind === "session"),
-        ),
+    return sortRecentEntries(
+      parsed.filter(
+        (item): item is RecentProjectEntry =>
+          Boolean(
+            item &&
+              typeof item.id === "string" &&
+              typeof item.title === "string" &&
+              (item.pointerKind === "file" ||
+                item.pointerKind === "sample" ||
+                item.pointerKind === "session"),
+          ),
+      ),
     );
   } catch {
     return [];
@@ -89,6 +114,8 @@ export function upsertRecentProject(
     sessionProjects.set(project.meta.id, project);
   }
 
+  const allExisting = loadRecentProjects();
+  const prev = allExisting.find((item) => item.id === project.meta.id);
   const entry: RecentProjectEntry = {
     id: project.meta.id,
     title: project.meta.title,
@@ -97,35 +124,26 @@ export function upsertRecentProject(
     mapEnabled: project.map.enabled !== false,
     updatedAt: new Date().toISOString(),
     pointerKind,
-    filePath: pointer?.filePath,
-    sourceSample: pointer?.sourceSample,
+    filePath: pointer?.filePath ?? prev?.filePath,
+    sourceSample: pointer?.sourceSample ?? prev?.sourceSample,
+    pinned: prev?.pinned,
   };
 
-  const existing = loadRecentProjects().filter((item) => item.id !== entry.id);
-  const next = [entry, ...existing].slice(0, MAX_RECENT);
-  const store = getStorage();
-  if (store) {
-    try {
-      store.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage errors
-    }
-  }
-  return next;
+  const rest = allExisting.filter((item) => item.id !== entry.id);
+  return persistRecentEntries([entry, ...rest]);
+}
+
+export function togglePinRecentProject(projectId: string): RecentProjectEntry[] {
+  const next = loadRecentProjects().map((item) =>
+    item.id === projectId ? { ...item, pinned: !item.pinned } : item,
+  );
+  return persistRecentEntries(next);
 }
 
 export function removeRecentProject(projectId: string): RecentProjectEntry[] {
   sessionProjects.delete(projectId);
   const next = loadRecentProjects().filter((item) => item.id !== projectId);
-  const store = getStorage();
-  if (store) {
-    try {
-      store.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage errors
-    }
-  }
-  return next;
+  return persistRecentEntries(next);
 }
 
 export function getSessionProject(projectId: string): MappieProject | null {
