@@ -1,12 +1,30 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   renderBackgroundEffects,
   renderMotionGraphicsLayer,
   renderPostEffects,
   renderSceneTransitionOverlay,
   type ActiveMotionCard,
+  type WaterGeoPack,
 } from "@mappie/engine";
 import type { AssetRecord, MotionCardItem } from "@mappie/schema";
+
+let cachedAsiaWaterPack: WaterGeoPack | null = null;
+let asiaWaterPackPromise: Promise<WaterGeoPack | null> | null = null;
+
+function ensureAsiaWaterPack(): Promise<WaterGeoPack | null> {
+  if (cachedAsiaWaterPack) return Promise.resolve(cachedAsiaWaterPack);
+  if (!asiaWaterPackPromise) {
+    asiaWaterPackPromise = fetch("/geodata/asia-water.json")
+      .then((r) => (r.ok ? (r.json() as Promise<WaterGeoPack>) : null))
+      .then((data) => {
+        cachedAsiaWaterPack = data;
+        return data;
+      })
+      .catch(() => null);
+  }
+  return asiaWaterPackPromise;
+}
 
 interface AssetPreviewCanvasProps {
   asset: AssetRecord;
@@ -220,64 +238,139 @@ function buildSampleMotionCard(assetId: string): MotionCardItem {
 
 function drawGeoPackPreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord, p: number) {
   const s = w / 640;
-  ctx.fillStyle = "#0d1622";
+  // Deep oceanic slate backdrop
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, "#0b1624");
+  bg.addColorStop(1, "#0d1b2c");
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Graticule grid
-  ctx.strokeStyle = "rgba(168, 199, 250, 0.08)";
+  // Subtle lat/lon graticule
+  ctx.strokeStyle = "rgba(168, 199, 250, 0.07)";
   ctx.lineWidth = 1 * s;
-  for (let x = 0; x < w; x += 48 * s) {
+  for (let x = 0; x < w; x += 54 * s) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, h);
     ctx.stroke();
   }
-  for (let y = 0; y < h; y += 48 * s) {
+  for (let y = 0; y < h; y += 54 * s) {
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(w, y);
     ctx.stroke();
   }
 
-  // Stylized topographic contour rings
-  const cx = w * 0.52;
-  const cy = h * 0.5;
-  const pulse = 1 + Math.sin(p * Math.PI * 2) * 0.025;
-  const rings = [
-    { rx: 195, ry: 118, fill: "rgba(44, 96, 86, 0.24)", stroke: "rgba(129, 201, 149, 0.4)" },
-    { rx: 145, ry: 88, fill: "rgba(63, 128, 108, 0.28)", stroke: "rgba(129, 201, 149, 0.52)" },
-    { rx: 95, ry: 58, fill: "rgba(155, 134, 86, 0.28)", stroke: "rgba(232, 200, 122, 0.58)" },
-    { rx: 48, ry: 30, fill: "rgba(218, 178, 104, 0.34)", stroke: "rgba(253, 214, 99, 0.72)" },
-  ];
-  for (const r of rings) {
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, r.rx * s * pulse, r.ry * s * pulse, -0.18, 0, Math.PI * 2);
-    ctx.fillStyle = r.fill;
-    ctx.fill();
-    ctx.strokeStyle = r.stroke;
-    ctx.lineWidth = 1.4 * s;
-    ctx.stroke();
+  // Real East Asia coastlines, lakes & major rivers from /geodata/asia-water.json
+  const lonMin = 72;
+  const lonMax = 142;
+  const latMin = 15;
+  const latMax = 55;
+  const projX = (lon: number) => ((lon - lonMin) / (lonMax - lonMin)) * w;
+  const projY = (lat: number) => ((latMax - lat) / (latMax - latMin)) * h;
+
+  const waterPack = cachedAsiaWaterPack;
+  if (waterPack) {
+    // 1. Landmasses
+    ctx.save();
+    ctx.fillStyle = "#1f3533";
+    ctx.strokeStyle = "rgba(129, 201, 149, 0.45)";
+    ctx.lineWidth = 1.1 * s;
+    for (const poly of waterPack.land) {
+      ctx.beginPath();
+      for (const ring of poly) {
+        if (ring.length < 3) continue;
+        const step = ring.length > 260 ? 3 : ring.length > 90 ? 2 : 1;
+        for (let i = 0; i < ring.length; i += step) {
+          const [lon, lat] = ring[i]!;
+          const px = projX(lon!);
+          const py = projY(lat!);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      }
+      ctx.fill("evenodd");
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 2. Major rivers (Yangtze, Yellow, Pearl, Amur, etc.)
+    ctx.save();
+    ctx.strokeStyle = "rgba(104, 181, 212, 0.58)";
+    ctx.lineWidth = 1.15 * s;
+    for (const rv of waterPack.rivers) {
+      if (rv.sr > 5 || rv.coords.length < 2) continue;
+      ctx.beginPath();
+      rv.coords.forEach(([lon, lat], idx) => {
+        const px = projX(lon!);
+        const py = projY(lat!);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 3. Major inland lakes
+    ctx.save();
+    ctx.fillStyle = "#0e2236";
+    for (const poly of waterPack.lakes) {
+      ctx.beginPath();
+      for (const ring of poly) {
+        if (ring.length < 3) continue;
+        ring.forEach(([lon, lat], idx) => {
+          const px = projX(lon!);
+          const py = projY(lat!);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
-  // Animated route vector arc
+  // Historical route arc (Wuhan -> Nanjing -> Beijing)
+  const wuhan: [number, number] = [projX(114.3), projY(30.6)];
+  const nanjing: [number, number] = [projX(118.8), projY(32.06)];
+  const beijing: [number, number] = [projX(116.4), projY(39.9)];
+
+  ctx.save();
   ctx.beginPath();
-  ctx.moveTo(w * 0.26, h * 0.62);
-  ctx.quadraticCurveTo(w * 0.48, h * 0.34, w * 0.7, h * 0.44);
+  ctx.moveTo(wuhan[0], wuhan[1]);
+  ctx.quadraticCurveTo((wuhan[0] + nanjing[0]) * 0.5, wuhan[1] - 12 * s, nanjing[0], nanjing[1]);
+  ctx.quadraticCurveTo(nanjing[0] + 10 * s, (nanjing[1] + beijing[1]) * 0.5, beijing[0], beijing[1]);
   ctx.strokeStyle = "#e8c87a";
-  ctx.lineWidth = 2.4 * s;
-  ctx.setLineDash([7 * s, 5 * s]);
+  ctx.lineWidth = 2.0 * s;
+  ctx.setLineDash([6 * s, 4 * s]);
+  ctx.lineDashOffset = -p * 28 * s;
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Coordinate tag
-  ctx.font = `600 ${Math.round(12 * s)}px monospace`;
-  ctx.fillStyle = "#81c995";
+  for (const [cx, cy] of [wuhan, nanjing, beijing]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.6 * s, 0, Math.PI * 2);
+    ctx.fillStyle = "#fdd663";
+    ctx.fill();
+    ctx.strokeStyle = "#0b1624";
+    ctx.lineWidth = 1.4 * s;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Coordinate tag placed safely in bottom-left (never collides with top-left badges)
+  ctx.font = `600 ${Math.round(11 * s)}px monospace`;
+  ctx.fillStyle = "rgba(129, 201, 149, 0.9)";
   ctx.textAlign = "left";
-  ctx.textBaseline = "top";
+  ctx.textBaseline = "bottom";
   ctx.fillText(
-    asset.id.includes("east-asia") ? "LAEA · 105°E 35°N · 4K DEM" : "GEOPACK · NATURAL EARTH",
-    18 * s,
+    asset.id.includes("east-asia") || asset.id.includes("map") || asset.id.includes("xinhai")
+      ? "LAEA · 105°E 35°N · 4K DEM"
+      : "GEOPACK · NATURAL EARTH",
     16 * s,
+    h - 14 * s,
   );
 }
 
@@ -573,6 +666,22 @@ export function AssetPreviewCanvas({
   className = "",
 }: AssetPreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [geoReady, setGeoReady] = useState<boolean>(() => Boolean(cachedAsiaWaterPack));
+
+  const needsGeoPack =
+    asset.kind === "geopack" ||
+    (asset.kind === "template" && (asset.id.includes("map") || asset.id.includes("xinhai")));
+
+  useEffect(() => {
+    if (!needsGeoPack || cachedAsiaWaterPack) return;
+    let alive = true;
+    void ensureAsiaWaterPack().then((pack) => {
+      if (alive && pack) setGeoReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [needsGeoPack]);
 
   const isVideoUrl = Boolean(asset.previewUrl && /\.(mp4|webm)(\?|$)/i.test(asset.previewUrl));
   const isImageUrl = Boolean(asset.previewUrl && !isVideoUrl);
@@ -616,7 +725,7 @@ export function AssetPreviewCanvas({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [asset, params, playing, progressOverride, splitCompare, width, height, isImageUrl, isVideoUrl]);
+  }, [asset, params, playing, progressOverride, splitCompare, width, height, isImageUrl, isVideoUrl, geoReady]);
 
   if (isVideoUrl && asset.previewUrl) {
     return (

@@ -1,0 +1,313 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  FolderKanban,
+  Minus,
+  Package,
+  PanelRightOpen,
+  Square,
+  X,
+} from "lucide-react";
+import { isTauriRuntime, type BridgeInfo } from "../tauri-bridge";
+import { PieLogo } from "./PieLogo";
+
+interface TitleBarProps {
+  view: "hub" | "studio";
+  hubTab: "projects" | "assets";
+  onGoHome: () => void;
+  onSelectHubTab: (tab: "projects" | "assets") => void;
+  onBackToHub: () => void;
+  // Studio context
+  projectTitle: string;
+  projectFilePath?: string;
+  mapEnabled: boolean;
+  totalDurationSec: number;
+  workspaceMode: "review" | "edit";
+  reviewFeedOpen: boolean;
+  onOpenReviewFeed: () => void;
+  openNoteCount: number;
+  resolvedNoteCount: number;
+  // Global AI connect bar
+  bridgeInfo: BridgeInfo;
+  bridgeActivityCount: number;
+  copiedConnectPrompt: boolean;
+  onOpenBridgeModal: () => void;
+  onCopyConnectPrompt: () => void;
+}
+
+function formatCompactDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m <= 0) return `${rem}s`;
+  return `${m}m${String(rem).padStart(2, "0")}s`;
+}
+
+export function TitleBar(props: TitleBarProps) {
+  const inDesktop = isTauriRuntime();
+  const [isMaximized, setIsMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!inDesktop) return;
+    let disposed = false;
+    let unlistenResize: (() => void) | null = null;
+
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        if (!disposed) {
+          setIsMaximized(await win.isMaximized());
+        }
+        unlistenResize = await win.onResized(async () => {
+          if (!disposed) {
+            try {
+              setIsMaximized(await win.isMaximized());
+            } catch {
+              // ignore transient state errors
+            }
+          }
+        });
+      } catch {
+        // Ignore if window API unavailable
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      if (unlistenResize) unlistenResize();
+    };
+  }, [inDesktop]);
+
+  const handleMinimize = async () => {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().minimize();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleMaximize = async () => {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      await win.toggleMaximize();
+      setIsMaximized(await win.isMaximized());
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClose = async () => {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    } catch {
+      // ignore
+    }
+  };
+
+  const projectTooltip = props.projectFilePath
+    ? `${props.projectTitle}\n${props.projectFilePath}`
+    : props.projectTitle;
+
+  return (
+    <header
+      data-testid="app-titlebar"
+      data-tauri-drag-region
+      onDoubleClick={(e) => {
+        if (!inDesktop) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("button, a, input")) return;
+        void handleToggleMaximize();
+      }}
+      className="grid h-12 shrink-0 select-none grid-cols-[1fr_auto_1fr] items-center border-b border-white/[0.07] bg-[#131314] pl-3.5 text-[#e3e3e3]"
+    >
+      {/* Left Zone: Brand Monogram Badge + Back Nav */}
+      <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={props.onGoHome}
+          title="返回项目大厅"
+          className="group flex shrink-0 items-center gap-2 rounded-xl py-1 pr-2 text-left transition hover:opacity-95"
+        >
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#19162d] ring-1 ring-white/[0.12] transition group-hover:ring-white/[0.22]">
+            <PieLogo className="h-[19px] w-[19px]" />
+          </span>
+          <span className="flex items-baseline gap-0.5 text-[14px] tracking-tight">
+            <span className="font-semibold text-[#f1f3f4]">Pie</span>
+            <span className="font-medium text-[#b4b7bc]">AICut</span>
+          </span>
+        </button>
+
+        {props.view === "studio" && (
+          <>
+            <span className="h-3.5 w-px shrink-0 bg-white/[0.1]" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="btn-back-hub"
+              onClick={props.onBackToHub}
+              className="flex shrink-0 items-center gap-1 rounded-full bg-[#1e1f20] px-2.5 py-1 text-[11px] font-medium text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+            >
+              <ArrowLeft className="h-3 w-3" /> 项目
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Center Zone: Geometrically Centered Context Slot */}
+      <div className="flex items-center justify-center px-2">
+        {props.view === "hub" ? (
+          <div className="flex items-center rounded-full border border-white/[0.07] bg-[#1b1c1e] p-0.5 text-xs">
+            <button
+              type="button"
+              data-testid="hub-tab-projects"
+              onClick={() => props.onSelectHubTab("projects")}
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] font-medium transition ${
+                props.hubTab === "projects"
+                  ? "bg-[#2b2d30] text-[#f1f3f4] shadow-sm"
+                  : "text-[#8e918f] hover:text-[#e3e3e3]"
+              }`}
+            >
+              <FolderKanban className="h-3.5 w-3.5" /> 项目
+            </button>
+            <button
+              type="button"
+              data-testid="hub-tab-assets"
+              onClick={() => props.onSelectHubTab("assets")}
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] font-medium transition ${
+                props.hubTab === "assets"
+                  ? "bg-[#2b2d30] text-[#f1f3f4] shadow-sm"
+                  : "text-[#8e918f] hover:text-[#e3e3e3]"
+              }`}
+            >
+              <Package className="h-3.5 w-3.5" /> 资产库
+            </button>
+          </div>
+        ) : (
+          <div
+            data-tauri-drag-region
+            title={projectTooltip}
+            className="flex max-w-[420px] items-center gap-2 rounded-full border border-white/[0.06] bg-[#1b1c1e]/90 px-3.5 py-1 text-[11px]"
+          >
+            <span className="truncate font-medium text-[#e3e3e3]">{props.projectTitle}</span>
+            <span className="h-3 w-px shrink-0 bg-white/[0.1]" aria-hidden="true" />
+            <span className="shrink-0 text-[#8e918f]">
+              {props.mapEnabled ? "4K 地图" : "纯画布"} · {formatCompactDuration(props.totalDurationSec)}
+            </span>
+            {props.openNoteCount > 0 && (
+              <span className="shrink-0 rounded-full bg-[#2b220d] px-1.5 py-0.5 text-[10px] font-medium text-[#fdd663]">
+                待改 {props.openNoteCount}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Right Zone: Review Toggle + Brand-Synced AI Connect Pill + Native Window Controls */}
+      <div
+        data-tauri-drag-region
+        className={`flex items-center justify-end gap-2 ${inDesktop ? "pr-0" : "pr-3.5"}`}
+      >
+        {props.view === "studio" && props.workspaceMode === "review" && !props.reviewFeedOpen && (
+          <button
+            type="button"
+            data-testid="btn-open-review-feed"
+            onClick={props.onOpenReviewFeed}
+            className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#282a2c] px-3 py-1 text-[11px] font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
+          >
+            <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> 备注 ({props.openNoteCount + props.resolvedNoteCount})
+          </button>
+        )}
+
+        {/* Global Persistent AI Status + Brand-Synced Gradient Connect CTA */}
+        <div
+          data-testid="global-ai-connect-bar"
+          className="flex shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#1b1c1e] p-0.5 pl-2.5"
+        >
+          <button
+            type="button"
+            data-testid="btn-bridge-modal"
+            onClick={props.onOpenBridgeModal}
+            title="查看本地 AI 端点详情与实时通信日志"
+            className="flex items-center gap-1.5 rounded-full px-1.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+          >
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#81c995] opacity-60" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#81c995]" />
+            </span>
+            <span className="font-mono">:{props.bridgeInfo.port}</span>
+            {props.bridgeActivityCount > 0 && (
+              <span className="rounded-full bg-[#282a2c] px-1.5 py-0.5 font-mono text-[10px] text-[#9aa0a6]">
+                {props.bridgeActivityCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-testid="btn-copy-agent-prompt"
+            onClick={props.onCopyConnectPrompt}
+            title="把包含当前运行端点与接口契约的固定提示词复制给本地 AI Agent，即可直接协作"
+            className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] px-3 py-1 text-[11px] font-semibold text-white shadow-[0_0_16px_rgba(142,107,255,0.28)] transition hover:brightness-110"
+          >
+            {props.copiedConnectPrompt ? (
+              <>
+                <Check className="h-3 w-3" />
+                <span>已复制，发给本地 AI</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                <span>复制提示词给本地 AI 协作</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Native Frameless Window Controls (Desktop Tauri only) */}
+        {inDesktop && (
+          <div className="ml-1 flex h-12 shrink-0 items-center border-l border-white/[0.08]">
+            <button
+              type="button"
+              data-testid="win-btn-minimize"
+              onClick={() => void handleMinimize()}
+              title="最小化"
+              className="flex h-12 w-11 items-center justify-center text-[#9aa0a6] transition hover:bg-white/[0.06] hover:text-[#e3e3e3]"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="win-btn-maximize"
+              onClick={() => void handleToggleMaximize()}
+              title={isMaximized ? "还原窗口" : "最大化"}
+              className="flex h-12 w-11 items-center justify-center text-[#9aa0a6] transition hover:bg-white/[0.06] hover:text-[#e3e3e3]"
+            >
+              {isMaximized ? (
+                <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.2">
+                  <rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" />
+                  <path d="M4 3.5V2.3c0-.44.36-.8.8-.8H9.7c.44 0 .8.36.8.8v4.9c0 .44-.36.8-.8.8H8.5" />
+                </svg>
+              ) : (
+                <Square className="h-3 w-3" />
+              )}
+            </button>
+            <button
+              type="button"
+              data-testid="win-btn-close"
+              onClick={() => void handleClose()}
+              title="关闭"
+              className="flex h-12 w-11 items-center justify-center text-[#9aa0a6] transition hover:bg-[#c42b1c] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+}

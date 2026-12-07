@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import {
+  Check,
   Clock,
+  Copy,
   Film,
   FolderOpen,
   Globe2,
@@ -17,6 +19,9 @@ import { GeminiSparkle } from "./GeminiSparkle";
 interface ProjectHubProps {
   recentProjects: RecentProjectEntry[];
   bridgePort: number;
+  contractUrl: string;
+  copiedConnectPrompt: boolean;
+  onCopyConnectPrompt: () => void;
   onSelectTemplate: (key: SampleKey) => void;
   onOpenRecent: (entry: RecentProjectEntry) => void;
   onRemoveRecent: (id: string) => void;
@@ -135,21 +140,50 @@ export function ProjectHub(props: ProjectHubProps) {
             视频工程与音视频素材由你或 AI Agent 在各自工作目录独立管理，Pie AICut 只按路径直读渲染、绝不拷贝囤积媒体。
           </p>
 
-          {/* Gemini Pill Action / Drop Bar */}
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-full border border-white/[0.08] bg-[#1e1f20] py-2.5 pr-2.5 pl-5 transition hover:border-white/[0.16]">
-            <div className="flex min-w-0 items-center gap-3 text-sm text-[#c4c7c5]">
-              <FolderOpen className="h-4 w-4 shrink-0 text-[#a8c7fa]" />
-              <span className="truncate">
-                将 <code className="rounded bg-[#282a2c] px-1.5 py-0.5 font-mono text-xs text-[#e3e3e3]">.mappie.json</code> 工程文件拖入窗口，或从本地打开
-              </span>
+          {/* Primary Hero CTA: Copy Prompt to Local AI Agent */}
+          <div
+            data-testid="hub-hero-connect-bar"
+            className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#8E6BFF]/30 bg-gradient-to-r from-[#1a1f2e] via-[#1e1f26] to-[#241b28] px-5 py-4 shadow-[0_8px_32px_rgba(66,133,244,0.12)]"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#131314]/80 ring-1 ring-white/[0.1]">
+                <GeminiSparkle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[#f1f3f4]">
+                  复制提示词给本地 AI 即可开始协作
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#9aa0a6]">
+                  <span>自动携带当前运行端口与实时接口契约</span>
+                  <span className="text-[#5f6368]">·</span>
+                  <button
+                    type="button"
+                    onClick={props.onOpenBridgeModal}
+                    className="truncate font-mono text-[11px] text-[#c4c7c5] underline decoration-white/20 underline-offset-2 transition hover:text-white"
+                  >
+                    {props.contractUrl}
+                  </button>
+                </div>
+              </div>
             </div>
+
             <button
-              data-testid="hub-open-local"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#a8c7fa] px-5 py-2 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
+              type="button"
+              data-testid="hub-copy-agent-prompt"
+              onClick={props.onCopyConnectPrompt}
+              className="flex shrink-0 items-center gap-2 rounded-full bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] px-5 py-2.5 text-xs font-semibold text-white shadow-[0_0_20px_rgba(142,107,255,0.34)] transition hover:brightness-110"
             >
-              <FolderOpen className="h-3.5 w-3.5" />
-              打开本地工程
+              {props.copiedConnectPrompt ? (
+                <>
+                  <Check className="h-4 w-4" />
+                  <span>已复制，发给本地 AI 即可</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" />
+                  <span>复制提示词给本地 AI 协作</span>
+                </>
+              )}
             </button>
           </div>
         </section>
@@ -192,15 +226,24 @@ export function ProjectHub(props: ProjectHubProps) {
           </div>
         </section>
 
-        {/* Recent Projects Section */}
-        {props.recentProjects.length > 0 && (
-          <section className="space-y-3.5">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="text-xs font-medium tracking-wider text-[#9aa0a6] uppercase">
-                最近项目 ({props.recentProjects.length})
-              </h2>
-            </div>
+        {/* Recent Projects Section (with secondary Open Local Project action) */}
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs font-medium tracking-wider text-[#9aa0a6] uppercase">
+              最近项目{props.recentProjects.length > 0 ? ` (${props.recentProjects.length})` : ""}
+            </h2>
+            <button
+              type="button"
+              data-testid="hub-open-local"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1e1f20] px-3 py-1 text-xs font-medium text-[#c4c7c5] transition hover:border-white/[0.16] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-[#9aa0a6]" />
+              打开本地项目
+            </button>
+          </div>
 
+          {props.recentProjects.length > 0 && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {props.recentProjects.map((item) => {
                 const openNotes = props.getOpenNoteCount(item.id);
@@ -262,8 +305,8 @@ export function ProjectHub(props: ProjectHubProps) {
                 );
               })}
             </div>
-          </section>
-        )}
+          )}
+        </section>
       </div>
     </div>
   );

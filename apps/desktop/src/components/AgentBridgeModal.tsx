@@ -79,7 +79,7 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
               <button
                 data-testid="modal-copy-agent-prompt"
                 onClick={() => void copyText("prompt", connectPrompt)}
-                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285f4] via-[#7c6ef6] to-[#9b72cb] px-4 py-2 text-xs font-semibold text-white shadow-[0_4px_18px_rgba(66,133,244,0.35)] transition hover:brightness-110"
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] px-4 py-2 text-xs font-semibold text-white shadow-[0_4px_18px_rgba(142,107,255,0.35)] transition hover:brightness-110"
               >
                 {copiedId === "prompt" ? (
                   <>

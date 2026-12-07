@@ -22,25 +22,17 @@ import {
   type TerritoryChange,
   type TimeAnchor,
 } from "@mappie/schema";
-import {
-  ArrowLeft,
-  Check,
-  Copy,
-  FolderKanban,
-  Package,
-  PanelRightOpen,
-} from "lucide-react";
 import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBridgeModal";
 import { AssetsHub } from "./components/AssetsHub";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { FloatingToolbar } from "./components/FloatingToolbar";
-import { PieLogo } from "./components/PieLogo";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
 import { ProjectHub } from "./components/ProjectHub";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
+import { TitleBar } from "./components/TitleBar";
 import {
   buildFallbackTimelineAudioQc,
   executeAgentBridgeCommandAsync,
@@ -1604,134 +1596,46 @@ export default function App() {
       }}
       className="flex h-screen w-screen flex-col bg-[#131314] text-[#e3e3e3]"
     >
-      {/* Gemini-Styled Minimal Top Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#131314] px-5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setPlaying(false);
-              viewRef.current = "hub";
-              setView("hub");
-              setHubTab("projects");
-            }}
-            className="flex shrink-0 items-center gap-2 rounded-full py-1 pr-2 text-left transition hover:opacity-90"
-            title="返回项目大厅"
-          >
-            <PieLogo className="h-6 w-6 shrink-0" />
-            <span className="text-[15px] font-semibold tracking-tight text-[#e3e3e3]">Pie AICut</span>
-          </button>
-
-          {view === "hub" && (
-            <div className="ml-2 flex items-center rounded-full bg-[#1e1f20] p-0.5 text-xs">
-              <button
-                data-testid="hub-tab-projects"
-                onClick={() => setHubTab("projects")}
-                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 font-medium transition ${
-                  hubTab === "projects"
-                    ? "bg-[#282a2c] text-[#e3e3e3]"
-                    : "text-[#8e918f] hover:text-[#e3e3e3]"
-                }`}
-              >
-                <FolderKanban className="h-3.5 w-3.5" /> 项目
-              </button>
-              <button
-                data-testid="hub-tab-assets"
-                onClick={() => setHubTab("assets")}
-                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 font-medium transition ${
-                  hubTab === "assets"
-                    ? "bg-[#282a2c] text-[#e3e3e3]"
-                    : "text-[#8e918f] hover:text-[#e3e3e3]"
-                }`}
-              >
-                <Package className="h-3.5 w-3.5" /> 资产库
-              </button>
-            </div>
-          )}
-
-          {view === "studio" && (
-            <>
-              <button
-                data-testid="btn-back-hub"
-                onClick={() => {
-                  setPlaying(false);
-                  viewRef.current = "hub";
-                  setView("hub");
-                }}
-                className="flex shrink-0 items-center gap-1 rounded-full bg-[#1e1f20] px-3 py-1 text-xs font-medium text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" /> 项目
-              </button>
-              <span className="truncate text-xs text-[#9aa0a6]" title={project.meta.title}>
-                {project.meta.title}
-              </span>
-            </>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2.5 text-xs">
-          {view === "studio" && workspaceMode === "review" && !reviewFeedOpen && (
-            <button
-              data-testid="btn-open-review-feed"
-              onClick={() => setReviewFeedOpen(true)}
-              className="flex items-center gap-1.5 rounded-full bg-[#282a2c] px-3.5 py-1.5 font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
-            >
-              <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> 备注 ({openNoteCount + resolvedNoteCount})
-            </button>
-          )}
-
-          {/* Global Top-Level Persistent AI Status + Vibrant Connect Prompt Copy Pill */}
-          <div
-            data-testid="global-ai-connect-bar"
-            className="flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#1e1f20] p-1 pl-3"
-          >
-            <button
-              data-testid="btn-bridge-modal"
-              onClick={() => setBridgeModalOpen(true)}
-              title="查看本地 AI 端点详情与实时通信日志"
-              className="flex items-center gap-2 rounded-full px-1.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
-            >
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#81c995] opacity-60" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#81c995]" />
-              </span>
-              <span className="font-mono">
-                运行中 :{activeBridgeInfo.port}
-              </span>
-              {bridgeActivities.length > 0 && (
-                <span className="rounded-full bg-[#282a2c] px-1.5 py-0.5 font-mono text-[10px] text-[#9aa0a6]">
-                  {bridgeActivities.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              data-testid="btn-copy-agent-prompt"
-              onClick={() => void handleCopyAgentConnectPrompt()}
-              title="把包含当前运行端点与接口契约的固定提示词复制给本地 AI Agent，即可直接协作"
-              className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285f4] via-[#7c6ef6] to-[#9b72cb] px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-[0_0_16px_rgba(66,133,244,0.32)] transition hover:brightness-110"
-            >
-              {copiedConnectPrompt ? (
-                <>
-                  <Check className="h-3.5 w-3.5" />
-                  <span>已复制，发给本地 AI 即可</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>复制提示词给本地 AI 协作</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
+      {/* Frameless Integrated Three-Zone Title Bar */}
+      <TitleBar
+        view={view}
+        hubTab={hubTab}
+        onGoHome={() => {
+          setPlaying(false);
+          viewRef.current = "hub";
+          setView("hub");
+          setHubTab("projects");
+        }}
+        onSelectHubTab={setHubTab}
+        onBackToHub={() => {
+          setPlaying(false);
+          viewRef.current = "hub";
+          setView("hub");
+        }}
+        projectTitle={project.meta.title}
+        projectFilePath={syncPathsRef.current?.projectPath}
+        mapEnabled={project.map.enabled !== false}
+        totalDurationSec={timeline.totalDurationSec}
+        workspaceMode={workspaceMode}
+        reviewFeedOpen={reviewFeedOpen}
+        onOpenReviewFeed={() => setReviewFeedOpen(true)}
+        openNoteCount={openNoteCount}
+        resolvedNoteCount={resolvedNoteCount}
+        bridgeInfo={activeBridgeInfo}
+        bridgeActivityCount={bridgeActivities.length}
+        copiedConnectPrompt={copiedConnectPrompt}
+        onOpenBridgeModal={() => setBridgeModalOpen(true)}
+        onCopyConnectPrompt={() => void handleCopyAgentConnectPrompt()}
+      />
 
       {/* Project Hub / Assets Hub (Default Start Screen) */}
       {view === "hub" && hubTab === "projects" && (
         <ProjectHub
           recentProjects={recentProjects}
-          bridgePort={bridgeInfo?.port ?? 17420}
+          bridgePort={activeBridgeInfo.port}
+          contractUrl={activeBridgeInfo.contractUrl}
+          copiedConnectPrompt={copiedConnectPrompt}
+          onCopyConnectPrompt={() => void handleCopyAgentConnectPrompt()}
           onSelectTemplate={(key) => void openSampleTemplate(key)}
           onOpenRecent={(entry) => void openRecentEntry(entry)}
           onRemoveRecent={(id) => setRecentProjects(removeRecentProject(id))}
