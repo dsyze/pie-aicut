@@ -1,7 +1,7 @@
 # 12 · 官方预设 Wave 1：主题令牌 × 编辑动效 × 模板
 
 > **目标**：用约 40 个**彼此语义正交**的官方资产，覆盖历史纪录片、财经数据、论文拆解、竖屏知识四类高频视频，同时让 AI Agent 仅凭 `assets_list` 的描述就能正确编排。
-> **原则**：主题与组件解耦，`6 套主题 × 12 个动效组件` 相乘得到 72 种组合，而不是堆 100 个换皮资产。
+> **原则**：主题与组件解耦，`6 套主题 × 17 个动效组件` 相乘得到 102 种组合，而不是堆 100 个换皮资产。
 
 ---
 
@@ -80,6 +80,16 @@
 - `pnpm test`：新增 [presets.test.ts](../packages/schema/src/presets.test.ts)（目录完整性、模板引用的资产全部存在、令牌覆盖、v2 升维）与 [motion-kit.test.ts](../packages/engine/src/motion-kit.test.ts)（中英文换行与避头标点、刻度、单调插值）。
 - `pnpm exec tsx tools/verify-presets.mjs`（需先 `pnpm --filter @mappie/desktop build`）：通过真实 Agent REST 接口在无头 WebGPU 中渲染 4 个模板的关键帧和转场中间帧，并生成 7 主题 × 7 组件的 16:9 对照表与 9:16 竖屏对照表，输出到 `out/verify/presets/`，要求控制台 0 报错。
 
-## 6. Wave 2 候选（放官方静态源，不进安装包）
+## 6. Wave 2 官方动效扩展（已内置，内置总计 46 个资产 / 17 个动效模板）
 
-`callout-spotlight` 聚光灯标注、`map-legend` 图例、终端霓虹主题、亮度遮罩转场、柔光辉光、欧洲/全球地理包、CC0 提示音效包、社区主题通过 `asset.json` 携带 `tokens`。
+为补齐实拍 MP4 叠层标注、结构化口播要点、占比图与多列参数表，Wave 2 新增 5 个彼此正交的主题感知动效组件（源码：[motion-templates-wave2.ts](../packages/engine/src/motion-templates-wave2.ts)）：
+
+| 组件 | 新增/关键字段 | 动效编排与适用场景 |
+|---|---|---|
+| `callout-spotlight` | `target` `targetRadius` `backdropDim` `kicker` `title` `subtitle` `items` | 聚光圈挖空压暗四周 + 旋转虚线准星 + 两段折线动画拉出说明卡（自动避让画布安全区），专为实拍 MP4、软件录屏与地图细节标注设计 |
+| `bullet-list` | `listStyle`（`numbered\|check\|bullet`）`items[].label/detail/icon/highlight` | 顶部强调进度条 + 1–6 条要点逐条滑入，支持描边勾选动画、序号胶囊与自定义矢量图标 |
+| `donut-chart` | `items[].label/value/highlight/detail` `unit` | 环形扇区顺时针扫入 + 高亮扇区径向外弹 + 中心动态计数/百分比，横屏左右布局、竖屏上下布局 |
+| `data-table` | `columns`（2–6 列）`items[].label/cells/highlight/icon` | 表头高亮扫线 + 1–7 行错峰浮现 + 数值列自动右对齐等宽字体与涨跌着色，支持 `cells[]` 或 `detail` 中 `|` 分隔 |
+| `kinetic-callout` | `kicker` `title` `subtitle` `icon` `anchor` | 零底框实拍大字：强调色药丸弹出 → 标题遮罩逐行上升 + 高对比阴影 → 渐变笔刷底线扫入 → 半透明副标题条，按 `anchor` 自动对齐 |
+
+其余远端静态源候选（不进安装包）：`map-legend` 图例、终端霓虹主题、亮度遮罩转场、柔光辉光、欧洲/全球地理包、社区主题通过 `asset.json` 携带 `tokens`。

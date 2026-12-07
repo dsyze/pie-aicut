@@ -168,8 +168,10 @@ function resolveProjectLocalPath(file: string, projectFilePath?: string): string
   return `${baseDir}/${trimmed.replace(/^\.\//, "")}`;
 }
 
-function hasProjectVideoClips(project: MappieProject): boolean {
-  return project.scenes.some((s) => (s.videoClips?.length ?? 0) > 0);
+function hasProjectMediaClips(project: MappieProject): boolean {
+  return project.scenes.some(
+    (s) => (s.videoClips?.length ?? 0) > 0 || (s.imageClips?.length ?? 0) > 0,
+  );
 }
 
 function resolveProjectAudioTracks(
@@ -1258,7 +1260,7 @@ export default function App() {
           }
           commitProject(next);
           setRecentProjects(upsertRecentProject(next));
-          if (next.media.length > 0 || hasProjectVideoClips(next)) {
+          if (next.media.length > 0 || hasProjectMediaClips(next)) {
             await engineRef.current?.preloadProjectMedia(
               next,
               buildProjectMediaResolver(syncPathsRef.current?.projectPath),

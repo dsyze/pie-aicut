@@ -35,7 +35,7 @@ import {
  *  - Text is always wrapped/fitted, never clipped mid-glyph.
  */
 
-interface EditorialActive extends ActiveMotionClock {
+export interface EditorialActive extends ActiveMotionClock {
   card: MotionCardItem;
   opacity: number;
 }
@@ -563,7 +563,8 @@ function renderCompareSplit(f: MotionFrame, active: EditorialActive): EditorialB
   const clock = motionClock(active);
   const colorR = accentOf(f, card);
   const colorL = theme.accent2;
-  const [headL, headR] = card.columns ?? ["A", "B"];
+  const headL = card.columns?.[0] ?? "A";
+  const headR = card.columns?.[1] ?? "B";
 
   const anySide = card.items.some((it) => it.side);
   const half = Math.ceil(card.items.length / 2);

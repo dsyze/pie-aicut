@@ -266,4 +266,74 @@ describe("Milestone 6 Agent Bridge command executor", () => {
       expect((stripRes.data as { base64: string }).base64).toBe("async-strip");
     }
   });
+
+  it("supports upsert_image_clip, delete_image_clip, and preserves motion/keyframes cleanly across split_video_clip", () => {
+    const project = createChinaStarterProject();
+    const sceneId = project.scenes[0]!.id;
+
+    const addImg = applyProjectPatchOps(project, [
+      {
+        op: "upsert_image_clip",
+        sceneId,
+        clip: {
+          id: "img_cutout",
+          file: "product-cutout.png",
+          layout: "center",
+          fit: "contain",
+          opacity: 1,
+          enter: "pop",
+          motion: "float",
+          shadow: true,
+          zIndex: 15,
+          from: { sec: 0.5 },
+          to: { sec: 4.0 },
+        },
+      },
+      {
+        op: "upsert_video_clip",
+        sceneId,
+        clip: {
+          id: "vc_anim",
+          file: "talk.mp4",
+          layout: "fullscreen",
+          fit: "cover",
+          trimInSec: 0,
+          playbackRate: 1,
+          volume: 1,
+          muted: false,
+          opacity: 1,
+          enter: "zoom-in",
+          exit: "fade",
+          motion: { kind: "handheld", intensity: 0.3 },
+          sfx: "whoosh-fast",
+          from: { sec: 0 },
+          to: { sec: 5 },
+        },
+      },
+    ]);
+    expect(addImg.ok).toBe(true);
+    if (!addImg.ok) return;
+    expect(addImg.project.scenes[0]!.imageClips).toHaveLength(1);
+    expect(addImg.project.scenes[0]!.imageClips![0]!.enter).toBe("pop");
+
+    const splitRes = applyProjectPatchOps(addImg.project, [
+      { op: "split_video_clip", sceneId, clipId: "vc_anim", atSec: 2.5, newClipId: "vc_anim_2" },
+    ]);
+    expect(splitRes.ok).toBe(true);
+    if (!splitRes.ok) return;
+    const [left, right] = splitRes.project.scenes[0]!.videoClips!;
+    expect(left!.enter).toBe("zoom-in");
+    expect(left!.exit).toBeUndefined();
+    expect(right!.enter).toBeUndefined();
+    expect(right!.exit).toBe("fade");
+    expect(right!.sfx).toBeUndefined();
+
+    const delImg = applyProjectPatchOps(splitRes.project, [
+      { op: "delete_image_clip", sceneId, clipId: "img_cutout" },
+    ]);
+    expect(delImg.ok).toBe(true);
+    if (delImg.ok) {
+      expect(delImg.project.scenes[0]!.imageClips).toHaveLength(0);
+    }
+  });
 });

@@ -482,6 +482,8 @@ const MEDIA_MIME_BY_EXT: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
 };
 
 function parseByteRange(header: string, totalLen: number): [number, number] | null {

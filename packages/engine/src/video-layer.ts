@@ -1,4 +1,5 @@
-import type { MappieProject, VideoClipOverlay } from "@mappie/schema";
+import type { CaptionCue, MappieProject, ThemeTokens, VideoClipOverlay } from "@mappie/schema";
+import { drawFramedMediaSource, evaluateMediaMotion, resolveMediaRect } from "./media-motion.js";
 
 export type VideoUrlResolver = string | ((file: string) => string);
 
@@ -7,6 +8,12 @@ export interface ActiveVideoClip {
   mediaTimeSec: number;
   progress: number;
   opacity: number;
+  elapsedSec?: number;
+  durationSec?: number;
+  clipStartSec?: number;
+  sceneDurationSec?: number;
+  captions?: readonly CaptionCue[];
+  leadSec?: number;
 }
 
 export interface RenderedVideoBounds {
@@ -181,7 +188,9 @@ export class VideoLayerManager {
             let settled = false;
             const cleanup = () => {
               window.clearTimeout(timer);
-              video.removeEventListener("seeked", done);
+              video.removeEventListener("seeked", checkReady);
+              video.removeEventListener("canplay", checkReady);
+              video.removeEventListener("loadeddata", checkReady);
               video.removeEventListener("error", done);
             };
             const done = () => {
@@ -190,8 +199,17 @@ export class VideoLayerManager {
               cleanup();
               resolve();
             };
+            const checkReady = () => {
+              // Ignore stale "seeked" events from an earlier in-flight seek until the
+              // target timestamp is actually reached and a decoded frame is ready.
+              if (!video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - targetSec) <= 0.12) {
+                done();
+              }
+            };
             const timer = window.setTimeout(done, timeoutMs);
-            video.addEventListener("seeked", done);
+            video.addEventListener("seeked", checkReady);
+            video.addEventListener("canplay", checkReady);
+            video.addEventListener("loadeddata", checkReady);
             video.addEventListener("error", done);
             try {
               video.currentTime = targetSec;
@@ -271,170 +289,139 @@ export class VideoLayerManager {
     }
   }
 
-  drawClips(
+  drawSingleClip(
     ctx: CanvasRenderingContext2D,
     width: number,
     height: number,
-    clips: readonly ActiveVideoClip[],
-  ): RenderedVideoBounds[] {
-    if (clips.length === 0) return [];
-    const scale = Math.min(width / 1920, height / 1080);
-    const bounds: RenderedVideoBounds[] = [];
+    active: ActiveVideoClip,
+    theme?: ThemeTokens,
+  ): RenderedVideoBounds | null {
+    const { clip, mediaTimeSec } = active;
+    const isFullscreen = clip.layout === "fullscreen" && !clip.rect;
+    const baseRect = resolveMediaRect(clip.layout, clip.rect, width, height);
+    const hasCustomMotion = Boolean(
+      clip.enter || clip.exit || clip.motion || (clip.keyframes && clip.keyframes.length > 0),
+    );
+    const durationSec = active.durationSec && active.durationSec > 0 ? active.durationSec : 5;
+    const elapsedSec =
+      typeof active.elapsedSec === "number" ? active.elapsedSec : active.progress * durationSec;
 
-    for (const active of clips) {
-      const { clip, mediaTimeSec, opacity } = active;
-      if (opacity <= 0.01) continue;
+    const pose = evaluateMediaMotion({
+      elapsedSec,
+      durationSec,
+      baseRect,
+      canvasW: width,
+      canvasH: height,
+      isFullscreen,
+      baseOpacity: hasCustomMotion ? clip.opacity : active.opacity * clip.opacity,
+      fadeSec: hasCustomMotion ? clip.fadeSec : 0,
+      enter: clip.enter,
+      exit: clip.exit,
+      motion: clip.motion,
+      keyframes: clip.keyframes,
+      baseBlurPx: clip.blurPx,
+      clipStartSec: active.clipStartSec,
+      sceneDurationSec: active.sceneDurationSec,
+      captions: active.captions,
+      leadSec: active.leadSec,
+    });
 
-      let rx = 0;
-      let ry = 0;
-      let rw = width;
-      let rh = height;
-      const padX = Math.round(48 * scale);
-      const padBottom = Math.round(height > width ? height * 0.22 : 126 * scale);
+    if (pose.opacity <= 0.01) return null;
 
-      if (clip.rect) {
-        rx = Math.round(clip.rect[0] * width);
-        ry = Math.round(clip.rect[1] * height);
-        rw = Math.max(2, Math.round(clip.rect[2] * width));
-        rh = Math.max(2, Math.round(clip.rect[3] * height));
-      } else if (clip.layout === "pip-right") {
-        rw = Math.round(460 * scale);
-        rh = Math.round(280 * scale);
-        rx = width - padX - rw;
-        ry = height - padBottom - rh;
-      } else if (clip.layout === "pip-left") {
-        rw = Math.round(460 * scale);
-        rh = Math.round(280 * scale);
-        rx = padX;
-        ry = height - padBottom - rh;
-      } else if (clip.layout === "split-right") {
-        rw = Math.round(width * 0.44);
-        rh = Math.round(height - 180 * scale);
-        rx = width - padX - rw;
-        ry = Math.round(54 * scale);
-      } else if (clip.layout === "split-left") {
-        rw = Math.round(width * 0.44);
-        rh = Math.round(height - 180 * scale);
-        rx = padX;
-        ry = Math.round(54 * scale);
+    const entry = this.videos.get(clip.id);
+    const video = entry?.video;
+    const ready = Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
+    if (ready && video) {
+      const targetSec = clampVideoTargetSec(video, mediaTimeSec);
+      if (video.paused && !video.seeking && Math.abs(video.currentTime - targetSec) > 0.04) {
+        const notifyReady = () => {
+          video.removeEventListener("seeked", notifyReady);
+          this.onFrameReady?.();
+        };
+        video.addEventListener("seeked", notifyReady, { once: true });
+        try {
+          video.currentTime = targetSec;
+        } catch {
+          video.removeEventListener("seeked", notifyReady);
+        }
       }
+    }
 
-      bounds.push({
-        id: clip.id,
-        file: clip.file,
-        layout: clip.layout,
+    drawFramedMediaSource(
+      ctx,
+      ready && video ? video : null,
+      ready && video ? video.videoWidth : 0,
+      ready && video ? video.videoHeight : 0,
+      pose,
+      width,
+      height,
+      {
+        fit: clip.fit ?? "cover",
+        isFullscreen,
+        opaqueContainMatte: true,
+        mask: clip.mask,
+        radius: clip.radius,
+        shadow: clip.shadow,
+        borderColor: clip.borderColor,
+        borderWidth: clip.borderWidth,
+        brightness: clip.brightness,
+        contrast: clip.contrast,
+        saturate: clip.saturate,
         caption: clip.caption,
-        x: rx,
-        y: ry,
-        width: rw,
-        height: rh,
-        opacity: opacity * clip.opacity,
-      });
-
-      ctx.save();
-      ctx.globalAlpha = opacity * clip.opacity;
-
-      const entry = this.videos.get(clip.id);
-      const video = entry?.video;
-      if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-        const targetSec = clampVideoTargetSec(video, mediaTimeSec);
-        if (video.paused && !video.seeking && Math.abs(video.currentTime - targetSec) > 0.04) {
-          const notifyReady = () => {
-            video.removeEventListener("seeked", notifyReady);
-            this.onFrameReady?.();
-          };
-          video.addEventListener("seeked", notifyReady, { once: true });
-          try {
-            video.currentTime = targetSec;
-          } catch {
-            video.removeEventListener("seeked", notifyReady);
-          }
-        }
-
-        const vw = video.videoWidth;
-        const vh = video.videoHeight;
-        const fit = clip.fit ?? "cover";
-        if (fit === "fill") {
-          ctx.drawImage(video, rx, ry, rw, rh);
-        } else if (fit === "contain") {
-          ctx.fillStyle = "#080c12";
-          ctx.fillRect(rx, ry, rw, rh);
-          const srcAspect = vw / Math.max(1, vh);
-          const dstAspect = rw / Math.max(1, rh);
-          let dw = rw;
-          let dh = rh;
-          if (srcAspect > dstAspect) {
-            dh = Math.round(rw / srcAspect);
-          } else {
-            dw = Math.round(rh * srcAspect);
-          }
-          const dx = rx + Math.round((rw - dw) * 0.5);
-          const dy = ry + Math.round((rh - dh) * 0.5);
-          ctx.drawImage(video, dx, dy, dw, dh);
-        } else {
-          const srcAspect = vw / Math.max(1, vh);
-          const dstAspect = rw / Math.max(1, rh);
-          let sx = 0;
-          let sy = 0;
-          let sw = vw;
-          let sh = vh;
-          if (srcAspect > dstAspect) {
-            sw = vh * dstAspect;
-            sx = (vw - sw) * 0.5;
-          } else {
-            sh = vw / dstAspect;
-            sy = (vh - sh) * 0.5;
-          }
-          ctx.drawImage(video, sx, sy, sw, sh, rx, ry, rw, rh);
-        }
-      } else {
-        // Stylized VideoLayer preview frame when no external MP4 is attached yet
-        ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
-        ctx.shadowBlur = 18 * scale;
+        defaultBorderColor: isFullscreen ? undefined : "#3f9a8c",
+        defaultBorderWidth: isFullscreen ? 0 : 2.5,
+        theme,
+      },
+      (lx, ly, lw, lh, scale) => {
         ctx.fillStyle = "#101824";
-        ctx.fillRect(rx, ry, rw, rh);
-        ctx.shadowBlur = 0;
-
-        // Subtle scanline & focal grid
-        const grad = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+        ctx.fillRect(lx, ly, lw, lh);
+        const grad = ctx.createLinearGradient(lx, ly, lx + lw, ly + lh);
         grad.addColorStop(0, "rgba(63, 154, 140, 0.22)");
         grad.addColorStop(1, "rgba(232, 200, 122, 0.14)");
         ctx.fillStyle = grad;
-        ctx.fillRect(rx, ry, rw, rh);
+        ctx.fillRect(lx, ly, lw, lh);
 
         ctx.font = `700 ${Math.round(13 * scale)}px monospace`;
         ctx.fillStyle = "#86d0c2";
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        ctx.fillText(`VIDEOLAYER · ${clip.file}`, rx + 16 * scale, ry + 16 * scale, rw - 32 * scale);
+        ctx.fillText(`VIDEOLAYER · ${clip.file}`, lx + 16 * scale, ly + 16 * scale, lw - 32 * scale);
 
         ctx.font = `600 ${Math.round(18 * scale)}px ${SANS_FONT}`;
         ctx.fillStyle = "#f4efe6";
-        ctx.fillText(clip.caption ?? "外挂视频片段", rx + 16 * scale, ry + 48 * scale, rw - 32 * scale);
+        ctx.fillText(clip.caption ?? "外挂视频片段", lx + 16 * scale, ly + 48 * scale, lw - 32 * scale);
 
         ctx.font = `600 ${Math.round(13 * scale)}px monospace`;
         ctx.fillStyle = "#e8c87a";
-        ctx.fillText(`t = ${mediaTimeSec.toFixed(2)}s`, rx + 16 * scale, ry + 84 * scale);
-      }
+        ctx.fillText(`t = ${mediaTimeSec.toFixed(2)}s`, lx + 16 * scale, ly + 84 * scale);
+      },
+    );
 
-      const isFullscreen = clip.layout === "fullscreen" && !clip.rect;
-      if (!isFullscreen) {
-        if (clip.caption) {
-          const barH = Math.round(32 * scale);
-          ctx.fillStyle = "rgba(8, 12, 18, 0.82)";
-          ctx.fillRect(rx, ry + rh - barH, rw, barH);
-          ctx.font = `600 ${Math.round(14 * scale)}px ${SANS_FONT}`;
-          ctx.fillStyle = "#f4efe6";
-          ctx.textAlign = "left";
-          ctx.textBaseline = "middle";
-          ctx.fillText(clip.caption, rx + 14 * scale, ry + rh - barH / 2, rw - 28 * scale);
-        }
-        ctx.strokeStyle = "#3f9a8c";
-        ctx.lineWidth = 2.5 * scale;
-        ctx.strokeRect(rx, ry, rw, rh);
-      }
+    return {
+      id: clip.id,
+      file: clip.file,
+      layout: clip.layout,
+      caption: clip.caption,
+      x: pose.bounds.x,
+      y: pose.bounds.y,
+      width: pose.bounds.width,
+      height: pose.bounds.height,
+      opacity: pose.opacity,
+    };
+  }
 
-      ctx.restore();
+  drawClips(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    clips: readonly ActiveVideoClip[],
+    theme?: ThemeTokens,
+  ): RenderedVideoBounds[] {
+    if (clips.length === 0) return [];
+    const bounds: RenderedVideoBounds[] = [];
+    for (const active of clips) {
+      const b = this.drawSingleClip(ctx, width, height, active, theme);
+      if (b) bounds.push(b);
     }
     return bounds;
   }

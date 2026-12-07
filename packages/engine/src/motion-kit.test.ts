@@ -1,3 +1,4 @@
+import { MotionCardItemSchema } from "@mappie/schema";
 import { describe, expect, it } from "vitest";
 import {
   countDecimals,
@@ -9,6 +10,11 @@ import {
   withAlpha,
   wrapText,
 } from "./motion-kit.js";
+import {
+  computeDonutSlices,
+  computeSpotlightPlacement,
+  resolveTableModel,
+} from "./motion-templates-wave2.js";
 
 /** Minimal 2D context stub: every glyph is 10px wide (CJK 20px). */
 function fakeCtx(): CanvasRenderingContext2D {
@@ -80,5 +86,92 @@ describe("motion-kit", () => {
   it("motion clock prefers absolute engine time and falls back to progress", () => {
     expect(motionClock({ progress: 0.5, elapsedSec: 1, durationSec: 10 }).at(0, 2)).toBe(0.5);
     expect(motionClock({ progress: 0.5 }).elapsed).toBe(3);
+  });
+});
+
+describe("wave 2 motion helpers", () => {
+  it("computes normalized donut slices summing to 100% and tracks featured highlight", () => {
+    const comp = computeDonutSlices([
+      { label: "AI 推理", value: 48, highlight: true },
+      { label: "训练集群", value: 32, highlight: false },
+      { label: "数据治理", value: 20, highlight: false },
+    ]);
+    expect(comp.slices).toHaveLength(3);
+    expect(comp.total).toBe(100);
+    expect(comp.featuredIndex).toBe(0);
+    const totalPct = comp.slices.reduce((a, b) => a + b.pct, 0);
+    expect(totalPct).toBeCloseTo(100, 5);
+    expect(comp.slices[2]!.endAngle - comp.slices[0]!.startAngle).toBeCloseTo(Math.PI * 2, 5);
+  });
+
+  it("handles zero-value donut items gracefully with equal fallback shares", () => {
+    const comp = computeDonutSlices([
+      { label: "A", value: 0, highlight: false },
+      { label: "B", value: 0, highlight: false },
+    ]);
+    expect(comp.slices[0]!.pct).toBeCloseTo(50, 5);
+    expect(comp.slices[1]!.pct).toBeCloseTo(50, 5);
+  });
+
+  it("resolves multi-column table cells from both cells[] and pipe-delimited detail fallback", () => {
+    const card = MotionCardItemSchema.parse({
+      id: "tbl-1",
+      template: "data-table",
+      title: "模型规格对比",
+      columns: ["模型", "延迟", "成本", "备注"],
+      items: [
+        { label: "Pro", cells: ["120ms", "$0.02", "默认"], highlight: false },
+        { label: "Flash", detail: "45ms | $0.004 | +3.2×", highlight: true },
+      ],
+      from: { pct: 0 },
+      to: { pct: 1 },
+    });
+    const model = resolveTableModel(card);
+    expect(model.headers).toEqual(["模型", "延迟", "成本", "备注"]);
+    expect(model.rows[0]!.cells).toEqual(["120ms", "$0.02", "默认"]);
+    expect(model.rows[1]!.cells).toEqual(["45ms", "$0.004", "+3.2×"]);
+    expect(model.numericCols).toEqual([false, true, true, true]);
+  });
+
+  it("places callout-spotlight card inside safe bounds and away from target edge", () => {
+    const rightPlace = computeSpotlightPlacement({
+      width: 1920,
+      height: 1080,
+      padX: 52,
+      padTop: 54,
+      padBottom: 126,
+      tx: 400,
+      ty: 480,
+      radius: 90,
+      cardW: 440,
+      cardH: 220,
+      portrait: false,
+      anchor: "center",
+      scale: 1,
+    });
+    expect(rightPlace.attachEdge).toBe("left");
+    expect(rightPlace.cx).toBeGreaterThan(400 + 90);
+    expect(rightPlace.cx + 440).toBeLessThanOrEqual(1920 - 52);
+    expect(rightPlace.cy).toBeGreaterThanOrEqual(54);
+    expect(rightPlace.cy + 220).toBeLessThanOrEqual(1080 - 126);
+
+    const portraitPlace = computeSpotlightPlacement({
+      width: 1080,
+      height: 1920,
+      padX: 76,
+      padTop: 230,
+      padBottom: 422,
+      tx: 540,
+      ty: 560,
+      radius: 100,
+      cardW: 800,
+      cardH: 260,
+      portrait: true,
+      anchor: "center",
+      scale: 1.2,
+    });
+    expect(portraitPlace.attachEdge).toBe("top");
+    expect(portraitPlace.cy).toBeGreaterThanOrEqual(560 + 100);
+    expect(portraitPlace.cy + 260).toBeLessThanOrEqual(1920 - 422);
   });
 });

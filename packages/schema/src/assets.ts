@@ -441,8 +441,9 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     builtin: true,
   },
 
-  // ───────────────────────── Official Presets · Wave 1 ─────────────────────────
+  // ───────────────────────── Official Presets · Wave 1 & Wave 2 ─────────────────────────
   ...OFFICIAL_PRESETS_WAVE1(),
+  ...OFFICIAL_PRESETS_WAVE2(),
 ];
 
 function official(
@@ -690,6 +691,127 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "内置确定性音效库 (42 组 DSP SFX)",
       "包含 42 组覆盖转场、动效 UI、提示强调、纪录片历史与财经数据的 CC0-1.0 程序化合成音效，零体积膨胀且预览与导出一致。AI 请调用 sfx_search / GET /api/sfx 检索后填入卡片/贴纸/转场 `sfx` 或场景 `sfxEvents`（支持字幕关键词对齐）。",
       ["sfx", "audio", "sound", "whoosh", "pop", "drum", "cc0", "dsp"],
+    ),
+  ];
+}
+
+/**
+ * Wave 2 official presets: 5 orthogonal motion components closing real-shot MP4 callouts,
+ * structured takeaways, composition charts, multi-column benchmarks, and frameless kinetic emphasis.
+ */
+function OFFICIAL_PRESETS_WAVE2(): AssetRecord[] {
+  const ACCENT_PARAM: Record<string, AssetParamDef> = {
+    accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" },
+  };
+  return [
+    official(
+      "motion",
+      "motion-callout-spotlight",
+      "画面聚光灯标注 (Callout Spotlight)",
+      "实拍/录屏/地图细节指哪打哪：target=[x,y] 归一化焦点坐标（0..1），targetRadius=聚光圈半径（0.02..0.45，默认 0.09），title=标注主标题，subtitle/body=说明，kicker=角标，items=1–3 条紧凑参数，backdropDim=四周压暗（默认 0.44）。自动避让画布边界拉出折线说明卡。",
+      ["spotlight", "callout", "annotation", "video", "pointer", "real-shot"],
+      ACCENT_PARAM,
+      "callout-spotlight",
+    ),
+    official(
+      "motion",
+      "motion-bullet-list",
+      "要点清单揭晓 (Bullet List)",
+      "1–6 条核心要点逐条揭晓：title=标题，kicker=眉标，listStyle=numbered|check|bullet（默认 numbered），items[].label=要点，detail=补充说明，icon=可选矢量图标，highlight=强调该条，footnote=来源。适合口播总结、干货清单与复盘。",
+      ["list", "bullet", "checklist", "takeaways", "summary"],
+      ACCENT_PARAM,
+      "bullet-list",
+    ),
+    official(
+      "motion",
+      "motion-donut-chart",
+      "环形占比图 (Donut Chart)",
+      "结构占比分布环图（2–7 项）：items[].label=分类名，value=数值（自动计算百分比），highlight=突出外移并居中展示该项占比，detail=补充标签；unit=数值单位，footnote=来源。横屏左右排布，竖屏自动上下排布。",
+      ["chart", "donut", "pie", "share", "proportion", "data"],
+      ACCENT_PARAM,
+      "donut-chart",
+    ),
+    official(
+      "motion",
+      "motion-data-table",
+      "多列对比表 (Data Table)",
+      "2–6 列多维数据/参数横评表：columns=[列1标题, 列2标题, ...]，items[].label=首列行名，cells=[列2值, 列3值, ...]（也兼容 detail 用 `|` 分隔），highlight=高亮最优/目标行，icon=可选行图标，footnote=数据来源。适合论文消融实验、多模型横评与财报对比。",
+      ["table", "benchmark", "matrix", "paper", "finance", "compare"],
+      ACCENT_PARAM,
+      "data-table",
+    ),
+    official(
+      "motion",
+      "motion-kinetic-callout",
+      "无底框实拍爆字 (Kinetic Callout)",
+      "专为实拍 MP4 与竖屏口播设计的无底框大字强调：kicker=顶部强调色药丸标签，title=2–12 字强冲击关键词（带遮罩弹入+手绘强调底线），subtitle=轻量半透明副标题条，icon=可选图标。anchor 支持任意角落/居中且自动对齐，不遮挡人物主体。",
+      ["kinetic", "typography", "video", "real-shot", "vertical", "emphasis"],
+      ACCENT_PARAM,
+      "kinetic-callout",
+    ),
+    official(
+      "motion",
+      "motion-media-entrance",
+      "素材出入场动效 (Media Entrance)",
+      "适用于 videoClips 与 imageClips（PNG 抠图/截图/实拍）的统一出入场动效：enter/exit 支持 pop、slide-up/down/left/right、zoom-in/out、wipe-left/right/up、tilt-in、fade；支持 rounded/circle 遮罩与轮廓阴影。",
+      ["media", "video", "image", "png", "enter", "exit", "pop", "wipe", "mask"],
+      {
+        enter: {
+          type: "select",
+          label: "入场动效",
+          default: "pop",
+          options: ["pop", "slide-up", "slide-left", "zoom-in", "wipe-left", "wipe-up", "tilt-in", "fade"],
+        },
+        mask: {
+          type: "select",
+          label: "遮罩形状",
+          default: "rounded",
+          options: ["rounded", "circle", "rect"],
+        },
+      },
+    ),
+    official(
+      "motion",
+      "motion-media-camera",
+      "素材持续运镜 (Media Motion)",
+      "适用于实拍视频与图片素材的持续确定性运镜：motion 支持 ken-burns-in/out（缓慢推拉）、pan-left/right/up/down（平移）、float（抠图悬浮）、handheld（微幅手持呼吸）、pulse（轻脉动），预览与导出严格同帧。",
+      ["media", "camera", "ken-burns", "float", "handheld", "pan", "pulse", "video", "image"],
+      {
+        motion: {
+          type: "select",
+          label: "持续动态",
+          default: "ken-burns-in",
+          options: ["ken-burns-in", "ken-burns-out", "pan-left", "pan-right", "float", "handheld", "pulse"],
+        },
+        intensity: { type: "number", label: "动效强度", default: 1, min: 0.2, max: 2, step: 0.1 },
+      },
+    ),
+    official(
+      "motion",
+      "motion-media-scroll",
+      "长图自动滚屏 (Scroll-Y)",
+      "适用于 imageClips（网页、代码、论文、规格书长截图）：设置 fit='scroll-y' 即可在片段时长内从上到下平滑滚屏展示，支持圆角、主题色描边、阴影与 wipe-up/slide-up 入场。",
+      ["media", "image", "scroll", "screenshot", "webpage", "document"],
+      {
+        radius: { type: "number", label: "圆角半径", default: 16, min: 0, max: 36, step: 2 },
+        enter: {
+          type: "select",
+          label: "入场方式",
+          default: "wipe-up",
+          options: ["wipe-up", "slide-up", "fade", "none"],
+        },
+      },
+    ),
+    official(
+      "motion",
+      "motion-media-punchin",
+      "关键词急推关键帧 (Keyframes Punch-in)",
+      "适用于实拍口播与演示录屏：通过 keyframes 数组在指定 sec / pct 或字幕 keyword 节点做平滑缩放、位移、旋转与局部虚化（如在金句处 0.25s 急推至 1.26×）。",
+      ["media", "keyframes", "punch-in", "zoom", "video", "real-shot", "keyword"],
+      {
+        scale: { type: "number", label: "推进倍率", default: 1.26, min: 1.1, max: 1.5, step: 0.02 },
+        blurBg: { type: "number", label: "局部虚化(px)", default: 0, min: 0, max: 16, step: 1 },
+      },
     ),
   ];
 }

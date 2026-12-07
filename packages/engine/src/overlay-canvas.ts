@@ -12,6 +12,7 @@ import {
 import type { MappieProject, Place, Route, Scene, ThemeTokens } from "@mappie/schema";
 import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipeline.js";
 import { renderIconStickersLayer, type ActiveIconSticker } from "./icon-renderer.js";
+import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
 import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
 
@@ -60,6 +61,9 @@ export interface OverlayRenderState {
   activeRoutes: ActiveRouteState[];
   activePips?: ActivePipState[];
   activeVideoClips?: ActiveVideoClip[];
+  activeImageClips?: ActiveImageClip[];
+  onDrawVideoClip?: (clip: ActiveVideoClip) => RenderedVideoBounds | null;
+  onDrawImageClip?: (clip: ActiveImageClip) => RenderedImageBounds | null;
   onDrawVideoClips?: (clips: readonly ActiveVideoClip[]) => RenderedVideoBounds[] | void;
   activeMotionCards?: ActiveMotionCard[];
   activeIconStickers?: ActiveIconSticker[];
@@ -83,7 +87,7 @@ export interface RouteHandleScreenPos {
 
 export interface LayoutElementBox {
   id: string;
-  kind: "motion-card" | "icon-sticker" | "video-clip" | "pip-image" | "caption" | "place-label";
+  kind: "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "pip-image" | "caption" | "place-label";
   label: string;
   template?: string;
   anchor?: string;
@@ -718,22 +722,75 @@ export function renderOverlay2D(
     });
   }
 
-  if (state.activeVideoClips && state.activeVideoClips.length > 0 && state.onDrawVideoClips) {
-    const vidBounds = state.onDrawVideoClips(state.activeVideoClips);
-    if (Array.isArray(vidBounds)) {
-      for (const vb of vidBounds) {
-        layoutElements.push({
-          id: vb.id,
-          kind: "video-clip",
-          label: vb.caption || vb.file,
-          anchor: vb.layout,
-          x: Math.round(vb.x),
-          y: Math.round(vb.y),
-          width: Math.round(vb.width),
-          height: Math.round(vb.height),
-          normBox: toNormBox(vb.x, vb.y, vb.width, vb.height),
-          opacity: Number(vb.opacity.toFixed(3)),
-        });
+  const hasVideoClips = Boolean(state.activeVideoClips && state.activeVideoClips.length > 0);
+  const hasImageClips = Boolean(state.activeImageClips && state.activeImageClips.length > 0);
+  if (hasVideoClips || hasImageClips) {
+    if (state.onDrawVideoClip || state.onDrawImageClip) {
+      type MediaDrawEntry =
+        | { kind: "video"; z: number; order: number; item: ActiveVideoClip }
+        | { kind: "image"; z: number; order: number; item: ActiveImageClip };
+      const stack: MediaDrawEntry[] = [];
+      let order = 0;
+      for (const vc of state.activeVideoClips ?? []) {
+        stack.push({ kind: "video", z: vc.clip.zIndex ?? 0, order: order++, item: vc });
+      }
+      for (const ic of state.activeImageClips ?? []) {
+        stack.push({ kind: "image", z: ic.clip.zIndex ?? 10, order: order++, item: ic });
+      }
+      stack.sort((a, b) => a.z - b.z || a.order - b.order);
+
+      for (const entry of stack) {
+        if (entry.kind === "video" && state.onDrawVideoClip) {
+          const vb = state.onDrawVideoClip(entry.item);
+          if (vb) {
+            layoutElements.push({
+              id: vb.id,
+              kind: "video-clip",
+              label: vb.caption || vb.file,
+              anchor: vb.layout,
+              x: Math.round(vb.x),
+              y: Math.round(vb.y),
+              width: Math.round(vb.width),
+              height: Math.round(vb.height),
+              normBox: toNormBox(vb.x, vb.y, vb.width, vb.height),
+              opacity: Number(vb.opacity.toFixed(3)),
+            });
+          }
+        } else if (entry.kind === "image" && state.onDrawImageClip) {
+          const ib = state.onDrawImageClip(entry.item);
+          if (ib) {
+            layoutElements.push({
+              id: ib.id,
+              kind: "image-clip",
+              label: ib.caption || ib.file,
+              anchor: ib.layout,
+              x: Math.round(ib.x),
+              y: Math.round(ib.y),
+              width: Math.round(ib.width),
+              height: Math.round(ib.height),
+              normBox: toNormBox(ib.x, ib.y, ib.width, ib.height),
+              opacity: Number(ib.opacity.toFixed(3)),
+            });
+          }
+        }
+      }
+    } else if (hasVideoClips && state.onDrawVideoClips) {
+      const vidBounds = state.onDrawVideoClips(state.activeVideoClips!);
+      if (Array.isArray(vidBounds)) {
+        for (const vb of vidBounds) {
+          layoutElements.push({
+            id: vb.id,
+            kind: "video-clip",
+            label: vb.caption || vb.file,
+            anchor: vb.layout,
+            x: Math.round(vb.x),
+            y: Math.round(vb.y),
+            width: Math.round(vb.width),
+            height: Math.round(vb.height),
+            normBox: toNormBox(vb.x, vb.y, vb.width, vb.height),
+            opacity: Number(vb.opacity.toFixed(3)),
+          });
+        }
       }
     }
   }

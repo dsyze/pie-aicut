@@ -105,7 +105,7 @@ export interface ResolvedSfxCue {
   volume: number;
   /** Optional pitch multiplier for built-in DSP sounds */
   pitch: number;
-  origin: "event" | "motion-card" | "icon-sticker" | "transition";
+  origin: "event" | "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "transition";
 }
 
 /**
@@ -174,6 +174,40 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         volume: st.sfxVolume ?? preset?.defaultVolume ?? 0.55,
         pitch: 1.0,
         origin: "icon-sticker",
+      });
+    }
+
+    // 3b. Video & Image clip entrance SFX
+    for (const vc of sc.videoClips ?? []) {
+      if (!vc.sfx) continue;
+      const localSec = resolveTimeAnchor(vc.from, ts.durationSec, captions, sc.leadSec).sec;
+      const preset = getSfxById(vc.sfx);
+      cues.push({
+        id: `sfx:${sc.id}:video:${vc.id}`,
+        sceneId: sc.id,
+        sfx: preset ? preset.id : vc.sfx,
+        builtin: Boolean(preset),
+        timeSec: Math.max(0, ts.startSec + localSec),
+        durationSec: preset?.durationSec ?? 0.3,
+        volume: vc.sfxVolume ?? preset?.defaultVolume ?? 0.55,
+        pitch: 1.0,
+        origin: "video-clip",
+      });
+    }
+    for (const ic of sc.imageClips ?? []) {
+      if (!ic.sfx) continue;
+      const localSec = resolveTimeAnchor(ic.from, ts.durationSec, captions, sc.leadSec).sec;
+      const preset = getSfxById(ic.sfx);
+      cues.push({
+        id: `sfx:${sc.id}:image:${ic.id}`,
+        sceneId: sc.id,
+        sfx: preset ? preset.id : ic.sfx,
+        builtin: Boolean(preset),
+        timeSec: Math.max(0, ts.startSec + localSec),
+        durationSec: preset?.durationSec ?? 0.3,
+        volume: ic.sfxVolume ?? preset?.defaultVolume ?? 0.55,
+        pitch: 1.0,
+        origin: "image-clip",
       });
     }
 

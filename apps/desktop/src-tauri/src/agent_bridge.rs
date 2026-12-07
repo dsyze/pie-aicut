@@ -337,6 +337,8 @@ fn media_mime_for_path(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
         "gif" => Some("image/gif"),
+        "svg" => Some("image/svg+xml"),
+        "avif" => Some("image/avif"),
         _ => None,
     }
 }

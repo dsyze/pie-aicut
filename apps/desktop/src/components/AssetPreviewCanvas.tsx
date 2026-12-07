@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  drawFramedMediaSource,
   drawVectorIcon,
+  evaluateMediaMotion,
   renderBackgroundEffects,
   renderMotionGraphicsLayer,
   renderPostEffects,
@@ -13,6 +15,9 @@ import {
   resolveThemeTokens,
   type AssetRecord,
   type MappieProject,
+  type MediaContinuousKind,
+  type MediaMask,
+  type MediaTransitionKind,
   type MotionCardItem,
   type ThemeTokens,
 } from "@mappie/schema";
@@ -319,6 +324,75 @@ function buildEditorialSampleCard(assetId: string): MotionCardItem | null {
         ],
         anchor: "center",
       };
+    case "motion-callout-spotlight":
+      return {
+        ...base,
+        template: "callout-spotlight",
+        kicker: "细节放大",
+        icon: "target",
+        title: "核心镜头焦点区",
+        subtitle: "四周自动压暗并拉出折线说明，适合实拍与软件演示",
+        target: [0.33, 0.45],
+        targetRadius: 0.13,
+        backdropDim: 0.52,
+        items: [
+          { label: "焦点坐标", detail: "0.33, 0.45", highlight: true },
+          { label: "追踪误差", detail: "< 1 px" },
+        ],
+        anchor: "center",
+      };
+    case "motion-bullet-list":
+      return {
+        ...base,
+        template: "bullet-list",
+        kicker: "核心结论",
+        title: "Agent 原生剪辑三大优势",
+        listStyle: "check",
+        items: [
+          { label: "零素材拷贝", detail: "直读工作目录实拍 MP4 与音频", highlight: true },
+          { label: "确定性渲染", detail: "WebGPU 预览与导出完全同帧" },
+          { label: "原子补丁撤销", detail: "每次改片自动进入 Ctrl+Z 栈" },
+        ],
+        anchor: "center",
+      };
+    case "motion-donut-chart":
+      return {
+        ...base,
+        template: "donut-chart",
+        kicker: "结构占比",
+        title: "推理算力成本分布",
+        unit: "万美元",
+        items: [
+          { label: "GPU 算力", value: 54, highlight: true, detail: "集群租赁" },
+          { label: "高速存储", value: 22, detail: "权重缓存" },
+          { label: "网络带宽", value: 15 },
+          { label: "运维监控", value: 9 },
+        ],
+        anchor: "center",
+      };
+    case "motion-data-table":
+      return {
+        ...base,
+        template: "data-table",
+        kicker: "实测横评",
+        title: "多渲染管线性能对比",
+        columns: ["方案", "单帧耗时", "显存占用", "加速比"],
+        items: [
+          { label: "CPU 软解", cells: ["48.2 ms", "1.2 GB", "1.0×"] },
+          { label: "WebGL 2D", cells: ["14.6 ms", "0.8 GB", "+3.3×"] },
+          { label: "WebGPU 管线", cells: ["3.1 ms", "0.4 GB", "+15.5×"], highlight: true },
+        ],
+        anchor: "center",
+      };
+    case "motion-kinetic-callout":
+      return {
+        ...base,
+        template: "kinetic-callout",
+        kicker: "关键拐点",
+        title: "算力成本骤降 90%",
+        subtitle: "专为实拍 MP4 设计的无底框高对比大字",
+        anchor: "center",
+      };
     default:
       return null;
   }
@@ -336,6 +410,298 @@ function getTemplateProject(assetId: string): MappieProject | null {
     templateProjectCache.set(assetId, project);
   }
   return templateProjectCache.get(assetId) ?? null;
+}
+
+let cachedSamplePhotoCanvas: HTMLCanvasElement | null = null;
+function getSamplePhotoCanvas(): HTMLCanvasElement | null {
+  if (cachedSamplePhotoCanvas) return cachedSamplePhotoCanvas;
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 640;
+  c.height = 400;
+  const g = c.getContext("2d");
+  if (!g) return null;
+
+  // Scenic studio product/landscape backdrop with crisp focal subject so pan/zoom/mask are obvious
+  const bg = g.createLinearGradient(0, 0, 640, 400);
+  bg.addColorStop(0, "#10233f");
+  bg.addColorStop(0.55, "#1f3a60");
+  bg.addColorStop(1, "#33224a");
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 640, 400);
+
+  // Subtle architectural grid
+  g.strokeStyle = "rgba(168, 199, 250, 0.14)";
+  g.lineWidth = 1;
+  for (let x = 32; x < 640; x += 48) {
+    g.beginPath();
+    g.moveTo(x, 0);
+    g.lineTo(x, 400);
+    g.stroke();
+  }
+  for (let y = 32; y < 400; y += 48) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(640, y);
+    g.stroke();
+  }
+
+  // Glowing horizon & focal mountain/product silhouette
+  const glow = g.createRadialGradient(340, 155, 10, 340, 155, 190);
+  glow.addColorStop(0, "rgba(246, 201, 69, 0.65)");
+  glow.addColorStop(0.45, "rgba(168, 199, 250, 0.22)");
+  glow.addColorStop(1, "rgba(168, 199, 250, 0)");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, 640, 400);
+
+  // Layered silhouettes
+  g.fillStyle = "#16263d";
+  g.beginPath();
+  g.moveTo(0, 400);
+  g.lineTo(0, 275);
+  g.lineTo(155, 185);
+  g.lineTo(295, 255);
+  g.lineTo(445, 150);
+  g.lineTo(640, 240);
+  g.lineTo(640, 400);
+  g.closePath();
+  g.fill();
+
+  // Foreground focal lens ring & subject marker
+  g.strokeStyle = "#a8c7fa";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(320, 196, 62, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = "rgba(168, 199, 250, 0.22)";
+  g.fill();
+
+  g.fillStyle = "#f4efe6";
+  g.font = `700 26px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText("MEDIA CLIP", 320, 188);
+  g.font = `600 13px monospace`;
+  g.fillStyle = "#a8c7fa";
+  g.fillText("VIDEO / IMAGE LAYER", 320, 214);
+
+  cachedSamplePhotoCanvas = c;
+  return c;
+}
+
+let cachedSampleScrollCanvas: HTMLCanvasElement | null = null;
+function getSampleScrollCanvas(): HTMLCanvasElement | null {
+  if (cachedSampleScrollCanvas) return cachedSampleScrollCanvas;
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 480;
+  c.height = 1040;
+  const g = c.getContext("2d");
+  if (!g) return null;
+
+  g.fillStyle = "#f8fafc";
+  g.fillRect(0, 0, 480, 1040);
+  g.fillStyle = "#0f172a";
+  g.fillRect(0, 0, 480, 74);
+  g.fillStyle = "#f8fafc";
+  g.font = `700 18px "Noto Sans SC", sans-serif`;
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+  g.fillText("Pie AICut · 长文档规格书", 24, 38);
+
+  const items = [
+    ["01 · 背景与目标", "零素材拷贝直读工作目录实拍与图文"],
+    ["02 · 统一动效核", "出入场 + 持续运镜 + 关键词关键帧"],
+    ["03 · 透明抠图支持", "PNG 沿透明轮廓自动投射柔和阴影"],
+    ["04 · 长图滚屏模式", "fit='scroll-y' 全程平滑自动滚动"],
+    ["05 · 局部遮罩滤镜", "圆角/圆形遮罩 + 虚化亮度独立控制"],
+    ["06 · 确定性同帧", "WebGPU 预览与 FFmpeg 导出逐帧一致"],
+  ];
+  items.forEach(([title, desc], idx) => {
+    const y = 96 + idx * 152;
+    g.fillStyle = idx % 2 === 1 ? "#e0f2fe" : "#ffffff";
+    g.strokeStyle = "#cbd5e1";
+    g.lineWidth = 2;
+    drawRoundedRect(g, 22, y, 436, 130, 12);
+    g.fill();
+    g.stroke();
+    g.fillStyle = "#0369a1";
+    g.font = `700 18px "Noto Sans SC", monospace`;
+    g.fillText(title!, 40, y + 44);
+    g.fillStyle = "#334155";
+    g.font = `500 14px "Noto Sans SC", sans-serif`;
+    g.fillText(desc!, 40, y + 84);
+  });
+
+  cachedSampleScrollCanvas = c;
+  return c;
+}
+
+function drawMediaMotionPreview(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  assetId: string,
+  params: Record<string, unknown>,
+  progress: number,
+  timeSec: number,
+): boolean {
+  if (
+    assetId !== "motion-media-entrance" &&
+    assetId !== "motion-media-camera" &&
+    assetId !== "motion-media-scroll" &&
+    assetId !== "motion-media-punchin"
+  ) {
+    return false;
+  }
+
+  ctx.fillStyle = "#131314";
+  ctx.fillRect(0, 0, w, h);
+  renderBackgroundEffects(
+    ctx,
+    w,
+    h,
+    [{ asset: "asset://official/effect-tech-grid", enabled: true, params: { opacity: 0.16, spacing: 36 } }],
+    timeSec,
+  );
+
+  const s = w / 640;
+  const photo = getSamplePhotoCanvas();
+  const scrollDoc = getSampleScrollCanvas();
+  const dur = 4.0;
+  const elapsed = Math.max(0, Math.min(dur, progress * dur));
+
+  let badgeText = "";
+  if (assetId === "motion-media-entrance") {
+    const enterKind = (typeof params.enter === "string" ? params.enter : "pop") as MediaTransitionKind;
+    const mask = (typeof params.mask === "string" ? params.mask : "rounded") as MediaMask;
+    const boxW = mask === "circle" ? Math.round(h * 0.66) : Math.round(w * 0.64);
+    const boxH = mask === "circle" ? boxW : Math.round(h * 0.64);
+    const baseRect = { x: Math.round((w - boxW) / 2), y: Math.round((h - boxH) / 2), width: boxW, height: boxH };
+    const pose = evaluateMediaMotion({
+      elapsedSec: elapsed,
+      durationSec: dur,
+      baseRect,
+      canvasW: w,
+      canvasH: h,
+      isFullscreen: false,
+      baseOpacity: 1,
+      enter: { kind: enterKind, durationSec: 0.85 },
+      exit: { kind: "fade", durationSec: 0.45 },
+    });
+    drawFramedMediaSource(ctx, photo, photo?.width ?? 0, photo?.height ?? 0, pose, w, h, {
+      fit: "cover",
+      isFullscreen: false,
+      mask,
+      radius: mask === "rounded" ? 18 : 0,
+      shadow: true,
+      borderColor: "theme-accent",
+      borderWidth: 3,
+    });
+    badgeText = `enter: ${enterKind} · mask: ${mask}`;
+  } else if (assetId === "motion-media-camera") {
+    const motionKind = (typeof params.motion === "string" ? params.motion : "ken-burns-in") as MediaContinuousKind;
+    const intensity = typeof params.intensity === "number" ? params.intensity : 1;
+    const isFloat = motionKind === "float" || motionKind === "pulse";
+    const boxW = Math.round(w * (isFloat ? 0.58 : 0.72));
+    const boxH = Math.round(h * (isFloat ? 0.62 : 0.72));
+    const baseRect = { x: Math.round((w - boxW) / 2), y: Math.round((h - boxH) / 2), width: boxW, height: boxH };
+    const pose = evaluateMediaMotion({
+      elapsedSec: elapsed,
+      durationSec: dur,
+      baseRect,
+      canvasW: w,
+      canvasH: h,
+      isFullscreen: false,
+      baseOpacity: 1,
+      fadeSec: 0,
+      motion: { kind: motionKind, intensity, speed: 1.2 },
+    });
+    drawFramedMediaSource(ctx, photo, photo?.width ?? 0, photo?.height ?? 0, pose, w, h, {
+      fit: "cover",
+      isFullscreen: false,
+      radius: 16,
+      shadow: true,
+      borderColor: "theme-accent",
+      borderWidth: 2.5,
+    });
+    badgeText = `motion: ${motionKind} · ×${intensity.toFixed(1)}`;
+  } else if (assetId === "motion-media-scroll") {
+    const radius = typeof params.radius === "number" ? params.radius : 16;
+    const enterKind = (typeof params.enter === "string" ? params.enter : "wipe-up") as MediaTransitionKind;
+    const boxW = Math.round(w * 0.62);
+    const boxH = Math.round(h * 0.78);
+    const baseRect = { x: Math.round((w - boxW) / 2), y: Math.round((h - boxH) / 2), width: boxW, height: boxH };
+    const pose = evaluateMediaMotion({
+      elapsedSec: elapsed,
+      durationSec: dur,
+      baseRect,
+      canvasW: w,
+      canvasH: h,
+      isFullscreen: false,
+      baseOpacity: 1,
+      enter: { kind: enterKind, durationSec: 0.65 },
+      exit: "none",
+    });
+    drawFramedMediaSource(ctx, scrollDoc, scrollDoc?.width ?? 0, scrollDoc?.height ?? 0, pose, w, h, {
+      fit: "scroll-y",
+      isFullscreen: false,
+      radius,
+      shadow: true,
+      borderColor: "theme-accent",
+      borderWidth: 2.5,
+    });
+    badgeText = `fit: scroll-y · enter: ${enterKind}`;
+  } else {
+    const peakScale = typeof params.scale === "number" ? params.scale : 1.26;
+    const blurBg = typeof params.blurBg === "number" ? params.blurBg : 0;
+    const baseRect = { x: 0, y: 0, width: w, height: h };
+    const pose = evaluateMediaMotion({
+      elapsedSec: elapsed,
+      durationSec: dur,
+      baseRect,
+      canvasW: w,
+      canvasH: h,
+      isFullscreen: true,
+      baseOpacity: 1,
+      fadeSec: 0,
+      baseBlurPx: blurBg,
+      keyframes: [
+        { at: { sec: 0 }, scale: 1, y: 0 },
+        { at: { sec: 1.0 }, scale: 1, y: 0 },
+        { at: { sec: 1.45 }, scale: peakScale, y: -0.04, ease: "easeOutCubic" },
+        { at: { sec: 3.1 }, scale: peakScale, y: -0.04 },
+        { at: { sec: 3.65 }, scale: 1, y: 0, ease: "easeInOutCubic" },
+      ],
+    });
+    drawFramedMediaSource(ctx, photo, photo?.width ?? 0, photo?.height ?? 0, pose, w, h, {
+      fit: "cover",
+      isFullscreen: true,
+    });
+    const punched = elapsed >= 1.25 && elapsed <= 3.3;
+    badgeText = punched ? `KEYWORD PUNCH-IN · ${peakScale.toFixed(2)}×` : "KEYFRAME · 1.00×";
+  }
+
+  if (badgeText) {
+    ctx.save();
+    ctx.font = `600 ${Math.max(10, Math.round(11 * s))}px monospace`;
+    const tw = ctx.measureText(badgeText).width + 18 * s;
+    const bh = 22 * s;
+    const bx = 12 * s;
+    const by = h - bh - 10 * s;
+    drawRoundedRect(ctx, bx, by, tw, bh, 11 * s);
+    ctx.fillStyle = "rgba(13, 17, 23, 0.82)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(168, 199, 250, 0.35)";
+    ctx.lineWidth = 1 * s;
+    ctx.stroke();
+    ctx.fillStyle = "#a8c7fa";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(badgeText, bx + 9 * s, by + bh / 2);
+    ctx.restore();
+  }
+  return true;
 }
 
 /** Render one representative motion card of an official preset template using its real theme & effects. */
@@ -882,15 +1248,22 @@ function renderAssetFrame(
   }
 
   if (asset.kind === "motion") {
-    ctx.fillStyle = "#131314";
-    ctx.fillRect(0, 0, w, h);
-    renderBackgroundEffects(
-      ctx,
-      w,
-      h,
-      [{ asset: "asset://official/effect-tech-grid", enabled: true, params: { opacity: 0.14, spacing: 40 } }],
-      timeSec,
-    );
+    if (drawMediaMotionPreview(ctx, w, h, asset.id, mergedParams, progress, timeSec)) {
+      return;
+    }
+    if (asset.id === "motion-callout-spotlight" || asset.id === "motion-kinetic-callout") {
+      drawSampleScene(ctx, w, h, "A", timeSec);
+    } else {
+      ctx.fillStyle = "#131314";
+      ctx.fillRect(0, 0, w, h);
+      renderBackgroundEffects(
+        ctx,
+        w,
+        h,
+        [{ asset: "asset://official/effect-tech-grid", enabled: true, params: { opacity: 0.14, spacing: 40 } }],
+        timeSec,
+      );
+    }
     const card = buildSampleMotionCard(asset.id);
     if (typeof mergedParams.accentColor === "string" && mergedParams.accentColor) {
       card.accentColor = mergedParams.accentColor;

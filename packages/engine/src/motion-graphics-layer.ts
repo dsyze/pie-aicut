@@ -11,6 +11,7 @@ import {
 } from "./motion-kit.js";
 import { drawVectorIcon } from "./icon-renderer.js";
 import { renderEditorialCard } from "./motion-templates-editorial.js";
+import { renderWave2Card, WAVE2_TEMPLATES } from "./motion-templates-wave2.js";
 
 export interface ActiveMotionCard {
   card: MotionCardItem;
@@ -55,9 +56,11 @@ export function renderMotionGraphicsLayer(
   const f = createMotionFrame(ctx, width, height, theme);
   const renderedBounds: RenderedCardBounds[] = [];
 
-  // Draw at most one shared backdrop dim scrim if any card specifies backdropDim > 0
+  // Draw at most one shared backdrop dim scrim if any card specifies backdropDim > 0.
+  // Skip callout-spotlight because it renders its own radial cutout scrim around the target.
   let maxDim = 0;
   for (const item of cards) {
+    if (item.card.template === "callout-spotlight") continue;
     maxDim = Math.max(maxDim, (item.card.backdropDim ?? 0) * item.opacity);
   }
   if (maxDim > 0.01) {
@@ -73,7 +76,9 @@ export function renderMotionGraphicsLayer(
     ctx.globalAlpha = active.opacity;
     const bounds = EDITORIAL_TEMPLATES.has(active.card.template)
       ? renderEditorialCard(f, active)
-      : renderSciencePackCard(f, active);
+      : WAVE2_TEMPLATES.has(active.card.template)
+        ? renderWave2Card(f, active)
+        : renderSciencePackCard(f, active);
     ctx.restore();
     if (bounds) renderedBounds.push({ ...bounds, opacity: active.opacity });
   }

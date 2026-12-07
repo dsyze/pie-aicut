@@ -50,7 +50,129 @@ function buildUsageSnippet(asset: AssetRecord, params: Record<string, unknown>):
     );
   }
   if (asset.kind === "motion") {
+    if (asset.id === "motion-media-entrance") {
+      return JSON.stringify(
+        {
+          op: "upsert_image_clip",
+          sceneId: "S01",
+          clip: {
+            id: "img_demo",
+            file: "cutout.png",
+            layout: "center",
+            fit: "contain",
+            enter: { kind: typeof params.enter === "string" ? params.enter : "pop", durationSec: 0.45 },
+            exit: "fade",
+            mask: typeof params.mask === "string" ? params.mask : "rounded",
+            radius: params.mask === "rounded" ? 18 : 0,
+            shadow: true,
+            from: { pct: 0.1 },
+            to: { pct: 0.9 },
+          },
+        },
+        null,
+        2,
+      );
+    }
+    if (asset.id === "motion-media-camera") {
+      return JSON.stringify(
+        {
+          op: "upsert_image_clip",
+          sceneId: "S01",
+          clip: {
+            id: "img_camera",
+            file: "photo.jpg",
+            layout: "fullscreen",
+            fit: "cover",
+            motion: {
+              kind: typeof params.motion === "string" ? params.motion : "ken-burns-in",
+              intensity: typeof params.intensity === "number" ? params.intensity : 1,
+            },
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+        },
+        null,
+        2,
+      );
+    }
+    if (asset.id === "motion-media-scroll") {
+      return JSON.stringify(
+        {
+          op: "upsert_image_clip",
+          sceneId: "S01",
+          clip: {
+            id: "img_scroll",
+            file: "long-webpage.png",
+            rect: [0.16, 0.08, 0.68, 0.8],
+            fit: "scroll-y",
+            enter: typeof params.enter === "string" ? params.enter : "wipe-up",
+            radius: typeof params.radius === "number" ? params.radius : 16,
+            shadow: true,
+            borderColor: "theme-accent",
+            borderWidth: 2.5,
+            from: { pct: 0.05 },
+            to: { pct: 0.95 },
+          },
+        },
+        null,
+        2,
+      );
+    }
+    if (asset.id === "motion-media-punchin") {
+      const peakScale = typeof params.scale === "number" ? params.scale : 1.26;
+      const blurBg = typeof params.blurBg === "number" ? params.blurBg : 0;
+      return JSON.stringify(
+        {
+          op: "upsert_video_clip",
+          sceneId: "S01",
+          clip: {
+            id: "v_aroll",
+            file: "a-roll.mp4",
+            layout: "fullscreen",
+            fit: "cover",
+            ...(blurBg > 0 ? { blurPx: blurBg } : {}),
+            keyframes: [
+              { at: { sec: 0 }, scale: 1.0, y: 0 },
+              { at: { keyword: "核心突破", offsetSec: -0.2 }, scale: 1.0, y: 0 },
+              { at: { keyword: "核心突破", offsetSec: 0.2 }, scale: peakScale, y: -0.04, ease: "easeOutCubic" },
+            ],
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+        },
+        null,
+        2,
+      );
+    }
     const template = asset.id.replace(/^motion-/, "");
+    const extra: Record<string, unknown> = {};
+    if (template === "callout-spotlight") {
+      extra.target = [0.35, 0.45];
+      extra.targetRadius = 0.1;
+      extra.subtitle = "细节标注说明";
+    } else if (template === "bullet-list") {
+      extra.listStyle = "check";
+      extra.items = [
+        { label: "要点一", detail: "补充说明", highlight: true },
+        { label: "要点二", detail: "补充说明" },
+      ];
+    } else if (template === "donut-chart") {
+      extra.unit = "%";
+      extra.items = [
+        { label: "核心项", value: 58, highlight: true },
+        { label: "次要项", value: 27 },
+        { label: "其他", value: 15 },
+      ];
+    } else if (template === "data-table") {
+      extra.columns = ["方案", "耗时", "成本", "表现"];
+      extra.items = [
+        { label: "基线", cells: ["48ms", "$0.02", "1.0×"] },
+        { label: "优化版", cells: ["12ms", "$0.005", "+4.0×"], highlight: true },
+      ];
+    } else if (template === "kinetic-callout") {
+      extra.kicker = "核心结论";
+      extra.subtitle = "实拍画面无底框高对比强调";
+    }
     return JSON.stringify(
       {
         op: "upsert_motion_card",
@@ -60,7 +182,8 @@ function buildUsageSnippet(asset: AssetRecord, params: Record<string, unknown>):
           template,
           title: asset.name,
           anchor: "center",
-          accentColor: typeof params.accentColor === "string" ? params.accentColor : "#a8c7fa",
+          ...(typeof params.accentColor === "string" && params.accentColor ? { accentColor: params.accentColor } : {}),
+          ...extra,
           from: { pct: 0.1 },
           to: { pct: 0.9 },
         },

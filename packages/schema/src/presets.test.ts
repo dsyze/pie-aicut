@@ -35,17 +35,17 @@ describe("official presets wave 1 — catalog integrity", () => {
     expect(count("effect")).toBe(8);
     expect(count("theme")).toBe(6);
     expect(count("template")).toBe(6);
-    expect(count("motion")).toBe(8);
+    expect(count("motion")).toBe(17);
     expect(count("media")).toBe(2);
-    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(41);
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(50);
   });
 
-  it("maps every editorial motion template to a motion asset via `entry`", () => {
+  it("maps every editorial motion template (wave 1 + wave 2) to a motion asset via `entry`", () => {
     const entries = new Set(BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === "motion").map((a) => a.entry));
     const editorial = MotionTemplateSchema.options.filter(
       (t) => !["title-hero", "formula-callout", "code-card", "flow-steps", "metric-bars"].includes(t),
     );
-    expect(editorial).toHaveLength(7);
+    expect(editorial).toHaveLength(12);
     for (const t of editorial) expect(entries.has(t), `missing motion asset for ${t}`).toBe(true);
   });
 
@@ -132,5 +132,46 @@ describe("theme token resolution", () => {
     });
     expect(card.accentColor).toBeUndefined();
     expect(card.anchor).toBe("center");
+  });
+
+  it("validates wave-2 motion component fields (target, targetRadius, listStyle, cells, multi-column)", () => {
+    const cardSchema = MappieProjectSchema.shape.scenes.element.shape.motionCards.unwrap().element;
+    const spotlight = cardSchema.parse({
+      id: "sp1",
+      template: "callout-spotlight",
+      title: "关键细节",
+      target: [0.32, 0.48],
+      targetRadius: 0.11,
+      from: { sec: 0 },
+      to: { sec: 4 },
+    });
+    expect(spotlight.target).toEqual([0.32, 0.48]);
+    expect(spotlight.targetRadius).toBe(0.11);
+
+    const table = cardSchema.parse({
+      id: "tb1",
+      template: "data-table",
+      title: "消融实验对比",
+      columns: ["模型", "MMLU", "延迟", "显存"],
+      items: [
+        { label: "Baseline", cells: ["78.2%", "42ms", "32GB"] },
+        { label: "Ours", cells: ["89.4%", "18ms", "24GB"], highlight: true },
+      ],
+      from: { sec: 0 },
+      to: { sec: 5 },
+    });
+    expect(table.columns).toHaveLength(4);
+    expect(table.items[1]?.cells).toEqual(["89.4%", "18ms", "24GB"]);
+
+    const list = cardSchema.parse({
+      id: "bl1",
+      template: "bullet-list",
+      title: "三点核心结论",
+      listStyle: "check",
+      items: [{ label: "要点一" }, { label: "要点二", highlight: true }],
+      from: { sec: 0 },
+      to: { sec: 4 },
+    });
+    expect(list.listStyle).toBe("check");
   });
 });

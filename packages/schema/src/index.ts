@@ -131,6 +131,8 @@ export const MotionCardItemSpecSchema = z.object({
   unit: z.string().optional(),
   /** Optional SVG icon ID from `icons_search` (e.g. "cpu", "trending-up", "solid-star") or inline `path:...` / `<svg>`. */
   icon: z.string().min(1).optional(),
+  /** `data-table` only: remaining cell values for columns 2..N (falls back to splitting `detail` by `|`). */
+  cells: z.array(z.string()).optional(),
 });
 export type MotionCardItemSpec = z.infer<typeof MotionCardItemSpecSchema>;
 
@@ -149,6 +151,12 @@ export const MotionTemplateSchema = z.enum([
   "compare-split",
   "timeline-axis",
   "line-chart",
+  // Editorial pack (official presets wave 2)
+  "callout-spotlight",
+  "bullet-list",
+  "donut-chart",
+  "data-table",
+  "kinetic-callout",
 ]);
 export type MotionTemplate = z.infer<typeof MotionTemplateSchema>;
 
@@ -172,10 +180,16 @@ export const MotionCardItemSchema = z.object({
   kicker: z.string().optional(),
   /** Source / citation line rendered in the card footer. */
   footnote: z.string().optional(),
-  /** Unit suffix for numbers (`kpi-counter`, `line-chart`). */
+  /** Unit suffix for numbers (`kpi-counter`, `line-chart`, `donut-chart`). */
   unit: z.string().optional(),
-  /** `compare-split` column headers `[left, right]`. */
-  columns: z.tuple([z.string(), z.string()]).optional(),
+  /** Column headers (`compare-split`: 2 cols; `data-table`: 2–6 cols). */
+  columns: z.array(z.string().min(1)).min(2).max(6).optional(),
+  /** `callout-spotlight` only: normalized `[x, y]` focal point on canvas (0..1). */
+  target: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]).optional(),
+  /** `callout-spotlight` only: normalized spotlight radius as fraction of canvas short edge (0.02..0.45). */
+  targetRadius: z.number().min(0.02).max(0.45).optional(),
+  /** `bullet-list` only: row marker style (`numbered` default, `check`, or `bullet`). */
+  listStyle: z.enum(["bullet", "numbered", "check"]).optional(),
   /** Optional card-level SVG icon ID from `icons_search` (e.g. "rocket", "solid-shield") or inline `path:...` / `<svg>`. */
   icon: z.string().min(1).optional(),
   items: z.array(MotionCardItemSpecSchema).default([]),
@@ -233,6 +247,129 @@ export const IconStickerSchema = z.object({
 });
 export type IconSticker = z.infer<typeof IconStickerSchema>;
 
+export const MediaEaseSchema = z.enum([
+  "linear",
+  "easeOutCubic",
+  "easeInOutCubic",
+  "easeOutBack",
+  "easeOutExpo",
+]);
+export type MediaEase = z.infer<typeof MediaEaseSchema>;
+
+export const MediaTransitionKindSchema = z.enum([
+  "none",
+  "fade",
+  "pop",
+  "slide-up",
+  "slide-down",
+  "slide-left",
+  "slide-right",
+  "zoom-in",
+  "zoom-out",
+  "wipe-left",
+  "wipe-right",
+  "wipe-up",
+  "tilt-in",
+]);
+export type MediaTransitionKind = z.infer<typeof MediaTransitionKindSchema>;
+
+export const MediaTransitionObjectSchema = z.object({
+  kind: MediaTransitionKindSchema,
+  durationSec: z.number().min(0.05).max(3).optional(),
+  ease: MediaEaseSchema.optional(),
+  /** Slide travel fraction relative to canvas dimension (0.02..1, default 0.14). */
+  distance: z.number().min(0.02).max(1).optional(),
+});
+export const MediaTransitionSpecSchema = z.union([
+  MediaTransitionKindSchema,
+  MediaTransitionObjectSchema,
+]);
+export type MediaTransitionSpec = z.infer<typeof MediaTransitionSpecSchema>;
+
+export const MediaContinuousKindSchema = z.enum([
+  "none",
+  "ken-burns-in",
+  "ken-burns-out",
+  "pan-left",
+  "pan-right",
+  "pan-up",
+  "pan-down",
+  "float",
+  "handheld",
+  "pulse",
+]);
+export type MediaContinuousKind = z.infer<typeof MediaContinuousKindSchema>;
+
+export const MediaMotionObjectSchema = z.object({
+  kind: MediaContinuousKindSchema,
+  /** Relative amplitude multiplier (0..2, default 1). */
+  intensity: z.number().min(0).max(2).optional(),
+  /** Frequency / speed multiplier for periodic motions (0.1..4, default 1). */
+  speed: z.number().min(0.1).max(4).optional(),
+});
+export const MediaMotionSpecSchema = z.union([
+  MediaContinuousKindSchema,
+  MediaMotionObjectSchema,
+]);
+export type MediaMotionSpec = z.infer<typeof MediaMotionSpecSchema>;
+
+export const MediaKeyframeSchema = z.object({
+  /** Anchor for this keyframe: `sec`/`pct` relative to clip start; `keyword` aligns to scene caption and maps into clip time. */
+  at: TimeAnchorSchema,
+  /** Normalized horizontal offset relative to base rect (-1..1). */
+  x: z.number().min(-1).max(1).optional(),
+  /** Normalized vertical offset relative to base rect (-1..1). */
+  y: z.number().min(-1).max(1).optional(),
+  /** Scale multiplier around frame center (0.05..6). */
+  scale: z.number().min(0.05).max(6).optional(),
+  /** Rotation angle in degrees (-360..360). */
+  rotationDeg: z.number().min(-360).max(360).optional(),
+  /** Multiplicative opacity (0..1). */
+  opacity: z.number().min(0).max(1).optional(),
+  /** Local Gaussian blur radius in reference px (0..40). */
+  blurPx: z.number().min(0).max(40).optional(),
+  /** Easing curve used when interpolating from the previous keyframe into this one. */
+  ease: MediaEaseSchema.optional(),
+});
+export type MediaKeyframe = z.infer<typeof MediaKeyframeSchema>;
+
+export const MediaMaskSchema = z.enum(["rect", "rounded", "circle"]);
+export type MediaMask = z.infer<typeof MediaMaskSchema>;
+
+const MEDIA_MOTION_AND_STYLE_FIELDS = {
+  /** Layer stacking order across videoClips & imageClips (higher draws on top). */
+  zIndex: z.number().min(-100).max(100).optional(),
+  /** Declarative entrance animation (shorthand string like "pop" / "slide-up" or object with durationSec/ease). */
+  enter: MediaTransitionSpecSchema.optional(),
+  /** Declarative exit animation (shorthand string or object; defaults to smooth fadeSec when omitted). */
+  exit: MediaTransitionSpecSchema.optional(),
+  /** Continuous deterministic motion across the clip window (e.g. "ken-burns-in", "float", "handheld", "pan-left"). */
+  motion: MediaMotionSpecSchema.optional(),
+  /** Keyframe animation track supporting sec / pct / caption keyword alignment (e.g. Punch-in zoom on emphasis word). */
+  keyframes: z.array(MediaKeyframeSchema).optional(),
+  /** Clipping mask shape ("rect" | "rounded" | "circle"). */
+  mask: MediaMaskSchema.optional(),
+  /** Corner radius in 1080p reference px (0..200). */
+  radius: z.number().min(0).max(200).optional(),
+  /** Draw a soft drop shadow behind the media frame or transparent PNG silhouette. */
+  shadow: z.boolean().optional(),
+  /** Optional frame border color: hex "#rrggbb", "theme-accent", "theme-hairline", or "none". */
+  borderColor: z.string().min(1).optional(),
+  /** Border stroke width in 1080p reference px (0..16). */
+  borderWidth: z.number().min(0).max(16).optional(),
+  /** Static local Gaussian blur in 1080p reference px (0..40). */
+  blurPx: z.number().min(0).max(40).optional(),
+  /** Local brightness multiplier (0..2.5, default 1). */
+  brightness: z.number().min(0).max(2.5).optional(),
+  /** Local contrast multiplier (0..2.5, default 1). */
+  contrast: z.number().min(0).max(2.5).optional(),
+  /** Local color saturation multiplier (0..2.5, default 1). */
+  saturate: z.number().min(0).max(2.5).optional(),
+  /** Optional SFX ID from `sfx_search` triggered when the clip appears. */
+  sfx: z.string().min(1).optional(),
+  sfxVolume: z.number().min(0).max(2).optional(),
+};
+
 export const VideoClipOverlaySchema = z.object({
   id: z.string().min(1),
   file: z.string().min(1),
@@ -246,10 +383,40 @@ export const VideoClipOverlaySchema = z.object({
   muted: z.boolean().default(false),
   fadeSec: z.number().min(0).max(2).optional(),
   opacity: z.number().min(0).max(1).default(1),
+  ...MEDIA_MOTION_AND_STYLE_FIELDS,
   from: TimeAnchorSchema,
   to: TimeAnchorSchema,
 });
 export type VideoClipOverlay = z.infer<typeof VideoClipOverlaySchema>;
+
+export const ImageClipLayoutSchema = z.enum([
+  "fullscreen",
+  "center",
+  "pip-right",
+  "pip-left",
+  "top-right",
+  "top-left",
+  "split-right",
+  "split-left",
+]);
+export type ImageClipLayout = z.infer<typeof ImageClipLayoutSchema>;
+
+export const ImageClipOverlaySchema = z.object({
+  id: z.string().min(1),
+  /** Local image path (PNG/JPG/WebP/GIF/SVG/AVIF, relative to project dir or absolute) or URL/data URI. */
+  file: z.string().min(1),
+  caption: z.string().optional(),
+  layout: ImageClipLayoutSchema.default("center"),
+  rect: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().positive().max(1), z.number().positive().max(1)]).optional(),
+  /** Fit mode: "contain" preserves PNG cutouts & screenshots intact; "cover" fills box; "scroll-y" smoothly scrolls tall screenshots top-to-bottom. */
+  fit: z.enum(["cover", "contain", "fill", "scroll-y"]).default("contain"),
+  fadeSec: z.number().min(0).max(2).optional(),
+  opacity: z.number().min(0).max(1).default(1),
+  ...MEDIA_MOTION_AND_STYLE_FIELDS,
+  from: TimeAnchorSchema,
+  to: TimeAnchorSchema,
+});
+export type ImageClipOverlay = z.infer<typeof ImageClipOverlaySchema>;
 
 export const TransformSpecSchema = z.object({
   x: z.number().default(0),
@@ -315,6 +482,7 @@ export const SceneSchema = z.object({
   iconStickers: z.array(IconStickerSchema).optional(),
   sfxEvents: z.array(SfxEventSchema).optional(),
   videoClips: z.array(VideoClipOverlaySchema).optional(),
+  imageClips: z.array(ImageClipOverlaySchema).optional(),
   transform: TransformSpecSchema.optional(),
   transitionOut: SceneTransitionSchema.optional(),
   effects: z.array(EffectItemSchema).optional(),

@@ -52,6 +52,7 @@ import {
   type TerritoryColorTarget,
   type TerritoryHitResult,
 } from "./territory-layer.js";
+import { ImageLayerManager, type ActiveImageClip } from "./image-layer.js";
 import { VideoLayerManager, type ActiveVideoClip, type VideoUrlResolver } from "./video-layer.js";
 
 export interface EngineStatus {
@@ -173,6 +174,7 @@ export class MapPieEngine {
   private insetData: SouthChinaSeaInsetData | null = null;
   private mediaImages = new Map<string, HTMLImageElement>();
   private videoLayer = new VideoLayerManager();
+  private imageLayer = new ImageLayerManager();
 
   private lastCollisions: CollisionPair[] = [];
   private lastLayoutElements: LayoutElementBox[] = [];
@@ -432,7 +434,10 @@ export class MapPieEngine {
   }
 
   async preloadProjectMedia(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
-    await this.videoLayer.preload(project, urlResolver);
+    await Promise.all([
+      this.videoLayer.preload(project, urlResolver),
+      this.imageLayer.preload(project, urlResolver),
+    ]);
     if (typeof Image === "undefined" || project.media.length === 0) {
       this.renderCurrent();
       return;
@@ -798,6 +803,8 @@ export class MapPieEngine {
     }
 
     const activeVideoClips = this.computeActiveVideoClips(timed, localSec);
+    const activeImageClips = this.computeActiveImageClips(timed, localSec);
+    const activeTheme = this.themeOf(this.project);
 
     const linkedId = this.project.map.inset.linkedRegionId ?? "zl";
     const insetColors = {
@@ -818,7 +825,13 @@ export class MapPieEngine {
         activeRoutes,
         activePips,
         activeVideoClips,
-        onDrawVideoClips: (clips) => this.videoLayer.drawClips(this.overlayCtx, this.width, this.height, clips),
+        activeImageClips,
+        onDrawVideoClip: (clip) =>
+          this.videoLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
+        onDrawImageClip: (clip) =>
+          this.imageLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
+        onDrawVideoClips: (clips) =>
+          this.videoLayer.drawClips(this.overlayCtx, this.width, this.height, clips, activeTheme),
         activeMotionCards,
         activeIconStickers,
         insetData: this.insetData,
@@ -828,7 +841,7 @@ export class MapPieEngine {
         showSafeZone: this.showSafeZone,
         activeCameraKeyframes: this.getActiveCameraTrack(timed.scene),
         editorHints: this.editorHints,
-        theme: this.themeOf(this.project),
+        theme: activeTheme,
       },
       laeaToScreen,
       (lon, lat) => this.sampleElevKm(lon, lat),
@@ -937,9 +950,36 @@ export class MapPieEngine {
         mediaTimeSec: (vc.trimInSec ?? 0) + elapsed * rate,
         progress,
         opacity,
+        elapsedSec: elapsed,
+        durationSec: span,
+        clipStartSec: tFrom,
+        sceneDurationSec: timed.durationSec,
+        captions: timed.scene.voice.captions,
+        leadSec: timed.scene.leadSec,
       });
     }
     return activeVideoClips;
+  }
+
+  private computeActiveImageClips(timed: TimedScene, localSec: number): ActiveImageClip[] {
+    const activeImageClips: ActiveImageClip[] = [];
+    for (const ic of timed.scene.imageClips ?? []) {
+      const tFrom = resolveTimeAnchor(ic.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tTo = resolveTimeAnchor(ic.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const atSceneEnd = tTo >= timed.durationSec - 0.001;
+      if (localSec < tFrom || (atSceneEnd ? localSec > tTo : localSec >= tTo)) continue;
+      const span = Math.max(0.1, tTo - tFrom);
+      activeImageClips.push({
+        clip: ic,
+        elapsedSec: Math.max(0, localSec - tFrom),
+        durationSec: span,
+        clipStartSec: tFrom,
+        sceneDurationSec: timed.durationSec,
+        captions: timed.scene.voice.captions,
+        leadSec: timed.scene.leadSec,
+      });
+    }
+    return activeImageClips;
   }
 
   syncVideoPlayback(playing: boolean, speedMultiplier = 1): void {
@@ -1293,11 +1333,14 @@ export class MapPieEngine {
       const warnings: string[] = [];
       const elementOverlaps: FrameElementOverlap[] = [];
 
-      // Check overlaps among major overlay elements (motion-card, video-clip, pip-image, caption)
-      // Exclude fullscreen background video-clip layers from foreground overlap warnings & occupancy.
-      const isFullscreenVideoBg = (e: LayoutElementBox) =>
-        e.kind === "video-clip" && e.anchor === "fullscreen" && e.width >= tw * 0.95 && e.height >= th * 0.95;
-      const major = elements.filter((e) => e.kind !== "place-label" && !isFullscreenVideoBg(e));
+      // Check overlaps among major overlay elements (motion-card, video-clip, image-clip, pip-image, caption)
+      // Exclude fullscreen background video/image layers from foreground overlap warnings & occupancy.
+      const isFullscreenMediaBg = (e: LayoutElementBox) =>
+        (e.kind === "video-clip" || e.kind === "image-clip") &&
+        e.anchor === "fullscreen" &&
+        e.width >= tw * 0.95 &&
+        e.height >= th * 0.95;
+      const major = elements.filter((e) => e.kind !== "place-label" && !isFullscreenMediaBg(e));
       for (let i = 0; i < major.length; i++) {
         const a = major[i]!;
         if (a.x < 0 || a.y < 0 || a.x + a.width > tw || a.y + a.height > th) {
@@ -1566,6 +1609,7 @@ export class MapPieEngine {
 
   dispose(): void {
     this.videoLayer.dispose();
+    this.imageLayer.dispose();
     this.terrainShader?.dispose();
     if (this.terrainMesh) {
       this.terrainMesh.geometry.dispose();

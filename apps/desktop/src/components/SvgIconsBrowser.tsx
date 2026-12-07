@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { renderBackgroundEffects, renderIconStickersLayer } from "@mappie/engine";
 import {
   browseIcons,
   listIconCategories,
   type IconCategory,
   type IconRecord,
+  type IconStickerAnimation,
+  type IconStickerBgShape,
 } from "@mappie/schema";
 import { Check, Code2, Copy, Search, Sparkles, X } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -39,6 +42,100 @@ const STYLE_OPTIONS: Array<{ id: "all" | "stroke" | "fill"; label: [string, stri
 ];
 
 const PREVIEW_COLORS = ["#a8c7fa", "#e3e3e3", "#f6c945", "#81c995", "#f28b82", "#c58af9"];
+
+const STICKER_ANIMATIONS: Array<{ id: IconStickerAnimation; label: [string, string] }> = [
+  { id: "pop", label: ["弹入", "Pop"] },
+  { id: "draw", label: ["描边", "Draw"] },
+  { id: "float", label: ["悬浮", "Float"] },
+  { id: "pulse", label: ["脉动", "Pulse"] },
+  { id: "fade", label: ["淡入", "Fade"] },
+  { id: "none", label: ["静止", "None"] },
+];
+
+const STICKER_SHAPES: Array<{ id: IconStickerBgShape; label: [string, string] }> = [
+  { id: "circle", label: ["圆形", "Circle"] },
+  { id: "rounded", label: ["圆角", "Rounded"] },
+  { id: "pill", label: ["胶囊", "Pill"] },
+  { id: "none", label: ["无底", "None"] },
+];
+
+function AnimatedIconStickerPreview({
+  iconId,
+  color,
+  animation,
+  bgShape,
+}: {
+  iconId: string;
+  color: string;
+  animation: IconStickerAnimation;
+  bgShape: IconStickerBgShape;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = 160;
+    const h = 112;
+    const cycleMs = 2400;
+    const t0 = performance.now();
+    let rafId = 0;
+
+    const draw = (now: number) => {
+      const elapsedSec = ((now - t0) % cycleMs) / 1000;
+      const progress = elapsedSec / (cycleMs / 1000);
+      ctx.fillStyle = "#131314";
+      ctx.fillRect(0, 0, w, h);
+      renderBackgroundEffects(
+        ctx,
+        w,
+        h,
+        [{ asset: "asset://official/effect-tech-grid", enabled: true, params: { opacity: 0.16, spacing: 24 } }],
+        elapsedSec,
+      );
+      renderIconStickersLayer(ctx, w, h, [
+        {
+          sticker: {
+            id: "preview_icon",
+            icon: iconId,
+            x: 0.5,
+            y: 0.5,
+            size: 0.42,
+            color,
+            bgShape,
+            bgColor: bgShape === "none" ? undefined : "theme-surface",
+            strokeWidth: 2,
+            rotationDeg: 0,
+            opacity: 1,
+            animation,
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+          progress,
+          opacity: 1,
+          elapsedSec,
+          durationSec: cycleMs / 1000,
+        },
+      ]);
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [iconId, color, animation, bgShape]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={160}
+      height={112}
+      className="h-20 w-28 shrink-0 rounded-xl border border-white/[0.08] bg-[#131314]"
+    />
+  );
+}
 
 function buildRawSvg(icon: IconRecord, color = "currentColor"): string {
   const pathTags = icon.paths.map((d) => `  <path d="${d}" />`).join("\n");
@@ -89,6 +186,8 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
   const [pageSize, setPageSize] = useState(120);
   const [selected, setSelected] = useState<IconRecord | null>(null);
   const [previewColor, setPreviewColor] = useState(PREVIEW_COLORS[0]!);
+  const [previewAnim, setPreviewAnim] = useState<IconStickerAnimation>("pop");
+  const [previewBgShape, setPreviewBgShape] = useState<IconStickerBgShape>("circle");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const categoryCounts = useMemo(() => {
@@ -222,13 +321,16 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
         </div>
       </div>
 
-      {/* Selected Icon Inspector Bar */}
+      {/* Selected Icon Inspector Bar (Live Animated Sticker Preview) */}
       {selected && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#a8c7fa]/30 bg-[#1e1f20] p-4">
-          <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#131314]">
-              <IconGlyph icon={selected} className="h-9 w-9" color={previewColor} />
-            </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <AnimatedIconStickerPreview
+              iconId={selected.id}
+              color={previewColor}
+              animation={previewAnim}
+              bgShape={previewBgShape}
+            />
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-sm font-semibold text-[#e3e3e3]">{selected.id}</span>
@@ -239,20 +341,58 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
                   {t(CATEGORY_LABELS[selected.category][0], CATEGORY_LABELS[selected.category][1])}
                 </span>
               </div>
-              <div className="mt-2 flex items-center gap-1.5">
-                <span className="text-[11px] text-[#8e918f]">{t("预览色：", "Color:")}</span>
-                {PREVIEW_COLORS.map((col) => (
-                  <button
-                    key={col}
-                    type="button"
-                    onClick={() => setPreviewColor(col)}
-                    className={`h-4 w-4 rounded-full border transition ${
-                      previewColor === col ? "scale-110 border-white" : "border-white/20"
-                    }`}
-                    style={{ backgroundColor: col }}
-                    title={col}
-                  />
-                ))}
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-[#8e918f]">{t("配色：", "Color:")}</span>
+                  {PREVIEW_COLORS.map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => setPreviewColor(col)}
+                      className={`h-4 w-4 rounded-full border transition ${
+                        previewColor === col ? "scale-110 border-white" : "border-white/20"
+                      }`}
+                      style={{ backgroundColor: col }}
+                      title={col}
+                    />
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] text-[#8e918f]">{t("动效：", "Motion:")}</span>
+                  {STICKER_ANIMATIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPreviewAnim(opt.id)}
+                      className={`rounded-full px-2 py-0.5 text-[10px] transition ${
+                        previewAnim === opt.id
+                          ? "bg-[#004a77] font-medium text-[#c2e7ff]"
+                          : "bg-[#131314] text-[#8e918f] hover:text-[#e3e3e3]"
+                      }`}
+                    >
+                      {t(opt.label[0], opt.label[1])}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] text-[#8e918f]">{t("底形：", "Badge:")}</span>
+                  {STICKER_SHAPES.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPreviewBgShape(opt.id)}
+                      className={`rounded-full px-2 py-0.5 text-[10px] transition ${
+                        previewBgShape === opt.id
+                          ? "bg-[#282a2c] font-medium text-[#e3e3e3]"
+                          : "bg-[#131314] text-[#8e918f] hover:text-[#e3e3e3]"
+                      }`}
+                    >
+                      {t(opt.label[0], opt.label[1])}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -295,9 +435,9 @@ export function SvgIconsBrowser({ query, onQueryChange }: SvgIconsBrowserProps) 
                         y: 0.22,
                         size: 0.09,
                         color: previewColor,
-                        bgShape: "circle",
-                        bgColor: "theme-surface",
-                        animation: "pop",
+                        bgShape: previewBgShape,
+                        ...(previewBgShape !== "none" ? { bgColor: "theme-surface" } : {}),
+                        animation: previewAnim,
                         from: { pct: 0.1 },
                         to: { pct: 0.9 },
                       },

@@ -17,6 +17,7 @@ import {
   type EffectItem,
   type Faction,
   type IconSticker,
+  type ImageClipOverlay,
   type LabelOffset,
   type MappieProject,
   type MotionCardItem,
@@ -78,6 +79,8 @@ export type ProjectPatchOp =
   | { op: "upsert_video_clip"; sceneId: string; clip: VideoClipOverlay }
   | { op: "delete_video_clip"; sceneId: string; clipId: string }
   | { op: "split_video_clip"; sceneId: string; clipId: string; atSec: number; newClipId?: string }
+  | { op: "upsert_image_clip"; sceneId: string; clip: ImageClipOverlay }
+  | { op: "delete_image_clip"; sceneId: string; clipId: string }
   | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
   | { op: "load_template"; template: string }
@@ -370,12 +373,14 @@ export function applyProjectPatchOps(
         while (usedIds.has(`${rightId}_${suffix}`)) suffix += 1;
         rightId = `${rightId}_${suffix}`;
       }
-      const leftClip: VideoClipOverlay = { ...clip, to: { sec: splitSec } };
+      const leftClip: VideoClipOverlay = { ...clip, to: { sec: splitSec }, exit: undefined };
       const rightClip: VideoClipOverlay = {
         ...clip,
         id: rightId,
         trimInSec: rightTrimIn,
         from: { sec: splitSec },
+        enter: undefined,
+        sfx: undefined,
       };
       const nextClips = [
         ...existing.slice(0, targetIdx),
@@ -386,6 +391,30 @@ export function applyProjectPatchOps(
       cur = {
         ...cur,
         scenes: cur.scenes.map((sc) => (sc.id === op.sceneId ? { ...sc, videoClips: nextClips } : sc)),
+      };
+    } else if (op.op === "upsert_image_clip") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) => {
+          if (sc.id !== op.sceneId) return sc;
+          const existing = sc.imageClips ?? [];
+          const has = existing.some((ic) => ic.id === op.clip.id);
+          return {
+            ...sc,
+            imageClips: has
+              ? existing.map((ic) => (ic.id === op.clip.id ? op.clip : ic))
+              : [...existing, op.clip],
+          };
+        }),
+      };
+    } else if (op.op === "delete_image_clip") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) =>
+          sc.id === op.sceneId
+            ? { ...sc, imageClips: (sc.imageClips ?? []).filter((ic) => ic.id !== op.clipId) }
+            : sc,
+        ),
       };
     } else if (op.op === "set_project_effects") {
       cur = {

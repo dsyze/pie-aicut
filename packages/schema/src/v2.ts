@@ -243,6 +243,10 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
           footnote: mc.footnote,
           unit: mc.unit,
           columns: mc.columns,
+          target: mc.target,
+          targetRadius: mc.targetRadius,
+          listStyle: mc.listStyle,
+          icon: mc.icon,
           items: mc.items,
           anchor: mc.anchor,
           accentColor: mc.accentColor,
@@ -272,6 +276,55 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
           muted: vc.muted,
           fadeSec: vc.fadeSec,
           opacity: vc.opacity,
+          zIndex: vc.zIndex,
+          enter: vc.enter,
+          exit: vc.exit,
+          motion: vc.motion,
+          keyframes: vc.keyframes,
+          mask: vc.mask,
+          radius: vc.radius,
+          shadow: vc.shadow,
+          borderColor: vc.borderColor,
+          borderWidth: vc.borderWidth,
+          blurPx: vc.blurPx,
+          brightness: vc.brightness,
+          contrast: vc.contrast,
+          saturate: vc.saturate,
+        },
+      });
+    }
+
+    for (const ic of s.imageClips ?? []) {
+      const f = resolveTimeAnchor(ic.from, ts.durationSec, s.voice.captions, s.leadSec).sec;
+      const t = resolveTimeAnchor(ic.to, ts.durationSec, s.voice.captions, s.leadSec).sec;
+      const dur = Math.max(0.1, t - f);
+      pipClips.push({
+        id: `img_${s.id}_${ic.id}`,
+        layerKind: "image",
+        start: { absSec: Number((ts.startSec + f).toFixed(3)) },
+        durationSec: Number(dur.toFixed(3)),
+        props: {
+          file: ic.file,
+          caption: ic.caption,
+          layout: ic.layout,
+          rect: ic.rect,
+          fit: ic.fit,
+          fadeSec: ic.fadeSec,
+          opacity: ic.opacity,
+          zIndex: ic.zIndex,
+          enter: ic.enter,
+          exit: ic.exit,
+          motion: ic.motion,
+          keyframes: ic.keyframes,
+          mask: ic.mask,
+          radius: ic.radius,
+          shadow: ic.shadow,
+          borderColor: ic.borderColor,
+          borderWidth: ic.borderWidth,
+          blurPx: ic.blurPx,
+          brightness: ic.brightness,
+          contrast: ic.contrast,
+          saturate: ic.saturate,
         },
       });
     }
