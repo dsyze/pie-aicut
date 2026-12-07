@@ -652,7 +652,7 @@ export function createCourseTutorialProject(): MappieProject {
           {
             asset: "asset://official/effect-magnifier",
             enabled: true,
-            params: { x: 0.6, y: 0.55, zoom: 2.4, radius: 0.15, lensX: 0.82, lensY: 0.3, label: "缺失值 NaN" },
+            params: { x: 0.68, y: 0.479, zoom: 2.6, radius: 0.13, lensX: 0.86, lensY: 0.22, label: "缺失值 NaN" },
             from: { sec: 4.6 },
             to: { pct: 1 },
           },
@@ -681,10 +681,9 @@ export function createCourseTutorialProject(): MappieProject {
             template: "pen-annotate",
             penShape: "circle",
             points: [
-              { x: 0.555, y: 0.525 },
-              { x: 0.645, y: 0.575 },
+              { x: 0.655, y: 0.457 },
+              { x: 0.705, y: 0.501 },
             ],
-            title: "缺失！",
             anchor: "center",
             from: { sec: 3.4 },
             to: { pct: 1 },
@@ -721,8 +720,8 @@ export function createCourseTutorialProject(): MappieProject {
             template: "pen-annotate",
             penShape: "arrow",
             points: [
-              { x: 0.8, y: 0.66 },
-              { x: 0.66, y: 0.52 },
+              { x: 0.57, y: 0.43 },
+              { x: 0.405, y: 0.462 },
             ],
             title: "重点",
             anchor: "center",

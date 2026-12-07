@@ -92,4 +92,17 @@
 | `data-table` | `columns`（2–6 列）`items[].label/cells/highlight/icon` | 表头高亮扫线 + 1–7 行错峰浮现 + 数值列自动右对齐等宽字体与涨跌着色，支持 `cells[]` 或 `detail` 中 `|` 分隔 |
 | `kinetic-callout` | `kicker` `title` `subtitle` `icon` `anchor` | 零底框实拍大字：强调色药丸弹出 → 标题遮罩逐行上升 + 高对比阴影 → 渐变笔刷底线扫入 → 半透明副标题条，按 `anchor` 自动对齐 |
 
+## 7. Course Focus Kit 课程聚焦包（已内置，内置总计 56 个资产 / 20 个动效模板 / 10 个特效 / 7 个模板）
+
+面向软件教程、代码讲解、论文/图表细读与地图局部细节放大，新增 2 个帧级聚焦特效、3 个课程标注动效与 1 个官方课程模板（源码：[focus-effects.ts](../packages/engine/src/focus-effects.ts)、[motion-templates-course.ts](../packages/engine/src/motion-templates-course.ts)、验证脚本：[verify-course-kit.mjs](../tools/verify-course-kit.mjs)）：
+
+| 资产 / 模板 | 关键参数 / 字段 | 说明 |
+|---|---|---|
+| `effect-magnifier` | `x` `y` `radius` `zoom` `shape`（`circle\|rounded`）`lensX` `lensY` `label` `dimBackground` `from` `to` | 局部放大镜（支持原位放大与牵引气泡放大），在 WebGPU 底图 + 2D 卡片合成之后采样，字幕与快捷键帽不随镜面变形 |
+| `effect-focus-zoom` | `x` `y` `zoom` `easeInSec` `easeOutSec` `dimBackground` `from` `to` | Screen-Studio 风格平滑推镜聚焦，自动裁切视口防止出界 |
+| `keystroke-badge` | `items[].label` / `title` `subtitle` `anchor` | 屏幕空间 3D 快捷键帽（如 `Ctrl` + `Enter` / `⌘` + `K`），按压弹起动效且不随推镜缩放 |
+| `cursor-click` | `points`（归一化路径点）`items[].label` `sfx` | 拟真鼠标指针沿贝塞尔路径平滑滑行、停靠点击并触发扩散波纹 |
+| `pen-annotate` | `penShape`（`circle\|box\|underline\|arrow\|check\|cross`）`points` `title` `accentColor` | 确定性手绘笔触逐帧描边，支持 6 种教学批注形状与手写注释标签 |
+| `template-course-tutorial` | 4 场景示例工程（标题 → 代码推镜+快捷键+光标 → 表格手绘圈选+放大镜气泡 → 总结箭头） | 可用 `pnpm verify:course` 在无头 WebGPU 中全量渲染回归 |
+
 其余远端静态源候选（不进安装包）：`map-legend` 图例、终端霓虹主题、亮度遮罩转场、柔光辉光、欧洲/全球地理包、社区主题通过 `asset.json` 携带 `tokens`。

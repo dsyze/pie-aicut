@@ -78,7 +78,7 @@ export function formatKeyLabel(raw: string): string {
   const t = raw.trim();
   const g = KEY_GLYPHS[t.toLowerCase()];
   if (!g) return t.length === 1 ? t.toUpperCase() : t;
-  if (g === t || g.length > 1) return g;
+  if (g === t || g.length > 1 || g === "⌘") return g;
   return `${g} ${t.charAt(0).toUpperCase()}${t.slice(1).toLowerCase()}`;
 }
 
