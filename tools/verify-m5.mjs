@@ -246,6 +246,22 @@ async function main() {
     const shotAssetsHub = await cdp.send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(outDir, "m5-00c-gemini-assets-hub.png"), Buffer.from(shotAssetsHub.data, "base64"));
     console.log("Saved m5-00c-gemini-assets-hub.png");
+
+    // Open interactive real-engine preview modal for an effect asset (Before/After split + live params)
+    await cdp.evalJS(`document.querySelector('[data-testid="btn-preview-asset-effect-warm-vintage"]').click()`);
+    await new Promise((r) => setTimeout(r, 300));
+    const previewModalOk = await cdp.evalJS(`Boolean(
+      document.querySelector('[data-testid="asset-preview-modal"]') &&
+      document.querySelector('[data-testid="btn-copy-asset-snippet"]') &&
+      document.querySelector('[data-testid="asset-preview-modal"] canvas')
+    )`);
+    assert(previewModalOk, "Interactive asset preview modal failed to open");
+    const shotAssetModal = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(outDir, "m5-00d-asset-preview-modal.png"), Buffer.from(shotAssetModal.data, "base64"));
+    console.log("Saved m5-00d-asset-preview-modal.png");
+    await cdp.evalJS(`document.querySelector('[data-testid="btn-close-asset-preview"]').click()`);
+    await new Promise((r) => setTimeout(r, 150));
+
     await cdp.evalJS(`document.querySelector('[data-testid="hub-tab-projects"]').click()`);
     await new Promise((r) => setTimeout(r, 200));
 

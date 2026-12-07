@@ -1,0 +1,412 @@
+import { useEffect, useMemo, useState } from "react";
+import type { AssetParamDef, AssetRecord } from "@mappie/schema";
+import { Check, Columns2, Copy, Pause, Play, RotateCcw, X } from "lucide-react";
+import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
+
+interface AssetPreviewModalProps {
+  asset: AssetRecord;
+  onClose: () => void;
+}
+
+function buildInitialParams(asset: AssetRecord): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (asset.paramsSchema) {
+    for (const [k, def] of Object.entries(asset.paramsSchema)) {
+      out[k] = def.default;
+    }
+  }
+  return out;
+}
+
+function buildUsageSnippet(asset: AssetRecord, params: Record<string, unknown>): string {
+  if (asset.kind === "transition") {
+    return JSON.stringify(
+      {
+        transitionOut: {
+          asset: asset.uri,
+          durationSec: 0.6,
+          params,
+        },
+      },
+      null,
+      2,
+    );
+  }
+  if (asset.kind === "effect") {
+    return JSON.stringify(
+      {
+        op: "set_project_effects",
+        effects: [
+          {
+            asset: asset.uri,
+            enabled: true,
+            params,
+          },
+        ],
+      },
+      null,
+      2,
+    );
+  }
+  if (asset.kind === "motion") {
+    const template = asset.id.replace(/^motion-/, "");
+    return JSON.stringify(
+      {
+        op: "upsert_motion_card",
+        sceneId: "S01",
+        card: {
+          id: `mc_${template.replace(/-/g, "_")}`,
+          template,
+          title: asset.name,
+          anchor: "center",
+          accentColor: typeof params.accentColor === "string" ? params.accentColor : "#a8c7fa",
+          from: { pct: 0.1 },
+          to: { pct: 0.9 },
+        },
+      },
+      null,
+      2,
+    );
+  }
+  return JSON.stringify(
+    {
+      asset: asset.uri,
+      kind: asset.kind,
+      ...(Object.keys(params).length > 0 ? { params } : {}),
+    },
+    null,
+    2,
+  );
+}
+
+export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
+  const [params, setParams] = useState<Record<string, unknown>>(() => buildInitialParams(asset));
+  const [playing, setPlaying] = useState<boolean>(
+    asset.kind === "transition" || asset.kind === "motion" || asset.kind === "effect",
+  );
+  const [manualProgress, setManualProgress] = useState<number | null>(null);
+  const [compareEnabled, setCompareEnabled] = useState<boolean>(asset.kind === "effect");
+  const [splitPos, setSplitPos] = useState<number>(0.45);
+  const [copiedField, setCopiedField] = useState<"uri" | "snippet" | null>(null);
+
+  useEffect(() => {
+    setParams(buildInitialParams(asset));
+    setPlaying(asset.kind === "transition" || asset.kind === "motion" || asset.kind === "effect");
+    setManualProgress(null);
+    setCompareEnabled(asset.kind === "effect");
+    setSplitPos(0.45);
+  }, [asset]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const paramEntries = useMemo(
+    () => Object.entries(asset.paramsSchema ?? {}) as Array<[string, AssetParamDef]>,
+    [asset.paramsSchema],
+  );
+
+  const snippet = useMemo(() => buildUsageSnippet(asset, params), [asset, params]);
+
+  const handleCopy = async (kind: "uri" | "snippet", text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedField(kind);
+      window.setTimeout(() => setCopiedField(null), 1600);
+    } catch {
+      setCopiedField(null);
+    }
+  };
+
+  const updateParam = (key: string, val: unknown) => {
+    setParams((prev) => ({ ...prev, [key]: val }));
+  };
+
+  return (
+    <div
+      data-testid="asset-preview-modal"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-white/[0.1] bg-[#1e1f20] text-[#e3e3e3] shadow-2xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-base font-semibold text-[#e3e3e3]">{asset.name}</h2>
+              <span className="rounded-full bg-[#282a2c] px-2.5 py-0.5 font-mono text-[10px] text-[#c4c7c5]">
+                v{asset.version}
+              </span>
+              <span className="rounded-full bg-[#131314] px-2.5 py-0.5 text-[10px] text-[#8e918f]">
+                {asset.license}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs text-[#9aa0a6]">{asset.description}</p>
+          </div>
+          <button
+            data-testid="btn-close-asset-preview"
+            onClick={onClose}
+            className="rounded-full p-2 text-[#9aa0a6] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+            title="关闭预览 (Esc)"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-6 lg:grid-cols-12">
+          {/* Left: Real-Engine Live Canvas + Controls */}
+          <div className="flex flex-col gap-3 lg:col-span-7">
+            <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/[0.08] bg-[#131314]">
+              <AssetPreviewCanvas
+                asset={asset}
+                params={params}
+                playing={playing && manualProgress === null}
+                progressOverride={manualProgress}
+                splitCompare={asset.kind === "effect" && compareEnabled ? splitPos : null}
+                width={720}
+                height={405}
+              />
+            </div>
+
+            {/* Playback & Scrub Controls */}
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/[0.06] bg-[#131314] px-4 py-2.5 text-xs">
+              <button
+                data-testid="btn-preview-play-toggle"
+                onClick={() => {
+                  setManualProgress(null);
+                  setPlaying((p) => !p);
+                }}
+                className="flex items-center gap-1.5 rounded-full bg-[#282a2c] px-3 py-1.5 font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
+              >
+                {playing && manualProgress === null ? (
+                  <>
+                    <Pause className="h-3.5 w-3.5" /> 暂停
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" /> 播放
+                  </>
+                )}
+              </button>
+
+              <div className="flex min-w-[140px] flex-1 items-center gap-2">
+                <span className="shrink-0 text-[11px] text-[#8e918f]">进度</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={manualProgress ?? 0.5}
+                  onChange={(e) => {
+                    setPlaying(false);
+                    setManualProgress(Number(e.target.value));
+                  }}
+                  className="h-1.5 flex-1 cursor-pointer accent-[#a8c7fa]"
+                />
+                <span className="w-9 text-right font-mono text-[11px] text-[#9aa0a6]">
+                  {Math.round((manualProgress ?? 0.5) * 100)}%
+                </span>
+              </div>
+
+              {asset.kind === "effect" && (
+                <div className="flex items-center gap-2 border-l border-white/[0.08] pl-3">
+                  <button
+                    onClick={() => setCompareEnabled((v) => !v)}
+                    className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] transition ${
+                      compareEnabled
+                        ? "bg-[#004a77] text-[#c2e7ff]"
+                        : "bg-[#282a2c] text-[#9aa0a6] hover:text-[#e3e3e3]"
+                    }`}
+                  >
+                    <Columns2 className="h-3 w-3" /> 前后对比
+                  </button>
+                  {compareEnabled && (
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.95}
+                      step={0.01}
+                      value={splitPos}
+                      onChange={(e) => setSplitPos(Number(e.target.value))}
+                      className="h-1.5 w-20 cursor-pointer accent-[#a8c7fa]"
+                      title="拖动对比分割线"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Live Params + Copyable Snippet */}
+          <div className="flex flex-col gap-4 lg:col-span-5">
+            {/* URI Row */}
+            <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-3.5">
+              <div className="mb-1.5 text-[10px] font-medium tracking-wider text-[#8e918f] uppercase">
+                资产 URI
+              </div>
+              <button
+                onClick={() => void handleCopy("uri", asset.uri)}
+                className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#1e1f20] px-3 py-2 font-mono text-xs text-[#e3e3e3] transition hover:bg-[#282a2c]"
+              >
+                <span className="truncate">{asset.uri}</span>
+                {copiedField === "uri" ? (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-[#81c995]" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0 text-[#8e918f]" />
+                )}
+              </button>
+            </div>
+
+            {/* Dynamic paramsSchema Controls */}
+            <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-3.5">
+              <div className="mb-2.5 flex items-center justify-between">
+                <span className="text-[10px] font-medium tracking-wider text-[#8e918f] uppercase">
+                  实时参数调试
+                </span>
+                {paramEntries.length > 0 && (
+                  <button
+                    onClick={() => setParams(buildInitialParams(asset))}
+                    className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] text-[#9aa0a6] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" /> 恢复默认
+                  </button>
+                )}
+              </div>
+
+              {paramEntries.length === 0 ? (
+                <div className="py-2 text-xs text-[#8e918f]">
+                  该资产开箱即用，无需额外调节参数。
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {paramEntries.map(([key, def]) => {
+                    const val = params[key] ?? def.default;
+                    if (def.type === "number") {
+                      const numVal = typeof val === "number" ? val : Number(def.default);
+                      return (
+                        <div key={key} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-[#c4c7c5]">{def.label}</span>
+                            <span className="font-mono text-[11px] text-[#9aa0a6]">{numVal}</span>
+                          </div>
+                          <input
+                            data-testid={`param-slider-${key}`}
+                            type="range"
+                            min={def.min ?? 0}
+                            max={def.max ?? 1}
+                            step={def.step ?? 0.05}
+                            value={numVal}
+                            onChange={(e) => updateParam(key, Number(e.target.value))}
+                            className="h-1.5 w-full cursor-pointer accent-[#a8c7fa]"
+                          />
+                        </div>
+                      );
+                    }
+                    if (def.type === "color") {
+                      const colVal = typeof val === "string" ? val : String(def.default);
+                      return (
+                        <div key={key} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-[#c4c7c5]">{def.label}</span>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="color"
+                              value={colVal}
+                              onChange={(e) => updateParam(key, e.target.value)}
+                              className="h-6 w-8 cursor-pointer rounded border border-white/10 bg-transparent"
+                            />
+                            <span className="font-mono text-[11px] text-[#9aa0a6]">{colVal}</span>
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (def.type === "boolean") {
+                      const bVal = Boolean(val);
+                      return (
+                        <label key={key} className="flex cursor-pointer items-center justify-between text-xs">
+                          <span className="text-[#c4c7c5]">{def.label}</span>
+                          <input
+                            type="checkbox"
+                            checked={bVal}
+                            onChange={(e) => updateParam(key, e.target.checked)}
+                            className="accent-[#a8c7fa]"
+                          />
+                        </label>
+                      );
+                    }
+                    if (def.type === "select" && def.options) {
+                      return (
+                        <div key={key} className="space-y-1 text-xs">
+                          <span className="text-[#c4c7c5]">{def.label}</span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {def.options.map((opt) => (
+                              <button
+                                key={opt}
+                                onClick={() => updateParam(key, opt)}
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] ${
+                                  val === opt
+                                    ? "bg-[#004a77] text-[#c2e7ff]"
+                                    : "bg-[#1e1f20] text-[#9aa0a6] hover:bg-[#282a2c]"
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={key} className="space-y-1 text-xs">
+                        <span className="text-[#c4c7c5]">{def.label}</span>
+                        <input
+                          value={String(val ?? "")}
+                          onChange={(e) => updateParam(key, e.target.value)}
+                          className="w-full rounded-xl border border-white/[0.08] bg-[#1e1f20] px-3 py-1.5 text-xs text-[#e3e3e3] outline-none focus:border-[#a8c7fa]"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Ready-to-Use JSON Snippet */}
+            <div className="flex min-h-0 flex-1 flex-col rounded-2xl border border-white/[0.06] bg-[#131314] p-3.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[10px] font-medium tracking-wider text-[#8e918f] uppercase">
+                  工程 / AI 补丁配置片段
+                </span>
+                <button
+                  data-testid="btn-copy-asset-snippet"
+                  onClick={() => void handleCopy("snippet", snippet)}
+                  className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-3 py-1 text-[11px] font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
+                >
+                  {copiedField === "snippet" ? (
+                    <>
+                      <Check className="h-3 w-3" /> 已复制配置
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" /> 复制配置 JSON
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="max-h-40 overflow-auto rounded-xl bg-[#1e1f20] p-3 font-mono text-[11px] leading-relaxed text-[#c4c7c5]">
+                {snippet}
+              </pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

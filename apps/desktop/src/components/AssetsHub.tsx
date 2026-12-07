@@ -4,14 +4,18 @@ import {
   Check,
   Copy,
   Download,
+  Eye,
   FolderPlus,
   Globe,
+  Play,
   Plus,
   RefreshCw,
   Search,
   Trash2,
   X,
 } from "lucide-react";
+import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
+import { AssetPreviewModal } from "./AssetPreviewModal";
 import {
   addCommunityRegistry,
   createLocalAsset,
@@ -73,6 +77,8 @@ export function AssetsHub() {
   const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
 
   const [panelMode, setPanelMode] = useState<"none" | "registry" | "create">("none");
+  const [hoveredUri, setHoveredUri] = useState<string | null>(null);
+  const [previewAsset, setPreviewAsset] = useState<AssetRecord | null>(null);
 
   // Add community registry form
   const [regId, setRegId] = useState("");
@@ -221,14 +227,14 @@ export function AssetsHub() {
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
         {/* Top Row: Title + Path + Actions */}
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
+          <div className="min-w-0 max-w-2xl flex-1">
             <h1 className="text-2xl font-semibold tracking-tight text-[#e3e3e3]">资产库</h1>
-            <p className="mt-1 text-xs text-[#8e918f]">
+            <p className="mt-1 text-xs leading-relaxed text-[#8e918f]">
               仅存放跨项目复用的转场、特效、动效与地理包（<code className="font-mono text-[#c4c7c5]">{rootDir}</code>）· 单项目音视频素材留存在各自工作目录，零服务器静态社区源按需订阅
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               data-testid="btn-toggle-registries"
               onClick={() => setPanelMode((m) => (m === "registry" ? "none" : "registry"))}
@@ -461,70 +467,114 @@ export function AssetsHub() {
             没有匹配的资产。可以点击右上角「新建本地资产」或「管理源」接入社区资产。
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {mergedAssets.map((item) => (
-              <div
-                key={item.uri}
-                data-testid={`asset-card-${item.id}`}
-                className="flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-4 transition hover:border-white/[0.14]"
-              >
-                <div>
-                  <div className="mb-2.5 flex items-center justify-between gap-2 text-[10px]">
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded-full bg-[#282a2c] px-2 py-0.5 font-medium text-[#e3e3e3]">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {mergedAssets.map((item) => {
+              const isHovered = hoveredUri === item.uri;
+              return (
+                <div
+                  key={item.uri}
+                  data-testid={`asset-card-${item.id}`}
+                  onMouseEnter={() => setHoveredUri(item.uri)}
+                  onMouseLeave={() => setHoveredUri((cur) => (cur === item.uri ? null : cur))}
+                  className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.06] bg-[#1e1f20] transition hover:border-white/[0.16]"
+                >
+                  {/* Live 16:9 Real-Engine Visual Preview */}
+                  <button
+                    type="button"
+                    data-testid={`btn-preview-asset-${item.id}`}
+                    onClick={() => setPreviewAsset(item)}
+                    title="点击打开大图实时调参预览"
+                    className="relative aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-[#131314] text-left"
+                  >
+                    <AssetPreviewCanvas
+                      asset={item}
+                      playing={isHovered}
+                      width={384}
+                      height={216}
+                    />
+                    <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5 text-[10px]">
+                      <span className="rounded-full bg-[#131314]/85 px-2 py-0.5 font-medium text-[#e3e3e3] backdrop-blur-sm">
                         {KIND_LABELS[item.kind]}
                       </span>
-                      <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#9aa0a6]">
+                      <span className="rounded-full bg-[#131314]/75 px-2 py-0.5 text-[#c4c7c5] backdrop-blur-sm">
                         {SOURCE_LABELS[item.source]}
                       </span>
                     </div>
-                    <span className="font-mono text-[#6e7275]">v{item.version}</span>
-                  </div>
-
-                  <div className="text-sm font-medium text-[#e3e3e3]">{item.name}</div>
-                  <p className="mt-1 text-xs leading-relaxed text-[#9aa0a6]">{item.description}</p>
-                </div>
-
-                <div className="mt-3.5 space-y-2 border-t border-white/[0.06] pt-2.5">
-                  <button
-                    onClick={() => void handleCopyUri(item.uri)}
-                    title="复制 asset:// URI"
-                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-[#131314] px-2.5 py-1.5 font-mono text-[10px] text-[#c4c7c5] transition hover:bg-[#282a2c]"
-                  >
-                    <span className="truncate">{item.uri}</span>
-                    {copiedUri === item.uri ? (
-                      <Check className="h-3 w-3 shrink-0 text-[#81c995]" />
-                    ) : (
-                      <Copy className="h-3 w-3 shrink-0 text-[#6e7275]" />
-                    )}
+                    <div className="pointer-events-none absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full bg-[#131314]/85 px-2.5 py-1 text-[10px] font-medium text-[#e3e3e3] opacity-0 backdrop-blur-sm transition group-hover:opacity-100">
+                      {isHovered && (item.kind === "transition" || item.kind === "motion") ? (
+                        <Play className="h-2.5 w-2.5 fill-current text-[#a8c7fa]" />
+                      ) : (
+                        <Eye className="h-3 w-3 text-[#a8c7fa]" />
+                      )}
+                      <span>调参预览</span>
+                    </div>
                   </button>
 
-                  <div className="flex items-center justify-between text-[10px] text-[#6e7275]">
-                    <span className="truncate">{item.license}</span>
-                    {item.builtin ? (
-                      <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#8e918f]">核心内置</span>
-                    ) : item.installed ? (
+                  <div className="flex flex-1 flex-col justify-between p-4">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="truncate text-sm font-medium text-[#e3e3e3]">{item.name}</div>
+                        <span className="shrink-0 font-mono text-[10px] text-[#6e7275]">v{item.version}</span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#9aa0a6]">
+                        {item.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3.5 space-y-2 border-t border-white/[0.06] pt-2.5">
                       <button
-                        onClick={() => void handleUninstall(item)}
-                        className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[#9aa0a6] hover:bg-[#311817] hover:text-[#f28b82]"
+                        onClick={() => void handleCopyUri(item.uri)}
+                        title="复制 asset:// URI"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg bg-[#131314] px-2.5 py-1.5 font-mono text-[10px] text-[#c4c7c5] transition hover:bg-[#282a2c]"
                       >
-                        <Trash2 className="h-3 w-3" /> 移除
+                        <span className="truncate">{item.uri}</span>
+                        {copiedUri === item.uri ? (
+                          <Check className="h-3 w-3 shrink-0 text-[#81c995]" />
+                        ) : (
+                          <Copy className="h-3 w-3 shrink-0 text-[#6e7275]" />
+                        )}
                       </button>
-                    ) : (
-                      <button
-                        onClick={() => void handleInstallRemote(item)}
-                        className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
-                      >
-                        <Download className="h-3 w-3" /> 安装
-                      </button>
-                    )}
+
+                      <div className="flex items-center justify-between text-[10px] text-[#6e7275]">
+                        <span className="truncate">{item.license}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => setPreviewAsset(item)}
+                            className="rounded-full bg-[#131314] px-2.5 py-0.5 text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+                          >
+                            预览
+                          </button>
+                          {item.builtin ? (
+                            <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#8e918f]">核心内置</span>
+                          ) : item.installed ? (
+                            <button
+                              onClick={() => void handleUninstall(item)}
+                              className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[#9aa0a6] hover:bg-[#311817] hover:text-[#f28b82]"
+                            >
+                              <Trash2 className="h-3 w-3" /> 移除
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => void handleInstallRemote(item)}
+                              className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
+                            >
+                              <Download className="h-3 w-3" /> 安装
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
+
+      {previewAsset && (
+        <AssetPreviewModal asset={previewAsset} onClose={() => setPreviewAsset(null)} />
+      )}
     </div>
   );
 }

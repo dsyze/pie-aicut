@@ -43,6 +43,7 @@ export const AssetManifestSchema = z.object({
   tags: z.array(z.string()).default([]),
   trustLevel: z.enum(["builtin", "data", "community-code"]).default("data"),
   paramsSchema: z.record(z.string(), AssetParamDefSchema).optional(),
+  previewUrl: z.string().optional(),
   sha256: z.string().optional(),
   downloadUrl: z.string().optional(),
 });
