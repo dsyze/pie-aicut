@@ -167,9 +167,12 @@ export function TitleBar(props: TitleBarProps) {
               type="button"
               data-testid="btn-back-hub"
               onClick={props.onBackToHub}
-              className="flex shrink-0 items-center gap-1 rounded-full bg-[#1e1f20] px-2.5 py-1 text-[11px] font-medium text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+              title={t("返回项目列表", "Back to Projects")}
+              aria-label={t("返回项目列表", "Back to Projects")}
+              className="group flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1b1c1e] px-3 py-1 text-[12px] font-medium text-[#d2d5d3] transition hover:border-white/[0.18] hover:bg-[#282a2c] hover:text-white active:scale-[0.98]"
             >
-              <ArrowLeft className="h-3 w-3" /> {t("项目", "Projects")}
+              <ArrowLeft className="h-3.5 w-3.5 text-[#9aa0a6] transition-transform group-hover:-translate-x-0.5 group-hover:text-white" />
+              <span>{t("返回项目", "Projects")}</span>
             </button>
           </>
         )}
