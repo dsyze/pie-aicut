@@ -116,6 +116,9 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/review/notes/{id}/resolve",
             "GET /api/qc",
             "GET /api/project/v2",
+            "GET /api/assets?kind=&source=&q=",
+            "POST /api/assets/install",
+            "POST /api/assets/local",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -447,6 +450,45 @@ pub fn mcp_tools_schema() -> Value {
                 "type": "object",
                 "properties": {}
             }
+        },
+        {
+            "name": "assets_list",
+            "description": "List installed and available official, local, and community assets (transitions, effects, motion packs, geopacks, templates, media, themes) with their asset:// URIs and paramsSchema.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["template", "geopack", "motion", "transition", "effect", "media", "theme"] },
+                    "source": { "type": "string", "enum": ["official", "local", "community"] },
+                    "query": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "assets_install",
+            "description": "Install an official or community asset into the local Pie AICut asset store (~/.pie-aicut/assets/) with optional SHA-256 verification.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "enum": ["official", "community"], "default": "community" },
+                    "namespace": { "type": "string" },
+                    "manifest": { "type": "object" },
+                    "downloadUrl": { "type": "string" },
+                    "sha256": { "type": "string" }
+                },
+                "required": ["manifest"]
+            }
+        },
+        {
+            "name": "assets_create_local",
+            "description": "Create or update a reusable local authored asset in ~/.pie-aicut/assets/local/<id>/ (e.g., custom transition, effect, theme, or motion preset) so it can be referenced via asset://local/<id>.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "manifest": { "type": "object" },
+                    "files": { "type": "array", "items": { "type": "object" } }
+                },
+                "required": ["manifest"]
+            }
         }
     ])
 }
@@ -720,6 +762,30 @@ where
         return rest_reply(dispatch("project_export_v2", json!({})));
     }
 
+    if method.eq_ignore_ascii_case("GET") && path == "/api/assets" {
+        let mut p = serde_json::Map::new();
+        if let Some(kind) = q.get("kind").filter(|s| !s.is_empty()) {
+            p.insert("kind".to_string(), json!(kind));
+        }
+        if let Some(source) = q.get("source").filter(|s| !s.is_empty()) {
+            p.insert("source".to_string(), json!(source));
+        }
+        if let Some(query) = q.get("q").or_else(|| q.get("query")).filter(|s| !s.is_empty()) {
+            p.insert("query".to_string(), json!(query));
+        }
+        return rest_reply(dispatch("assets_list", Value::Object(p)));
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/assets/install" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("assets_install", params));
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/assets/local" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("assets_create_local", params));
+    }
+
     json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
 }
 
@@ -787,7 +853,7 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 12);
     }
 
     #[test]

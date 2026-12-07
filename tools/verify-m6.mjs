@@ -261,8 +261,51 @@ async function main() {
 
     const listRpc = await callMcp(mcpUrl, 2, "tools/list", {});
     const toolNames = (listRpc.result?.tools ?? []).map((t) => t.name);
-    assert(toolNames.length >= 8, `Expected >= 8 MCP tools, got ${toolNames.length}`);
+    assert(toolNames.length >= 12, `Expected >= 12 MCP tools, got ${toolNames.length}`);
+    assert(
+      toolNames.includes("assets_list") &&
+        toolNames.includes("assets_install") &&
+        toolNames.includes("assets_create_local"),
+      `Missing asset MCP tools: ${toolNames.join(", ")}`,
+    );
     console.log("MCP tools verified:", toolNames.join(", "));
+
+    // Verify REST /api/assets + MCP assets_create_local + MCP assets_list
+    const restAssetsResp = await fetch(`${previewUrl}api/assets?kind=transition`);
+    assert(restAssetsResp.ok, `GET /api/assets HTTP ${restAssetsResp.status}`);
+    const restAssets = await restAssetsResp.json();
+    assert(
+      restAssets.count >= 5 && restAssets.assets.some((a) => a.id === "transition-crossfade"),
+      `Unexpected REST /api/assets payload: ${JSON.stringify(restAssets)}`,
+    );
+
+    const createAssetRpc = await callMcp(mcpUrl, 201, "tools/call", {
+      name: "assets_create_local",
+      arguments: {
+        manifest: {
+          id: "local-verify-glow",
+          name: "M6 自建发光特效",
+          kind: "effect",
+          description: "MCP 自动化测试创建的本地特效资产",
+        },
+      },
+    });
+    const createdAssetPayload = JSON.parse(createAssetRpc.result.content[0].text);
+    assert(
+      createdAssetPayload.uri === "asset://local/local-verify-glow" && createdAssetPayload.installed === true,
+      `MCP assets_create_local failed: ${JSON.stringify(createdAssetPayload)}`,
+    );
+
+    const listLocalRpc = await callMcp(mcpUrl, 202, "tools/call", {
+      name: "assets_list",
+      arguments: { source: "local" },
+    });
+    const listLocalPayload = JSON.parse(listLocalRpc.result.content[0].text);
+    assert(
+      listLocalPayload.assets?.some((a) => a.id === "local-verify-glow"),
+      "Created local asset missing from MCP assets_list",
+    );
+    console.log(`Asset MCP & REST verified (transitions=${restAssets.count}, local=${listLocalPayload.count})`);
 
     // Read open review notes via MCP
     const notesRpc = await callMcp(mcpUrl, 3, "tools/call", {

@@ -1,0 +1,530 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AssetKind, AssetRecord, AssetSource, RegistrySourceConfig } from "@mappie/schema";
+import {
+  Check,
+  Copy,
+  Download,
+  FolderPlus,
+  Globe,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  addCommunityRegistry,
+  createLocalAsset,
+  fetchRemoteRegistryAssets,
+  filterAssets,
+  getAssetsRootDir,
+  installAssetFromSource,
+  listInstalledAssets,
+  loadRegistries,
+  removeCommunityRegistry,
+  uninstallAsset,
+} from "../editor/asset-manager";
+
+const KIND_TABS: Array<{ id: "all" | AssetKind; label: string }> = [
+  { id: "all", label: "全部" },
+  { id: "transition", label: "转场" },
+  { id: "effect", label: "特效与调色" },
+  { id: "motion", label: "动效组件" },
+  { id: "geopack", label: "地理包" },
+  { id: "template", label: "模板" },
+  { id: "media", label: "素材" },
+  { id: "theme", label: "主题" },
+];
+
+const SOURCE_TABS: Array<{ id: "all" | AssetSource; label: string }> = [
+  { id: "all", label: "全部来源" },
+  { id: "official", label: "官方" },
+  { id: "local", label: "本地自建" },
+  { id: "community", label: "社区" },
+];
+
+const KIND_LABELS: Record<AssetKind, string> = {
+  template: "模板",
+  geopack: "地理包",
+  motion: "动效",
+  transition: "转场",
+  effect: "特效",
+  media: "素材",
+  theme: "主题",
+};
+
+const SOURCE_LABELS: Record<AssetSource, string> = {
+  official: "官方",
+  local: "自建",
+  community: "社区",
+};
+
+export function AssetsHub() {
+  const [installedAssets, setInstalledAssets] = useState<AssetRecord[]>([]);
+  const [remoteAssets, setRemoteAssets] = useState<AssetRecord[]>([]);
+  const [registries, setRegistries] = useState<RegistrySourceConfig[]>([]);
+  const [rootDir, setRootDir] = useState("~/.pie-aicut/assets");
+
+  const [kindFilter, setKindFilter] = useState<"all" | AssetKind>("all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | AssetSource>("all");
+  const [query, setQuery] = useState("");
+  const [copiedUri, setCopiedUri] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
+
+  const [panelMode, setPanelMode] = useState<"none" | "registry" | "create">("none");
+
+  // Add community registry form
+  const [regId, setRegId] = useState("");
+  const [regName, setRegName] = useState("");
+  const [regUrl, setRegUrl] = useState("");
+
+  // Create local asset form
+  const [newId, setNewId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newKind, setNewKind] = useState<AssetKind>("effect");
+  const [newDesc, setNewDesc] = useState("");
+  const [newLicense, setNewLicense] = useState("GPL-3.0-or-later");
+
+  const refreshAll = useCallback(async () => {
+    const [inst, regs, dir] = await Promise.all([
+      listInstalledAssets(),
+      loadRegistries(),
+      getAssetsRootDir(),
+    ]);
+    setInstalledAssets(inst);
+    setRegistries(regs);
+    setRootDir(dir);
+  }, []);
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
+
+  const mergedAssets = useMemo(() => {
+    const map = new Map<string, AssetRecord>();
+    for (const r of remoteAssets) {
+      map.set(r.uri, r);
+    }
+    for (const inst of installedAssets) {
+      map.set(inst.uri, inst);
+    }
+    return filterAssets(Array.from(map.values()), {
+      kind: kindFilter === "all" ? undefined : kindFilter,
+      source: sourceFilter === "all" ? undefined : sourceFilter,
+      query,
+    });
+  }, [installedAssets, remoteAssets, kindFilter, sourceFilter, query]);
+
+  const flashStatus = (msg: string) => {
+    setStatusMsg(msg);
+    window.setTimeout(() => setStatusMsg(null), 4000);
+  };
+
+  const handleCopyUri = async (uri: string) => {
+    try {
+      await navigator.clipboard.writeText(uri);
+      setCopiedUri(uri);
+      window.setTimeout(() => setCopiedUri(null), 1500);
+    } catch {
+      setCopiedUri(null);
+    }
+  };
+
+  const handleAddRegistry = async () => {
+    if (!regId.trim() || !regName.trim() || !regUrl.trim()) return;
+    try {
+      const next = await addCommunityRegistry({ id: regId, name: regName, url: regUrl });
+      setRegistries(next);
+      setRegId("");
+      setRegName("");
+      setRegUrl("");
+      flashStatus("已添加社区源，点击刷新即可拉取资产目录");
+    } catch (err) {
+      flashStatus(`添加源失败: ${String(err)}`);
+    }
+  };
+
+  const handleSyncRegistry = async (reg: RegistrySourceConfig) => {
+    setSyncingRegId(reg.id);
+    try {
+      const fetched = await fetchRemoteRegistryAssets(reg);
+      setRemoteAssets((prev) => {
+        const others = prev.filter((item) => item.registryId !== reg.id);
+        return [...fetched, ...others];
+      });
+      flashStatus(`已从「${reg.name}」同步 ${fetched.length} 项资产`);
+    } catch (err) {
+      flashStatus(`同步「${reg.name}」失败: ${String(err)}`);
+    } finally {
+      setSyncingRegId(null);
+    }
+  };
+
+  const handleCreateLocal = async () => {
+    if (!newId.trim() || !newName.trim()) return;
+    try {
+      const created = await createLocalAsset({
+        id: newId.trim(),
+        kind: newKind,
+        name: newName.trim(),
+        description: newDesc.trim() || "本地自建资产",
+        author: "Local Author",
+        license: newLicense.trim() || "GPL-3.0-or-later",
+        tags: ["local", newKind],
+      });
+      await refreshAll();
+      setNewId("");
+      setNewName("");
+      setNewDesc("");
+      setPanelMode("none");
+      setSourceFilter("local");
+      flashStatus(`已创建本地资产 ${created.uri}`);
+    } catch (err) {
+      flashStatus(`创建失败: ${String(err)}`);
+    }
+  };
+
+  const handleInstallRemote = async (record: AssetRecord) => {
+    try {
+      const parts = record.uri.replace(/^asset:\/\/(official|community)\//i, "").split("/");
+      const ns = record.source === "community" && parts.length >= 2 ? parts[0] : undefined;
+      await installAssetFromSource({
+        source: record.source === "official" ? "official" : "community",
+        namespace: ns,
+        manifest: record as unknown as Record<string, unknown>,
+        downloadUrl: record.downloadUrl,
+        sha256: record.sha256,
+      });
+      await refreshAll();
+      flashStatus(`已安装 ${record.uri}`);
+    } catch (err) {
+      flashStatus(`安装失败: ${String(err)}`);
+    }
+  };
+
+  const handleUninstall = async (record: AssetRecord) => {
+    try {
+      await uninstallAsset(record);
+      await refreshAll();
+      flashStatus(`已移除 ${record.uri}`);
+    } catch (err) {
+      flashStatus(`移除失败: ${String(err)}`);
+    }
+  };
+
+  return (
+    <div
+      data-testid="assets-hub"
+      className="flex flex-1 flex-col overflow-y-auto bg-[#131314] px-6 py-8 text-[#e3e3e3]"
+    >
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
+        {/* Top Row: Title + Path + Actions */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-[#e3e3e3]">资产库</h1>
+            <p className="mt-1 text-xs text-[#8e918f]">
+              官方基础包 · 本地自建（<code className="font-mono text-[#c4c7c5]">{rootDir}</code>）· 社区源按需接入，AI 可通过 <code className="font-mono text-[#c4c7c5]">GET /api/assets</code> 自动检索与创建
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              data-testid="btn-toggle-registries"
+              onClick={() => setPanelMode((m) => (m === "registry" ? "none" : "registry"))}
+              className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                panelMode === "registry"
+                  ? "border-[#a8c7fa]/50 bg-[#004a77] text-[#c2e7ff]"
+                  : "border-white/[0.08] bg-[#1e1f20] text-[#c4c7c5] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" /> 管理源 ({registries.length})
+            </button>
+
+            <button
+              data-testid="btn-toggle-create-local"
+              onClick={() => setPanelMode((m) => (m === "create" ? "none" : "create"))}
+              className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                panelMode === "create"
+                  ? "bg-[#282a2c] text-[#e3e3e3]"
+                  : "bg-[#a8c7fa] text-[#062e6f] hover:bg-[#c2d9fc]"
+              }`}
+            >
+              <FolderPlus className="h-3.5 w-3.5" /> 新建本地资产
+            </button>
+          </div>
+        </div>
+
+        {statusMsg && (
+          <div className="rounded-2xl border border-white/[0.08] bg-[#1e1f20] px-4 py-2.5 text-xs text-[#c4c7c5]">
+            {statusMsg}
+          </div>
+        )}
+
+        {/* Inline Panel: Community Registries */}
+        {panelMode === "registry" && (
+          <div className="rounded-2xl border border-white/[0.08] bg-[#1e1f20] p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#e3e3e3]">官方源与社区源订阅（registries.json）</span>
+              <button
+                onClick={() => setPanelMode("none")}
+                className="rounded-full p-1 text-[#8e918f] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {registries.map((reg) => (
+                <div
+                  key={reg.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#131314] px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-[#e3e3e3]">{reg.name}</span>
+                      <span className="rounded-full bg-[#282a2c] px-2 py-0.5 font-mono text-[10px] text-[#9aa0a6]">
+                        {reg.kind === "official" ? "官方" : "社区"}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-[11px] text-[#8e918f]">{reg.url}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => void handleSyncRegistry(reg)}
+                      disabled={syncingRegId === reg.id}
+                      className="flex items-center gap-1 rounded-full bg-[#282a2c] px-3 py-1 text-[11px] text-[#e3e3e3] hover:bg-[#333537] disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${syncingRegId === reg.id ? "animate-spin" : ""}`} />
+                      拉取索引
+                    </button>
+                    {reg.kind !== "official" && (
+                      <button
+                        onClick={async () => {
+                          setRegistries(await removeCommunityRegistry(reg.id));
+                          setRemoteAssets((prev) => prev.filter((a) => a.registryId !== reg.id));
+                        }}
+                        className="rounded-full p-1.5 text-[#8e918f] hover:bg-[#311817] hover:text-[#f28b82]"
+                        title="移除此社区源"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-12">
+              <input
+                value={regId}
+                onChange={(e) => setRegId(e.target.value)}
+                placeholder="源 ID（如 my-community）"
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa] sm:col-span-3"
+              />
+              <input
+                value={regName}
+                onChange={(e) => setRegName(e.target.value)}
+                placeholder="显示名称"
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa] sm:col-span-3"
+              />
+              <input
+                value={regUrl}
+                onChange={(e) => setRegUrl(e.target.value)}
+                placeholder="HTTPS registry.json 地址"
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 font-mono text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa] sm:col-span-4"
+              />
+              <button
+                onClick={() => void handleAddRegistry()}
+                disabled={!regId.trim() || !regName.trim() || !regUrl.trim()}
+                className="flex items-center justify-center gap-1 rounded-full bg-[#a8c7fa] px-4 py-2 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc] disabled:opacity-35 sm:col-span-2"
+              >
+                <Plus className="h-3.5 w-3.5" /> 订阅源
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Panel: Author Local Asset */}
+        {panelMode === "create" && (
+          <div className="rounded-2xl border border-white/[0.08] bg-[#1e1f20] p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#e3e3e3]">新建本地自建资产（存入 local/ 目录，自动生成 asset.json）</span>
+              <button
+                onClick={() => setPanelMode("none")}
+                className="rounded-full p-1 text-[#8e918f] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+              <input
+                data-testid="input-local-asset-id"
+                value={newId}
+                onChange={(e) => setNewId(e.target.value)}
+                placeholder="资产 ID（英文如 my-crt-transition）"
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 font-mono text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa] sm:col-span-4"
+              />
+              <input
+                data-testid="input-local-asset-name"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="显示名称（如 复古关机转场）"
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa] sm:col-span-4"
+              />
+              <select
+                value={newKind}
+                onChange={(e) => setNewKind(e.target.value as AssetKind)}
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 text-xs text-[#e3e3e3] outline-none focus:border-[#a8c7fa] sm:col-span-2"
+              >
+                {KIND_TABS.filter((t) => t.id !== "all").map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                value={newLicense}
+                onChange={(e) => setNewLicense(e.target.value)}
+                placeholder="协议如 GPL-3.0-or-later"
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 font-mono text-xs text-[#e3e3e3] outline-none focus:border-[#a8c7fa] sm:col-span-2"
+              />
+              <input
+                value={newDesc}
+                onChange={(e) => setNewDesc(e.target.value)}
+                placeholder="一句话描述资产用途（AI 检索资产时会读取此说明）"
+                className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa] sm:col-span-9"
+              />
+              <button
+                data-testid="btn-submit-local-asset"
+                onClick={() => void handleCreateLocal()}
+                disabled={!newId.trim() || !newName.trim()}
+                className="rounded-full bg-[#a8c7fa] px-4 py-2 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc] disabled:opacity-35 sm:col-span-3"
+              >
+                创建本地资产
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Filter & Search Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {KIND_TABS.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setKindFilter(t.id)}
+                className={`rounded-full px-3 py-1 text-xs transition ${
+                  kindFilter === t.id
+                    ? "bg-[#004a77] font-medium text-[#c2e7ff]"
+                    : "bg-[#1e1f20] text-[#9aa0a6] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-full bg-[#1e1f20] p-0.5">
+              {SOURCE_TABS.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => setSourceFilter(s.id)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] transition ${
+                    sourceFilter === s.id
+                      ? "bg-[#282a2c] font-medium text-[#e3e3e3]"
+                      : "text-[#8e918f] hover:text-[#e3e3e3]"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-3 h-3.5 w-3.5 text-[#8e918f]" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索资产名称 / URI..."
+                className="w-48 rounded-full border border-white/[0.08] bg-[#1e1f20] py-1.5 pr-3 pl-8 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa]"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Assets Grid */}
+        {mergedAssets.length === 0 ? (
+          <div className="rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-10 text-center text-xs text-[#8e918f]">
+            没有匹配的资产。可以点击右上角「新建本地资产」或「管理源」接入社区资产。
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {mergedAssets.map((item) => (
+              <div
+                key={item.uri}
+                data-testid={`asset-card-${item.id}`}
+                className="flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-4 transition hover:border-white/[0.14]"
+              >
+                <div>
+                  <div className="mb-2.5 flex items-center justify-between gap-2 text-[10px]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-[#282a2c] px-2 py-0.5 font-medium text-[#e3e3e3]">
+                        {KIND_LABELS[item.kind]}
+                      </span>
+                      <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#9aa0a6]">
+                        {SOURCE_LABELS[item.source]}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[#6e7275]">v{item.version}</span>
+                  </div>
+
+                  <div className="text-sm font-medium text-[#e3e3e3]">{item.name}</div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#9aa0a6]">{item.description}</p>
+                </div>
+
+                <div className="mt-3.5 space-y-2 border-t border-white/[0.06] pt-2.5">
+                  <button
+                    onClick={() => void handleCopyUri(item.uri)}
+                    title="复制 asset:// URI"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-[#131314] px-2.5 py-1.5 font-mono text-[10px] text-[#c4c7c5] transition hover:bg-[#282a2c]"
+                  >
+                    <span className="truncate">{item.uri}</span>
+                    {copiedUri === item.uri ? (
+                      <Check className="h-3 w-3 shrink-0 text-[#81c995]" />
+                    ) : (
+                      <Copy className="h-3 w-3 shrink-0 text-[#6e7275]" />
+                    )}
+                  </button>
+
+                  <div className="flex items-center justify-between text-[10px] text-[#6e7275]">
+                    <span className="truncate">{item.license}</span>
+                    {item.builtin ? (
+                      <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#8e918f]">核心内置</span>
+                    ) : item.installed ? (
+                      <button
+                        onClick={() => void handleUninstall(item)}
+                        className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[#9aa0a6] hover:bg-[#311817] hover:text-[#f28b82]"
+                      >
+                        <Trash2 className="h-3 w-3" /> 移除
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => void handleInstallRemote(item)}
+                        className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
+                      >
+                        <Download className="h-3 w-3" /> 安装
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

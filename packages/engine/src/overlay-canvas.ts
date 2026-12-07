@@ -10,6 +10,7 @@ import {
   type SampledPolyline,
 } from "@mappie/geo";
 import type { MappieProject, Place, Route, Scene } from "@mappie/schema";
+import { renderBackgroundEffects } from "./effects-pipeline.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
 import type { ActiveVideoClip } from "./video-layer.js";
 
@@ -53,6 +54,7 @@ export interface OverlayRenderState {
   project: MappieProject;
   scene: Scene;
   localSec: number;
+  timeSec?: number;
   widthKm: number;
   activeRoutes: ActiveRouteState[];
   activePips?: ActivePipState[];
@@ -200,6 +202,32 @@ export function renderOverlay2D(
   ctx.clearRect(0, 0, width, height);
 
   const { project, scene, editorHints } = state;
+  const mergedEffects = [...(project.effects ?? []), ...(scene.effects ?? [])];
+  if (mergedEffects.length > 0) {
+    renderBackgroundEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);
+  }
+
+  const transform = scene.transform;
+  const hasTransform = Boolean(
+    transform &&
+      (transform.x !== 0 ||
+        transform.y !== 0 ||
+        transform.scale !== 1 ||
+        transform.rotationDeg !== 0 ||
+        transform.opacity !== 1),
+  );
+  if (hasTransform && transform) {
+    ctx.save();
+    ctx.globalAlpha = transform.opacity;
+    ctx.translate(width * 0.5 + transform.x, height * 0.5 + transform.y);
+    if (transform.rotationDeg !== 0) {
+      ctx.rotate((transform.rotationDeg * Math.PI) / 180);
+    }
+    if (transform.scale !== 1) {
+      ctx.scale(transform.scale, transform.scale);
+    }
+    ctx.translate(-width * 0.5, -height * 0.5);
+  }
   const { lon0, lat0 } = project.map.projection;
   const isParchment = project.map.stylePreset === "parchment-antique";
   const is25D = project.meta.renderMode === "2.5d";
@@ -332,8 +360,13 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  // 1c. Subtle camera keyframe trajectory path when enabled
-  if (editorHints?.showCameraPath && state.activeCameraKeyframes && state.activeCameraKeyframes.length >= 2) {
+  // 1c. Subtle camera keyframe trajectory path when enabled (map projects only)
+  if (
+    project.map.enabled !== false &&
+    editorHints?.showCameraPath &&
+    state.activeCameraKeyframes &&
+    state.activeCameraKeyframes.length >= 2
+  ) {
     ctx.save();
     ctx.strokeStyle = "rgba(232, 200, 122, 0.45)";
     ctx.setLineDash([5 * scale, 5 * scale]);
@@ -711,6 +744,10 @@ export function renderOverlay2D(
         ctx.strokeRect(box.x - 3, box.y - 2, box.width + 6, box.height + 4);
       }
     }
+    ctx.restore();
+  }
+
+  if (hasTransform) {
     ctx.restore();
   }
 

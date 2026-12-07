@@ -227,6 +227,28 @@ async function main() {
     writeFileSync(join(outDir, "m5-00-gemini-project-hub.png"), Buffer.from(shotHub.data, "base64"));
     console.log("Saved m5-00-gemini-project-hub.png");
 
+    // 1a. Switch to Assets Hub tab -> verify built-in transitions, effects, geopacks & capture screenshot
+    await cdp.evalJS(`document.querySelector('[data-testid="hub-tab-assets"]').click()`);
+    await new Promise((r) => setTimeout(r, 300));
+    const assetsHubCheck = await cdp.evalJS(`({
+      hasHub: Boolean(document.querySelector('[data-testid="assets-hub"]')),
+      hasCrossfade: Boolean(document.querySelector('[data-testid="asset-card-transition-crossfade"]')),
+      hasTechGrid: Boolean(document.querySelector('[data-testid="asset-card-effect-tech-grid"]')),
+      hasEastAsia: Boolean(document.querySelector('[data-testid="asset-card-geopack-east-asia"]')),
+    })`);
+    assert(
+      assetsHubCheck.hasHub &&
+        assetsHubCheck.hasCrossfade &&
+        assetsHubCheck.hasTechGrid &&
+        assetsHubCheck.hasEastAsia,
+      `Gemini Assets Hub verification failed: ${JSON.stringify(assetsHubCheck)}`,
+    );
+    const shotAssetsHub = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(outDir, "m5-00c-gemini-assets-hub.png"), Buffer.from(shotAssetsHub.data, "base64"));
+    console.log("Saved m5-00c-gemini-assets-hub.png");
+    await cdp.evalJS(`document.querySelector('[data-testid="hub-tab-projects"]').click()`);
+    await new Promise((r) => setTimeout(r, 200));
+
     // 1b. Click Blank Studio template -> verify instant non-map studio canvas -> return to Hub -> check Recent Projects
     await cdp.evalJS(`document.querySelector('[data-testid="hub-template-blank-studio"]').click()`);
     await new Promise((r) => setTimeout(r, 350));

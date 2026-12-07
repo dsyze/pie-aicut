@@ -1,4 +1,5 @@
 mod agent_bridge;
+mod assets;
 mod audio_mix;
 mod audio_qc;
 mod export;
@@ -33,6 +34,14 @@ pub fn run() {
             project_io::load_xinhai_sample,
             agent_bridge::get_bridge_info,
             agent_bridge::agent_bridge_respond,
+            assets::assets_scan_installed,
+            assets::assets_get_root_dir,
+            assets::assets_list_registries,
+            assets::assets_save_registries,
+            assets::assets_fetch_registry,
+            assets::assets_create_local,
+            assets::assets_install_remote,
+            assets::assets_delete_installed,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pie AICut");

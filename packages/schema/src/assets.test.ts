@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import {
+  AssetManifestSchema,
+  BUILTIN_OFFICIAL_ASSETS,
+  MappieProjectSchema,
+  RegistryIndexSchema,
+  createAiScienceDemoProject,
+  createBlankStudioProject,
+  parseAssetUri,
+} from "./index.js";
+
+describe("Asset Management Schema & Optional Map Defaults", () => {
+  it("parses asset:// URIs across official, local, and community namespaces", () => {
+    expect(parseAssetUri("asset://official/transition-crossfade")).toEqual({
+      source: "official",
+      id: "transition-crossfade",
+      version: undefined,
+    });
+    expect(parseAssetUri("asset://community/alice/retro-crt@1.2.0")).toEqual({
+      source: "community",
+      namespace: "alice",
+      id: "retro-crt",
+      version: "1.2.0",
+    });
+    expect(parseAssetUri("https://example.com/bad")).toBeNull();
+  });
+
+  it("validates built-in official asset catalog and remote registry index", () => {
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBeGreaterThanOrEqual(15);
+    for (const item of BUILTIN_OFFICIAL_ASSETS) {
+      expect(() => AssetManifestSchema.parse(item)).not.toThrow();
+    }
+    const idx = RegistryIndexSchema.parse({
+      registryId: "community-demo",
+      name: "Community Pack",
+      assets: [BUILTIN_OFFICIAL_ASSETS[0]],
+    });
+    expect(idx.assets).toHaveLength(1);
+  });
+
+  it("defaults omitted map to disabled non-map studio canvas and preserves effects/transitions", () => {
+    const minimalProject = MappieProjectSchema.parse({
+      schemaVersion: 1,
+      meta: { id: "no-map", title: "纯通用视频工程" },
+      effects: [{ asset: "asset://official/effect-vignette", params: { strength: 0.4 } }],
+      scenes: [
+        {
+          id: "S01",
+          voice: { durationSec: 5 },
+          camera: [{ at: { pct: 0 }, center: [0, 0], widthKm: 1000 }],
+          transitionOut: { asset: "asset://official/transition-fade-black", durationSec: 0.6 },
+        },
+      ],
+    });
+    expect(minimalProject.map.enabled).toBe(false);
+    expect(minimalProject.effects?.[0]?.asset).toBe("asset://official/effect-vignette");
+    expect(minimalProject.scenes[0]?.transitionOut?.asset).toBe("asset://official/transition-fade-black");
+
+    expect(createBlankStudioProject().map.enabled).toBe(false);
+    expect(createAiScienceDemoProject().map.enabled).toBe(false);
+  });
+});

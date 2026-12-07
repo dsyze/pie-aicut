@@ -215,17 +215,18 @@ async function main() {
     assert(readyStatus, "Engine did not become ready");
     console.log("Engine ready:", readyStatus);
 
-    // 1. Load AI Science sample via debug hook
+    // 1. Load AI Science sample via debug hook (now mapless: 0 DEM tiles, instant launch)
     await cdp.evalJS(`window.__mappieDebug.loadSample('ai-science')`);
     await new Promise((r) => setTimeout(r, 300));
-    // Wait until loaded again (408 tiles from local cache)
     for (let i = 0; i < 60; i++) {
       const st = await cdp.evalJS(`window.__mappieDebug.getProjectSummary()`);
       if (st?.scenes === 3) break;
       await new Promise((r) => setTimeout(r, 250));
     }
     const aiSummary = await cdp.evalJS(`window.__mappieDebug.getProjectSummary()`);
+    const aiEngineStatus = await cdp.evalJS(`window.__mappieDebug.getStatus()`);
     assert(aiSummary.scenes === 3, `Expected 3 AI Science scenes, got ${aiSummary.scenes}`);
+    assert(aiEngineStatus.tileCount === 0, `Expected 0 DEM tiles for mapless AI Science demo, got ${aiEngineStatus.tileCount}`);
 
     // 2. Capture flow-steps scene at S01 mid-progress (t = 6.5s)
     await cdp.evalJS(`window.__mappieDebug.renderAt(6.5)`);
@@ -240,6 +241,13 @@ async function main() {
     const shot2 = await cdp.send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(outDir, "m7-02-ai-science-formula-and-bars.png"), Buffer.from(shot2.data, "base64"));
     console.log("Saved m7-02-ai-science-formula-and-bars.png");
+
+    // 3b. Capture wipe-left scene transition in mid-flight between S02 and S03 (t = 18.88s)
+    await cdp.evalJS(`window.__mappieDebug.renderAt(18.88)`);
+    await new Promise((r) => setTimeout(r, 250));
+    const shotTransition = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(outDir, "m7-02b-ai-science-wipe-transition.png"), Buffer.from(shotTransition.data, "base64"));
+    console.log("Saved m7-02b-ai-science-wipe-transition.png");
 
     // 4. Inject a new MotionGraphics card via MCP `upsert_motion_card` on S03 (`t = 24.0s`)
     const patchRpc = await callMcp(mcpUrl, 1, "tools/call", {

@@ -239,3 +239,84 @@ export async function ensureVideoProxy(sourcePath: string): Promise<ProxyResult>
   }
   return invoke<ProxyResult>("ensure_video_proxy", { sourcePath });
 }
+
+export interface InstalledDiskAssetDto {
+  source: "official" | "local" | "community";
+  namespace?: string | null;
+  uri: string;
+  localPath: string;
+  manifest: Record<string, unknown>;
+}
+
+export interface RegistrySourceDto {
+  id: string;
+  name: string;
+  url: string;
+  kind: "official" | "community";
+  enabled: boolean;
+}
+
+export async function tauriScanInstalledAssets(): Promise<InstalledDiskAssetDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<InstalledDiskAssetDto[]>("assets_scan_installed");
+}
+
+export async function tauriGetAssetsRootDir(): Promise<string> {
+  if (!isTauriRuntime()) return "~/.pie-aicut/assets";
+  return invoke<string>("assets_get_root_dir");
+}
+
+export async function tauriListRegistries(): Promise<RegistrySourceDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<RegistrySourceDto[]>("assets_list_registries");
+}
+
+export async function tauriSaveRegistries(registries: RegistrySourceDto[]): Promise<RegistrySourceDto[]> {
+  if (!isTauriRuntime()) return registries;
+  return invoke<RegistrySourceDto[]>("assets_save_registries", { registries });
+}
+
+export async function tauriFetchRegistry(url: string): Promise<unknown> {
+  if (!isTauriRuntime()) {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return resp.json();
+  }
+  return invoke<unknown>("assets_fetch_registry", { url });
+}
+
+export async function tauriCreateLocalAsset(
+  manifest: Record<string, unknown>,
+  files: Array<{ name: string; content: string }> = [],
+): Promise<InstalledDiskAssetDto> {
+  return invoke<InstalledDiskAssetDto>("assets_create_local", { manifest, files });
+}
+
+export async function tauriInstallRemoteAsset(payload: {
+  source: "official" | "community";
+  namespace?: string;
+  manifest: Record<string, unknown>;
+  downloadUrl?: string;
+  expectedSha256?: string;
+}): Promise<InstalledDiskAssetDto> {
+  return invoke<InstalledDiskAssetDto>("assets_install_remote", {
+    source: payload.source,
+    namespace: payload.namespace ?? null,
+    manifest: payload.manifest,
+    downloadUrl: payload.downloadUrl ?? null,
+    expectedSha256: payload.expectedSha256 ?? null,
+  });
+}
+
+export async function tauriDeleteInstalledAsset(
+  source: "official" | "local" | "community",
+  id: string,
+  namespace?: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("assets_delete_installed", {
+    source,
+    id,
+    namespace: namespace ?? null,
+  });
+}

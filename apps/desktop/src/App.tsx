@@ -26,9 +26,12 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  FolderKanban,
+  Package,
   PanelRightOpen,
 } from "lucide-react";
 import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBridgeModal";
+import { AssetsHub } from "./components/AssetsHub";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { GeminiSparkle } from "./components/GeminiSparkle";
@@ -39,10 +42,16 @@ import { ProjectHub } from "./components/ProjectHub";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
 import {
-  executeAgentBridgeCommand,
+  executeAgentBridgeCommandAsync,
   type AgentBridgeHost,
   type BridgeActivityEntry,
 } from "./editor/agent-bridge";
+import {
+  createLocalAsset,
+  filterAssets,
+  installAssetFromSource,
+  listInstalledAssets,
+} from "./editor/asset-manager";
 import {
   loadRecentProjects,
   parseRecentProject,
@@ -185,6 +194,7 @@ export default function App() {
   const dragRef = useRef<DragInteraction>(null);
 
   const [view, setView] = useState<AppView>("hub");
+  const [hubTab, setHubTab] = useState<"projects" | "assets">("projects");
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(() => loadRecentProjects());
 
   const [history, setHistory] = useState<HistoryState<MappieProject>>(() =>
@@ -297,18 +307,18 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine) return;
     engine.setEditorHints({
-      selectedPlaceId: selection.kind === "place" ? selection.placeId : null,
-      selectedRouteId: selection.kind === "route" ? selection.routeId : null,
-      draftRoutePoints,
-      draftRouteCursor,
+      selectedPlaceId: workspaceMode === "edit" && selection.kind === "place" ? selection.placeId : null,
+      selectedRouteId: workspaceMode === "edit" && selection.kind === "route" ? selection.routeId : null,
+      draftRoutePoints: workspaceMode === "edit" ? draftRoutePoints : [],
+      draftRouteCursor: workspaceMode === "edit" ? draftRouteCursor : null,
       draftRouteFaction: activeFactionId,
       draftRouteKind,
-      hoveredRegionName,
-      showCameraPath,
+      hoveredRegionName: workspaceMode === "edit" ? hoveredRegionName : null,
+      showCameraPath: workspaceMode === "edit" && showCameraPath,
       activeAspect: aspectMode,
     });
     setStatus(engine.getStatus());
-  }, [selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, aspectMode]);
+  }, [workspaceMode, selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, aspectMode]);
 
   useEffect(() => {
     if (!ready) return;
@@ -967,7 +977,7 @@ export default function App() {
       toastTimer = window.setTimeout(() => setAgentToast(null), 4500);
     };
 
-    const runCommand = (command: string, params: Record<string, unknown>) => {
+    const runCommand = async (command: string, params: Record<string, unknown>) => {
       const host: AgentBridgeHost = {
         getProject: () => historyRef.current.present,
         commitProject: (next) => {
@@ -1019,9 +1029,15 @@ export default function App() {
         },
         getAspectMode: () => aspectRef.current,
         getWorkspaceMode: () => workspaceModeRef.current,
+        listAssets: async (opts) => {
+          const all = await listInstalledAssets();
+          return filterAssets(all, opts);
+        },
+        installAsset: (input) => installAssetFromSource(input),
+        createLocalAsset: (manifest, files) => createLocalAsset(manifest, files),
       };
 
-      const res = executeAgentBridgeCommand(command, params, host);
+      const res = await executeAgentBridgeCommandAsync(command, params, host);
       const ts = new Date().toLocaleTimeString("zh-CN", { hour12: false });
       setBridgeActivities((prev) => [
         {
@@ -1043,7 +1059,7 @@ export default function App() {
       let unlisten: (() => void) | null = null;
       void (async () => {
         unlisten = await listenBridgeRequests(async (req) => {
-          const res = runCommand(req.command, req.params ?? {});
+          const res = await runCommand(req.command, req.params ?? {});
           await respondToBridgeRequest({
             requestId: req.requestId,
             ok: res.ok,
@@ -1090,7 +1106,7 @@ export default function App() {
             command: string;
             params: Record<string, unknown>;
           };
-          const res = runCommand(job.command, job.params ?? {});
+          const res = await runCommand(job.command, job.params ?? {});
           await fetch("/__bridge/reply", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1402,6 +1418,7 @@ export default function App() {
               setPlaying(false);
               viewRef.current = "hub";
               setView("hub");
+              setHubTab("projects");
             }}
             className="flex shrink-0 items-center gap-2 rounded-full py-1 pr-2 text-left transition hover:opacity-90"
             title="返回项目大厅"
@@ -1409,6 +1426,33 @@ export default function App() {
             <GeminiSparkle className="h-5 w-5 shrink-0" />
             <span className="text-[15px] font-semibold tracking-tight text-[#e3e3e3]">Pie AICut</span>
           </button>
+
+          {view === "hub" && (
+            <div className="ml-2 flex items-center rounded-full bg-[#1e1f20] p-0.5 text-xs">
+              <button
+                data-testid="hub-tab-projects"
+                onClick={() => setHubTab("projects")}
+                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 font-medium transition ${
+                  hubTab === "projects"
+                    ? "bg-[#282a2c] text-[#e3e3e3]"
+                    : "text-[#8e918f] hover:text-[#e3e3e3]"
+                }`}
+              >
+                <FolderKanban className="h-3.5 w-3.5" /> 项目
+              </button>
+              <button
+                data-testid="hub-tab-assets"
+                onClick={() => setHubTab("assets")}
+                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 font-medium transition ${
+                  hubTab === "assets"
+                    ? "bg-[#282a2c] text-[#e3e3e3]"
+                    : "text-[#8e918f] hover:text-[#e3e3e3]"
+                }`}
+              >
+                <Package className="h-3.5 w-3.5" /> 资产库
+              </button>
+            </div>
+          )}
 
           {view === "studio" && (
             <>
@@ -1488,8 +1532,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Project Hub (Default Start Screen) */}
-      {view === "hub" && (
+      {/* Project Hub / Assets Hub (Default Start Screen) */}
+      {view === "hub" && hubTab === "projects" && (
         <ProjectHub
           recentProjects={recentProjects}
           bridgePort={bridgeInfo?.port ?? 17420}
@@ -1501,6 +1545,8 @@ export default function App() {
           getOpenNoteCount={countOpenNotesInStorage}
         />
       )}
+
+      {view === "hub" && hubTab === "assets" && <AssetsHub />}
 
       {/* Main Studio Workspace (Kept mounted so WebGPU & AI Bridge remain live across Hub <-> Studio) */}
       <div className={view === "studio" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>

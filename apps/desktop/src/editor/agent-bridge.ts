@@ -1,10 +1,15 @@
 import {
+  BUILTIN_OFFICIAL_ASSETS,
   computeProjectTimeline,
   evaluateTimelineV2,
   findSceneAtTime,
   MappieProjectSchema,
   upcastV1ToV2,
+  type AssetKind,
+  type AssetRecord,
+  type AssetSource,
   type CameraKeyframe,
+  type EffectItem,
   type Faction,
   type LabelOffset,
   type MappieProject,
@@ -57,6 +62,7 @@ export type ProjectPatchOp =
     }
   | { op: "upsert_motion_card"; sceneId: string; card: MotionCardItem }
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
+  | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "replace_project"; project: MappieProject };
 
 export interface BridgeActivityEntry {
@@ -98,6 +104,18 @@ export interface AgentBridgeHost {
   renderAt: (timeSec: number) => number;
   getAspectMode: () => "16:9" | "9:16";
   getWorkspaceMode: () => "review" | "edit";
+  listAssets?: (opts?: { kind?: AssetKind; source?: AssetSource; query?: string }) => Promise<AssetRecord[]> | AssetRecord[];
+  installAsset?: (input: {
+    source?: "official" | "community";
+    namespace?: string;
+    manifest: Record<string, unknown>;
+    downloadUrl?: string;
+    sha256?: string;
+  }) => Promise<AssetRecord>;
+  createLocalAsset?: (
+    manifest: Record<string, unknown>,
+    files?: Array<{ name: string; content: string }>,
+  ) => Promise<AssetRecord>;
 }
 
 export function applyProjectPatchOps(
@@ -180,6 +198,11 @@ export function applyProjectPatchOps(
             ? { ...sc, motionCards: (sc.motionCards ?? []).filter((c) => c.id !== op.cardId) }
             : sc,
         ),
+      };
+    } else if (op.op === "set_project_effects") {
+      cur = {
+        ...cur,
+        effects: op.effects,
       };
     } else if (op.op === "replace_project") {
       cur = op.project;
@@ -426,5 +449,105 @@ export function executeAgentBridgeCommand(
     };
   }
 
+  if (command === "assets_list") {
+    const kind = typeof params.kind === "string" ? (params.kind as AssetKind) : undefined;
+    const source = typeof params.source === "string" ? (params.source as AssetSource) : undefined;
+    const query = typeof params.query === "string" ? params.query.trim().toLowerCase() : "";
+    const filtered = BUILTIN_OFFICIAL_ASSETS.filter((a) => {
+      if (kind && a.kind !== kind) return false;
+      if (source && a.source !== source) return false;
+      if (query && !`${a.id} ${a.name} ${a.description} ${a.tags.join(" ")}`.toLowerCase().includes(query)) {
+        return false;
+      }
+      return true;
+    });
+    return {
+      ok: true,
+      data: { count: filtered.length, assets: filtered },
+      summary: `列出可用资产 (${filtered.length} 项)`,
+    };
+  }
+
   return { ok: false, error: `未知 Bridge 指令: ${command}` };
+}
+
+export async function executeAgentBridgeCommandAsync(
+  command: string,
+  params: Record<string, unknown>,
+  host: AgentBridgeHost,
+): Promise<{ ok: true; data: unknown; summary: string } | { ok: false; error: string }> {
+  if (command === "assets_list" && host.listAssets) {
+    try {
+      const kind = typeof params.kind === "string" ? (params.kind as AssetKind) : undefined;
+      const source = typeof params.source === "string" ? (params.source as AssetSource) : undefined;
+      const query = typeof params.query === "string" ? params.query : undefined;
+      const assets = await host.listAssets({ kind, source, query });
+      return {
+        ok: true,
+        data: { count: assets.length, assets },
+        summary: `查询资产库 (${assets.length} 项)`,
+      };
+    } catch (err) {
+      return { ok: false, error: `查询资产库失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "assets_install" && host.installAsset) {
+    try {
+      const manifest = params.manifest as Record<string, unknown> | undefined;
+      if (!manifest || typeof manifest !== "object") {
+        return { ok: false, error: "缺少 manifest 对象" };
+      }
+      const installed = await host.installAsset({
+        source: params.source === "official" ? "official" : "community",
+        namespace: typeof params.namespace === "string" ? params.namespace : undefined,
+        manifest,
+        downloadUrl: typeof params.downloadUrl === "string" ? params.downloadUrl : undefined,
+        sha256: typeof params.sha256 === "string" ? params.sha256 : undefined,
+      });
+      return {
+        ok: true,
+        data: installed,
+        summary: `安装资产 ${installed.uri}`,
+      };
+    } catch (err) {
+      return { ok: false, error: `安装资产失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "assets_create_local" && host.createLocalAsset) {
+    try {
+      const rawManifest = params.manifest as Record<string, unknown> | undefined;
+      const manifest =
+        rawManifest && typeof rawManifest === "object"
+          ? rawManifest
+          : typeof params.id === "string" && typeof params.kind === "string"
+            ? {
+                id: params.id,
+                name: params.name ?? params.id,
+                kind: params.kind,
+                version: params.version ?? "1.0.0",
+                description: params.description ?? "",
+                license: params.license ?? "GPL-3.0-or-later",
+                tags: Array.isArray(params.tags) ? params.tags : [],
+              }
+            : undefined;
+      if (!manifest || typeof manifest !== "object") {
+        return { ok: false, error: "缺少 manifest 对象" };
+      }
+      const files = Array.isArray(params.files)
+        ? (params.files as Array<{ name: string; content: string }>)
+        : [];
+      const created = await host.createLocalAsset(manifest, files);
+      return {
+        ok: true,
+        data: created,
+        summary: `创建本地资产 ${created.uri}`,
+      };
+    } catch (err) {
+      return { ok: false, error: `创建本地资产失败: ${String(err)}` };
+    }
+  }
+
+  return executeAgentBridgeCommand(command, params, host);
 }

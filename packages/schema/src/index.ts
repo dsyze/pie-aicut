@@ -154,6 +154,29 @@ export const VideoClipOverlaySchema = z.object({
 });
 export type VideoClipOverlay = z.infer<typeof VideoClipOverlaySchema>;
 
+export const TransformSpecSchema = z.object({
+  x: z.number().default(0),
+  y: z.number().default(0),
+  scale: z.number().min(0.1).max(10).default(1),
+  rotationDeg: z.number().min(-360).max(360).default(0),
+  opacity: z.number().min(0).max(1).default(1),
+});
+export type TransformSpec = z.infer<typeof TransformSpecSchema>;
+
+export const SceneTransitionSchema = z.object({
+  asset: z.string().min(1).default("asset://official/transition-crossfade"),
+  durationSec: z.number().min(0.05).max(4).default(0.5),
+  params: z.record(z.string(), z.unknown()).default({}),
+});
+export type SceneTransition = z.infer<typeof SceneTransitionSchema>;
+
+export const EffectItemSchema = z.object({
+  asset: z.string().min(1),
+  enabled: z.boolean().default(true),
+  params: z.record(z.string(), z.unknown()).default({}),
+});
+export type EffectItem = z.infer<typeof EffectItemSchema>;
+
 export const SceneSchema = z.object({
   id: z.string().min(1),
   title: z.string().default(""),
@@ -175,6 +198,9 @@ export const SceneSchema = z.object({
   pip: z.array(PipEventSchema).default([]),
   motionCards: z.array(MotionCardItemSchema).optional(),
   videoClips: z.array(VideoClipOverlaySchema).optional(),
+  transform: TransformSpecSchema.optional(),
+  transitionOut: SceneTransitionSchema.optional(),
+  effects: z.array(EffectItemSchema).optional(),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
@@ -193,6 +219,46 @@ export const AudioConfigSchema = z.object({
 });
 export type AudioConfig = z.infer<typeof AudioConfigSchema>;
 
+const MapLayerConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  geopack: z.string().optional(),
+  projection: ProjectionSchema,
+  bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  elevation: ElevationConfigSchema,
+  lighting: LightingConfigSchema,
+  stylePreset: StylePresetSchema.default("mappie-classic-dark"),
+  rivers: z
+    .object({
+      enabled: z.boolean().default(true),
+      minScaleRank: z.number().int().min(1).max(12).default(7),
+    })
+    .default({ enabled: true, minScaleRank: 7 }),
+  inset: z
+    .object({
+      enabled: z.boolean().default(false),
+      preset: z.enum(["south-china-sea", "custom"]).default("south-china-sea"),
+      position: z.enum(["bottom-left", "bottom-right"]).default("bottom-left"),
+      linkedRegionId: z.string().optional(),
+    })
+    .default({ enabled: false, preset: "south-china-sea", position: "bottom-left" }),
+});
+
+const DEFAULT_DISABLED_MAP = {
+  enabled: false,
+  projection: { type: "laea" as const, lon0: 104.5, lat0: 35.0 },
+  bounds: [72, 16, 136, 54] as [number, number, number, number],
+  elevation: { source: "terrarium" as const, exaggeration: 2.0, reliefHeightKm: 20.0 },
+  lighting: {
+    sunAzimuthDeg: 315,
+    sunAltitudeDeg: 35,
+    shadowSoftness: 0.45,
+    ambientOcclusion: 0.55,
+  },
+  stylePreset: "mappie-classic-dark" as const,
+  rivers: { enabled: false, minScaleRank: 7 },
+  inset: { enabled: false, preset: "south-china-sea" as const, position: "bottom-left" as const },
+};
+
 export const MappieProjectSchema = z.object({
   schemaVersion: z.literal(1),
   meta: z.object({
@@ -203,38 +269,19 @@ export const MappieProjectSchema = z.object({
     resolution: z.tuple([z.number().int().positive(), z.number().int().positive()]).default([1920, 1080]),
     renderMode: z.enum(["2d", "2.5d"]).default("2d"),
   }),
-  map: z.object({
-    enabled: z.boolean().default(true),
-    projection: ProjectionSchema,
-    bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
-    elevation: ElevationConfigSchema,
-    lighting: LightingConfigSchema,
-    stylePreset: StylePresetSchema.default("mappie-classic-dark"),
-    rivers: z
-      .object({
-        enabled: z.boolean().default(true),
-        minScaleRank: z.number().int().min(1).max(12).default(7),
-      })
-      .default({ enabled: true, minScaleRank: 7 }),
-    inset: z
-      .object({
-        enabled: z.boolean().default(false),
-        preset: z.enum(["south-china-sea", "custom"]).default("south-china-sea"),
-        position: z.enum(["bottom-left", "bottom-right"]).default("bottom-left"),
-        linkedRegionId: z.string().optional(),
-      })
-      .default({ enabled: false, preset: "south-china-sea", position: "bottom-left" }),
-  }),
+  map: MapLayerConfigSchema.default(DEFAULT_DISABLED_MAP),
   factions: z.record(z.string(), FactionSchema).default({}),
   places: z.array(PlaceSchema).default([]),
   routes: z.array(RouteSchema).default([]),
   media: z.array(MediaItemSchema).default([]),
+  effects: z.array(EffectItemSchema).optional(),
   scenes: z.array(SceneSchema).min(1),
   audio: AudioConfigSchema.default({ targetLufs: -14.0, truePeakDb: -1.5 }),
 });
 
 export type MappieProject = z.infer<typeof MappieProjectSchema>;
 
+export * from "./assets.js";
 export * from "./timing.js";
 export * from "./starter.js";
 export * from "./v2.js";

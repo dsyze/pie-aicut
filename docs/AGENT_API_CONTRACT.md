@@ -54,10 +54,13 @@
 | `review_mark_resolved` | `POST /api/review/notes/{noteId}/resolve` | `noteId`、`reply`（修改说明）、`status`（默认 `"resolved"`，可选 `"open" \| "approved"`） | 更新后的 `ReviewNote` 对象 |
 | `qc_check` | `GET /api/qc?t=10` | `timeSec`（可选，REST 为 `t`） | `{ collisionCount, polyphoneCount, highRiskCount, polyphones }` |
 | `project_export_v2` | `GET /api/project/v2` | 无 | Schema v2 多轨对象与已求值的 DAG 时间轴 |
+| `assets_list` | `GET /api/assets?kind=&source=&q=` | `kind`（`template\|geopack\|motion\|transition\|effect\|media\|theme`）、`source`（`official\|local\|community`）、`q` | `{ count, assets: AssetRecord[] }`（含 `asset://` URI 与 `paramsSchema`） |
+| `assets_install` | `POST /api/assets/install` | `{ source?: "official"\|"community", namespace?, manifest, downloadUrl?, sha256? }` | 安装后的 `AssetRecord`（写入 `~/.pie-aicut/assets/` 并做 SHA-256 校验） |
+| `assets_create_local` | `POST /api/assets/local` | `{ manifest, files?: Array<{ name, content }> }` | 在 `~/.pie-aicut/assets/local/<id>/` 新建的可复用 `AssetRecord` |
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 9 个工具的 JSON Schema
+- `tools/list` → 返回以上全部 12 个工具的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -82,7 +85,7 @@ type ProjectPatchOp =
   // 3. 向指定场次新增城市地名
   | { op: "add_place"; sceneId: string; place: { id: string; name: string; lon: number; lat: number; tier?: string; labelOffset?: "right" | "left" | "top" | "bottom" } }
 
-  // 4. 修改场次配置（title, yearLabel, dateLabel, leadSec, tailSec, voice, visiblePlaces, territoryChanges, routeEvents, pipEvents, motionCards, videoClips 等）
+  // 4. 修改场次配置（title, yearLabel, dateLabel, leadSec, tailSec, voice, visiblePlaces, territoryChanges, routeEvents, pip, motionCards, videoClips, transform, transitionOut, effects 等）
   | { op: "update_scene"; sceneId: string; patch: Record<string, unknown> }
 
   // 5. 修改场次镜头关键帧（ease: "linear"|"easeInOutCubic"; pitchDeg: 0..70; bearingDeg: -180..180）
@@ -100,9 +103,16 @@ type ProjectPatchOp =
   // 9. 删除指定动效卡片
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
 
-  // 10. 整体替换工程（用于载入 AI 新生成的完整 project.mappie.json；非地图视频可设 map.enabled: false 秒开纯暗色画布）
+  // 10. 设置全局后处理特效栈（例如暗角、胶片颗粒、科技网格、历史暖调、赛博色差）
+  | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown> }> }
+
+  // 11. 整体替换工程（非地图视频省略 map 或设 map.enabled: false 即可秒开纯暗色画布）
   | { op: "replace_project"; project: Record<string, unknown> };
 ```
+
+### 常用内置转场 & 特效资产 URI（可通过 `assets_list` 动态查最新参数）
+- **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`
+- **特效 (`project.effects` / `scene.effects`)**：`asset://official/effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`
 
 ---
 

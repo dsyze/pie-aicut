@@ -158,13 +158,14 @@ export function createAiScienceDemoProject(): MappieProject {
     schemaVersion: 1,
     meta: {
       id: "ai-science-transformer",
-      title: "AI 科普演示：Transformer 为什么需要注意力机制（Mixed WebGPU + Motion + Video）",
+      title: "AI 科普演示：Transformer 为什么需要注意力机制",
       fps: 30,
       aspect: "16:9",
       resolution: [1920, 1080],
       renderMode: "2d",
     },
     map: {
+      enabled: false,
       projection: { type: "laea", lon0: 105.0, lat0: 35.0 },
       bounds: [73.0, 18.0, 135.0, 54.0],
       elevation: { source: "terrarium", exaggeration: 3.4, reliefHeightKm: 24.0 },
@@ -178,34 +179,28 @@ export function createAiScienceDemoProject(): MappieProject {
       rivers: { enabled: false, minScaleRank: 7 },
       inset: { enabled: false, preset: "south-china-sea", position: "bottom-left" },
     },
-    factions: {
-      ai: { name: "Transformer 并行路径", fill: "#3f9a8c", stroke: "#86d0c2", legend: false },
-    },
-    places: [
-      { id: "bj_node", name: "算力集群A（北京）", lon: 116.4, lat: 39.9, tier: "capital" },
-      { id: "sh_node", name: "算力集群B（上海）", lon: 121.47, lat: 31.23, tier: "major" },
-      { id: "cd_node", name: "数据节点（成都）", lon: 104.07, lat: 30.67, tier: "major" },
-    ],
-    routes: [
+    factions: {},
+    places: [],
+    routes: [],
+    media: [],
+    effects: [
       {
-        id: "r_attn_mesh",
-        kind: "attack",
-        faction: "ai",
-        waypoints: [
-          [104.07, 30.67],
-          [116.4, 39.9],
-          [121.47, 31.23],
-        ],
-        widthPx: 4.5,
+        asset: "asset://official/effect-tech-grid",
+        enabled: true,
+        params: { opacity: 0.16, spacing: 56, color: "#a8c7fa" },
+      },
+      {
+        asset: "asset://official/effect-vignette",
+        enabled: true,
+        params: { strength: 0.34 },
       },
     ],
-    media: [],
     scenes: [
       {
         id: "S01",
         title: "并行注意力流水线",
-        yearLabel: "AI 科普",
-        dateLabel: "Transformer 核心原理",
+        yearLabel: "",
+        dateLabel: "",
         leadSec: 0.3,
         tailSec: 0.5,
         voice: {
@@ -220,8 +215,12 @@ export function createAiScienceDemoProject(): MappieProject {
           { at: { pct: 0 }, center: [108.0, 35.0], widthKm: 4200, pitchDeg: 0, ease: "easeInOutCubic" },
           { at: { pct: 1 }, center: [113.5, 34.0], widthKm: 3200, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
-        routeEvents: [{ routeId: "r_attn_mesh", from: { pct: 0.1 }, to: { pct: 0.9 } }],
-        visiblePlaces: ["bj_node", "sh_node", "cd_node"],
+        visiblePlaces: [],
+        transitionOut: {
+          asset: "asset://official/transition-crossfade",
+          durationSec: 0.55,
+          params: {},
+        },
         motionCards: [
           {
             id: "mc_hero",
@@ -256,8 +255,8 @@ export function createAiScienceDemoProject(): MappieProject {
       {
         id: "S02",
         title: "核心公式与路径复杂度对比",
-        yearLabel: "数学直觉",
-        dateLabel: "O(1) 最大信号路径",
+        yearLabel: "",
+        dateLabel: "",
         leadSec: 0.3,
         tailSec: 0.5,
         voice: {
@@ -272,7 +271,12 @@ export function createAiScienceDemoProject(): MappieProject {
           { at: { pct: 0 }, center: [113.5, 34.0], widthKm: 3200, pitchDeg: 0, ease: "easeInOutCubic" },
           { at: { pct: 1 }, center: [116.4, 35.5], widthKm: 2400, pitchDeg: 14, ease: "easeInOutCubic" },
         ],
-        visiblePlaces: ["bj_node", "sh_node"],
+        visiblePlaces: [],
+        transitionOut: {
+          asset: "asset://official/transition-wipe-left",
+          durationSec: 0.5,
+          params: { accentColor: "#a8c7fa" },
+        },
         motionCards: [
           {
             id: "mc_formula",
@@ -289,7 +293,7 @@ export function createAiScienceDemoProject(): MappieProject {
             accentColor: "#e8c87a",
             backdropDim: 0.62,
             from: { pct: 0.05 },
-            to: { pct: 0.96 },
+            to: { pct: 1.0 },
           },
           {
             id: "mc_bars",
@@ -304,15 +308,15 @@ export function createAiScienceDemoProject(): MappieProject {
             accentColor: "#3f9a8c",
             backdropDim: 0.0,
             from: { pct: 0.12 },
-            to: { pct: 0.96 },
+            to: { pct: 1.0 },
           },
         ],
       },
       {
         id: "S03",
         title: "极简内核实现与算力实测合成",
-        yearLabel: "工程实战",
-        dateLabel: "10 行矩阵核心",
+        yearLabel: "",
+        dateLabel: "",
         leadSec: 0.3,
         tailSec: 0.5,
         voice: {
@@ -327,7 +331,7 @@ export function createAiScienceDemoProject(): MappieProject {
           { at: { pct: 0 }, center: [116.4, 35.5], widthKm: 2400, pitchDeg: 14, ease: "easeInOutCubic" },
           { at: { pct: 1 }, center: [118.0, 32.0], widthKm: 1800, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
-        visiblePlaces: ["bj_node", "sh_node"],
+        visiblePlaces: [],
         motionCards: [
           {
             id: "mc_code",

@@ -197,6 +197,48 @@ const MCP_TOOLS_SCHEMA = [
       "Upcast the live project to multi-track Schema v2 and resolve all DAG semantic timing anchors (afterClip / captionKeyword).",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "assets_list",
+    description:
+      "List installed and available official, local, and community assets (transitions, effects, motion packs, geopacks, templates, media, themes) with their asset:// URIs and paramsSchema.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["template", "geopack", "motion", "transition", "effect", "media", "theme"] },
+        source: { type: "string", enum: ["official", "local", "community"] },
+        query: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "assets_install",
+    description:
+      "Install an official or community asset into the local Pie AICut asset store (~/.pie-aicut/assets/) with optional SHA-256 verification.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", enum: ["official", "community"], default: "community" },
+        namespace: { type: "string" },
+        manifest: { type: "object" },
+        downloadUrl: { type: "string" },
+        sha256: { type: "string" },
+      },
+      required: ["manifest"],
+    },
+  },
+  {
+    name: "assets_create_local",
+    description:
+      "Create or update a reusable local authored asset in ~/.pie-aicut/assets/local/<id>/ so it can be referenced via asset://local/<id>.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        manifest: { type: "object" },
+        files: { type: "array", items: { type: "object" } },
+      },
+      required: ["manifest"],
+    },
+  },
 ];
 
 function readBodyText(req: any): Promise<string> {
@@ -489,6 +531,25 @@ function agentBridgePreviewPlugin(): Plugin {
     }
     if (req.method === "GET" && path === "/api/project/v2") {
       const reply = await dispatchToBrowser("project_export_v2", {});
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "GET" && path === "/api/assets") {
+      const p: Record<string, unknown> = {};
+      if (u.searchParams.get("kind")) p.kind = u.searchParams.get("kind");
+      if (u.searchParams.get("source")) p.source = u.searchParams.get("source");
+      const qStr = u.searchParams.get("q") ?? u.searchParams.get("query");
+      if (qStr) p.query = qStr;
+      const reply = await dispatchToBrowser("assets_list", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "POST" && path === "/api/assets/install") {
+      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const reply = await dispatchToBrowser("assets_install", body);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "POST" && path === "/api/assets/local") {
+      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const reply = await dispatchToBrowser("assets_create_local", body);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
 

@@ -30,6 +30,7 @@ import {
   WebGPURenderer,
 } from "three/webgpu";
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
+import { renderPostEffects, renderSceneTransitionOverlay } from "./effects-pipeline.js";
 import type { ActiveMotionCard } from "./motion-graphics-layer.js";
 import {
   renderOverlay2D,
@@ -734,6 +735,7 @@ export class MapPieEngine {
         project: this.project,
         scene: timed.scene,
         localSec,
+        timeSec: this.currentTimeSec,
         widthKm: pose.widthKm,
         activeRoutes,
         activePips,
@@ -751,6 +753,46 @@ export class MapPieEngine {
       laeaToScreen,
       (lon, lat) => this.sampleElevKm(lon, lat),
     );
+
+    const mergedEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])];
+    if (mergedEffects.length > 0) {
+      renderPostEffects(this.overlayCtx, this.width, this.height, mergedEffects, this.currentTimeSec);
+    }
+
+    // Scene boundary transitions (outgoing at end of current scene, incoming at start after previous scene)
+    const prevTimed = timed.index > 0 ? this.timeline.scenes[timed.index - 1] : undefined;
+    const prevTransition = prevTimed?.scene.transitionOut;
+    if (prevTransition && prevTransition.durationSec > 0.01) {
+      const halfIn = Math.min(prevTransition.durationSec * 0.5, timed.durationSec * 0.45);
+      if (halfIn > 0.01 && localSec <= halfIn) {
+        renderSceneTransitionOverlay(
+          this.overlayCtx,
+          this.width,
+          this.height,
+          prevTransition,
+          "in",
+          localSec / halfIn,
+          this.currentTimeSec,
+        );
+      }
+    }
+
+    const outTransition = timed.scene.transitionOut;
+    if (outTransition && outTransition.durationSec > 0.01 && timed.index < this.timeline.scenes.length - 1) {
+      const halfOut = Math.min(outTransition.durationSec * 0.5, timed.durationSec * 0.45);
+      const remain = timed.durationSec - localSec;
+      if (halfOut > 0.01 && remain <= halfOut) {
+        renderSceneTransitionOverlay(
+          this.overlayCtx,
+          this.width,
+          this.height,
+          outTransition,
+          "out",
+          1 - remain / halfOut,
+          this.currentTimeSec,
+        );
+      }
+    }
     this.lastCollisions = ovRes.collisions;
     this.lastLabelAnchors = ovRes.labelAnchors;
     this.lastLabelBoxes = ovRes.labelBoxes;
