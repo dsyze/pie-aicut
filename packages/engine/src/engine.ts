@@ -198,6 +198,39 @@ export class MapPieEngine {
     this.timeline = computeProjectTimeline(project);
     this.manualOverride = null;
 
+    if (project.map.enabled === false) {
+      if (this.terrainMesh) {
+        this.threeScene.remove(this.terrainMesh);
+        this.terrainMesh.geometry.dispose();
+        this.terrainMesh = null;
+      }
+      this.terrainShader?.dispose();
+      this.terrainShader = null;
+      this.elevGrid = null;
+      this.threeScene.background = new Color("#131314");
+      this.territoryLayer.loadGeoJson(
+        null,
+        project.map.projection.lon0,
+        project.map.projection.lat0,
+        project.factions,
+        {},
+      );
+      this.renderAt(0);
+      return {
+        boundsKm: { minX: -1000, maxX: 1000, minY: -562.5, maxY: 562.5 },
+        lon0: project.map.projection.lon0,
+        lat0: project.map.projection.lat0,
+        width: 1,
+        height: 1,
+        rgba: new Uint8Array(4),
+        meters: new Float32Array(1),
+        sourceStatus: "offline-fallback",
+        tileCount: 0,
+        zoom: 0,
+      };
+    }
+
+    this.threeScene.background = new Color("#0b121c");
     const grid = await buildLaeaElevationGrid({
       boundsLonLat: project.map.bounds,
       lon0: project.map.projection.lon0,
@@ -260,7 +293,12 @@ export class MapPieEngine {
   syncProject(project: MappieProject): EngineStatus {
     this.project = project;
     this.timeline = computeProjectTimeline(project);
-    if (this.terrainShader) {
+    const mapEnabled = project.map.enabled !== false;
+    this.threeScene.background = new Color(mapEnabled ? "#0b121c" : "#131314");
+    if (this.terrainMesh) {
+      this.terrainMesh.visible = mapEnabled;
+    }
+    if (mapEnabled && this.terrainShader) {
       this.terrainShader.setLighting(project.map.lighting);
       this.terrainShader.setStyle(project.map.stylePreset);
       this.terrainShader.setElevationParams(
@@ -654,8 +692,8 @@ export class MapPieEngine {
       const span = Math.max(0.1, tTo - tFrom);
       const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
       const fadeSec = Math.min(0.3, span * 0.2);
-      const fadeIn = Math.min(1, (localSec - tFrom) / fadeSec);
-      const fadeOut = Math.min(1, (tTo - localSec) / fadeSec);
+      const fadeIn = tFrom <= 0.01 ? 1 : Math.min(1, (localSec - tFrom) / fadeSec);
+      const fadeOut = tTo >= timed.durationSec - 0.01 ? 1 : Math.min(1, (tTo - localSec) / fadeSec);
       activeMotionCards.push({
         card: mc,
         progress,

@@ -244,8 +244,20 @@ async function main() {
     await new Promise((r) => setTimeout(r, 350));
 
     // === Act as external AI Agent strictly via HTTP/MCP ===
+    const contractResp = await fetch(`${previewUrl}api/contract`);
+    assert(contractResp.ok, `GET /api/contract HTTP ${contractResp.status}`);
+    const contractCt = contractResp.headers.get("content-type") ?? "";
+    const contractText = await contractResp.text();
+    assert(
+      contractCt.includes("text/markdown") &&
+        contractText.includes("review_list_notes") &&
+        contractText.includes("project_apply_patch"),
+      "GET /api/contract returned invalid contract document",
+    );
+    console.log(`Contract endpoint verified (${contractText.length} chars)`);
+
     const initRpc = await callMcp(mcpUrl, 1, "initialize", {});
-    assert(initRpc.result?.serverInfo?.name === "mappie-studio", "MCP initialize failed");
+    assert(initRpc.result?.serverInfo?.name === "pie-aicut", "MCP initialize failed");
 
     const listRpc = await callMcp(mcpUrl, 2, "tools/list", {});
     const toolNames = (listRpc.result?.tools ?? []).map((t) => t.name);

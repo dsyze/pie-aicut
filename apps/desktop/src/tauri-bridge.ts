@@ -153,6 +153,8 @@ export interface BridgeInfo {
   url: string;
   mcpUrl: string;
   discoveryPath: string;
+  contractPath: string;
+  contractUrl: string;
 }
 
 export interface BridgeRequestPayload {

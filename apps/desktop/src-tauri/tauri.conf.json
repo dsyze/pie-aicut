@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MapPie Studio",
+  "productName": "Pie AICut",
   "version": "0.1.0",
-  "identifier": "io.mappie.studio",
+  "identifier": "io.pie.aicut",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:5176",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MapPie Studio — WebGPU Historical Map Video Editor",
+        "title": "Pie AICut",
         "width": 1440,
         "height": 900,
         "minWidth": 960,

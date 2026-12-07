@@ -11,6 +11,8 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
+pub const API_CONTRACT_MD: &str = include_str!("../../../../docs/AGENT_API_CONTRACT.md");
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeInfo {
@@ -19,6 +21,8 @@ pub struct BridgeInfo {
     pub url: String,
     pub mcp_url: String,
     pub discovery_path: String,
+    pub contract_path: String,
+    pub contract_url: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,12 +55,20 @@ fn pending_map() -> &'static Mutex<HashMap<String, mpsc::Sender<BridgeReply>>> {
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn discovery_file_path() -> PathBuf {
+fn bridge_home_dir() -> PathBuf {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    home.join(".mappie-studio").join("bridge.json")
+    home.join(".pie-aicut")
+}
+
+fn discovery_file_path() -> PathBuf {
+    bridge_home_dir().join("bridge.json")
+}
+
+fn contract_file_path() -> PathBuf {
+    bridge_home_dir().join("API_CONTRACT.md")
 }
 
 /// Start the embedded local HTTP + MCP bridge on 127.0.0.1:17420 (or fallback free port).
@@ -77,7 +89,9 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(17420);
     let url = format!("http://127.0.0.1:{port}");
     let mcp_url = format!("{url}/mcp");
+    let contract_url = format!("{url}/api/contract");
     let disc_path = discovery_file_path();
+    let contract_path = contract_file_path();
 
     let info = BridgeInfo {
         running: true,
@@ -85,17 +99,23 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
         url: url.clone(),
         mcp_url: mcp_url.clone(),
         discovery_path: disc_path.to_string_lossy().to_string(),
+        contract_path: contract_path.to_string_lossy().to_string(),
+        contract_url: contract_url.clone(),
     };
 
     if let Some(parent) = disc_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    let _ = fs::write(&contract_path, API_CONTRACT_MD);
     let disc_payload = json!({
         "running": true,
         "port": port,
         "url": url,
         "mcpUrl": mcp_url,
+        "contractPath": contract_path.to_string_lossy(),
+        "contractUrl": contract_url,
         "restEndpoints": [
+            "GET /api/contract",
             "GET /api/health",
             "GET /api/review/notes?status=open",
             "GET /api/project/context?t=241.6",
@@ -104,6 +124,7 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/project/patch",
             "POST /api/review/notes/{id}/resolve",
             "GET /api/qc",
+            "GET /api/project/v2",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -341,7 +362,7 @@ pub fn mcp_tools_schema() -> Value {
     json!([
         {
             "name": "studio_health",
-            "description": "Inspect MapPie Studio live state, active project, aspect ratio, open review note count, and label collision count.",
+            "description": "Inspect Pie AICut live state, active project, aspect ratio, open review note count, and label collision count.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -460,6 +481,18 @@ where
     let (path, query_str) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
     let q = parse_query(query_str);
 
+    // 0. Self-describing API contract document (Markdown)
+    if method.eq_ignore_ascii_case("GET")
+        && (path == "/" || path == "/api/contract" || path == "/llms.txt")
+    {
+        return HttpOut {
+            status_code: 200,
+            status_text: "OK",
+            content_type: "text/markdown; charset=utf-8",
+            body: API_CONTRACT_MD.as_bytes().to_vec(),
+        };
+    }
+
     // 1. Standard MCP JSON-RPC 2.0 endpoint
     if method.eq_ignore_ascii_case("POST") && path == "/mcp" {
         let Ok(rpc) = serde_json::from_slice::<Value>(body) else {
@@ -491,7 +524,7 @@ where
                     "result": {
                         "protocolVersion": "2024-11-05",
                         "capabilities": { "tools": {} },
-                        "serverInfo": { "name": "mappie-studio", "version": "0.6.0" }
+                        "serverInfo": { "name": "pie-aicut", "version": "1.0.0" }
                     }
                 }),
             );
@@ -722,6 +755,23 @@ mod tests {
     }
 
     #[test]
+    fn serves_markdown_api_contract() {
+        let noop = |_cmd: &str, _p: Value| BridgeReply {
+            ok: true,
+            data: json!({ "ok": true }),
+            error: None,
+        };
+        for route in ["/", "/api/contract", "/llms.txt"] {
+            let out = handle_http_request("GET", route, b"", &noop);
+            assert_eq!(out.status_code, 200);
+            assert!(out.content_type.contains("text/markdown"));
+            let text = std::str::from_utf8(&out.body).expect("utf-8 markdown");
+            assert!(text.contains("review_list_notes"));
+            assert!(text.contains("project_apply_patch"));
+        }
+    }
+
+    #[test]
     fn mcp_initialize_and_tools_list_return_nine_tools() {
         let noop = |_cmd: &str, _p: Value| BridgeReply {
             ok: true,
@@ -736,7 +786,7 @@ mod tests {
         );
         assert_eq!(init_out.status_code, 200);
         let init_val: Value = serde_json::from_slice(&init_out.body).unwrap();
-        assert_eq!(init_val["result"]["serverInfo"]["name"], "mappie-studio");
+        assert_eq!(init_val["result"]["serverInfo"]["name"], "pie-aicut");
 
         let list_out = handle_http_request(
             "POST",

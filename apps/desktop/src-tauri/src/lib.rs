@@ -35,5 +35,5 @@ pub fn run() {
             agent_bridge::agent_bridge_respond,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running MapPie Studio");
+        .expect("error while running Pie AICut");
 }

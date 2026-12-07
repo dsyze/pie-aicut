@@ -9,6 +9,7 @@ import {
 import {
   computeProjectTimeline,
   createAiScienceDemoProject,
+  createBlankStudioProject,
   createChinaStarterProject,
   findSceneAtTime,
   MappieProjectSchema,
@@ -22,15 +23,18 @@ import {
   type TimeAnchor,
 } from "@mappie/schema";
 import {
+  ArrowLeft,
   PanelRightOpen,
   Radio,
 } from "lucide-react";
 import { AgentBridgeModal } from "./components/AgentBridgeModal";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { FloatingToolbar } from "./components/FloatingToolbar";
+import { GeminiSparkle } from "./components/GeminiSparkle";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
+import { ProjectHub } from "./components/ProjectHub";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
 import {
@@ -38,6 +42,13 @@ import {
   type AgentBridgeHost,
   type BridgeActivityEntry,
 } from "./editor/agent-bridge";
+import {
+  loadRecentProjects,
+  parseRecentProject,
+  removeRecentProject,
+  upsertRecentProject,
+  type RecentProjectEntry,
+} from "./editor/recent-projects";
 import {
   addReviewNote,
   buildAiReviewPromptPacket,
@@ -108,11 +119,24 @@ import {
   type WorkspaceSyncPaths,
 } from "./tauri-bridge";
 
-const AUTOSAVE_KEY = "mappie-studio:autosave:v1";
-const REVIEW_STORAGE_PREFIX = "mappie-studio:review-notes:v1:";
+const AUTOSAVE_KEY = "pie-aicut:autosave:v1";
+const REVIEW_STORAGE_PREFIX = "pie-aicut:review-notes:v1:";
 const ROUTE_KINDS: Array<Route["kind"]> = ["attack", "retreat", "dashed", "railway"];
 
 type WorkspaceMode = "review" | "edit";
+type AppView = "hub" | "studio";
+
+function countOpenNotesInStorage(projectId: string): number {
+  try {
+    const raw = localStorage.getItem(`${REVIEW_STORAGE_PREFIX}${projectId}`);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { notes?: Array<{ status?: string }> };
+    if (!Array.isArray(parsed.notes)) return 0;
+    return parsed.notes.filter((n) => n.status === "open").length;
+  } catch {
+    return 0;
+  }
+}
 
 function loadReviewDocFromStorage(project: MappieProject): ReviewNotesDocument {
   try {
@@ -159,12 +183,15 @@ export default function App() {
   const engineRef = useRef<MapPieEngine | null>(null);
   const dragRef = useRef<DragInteraction>(null);
 
+  const [view, setView] = useState<AppView>("hub");
+  const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(() => loadRecentProjects());
+
   const [history, setHistory] = useState<HistoryState<MappieProject>>(() =>
-    createHistory(createChinaStarterProject()),
+    createHistory(createBlankStudioProject()),
   );
   const project = history.present;
   const [ready, setReady] = useState(false);
-  const [loadingMsg, setLoadingMsg] = useState("正在初始化 WebGPU 引擎与 Terrarium 卫星高程...");
+  const [loadingMsg, setLoadingMsg] = useState("正在初始化渲染画布...");
   const [status, setStatus] = useState<EngineStatus | null>(null);
 
   const [playing, setPlaying] = useState(false);
@@ -178,7 +205,7 @@ export default function App() {
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
   const [reviewFeedOpen, setReviewFeedOpen] = useState(true);
   const [reviewDoc, setReviewDoc] = useState<ReviewNotesDocument>(() =>
-    createEmptyReviewDoc(createChinaStarterProject()),
+    createEmptyReviewDoc(createBlankStudioProject()),
   );
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -205,6 +232,8 @@ export default function App() {
   const [bridgeActivities, setBridgeActivities] = useState<BridgeActivityEntry[]>([]);
   const [agentToast, setAgentToast] = useState<string | null>(null);
 
+  const viewRef = useRef<AppView>(view);
+  viewRef.current = view;
   const qualityRef = useRef<QualityPreset>("z7");
   const geoJsonRef = useRef<GeoJsonFeatureCollection | null>(null);
   const historyRef = useRef(history);
@@ -303,6 +332,7 @@ export default function App() {
       geoJson: GeoJsonFeatureCollection | null,
       qOverride?: QualityPreset,
       mediaBaseUrl = "",
+      opts?: { recordRecent?: boolean; sourceSample?: "xinhai" },
     ) => {
       const engine = engineRef.current;
       if (!engine) return;
@@ -310,11 +340,22 @@ export default function App() {
       qualityRef.current = q;
       geoJsonRef.current = geoJson;
       const cfg = QUALITY_CONFIG[q];
+      const mapEnabled = nextProject.map.enabled !== false;
 
       setReady(false);
-      setLoadingMsg(`正在加载 Natural Earth 水系与 Terrarium ${cfg.label} 高程瓦片...`);
-      const [waterGeo, insetData] = await Promise.all([loadAsiaWaterPack(), loadSouthChinaSeaInset()]);
-      engine.setInsetData(insetData);
+      setLoadingMsg(
+        mapEnabled
+          ? `正在加载地形与 Terrarium ${cfg.label} 高程瓦片...`
+          : "正在准备纯暗色视频画布...",
+      );
+      let waterGeo: WaterGeoPack | null = null;
+      if (mapEnabled) {
+        const [wg, insetData] = await Promise.all([loadAsiaWaterPack(), loadSouthChinaSeaInset()]);
+        waterGeo = wg;
+        engine.setInsetData(insetData);
+      } else {
+        engine.setInsetData(null);
+      }
       const grid = await engine.loadProject(nextProject, geoJson, {
         isTauri: isTauriRuntime(),
         gridWidth: cfg.width,
@@ -369,13 +410,70 @@ export default function App() {
       setPlaying(false);
       setStatus(engine.getStatus());
       setLoadingMsg(
-        grid.sourceStatus === "live-terrarium"
-          ? `已加载 ${grid.tileCount} 块实时 Terrarium 高程瓦片`
-          : "离线回退高程模式",
+        !mapEnabled
+          ? "纯画布就绪"
+          : grid.sourceStatus === "live-terrarium"
+            ? `已加载 ${grid.tileCount} 块实时 Terrarium 高程瓦片`
+            : "离线回退高程模式",
       );
+      if (opts?.recordRecent !== false) {
+        setRecentProjects(upsertRecentProject(nextProject, opts?.sourceSample));
+      }
       setReady(true);
     },
     [],
+  );
+
+  const openSampleTemplate = useCallback(
+    async (key: SampleKey) => {
+      viewRef.current = "studio";
+      setView("studio");
+      if (key === "blank-studio") {
+        await applyProjectToEngine(createBlankStudioProject(), null);
+      } else if (key === "starter") {
+        await applyProjectToEngine(createChinaStarterProject(), null);
+      } else if (key === "ai-science") {
+        await applyProjectToEngine(createAiScienceDemoProject(), null);
+      } else if (key === "blank") {
+        await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
+      } else {
+        const bundle = await loadXinhaiFromHost();
+        const parsed = MappieProjectSchema.parse(JSON.parse(bundle.projectJson));
+        const geo = bundle.territoriesGeojson
+          ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection)
+          : null;
+        await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported", {
+          recordRecent: true,
+          sourceSample: "xinhai",
+        });
+      }
+    },
+    [applyProjectToEngine],
+  );
+
+  const openRecentEntry = useCallback(
+    async (entry: RecentProjectEntry) => {
+      try {
+        const parsed = parseRecentProject(entry);
+        viewRef.current = "studio";
+        setView("studio");
+        if (entry.sourceSample === "xinhai") {
+          const bundle = await loadXinhaiFromHost();
+          const geo = bundle.territoriesGeojson
+            ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection)
+            : null;
+          await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported", {
+            recordRecent: true,
+            sourceSample: "xinhai",
+          });
+        } else {
+          await applyProjectToEngine(parsed, null, undefined, "", { recordRecent: true });
+        }
+      } catch (err) {
+        alert(`打开最近项目失败: ${String(err)}`);
+      }
+    },
+    [applyProjectToEngine],
   );
 
   // M5 stable helpers for review notes & scrubbing (must have [] deps so WebGPU init never restarts)
@@ -628,30 +726,25 @@ export default function App() {
         engine.dispose();
         return;
       }
-      const starter = createChinaStarterProject();
-      await applyProjectToEngine(starter, null);
+      const blankStarter = createBlankStudioProject();
+      await applyProjectToEngine(blankStarter, null, undefined, "", { recordRecent: false });
 
       const ff = await probeFfmpeg();
       if (!disposed) {
         setEncoderLabel(ff.available ? ff.preferredEncoder : isTauriRuntime() ? "未找到 FFmpeg" : "浏览器预览模式");
       }
 
-      // Automation / headless benchmark & M3 verification debug bridge
+      // Automation / headless benchmark & verification debug bridge
       (window as unknown as { __mappieDebug?: unknown }).__mappieDebug = {
         waitForReady: () => Boolean(engineRef.current && engineRef.current.getStatus().tileCount >= 0),
+        getView: () => viewRef.current,
+        setView: (nextView: AppView) => {
+          viewRef.current = nextView;
+          setView(nextView);
+          return nextView;
+        },
         loadSample: async (key: SampleKey) => {
-          if (key === "starter") {
-            await applyProjectToEngine(createChinaStarterProject(), null);
-          } else if (key === "ai-science") {
-            await applyProjectToEngine(createAiScienceDemoProject(), null);
-          } else if (key === "blank") {
-            await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
-          } else {
-            const bundle = await loadXinhaiFromHost();
-            const parsed = MappieProjectSchema.parse(JSON.parse(bundle.projectJson));
-            const geo = bundle.territoriesGeojson ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection) : null;
-            await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported");
-          }
+          await openSampleTemplate(key);
           return engine.getStatus();
         },
         resize: (w: number, h: number) => engine.resize(w, h),
@@ -792,10 +885,11 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [applyProjectToEngine, finishDraftRoute, generateAllCovers, handleAddKeyframe, handleAutoAvoid, handleCanvasClickPoint, handleRedo, handleScrub, handleUndo, persistReviewDoc]);
+  }, [applyProjectToEngine, finishDraftRoute, generateAllCovers, handleAddKeyframe, handleAutoAvoid, handleCanvasClickPoint, handleRedo, handleScrub, handleUndo, openSampleTemplate, persistReviewDoc]);
 
-  // Resize viewport when container, aspectMode, or workspace layout changes
+  // Resize viewport when container, aspectMode, view, or workspace layout changes
   useEffect(() => {
+    if (view !== "studio") return;
     const engine = engineRef.current;
     const outer = stageOuterRef.current;
     const frame = stageFrameRef.current;
@@ -826,7 +920,7 @@ export default function App() {
       ro.disconnect();
       window.removeEventListener("resize", updateSize);
     };
-  }, [aspectMode, ready, workspaceMode, reviewFeedOpen]);
+  }, [aspectMode, ready, workspaceMode, reviewFeedOpen, view]);
 
   // Hot-reload file watcher (Tauri runtime): reloads project.mappie.json & review.notes.json on external Agent edits
   useEffect(() => {
@@ -875,7 +969,19 @@ export default function App() {
       const host: AgentBridgeHost = {
         getProject: () => historyRef.current.present,
         commitProject: (next) => {
+          const prevMapEnabled = historyRef.current.present.map.enabled !== false;
+          const nextMapEnabled = next.map.enabled !== false;
+          const enteringFromHub = viewRef.current !== "studio";
+          if (enteringFromHub) {
+            viewRef.current = "studio";
+            setView("studio");
+          }
+          if (enteringFromHub || prevMapEnabled !== nextMapEnabled) {
+            void applyProjectToEngine(next, geoJsonRef.current, undefined, "", { recordRecent: true });
+            return;
+          }
           commitProject(next);
+          setRecentProjects(upsertRecentProject(next));
           engineRef.current?.renderAt(currentTimeRef.current);
           if (next.media.length > 0) {
             void engineRef.current?.preloadProjectMedia(next, "").then(() => {
@@ -963,7 +1069,9 @@ export default function App() {
       port: portNum,
       url: origin,
       mcpUrl: `${origin}/mcp`,
-      discoveryPath: "Browser Preview Mirror Bridge",
+      discoveryPath: "~/.pie-aicut/bridge.json（开发态镜像）",
+      contractPath: "docs/AGENT_API_CONTRACT.md",
+      contractUrl: `${origin}/api/contract`,
     });
 
     const ctrl = new AbortController();
@@ -1005,7 +1113,7 @@ export default function App() {
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       ctrl.abort();
     };
-  }, [commitProject, persistReviewDoc]);
+  }, [applyProjectToEngine, commitProject, persistReviewDoc]);
 
   // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {
@@ -1014,6 +1122,11 @@ export default function App() {
       const inInput =
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
       if (inInput) return;
+
+      if (viewRef.current !== "studio") {
+        if (e.key === "Escape") setBridgeModalOpen(false);
+        return;
+      }
 
       if (e.key === " ") {
         e.preventDefault();
@@ -1132,7 +1245,9 @@ export default function App() {
         return;
       }
       const parsed = MappieProjectSchema.parse(raw);
-      await applyProjectToEngine(parsed, geoJsonRef.current);
+      viewRef.current = "studio";
+      setView("studio");
+      await applyProjectToEngine(parsed, geoJsonRef.current, undefined, "", { recordRecent: true });
     } catch (err) {
       alert(`JSON 工程格式校验失败: ${String(err)}`);
     }
@@ -1195,16 +1310,6 @@ export default function App() {
     setComposerOpen(false);
   };
 
-  const handleCopyAiReviewPacket = async (): Promise<boolean> => {
-    const packet = buildAiReviewPromptPacket(reviewDoc, project, ["open"]);
-    try {
-      await navigator.clipboard.writeText(packet);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   const selectedNote = useMemo(
     () => reviewDoc.notes.find((n) => n.id === selectedNoteId) ?? null,
     [reviewDoc.notes, selectedNoteId],
@@ -1221,17 +1326,17 @@ export default function App() {
       : null;
 
   const visibleRegionOverlay = liveDragBox
-    ? { box: liveDragBox, stroke: "#f87171", fill: "rgba(248, 113, 113, 0.16)", label: "松开完成画布圈选" }
+    ? { box: liveDragBox, stroke: "#f28b82", fill: "rgba(242, 139, 130, 0.16)", label: "松开完成画布圈选" }
     : composerOpen && draftRegionBox
-      ? { box: draftRegionBox, stroke: "#fbbf24", fill: "rgba(251, 191, 36, 0.14)", label: "待保存问题区域" }
+      ? { box: draftRegionBox, stroke: "#fdd663", fill: "rgba(253, 214, 99, 0.14)", label: "待保存问题区域" }
       : selectedNote?.regionBox && Math.abs(currentTime - selectedNote.timeSec) <= 2.5
         ? {
             box: selectedNote.regionBox,
-            stroke: selectedNote.status === "resolved" ? "#34d399" : "#f87171",
+            stroke: selectedNote.status === "resolved" ? "#81c995" : "#f28b82",
             fill:
               selectedNote.status === "resolved"
-                ? "rgba(52, 211, 153, 0.14)"
-                : "rgba(248, 113, 113, 0.15)",
+                ? "rgba(129, 201, 149, 0.14)"
+                : "rgba(242, 139, 130, 0.15)",
             label: `${selectedNote.id} · ${
               selectedNote.status === "resolved"
                 ? "AI 已改待验"
@@ -1266,25 +1371,51 @@ export default function App() {
           f.text().then(handleImportJsonText);
         }
       }}
-      className="flex h-screen w-screen flex-col bg-[#0e131a] text-[#e7e2d8]"
+      className="flex h-screen w-screen flex-col bg-[#131314] text-[#e3e3e3]"
     >
-      {/* Minimal Top Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/10 bg-[#131922] px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#3f9a8c]" />
-          <span className="shrink-0 font-mono text-sm font-bold tracking-tight text-[#f4efe6]">MapPie Studio</span>
-          <span className="shrink-0 text-xs text-[#64748b]">/</span>
-          <span className="truncate text-xs text-[#cbd5e1]" title={project.meta.title}>
-            {project.meta.title}
-          </span>
+      {/* Gemini-Styled Minimal Top Bar */}
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#131314] px-5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setPlaying(false);
+              viewRef.current = "hub";
+              setView("hub");
+            }}
+            className="flex shrink-0 items-center gap-2 rounded-full py-1 pr-2 text-left transition hover:opacity-90"
+            title="返回项目大厅"
+          >
+            <GeminiSparkle className="h-5 w-5 shrink-0" />
+            <span className="text-[15px] font-semibold tracking-tight text-[#e3e3e3]">Pie AICut</span>
+          </button>
+
+          {view === "studio" && (
+            <>
+              <button
+                data-testid="btn-back-hub"
+                onClick={() => {
+                  setPlaying(false);
+                  viewRef.current = "hub";
+                  setView("hub");
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-full bg-[#1e1f20] px-3 py-1 text-xs font-medium text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> 项目
+              </button>
+              <span className="truncate text-xs text-[#9aa0a6]" title={project.meta.title}>
+                {project.meta.title}
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2 text-xs">
-          {workspaceMode === "review" && !reviewFeedOpen && (
+          {view === "studio" && workspaceMode === "review" && !reviewFeedOpen && (
             <button
               data-testid="btn-open-review-feed"
               onClick={() => setReviewFeedOpen(true)}
-              className="flex items-center gap-1 rounded-md border border-[#e8c87a]/35 bg-[#e8c87a]/10 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/20"
+              className="flex items-center gap-1.5 rounded-full bg-[#004a77] px-3.5 py-1.5 font-medium text-[#c2e7ff] transition hover:bg-[#005c94]"
             >
               <PanelRightOpen className="h-3.5 w-3.5" /> 备注 ({openNoteCount + resolvedNoteCount})
             </button>
@@ -1293,16 +1424,31 @@ export default function App() {
           <button
             data-testid="btn-bridge-modal"
             onClick={() => setBridgeModalOpen(true)}
-            title="本地 AI 端口直连 & 内置 MCP Server 控制台"
-            className="flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300 hover:bg-emerald-500/20"
+            title="本地 AI 端口直连 & 接口契约"
+            className="flex items-center gap-1.5 rounded-full border border-[#81c995]/25 bg-[#0f291e] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[#81c995] transition hover:bg-[#163a2a]"
           >
-            <Radio className="h-3 w-3 text-emerald-400" />
+            <Radio className="h-3 w-3 text-[#81c995]" />
             <span>Bridge :{bridgeInfo?.port ?? 17420}</span>
           </button>
         </div>
       </header>
 
-      {/* Main Workspace */}
+      {/* Project Hub (Default Start Screen) */}
+      {view === "hub" && (
+        <ProjectHub
+          recentProjects={recentProjects}
+          bridgePort={bridgeInfo?.port ?? 17420}
+          onSelectTemplate={(key) => void openSampleTemplate(key)}
+          onOpenRecent={(entry) => void openRecentEntry(entry)}
+          onRemoveRecent={(id) => setRecentProjects(removeRecentProject(id))}
+          onImportJsonFile={(raw) => void handleImportJsonText(raw)}
+          onOpenBridgeModal={() => setBridgeModalOpen(true)}
+          getOpenNoteCount={countOpenNotesInStorage}
+        />
+      )}
+
+      {/* Main Studio Workspace (Kept mounted so WebGPU & AI Bridge remain live across Hub <-> Studio) */}
+      <div className={view === "studio" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
       <div className="flex min-h-0 flex-1">
         {workspaceMode === "edit" && (
           <LeftResourcePanel
@@ -1343,8 +1489,8 @@ export default function App() {
           />
         )}
 
-        {/* Center Stage: Interactive WebGPU Canvas (+ Floating Brushes in Edit Mode, Region Box Overlay in Review Mode) */}
-        <main ref={stageOuterRef} className="relative flex min-w-0 flex-1 items-center justify-center bg-[#090d12]">
+        {/* Center Stage: Interactive WebGPU Canvas */}
+        <main ref={stageOuterRef} className="relative flex min-w-0 flex-1 items-center justify-center bg-[#131314]">
           {workspaceMode === "edit" && (
             <FloatingToolbar
               tool={tool}
@@ -1375,7 +1521,7 @@ export default function App() {
 
           <div
             ref={stageFrameRef}
-            className={`relative shrink-0 overflow-hidden rounded-lg border border-white/10 shadow-2xl ${cursorClass}`}
+            className={`relative shrink-0 overflow-hidden rounded-2xl border border-white/[0.08] shadow-2xl ${cursorClass}`}
           >
             <div
               ref={stageContainerRef}
@@ -1580,26 +1726,17 @@ export default function App() {
           </div>
 
           {!ready && (
-            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#090d12]/80">
-              <div className="rounded-lg border border-white/10 bg-[#141b24] px-5 py-3 text-sm text-[#e8c87a]">
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#131314]/80">
+              <div className="rounded-full border border-white/[0.1] bg-[#1e1f20] px-5 py-2.5 text-sm text-[#a8c7fa] shadow-xl">
                 {loadingMsg}
               </div>
-            </div>
-          )}
-
-          {/* Bottom-right Telemetry Pill */}
-          {status && (
-            <div className="pointer-events-none absolute right-5 bottom-4 flex items-center gap-2 rounded-md border border-white/10 bg-[#0e141c]/80 px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] opacity-70 backdrop-blur">
-              <span className="text-[#86d0c2]">{status.backend.toUpperCase()}</span>
-              <span>·</span>
-              <span>{status.renderMs} ms</span>
             </div>
           )}
 
           {agentToast && (
             <div
               data-testid="agent-live-toast"
-              className="pointer-events-none absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-md border border-emerald-400/50 bg-[#0d171c]/95 px-4 py-1.5 font-mono text-xs text-emerald-200 shadow-lg backdrop-blur"
+              className="pointer-events-none absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#81c995]/35 bg-[#0f291e]/95 px-4 py-1.5 font-mono text-xs text-[#81c995] shadow-lg backdrop-blur"
             >
               {agentToast}
             </div>
@@ -1638,7 +1775,6 @@ export default function App() {
               persistReviewDoc(deleteReviewNote(reviewDoc, id));
               if (selectedNoteId === id) setSelectedNoteId(null);
             }}
-            onCopyAiPacket={handleCopyAiReviewPacket}
             onCollapse={() => setReviewFeedOpen(false)}
           />
         )}
@@ -1768,6 +1904,7 @@ export default function App() {
           getRegionName={(regionId) => engineRef.current?.getRegionName(regionId) ?? regionId}
         />
       )}
+      </div>
 
       {covers && (
         <CoverExportModal

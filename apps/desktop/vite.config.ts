@@ -97,7 +97,7 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "studio_health",
     description:
-      "Inspect MapPie Studio live state, active project, aspect ratio, open review note count, and label collision count.",
+      "Inspect Pie AICut live state, active project, aspect ratio, open review note count, and label collision count.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -218,6 +218,7 @@ function sendJson(res: any, statusCode: number, data: unknown) {
 }
 
 function agentBridgePreviewPlugin(): Plugin {
+  const contractFilePath = resolve(import.meta.dirname, "../../docs/AGENT_API_CONTRACT.md");
   type PendingJob = { requestId: string; command: string; params: Record<string, unknown> };
   type BridgeRes = { ok: boolean; data: any; error?: string };
 
@@ -248,7 +249,12 @@ function agentBridgePreviewPlugin(): Plugin {
 
   const handler = async (req: any, res: any, next: any) => {
     const urlStr = req.url ?? "/";
-    if (!urlStr.startsWith("/api/") && !urlStr.startsWith("/mcp") && !urlStr.startsWith("/__bridge/")) {
+    if (
+      !urlStr.startsWith("/api/") &&
+      !urlStr.startsWith("/mcp") &&
+      !urlStr.startsWith("/__bridge/") &&
+      urlStr.split("?")[0] !== "/llms.txt"
+    ) {
       return next();
     }
     if (req.method === "OPTIONS") {
@@ -343,7 +349,7 @@ function agentBridgePreviewPlugin(): Plugin {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "mappie-studio", version: "0.6.0" },
+            serverInfo: { name: "pie-aicut", version: "1.0.0" },
           },
         });
       }
@@ -400,6 +406,16 @@ function agentBridgePreviewPlugin(): Plugin {
     }
 
     // Concise REST endpoints matching Rust agent_bridge.rs 1:1
+    if (req.method === "GET" && (path === "/api/contract" || path === "/llms.txt")) {
+      const md = existsSync(contractFilePath)
+        ? readFileSync(contractFilePath, "utf-8")
+        : "# Pie AICut Agent API Contract\nContract file not found.\n";
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.end(md);
+      return;
+    }
     if (req.method === "GET" && path === "/api/health") {
       const reply = await dispatchToBrowser("studio_health", {});
       return sendJson(

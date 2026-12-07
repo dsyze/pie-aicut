@@ -1,7 +1,7 @@
 import type { Route } from "@mappie/schema";
 
 export type EditorTool = "select" | "pan" | "place" | "route" | "paint";
-export type SampleKey = "starter" | "xinhai" | "ai-science" | "blank";
+export type SampleKey = "blank-studio" | "starter" | "xinhai" | "ai-science" | "blank";
 export type QualityPreset = "z5" | "z6" | "z7";
 
 export const QUALITY_CONFIG: Record<QualityPreset, { label: string; zoom: number; width: number; height: number }> = {

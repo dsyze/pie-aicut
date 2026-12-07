@@ -1,14 +1,14 @@
-# MapPie Studio
+# Pie AICut
 
-> 纯原生 WebGPU 驱动的开源历史地图视频桌面编辑器（Tauri v2 + Three.js WebGPU + TSL）。
+> 面向 AI Agent 时代的开源原生 WebGPU 视频审片与渲染桌面客户端（by MapPie · Tauri v2 + Three.js WebGPU + TSL）。
 >
-> A native, open-source WebGPU desktop editor for creating documentary-grade historical map animations with real elevation data, 60fps real-time 3D hillshade lighting, and hardware-accelerated video export.
+> An open-source, Agent-native WebGPU desktop client for AI-driven video editing and minimalist human review (maps, motion graphics, video layers, and hardware-accelerated export).
 
 **当前阶段**：🎉 **Milestone 1–7（v0.1 → v1.0）全里程碑架构圆满达标！已实现从「4K 原生 WebGPU 历史地图编辑器」向「Agent-Native 极简审片通用多图层剪辑核心（`@mappie/schema v2` + `MotionGraphicsLayer` + `VideoLayer` + 内置 MCP 视觉闭环）」的完整演进**。
 
 - **已完成核心能力**：
   - **通用多图层内核 & AI 科普混合合成（M7 / v1.0）**：在 [v2.ts](packages/schema/src/v2.ts) 实现 Schema v2 多轨规范、`evaluateTimelineV2` 语义 DAG 求值器（支持 `afterClip` 与 `captionKeyword` 依赖链路及环形校验）与 `upcastV1ToV2` 无损兼容升维器；新增 [motion-graphics-layer.ts](packages/engine/src/motion-graphics-layer.ts)（`title-hero` / `formula-callout` / `flow-steps` / `metric-bars` / `code-card` 五大科普动效模板）与 [video-layer.ts](packages/engine/src/video-layer.ts)（实拍/UE 视频叠画与回退预览）；Rust 端新增 [audio_qc.rs](apps/desktop/src-tauri/src/audio_qc.rs) `detect_audio_silences` 静音气口粗剪检测与 [media_proxy.rs](apps/desktop/src-tauri/src/media_proxy.rs) 720p 短 GOP 代理缓存；工作台内置 `AI 科普` 一键混编示例与 MCP `project_export_v2`（9 大 MCP 工具齐备）。
-  - **本地端口直连网桥 & 内置 MCP Server（M6）**：软件启动即在本机环回端口 `127.0.0.1:17420` 启动 [agent_bridge.rs](apps/desktop/src-tauri/src/agent_bridge.rs)（并自动写入 `~/.mappie-studio/bridge.json`），同时提供标准 JSON-RPC 2.0 `POST /mcp`（9 大 MCP 工具）与简洁 REST `/api/*`（`GET /api/review/notes`、`GET /api/frame?t=...&noteId=...&format=png`、`GET /api/strip`、`POST /api/project/patch`、`POST /api/review/notes/{id}/resolve`、`GET /api/qc`、`GET /api/project/v2`）；支持多模态实时 WebGPU 渲染帧 + 红框叠画、2×2 分镜条带、实时 `Ctrl+Z` 撤销栈原子改片、顶栏实时 `Bridge` 弹窗与 AI 通信日志。
+  - **本地端口直连网桥 & 内置 MCP Server（M6）**：软件启动即在本机环回端口 `127.0.0.1:17420` 启动 [agent_bridge.rs](apps/desktop/src-tauri/src/agent_bridge.rs)（并自动写入 `~/.pie-aicut/bridge.json` 与 `~/.pie-aicut/API_CONTRACT.md`），同时提供标准 JSON-RPC 2.0 `POST /mcp`（9 大 MCP 工具）与简洁 REST `/api/*`（`GET /api/contract`、`GET /api/review/notes`、`GET /api/frame?t=...&noteId=...&format=png`、`GET /api/strip`、`POST /api/project/patch`、`POST /api/review/notes/{id}/resolve`、`GET /api/qc`、`GET /api/project/v2`）；支持多模态实时 WebGPU 渲染帧 + 红框叠画、2×2 分镜条带、实时 `Ctrl+Z` 撤销栈原子改片、顶栏实时 `Bridge` 弹窗与 AI 通信日志。
   - **极简导演审片台（M5，默认视图）**：85% 大画布 + 只用于流畅定位/倍速/逐帧与三色插旗的预览时间轴（`M` 一键写备注、`←/→` 逐帧、悬停报时）、`B` 键画布虚线框选（保存归一化 `regionBox` 与像素坐标）、右侧导演审片备注流（🟡待改 / 🟢AI已改待验 / ⚪通过）、一键复制带字幕/框选坐标的 AI 审阅包，以及 Tauri `project_io` 文件热重载监听；顶部可随时一键切换至「精修模式」。
   - **渲染底座（M1）**：4K `z=7`（408 瓦片）Terrarium 高程本地缓存、Natural Earth 岸线/319 湖泊掩码、Cycles 对标版 TSL v2 着色器（`0.5–17.1 ms/帧`）、2D↔2.5D 实时浮雕切换、Rust + FFmpeg `h264_nvenc` / `libx264` 导出。
   - **历史叙事引擎与音频母带（M2）**：一键导入《辛亥革命》39 场工程（27 省边界 + 7 张公有领域历史老照片）、TSL 径向波纹疆域扩散与暖金波前高光、GS(2023)2762 标准南海诸岛联动附图框（实时同步大陆/台湾阵营色）、老照片画中画卡片（Ken Burns 推镜 + 金框字幕）、Rust `audio_mix.rs` 多轨旁白拼接 + BGM 自动包络避让 + 双遍 `-14.0 LUFS` / `<= -1.5 dBTP` 响度混流，以及 `export.rs` HTTP Keep-Alive 帧管道。
@@ -17,13 +17,13 @@
 
 ---
 
-## 为什么做 MapPie Studio？
+## 为什么做 Pie AICut？
 
 在开源了基于 Python + Blender + Remotion 的命令行工具包 [mappie-toolkit](https://github.com/dsyze/mappie-toolkit) 后，我们希望进一步解决两个根本痛点：
 1. **彻底降低创作者门槛**：不再要求安装 Python / GDAL / Blender / Node.js，打开轻量桌面客户端即可用鼠标交互看地形、切精度、换风格、实时调光、预览时间轴与防重叠告警。
 2. **数量级的渲染速度与 Cycles 级实时光影**：用 **Three.js `WebGPURenderer` + TSL v2** 在 GPU 上实时计算 **3×3 Scharr 法线、32 步渐进软阴影半影、8 方向 × 2 环 Horizon AO、7 档 HYPSO / 5 档 BATHY 分层设色、2× 海底地形晕渲与电影胶片调色**（实测 4K 高程下 1080p 单帧耗时仅 **0.5–13.8 ms**，并支持 2D↔2.5D 立体浮雕实时切换），配合 Rust + FFmpeg `h264_nvenc` / `libx264` 硬件编码高速导出。
 
-同时，MapPie Studio 采用完全开放、AI 友好的 **`project.mappie.json`** 工程格式——既支持创作者可视化精修，也支持 AI Agent 直接生成初稿工程，并可一键导入 `mappie-toolkit` 现有项目（已内置导入后的 39 场[《辛亥革命》基准工程](examples/xinhai-imported/project.mappie.json)）。
+同时，Pie AICut 采用完全开放、AI 友好的 **`project.mappie.json`** 工程格式——既支持 AI Agent 直接生成与精修工程，也可一键导入 `mappie-toolkit` 现有项目（已内置导入后的 39 场[《辛亥革命》基准工程](examples/xinhai-imported/project.mappie.json)）。
 
 ---
 
@@ -95,11 +95,11 @@ pnpm verify:m7
 | [05 · 高速导出与音频质检](docs/05-video-export-and-audio.md) | 双缓冲 GPU Readback → Rust 管道 → FFmpeg NVENC/VideoToolbox、自动 Ducking 与 Rust FFT 哨音检测 |
 | [06 · 工作台 UI / UX 设计](docs/06-workbench-ui-ux.md) | 四区界面布局、地图画笔、多轨时间轴、16:9↔9:16 竖屏安全区与实时防重叠 |
 | [07 · 路线图与里程碑 (M1–M4)](docs/07-roadmap-and-milestones.md) | 四阶段开发计划、量化验收标准（DoD）与核心技术风险预案 |
-| [08 · 开源许可与合规边界](docs/08-licensing-and-compliance.md) | MIT 许可优势（零 Remotion/Blender 依赖）、自动署名生成与审图合规提示 |
+| [08 · 开源许可与合规边界](docs/08-licensing-and-compliance.md) | Apache 2.0 许可优势（零 Remotion/Blender 依赖）、自动署名生成与审图合规提示 |
 | [09 · 极简导演审片台与 Agent 协作架构](docs/09-agent-native-nle-architecture.md) | v0.5 → v1.0 极简预览时间轴 + 批注驱动 AI 改片、8 原语 MCP 视觉闭环与通用多图层内核 |
 
 ---
 
 ## 许可协议
 
-源代码采用 [MIT License](LICENSE) 开源。
+源代码采用 [Apache License 2.0](LICENSE) 开源。

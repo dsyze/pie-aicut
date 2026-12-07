@@ -364,3 +364,78 @@ export function createAiScienceDemoProject(): MappieProject {
     audio: { targetLufs: -14.0, truePeakDb: -1.5 },
   });
 }
+
+/**
+ * Pure dark studio canvas starter without DEM map tiles (instant 0ms open for AI-driven video editing).
+ */
+export function createBlankStudioProject(): MappieProject {
+  return MappieProjectSchema.parse({
+    schemaVersion: 1,
+    meta: {
+      id: "blank-studio",
+      title: "空白视频工程",
+      fps: 30,
+      aspect: "16:9",
+      resolution: [1920, 1080],
+      renderMode: "2d",
+    },
+    map: {
+      enabled: false,
+      projection: { type: "laea", lon0: 104.5, lat0: 35.0 },
+      bounds: [72, 16, 136, 54],
+      elevation: { source: "terrarium", exaggeration: 2.0, reliefHeightKm: 20 },
+      lighting: {
+        sunAzimuthDeg: 315,
+        sunAltitudeDeg: 35,
+        shadowSoftness: 0.45,
+        ambientOcclusion: 0.55,
+      },
+      stylePreset: "mappie-classic-dark",
+      rivers: { enabled: false, minScaleRank: 7 },
+      inset: { enabled: false, preset: "south-china-sea", position: "bottom-left" },
+    },
+    factions: {},
+    places: [],
+    routes: [],
+    media: [],
+    scenes: [
+      {
+        id: "S01",
+        title: "开场画布",
+        yearLabel: "",
+        dateLabel: "",
+        leadSec: 0.2,
+        tailSec: 0.3,
+        voice: {
+          durationSec: 9.5,
+          narration: "",
+          captions: [],
+        },
+        camera: [
+          {
+            at: { pct: 0 },
+            center: [104.5, 35.0],
+            widthKm: 3600,
+            pitchDeg: 0,
+            ease: "easeInOutCubic",
+          },
+        ],
+        visiblePlaces: [],
+        motionCards: [
+          {
+            id: "mc_blank_ready",
+            template: "title-hero",
+            title: "空白画布已就绪",
+            subtitle: "通过本地 AI 端口推入脚本、动效卡片、视频片段或地图图层即可开始审片",
+            anchor: "center",
+            accentColor: "#a8c7fa",
+            backdropDim: 0,
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+    ],
+    audio: { targetLufs: -14.0, truePeakDb: -1.5 },
+  });
+}

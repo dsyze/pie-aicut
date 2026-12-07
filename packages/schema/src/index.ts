@@ -204,6 +204,7 @@ export const MappieProjectSchema = z.object({
     renderMode: z.enum(["2d", "2.5d"]).default("2d"),
   }),
   map: z.object({
+    enabled: z.boolean().default(true),
     projection: ProjectionSchema,
     bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
     elevation: ElevationConfigSchema,

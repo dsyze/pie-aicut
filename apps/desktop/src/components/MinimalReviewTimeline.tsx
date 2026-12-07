@@ -63,50 +63,50 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
   return (
     <footer
       data-testid="minimal-review-timeline"
-      className="flex h-[108px] shrink-0 flex-col justify-between border-t border-white/10 bg-[#111720] px-5 py-2.5 select-none"
+      className="flex h-[112px] shrink-0 flex-col justify-between border-t border-white/[0.08] bg-[#1e1f20] px-5 py-3 select-none"
     >
-      {/* Row 1: Minimal Preview Controls + Scene Context + Quick Review Actions */}
+      {/* Row 1: Gemini Pill Preview Controls + Scene Context + Quick Review Actions */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             onClick={props.onTogglePlay}
             title="播放 / 暂停 (Space)"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3f9a8c] text-[#0b1218] transition hover:bg-[#4eb3a3]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#a8c7fa] text-[#062e6f] transition hover:bg-[#c2d9fc]"
           >
             {props.playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
           </button>
 
-          <div className="flex shrink-0 items-center rounded-md border border-white/10 bg-[#0b1017] p-0.5">
+          <div className="flex shrink-0 items-center rounded-full bg-[#131314] p-0.5">
             <button
               onClick={() => props.onStepFrame(-1)}
               title="上一帧 (←)"
-              className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[11px] text-[#cbd5e1] hover:bg-white/10 hover:text-white"
+              className="flex items-center gap-0.5 rounded-full px-2.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
               <ChevronLeft className="h-3.5 w-3.5" /> -1帧
             </button>
             <button
               onClick={() => props.onStepFrame(1)}
               title="下一帧 (→)"
-              className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[11px] text-[#cbd5e1] hover:bg-white/10 hover:text-white"
+              className="flex items-center gap-0.5 rounded-full px-2.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
               +1帧 <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <span className="shrink-0 font-mono text-xs font-semibold text-[#f4efe6]">
+          <span className="shrink-0 font-mono text-xs font-medium text-[#e3e3e3]">
             {formatTimecode(props.currentTime)}{" "}
-            <span className="text-[#64748b]">/ {formatTimecode(totalDur)}</span>
+            <span className="text-[#8e918f]">/ {formatTimecode(totalDur)}</span>
           </span>
 
-          <div className="flex shrink-0 items-center rounded-md border border-white/10 bg-[#0b1017] p-0.5 text-[11px]">
+          <div className="flex shrink-0 items-center rounded-full bg-[#131314] p-0.5 text-[11px]">
             {SPEED_OPTIONS.map((sp) => (
               <button
                 key={sp}
                 onClick={() => props.onChangeSpeed(sp)}
-                className={`rounded px-1.5 py-0.5 font-mono transition ${
+                className={`rounded-full px-2 py-0.5 font-mono transition ${
                   props.playbackSpeed === sp
-                    ? "bg-[#222d3b] font-semibold text-[#e8c87a]"
-                    : "text-[#94a3b8] hover:text-white"
+                    ? "bg-[#004a77] font-semibold text-[#c2e7ff]"
+                    : "text-[#9aa0a6] hover:text-[#e3e3e3]"
                 }`}
               >
                 {sp}x
@@ -114,13 +114,13 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
             ))}
           </div>
 
-          <div className="hidden min-w-0 items-center gap-2 border-l border-white/10 pl-3 md:flex">
-            <span className="shrink-0 rounded bg-[#3f9a8c]/18 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#86d0c2]">
+          <div className="hidden min-w-0 items-center gap-2 border-l border-white/[0.08] pl-3 md:flex">
+            <span className="shrink-0 rounded-full bg-[#282a2c] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#a8c7fa]">
               {props.activeTimedScene.scene.id}
               {props.activeTimedScene.scene.title ? ` · ${props.activeTimedScene.scene.title}` : ""}
             </span>
             {activeCaption && (
-              <span className="truncate text-xs text-[#94a3b8]">{activeCaption}</span>
+              <span className="truncate text-xs text-[#9aa0a6]">{activeCaption}</span>
             )}
           </div>
         </div>
@@ -131,10 +131,10 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
             data-testid="btn-draw-region"
             onClick={props.onToggleDrawBox}
             title="在画布上框选具体问题区域 (快捷键 B)"
-            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+            className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
               props.isDrawingBox
-                ? "border-[#f87171] bg-[#f87171]/20 text-[#fca5a5]"
-                : "border-white/15 bg-[#18202c] text-[#cbd5e1] hover:bg-[#212b3a]"
+                ? "border-[#f28b82]/60 bg-[#311817] text-[#f28b82]"
+                : "border-white/[0.08] bg-[#282a2c] text-[#e3e3e3] hover:bg-[#333537]"
             }`}
           >
             <SquareDashedMousePointer className="h-3.5 w-3.5" />
@@ -144,8 +144,8 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
           <button
             data-testid="btn-add-note"
             onClick={props.onOpenComposer}
-            title="在当前时间写下导演审片备注 (快捷键 M)"
-            className="flex items-center gap-1.5 rounded-md bg-[#e8c87a] px-3 py-1.5 text-xs font-bold text-[#0b1218] shadow transition hover:bg-[#f2d68d]"
+            title="在当前时间写下审片备注 (快捷键 M)"
+            className="flex items-center gap-1.5 rounded-full bg-[#a8c7fa] px-4 py-1.5 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
             写备注 (M)
@@ -158,7 +158,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
         {hoverInfo && (
           <div
             style={{ left: `${Math.max(4, Math.min(96, hoverInfo.pct))}%` }}
-            className="pointer-events-none absolute -top-7 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/15 bg-[#0b1017]/95 px-2 py-0.5 font-mono text-[10px] text-[#f4efe6] shadow-lg"
+            className="pointer-events-none absolute -top-7 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/[0.1] bg-[#282a2c] px-2.5 py-0.5 font-mono text-[10px] text-[#e3e3e3] shadow-lg"
           >
             {formatTimecode(hoverInfo.timeSec)} · {hoverInfo.sceneLabel}
           </div>
@@ -191,7 +191,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
             scrubbingRef.current = false;
             setHoverInfo(null);
           }}
-          className="relative h-6 w-full cursor-pointer rounded-md border border-white/10 bg-[#0b1017]"
+          className="relative h-6 w-full cursor-pointer rounded-full border border-white/[0.08] bg-[#131314]"
         >
           {/* Scene boundary ticks & active scene highlight */}
           {props.timeline.scenes.map((ts, idx) => {
@@ -203,16 +203,16 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
                 key={ts.scene.id}
                 style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                 className={`pointer-events-none absolute top-0 bottom-0 ${
-                  idx === 0 ? "" : "border-l border-white/10"
-                } ${isCurrent ? "bg-white/[0.06]" : ""}`}
+                  idx === 0 ? "" : "border-l border-white/[0.08]"
+                } ${isCurrent ? "bg-white/[0.05]" : ""}`}
               />
             );
           })}
 
-          {/* Progress bar */}
+          {/* Gemini gradient progress bar */}
           <div
             style={{ width: `${progressPct}%` }}
-            className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-l-md bg-gradient-to-r from-[#3f9a8c]/35 to-[#3f9a8c]/65"
+            className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-l-full bg-gradient-to-r from-[#4285f4]/40 via-[#9b72cb]/45 to-[#a8c7fa]/75"
           />
 
           {/* 3-color review flag pins */}
@@ -221,10 +221,10 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
             const isSelected = note.id === props.selectedNoteId;
             const colorClass =
               note.status === "open"
-                ? "border-[#fbbf24] bg-[#f59e0b] text-[#0b1218]"
+                ? "border-[#fdd663] bg-[#fdd663] text-[#1f1a0d]"
                 : note.status === "resolved"
-                  ? "border-[#6ee7b7] bg-[#10b981] text-[#0b1218]"
-                  : "border-[#94a3b8] bg-[#475569] text-[#e2e8f0]";
+                  ? "border-[#81c995] bg-[#81c995] text-[#0c2616]"
+                  : "border-[#8e918f] bg-[#3c4043] text-[#e3e3e3]";
             return (
               <button
                 key={note.id}
@@ -238,7 +238,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
                   props.onSelectNote(note);
                 }}
                 className={`absolute -top-2 z-10 flex h-5 -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[9px] font-bold shadow transition ${colorClass} ${
-                  isSelected ? "scale-110 ring-2 ring-white" : "opacity-90 hover:scale-105"
+                  isSelected ? "scale-110 ring-2 ring-[#e3e3e3]" : "opacity-95 hover:scale-105"
                 }`}
               >
                 <Flag className="h-2.5 w-2.5" />
@@ -250,7 +250,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
           {/* Playhead cursor */}
           <div
             style={{ left: `${progressPct}%` }}
-            className="pointer-events-none absolute -top-1 -bottom-1 z-20 w-0.5 -translate-x-1/2 bg-[#f8fafc] shadow-[0_0_8px_rgba(255,255,255,0.85)]"
+            className="pointer-events-none absolute -top-1 -bottom-1 z-20 w-0.5 -translate-x-1/2 rounded-full bg-[#e3e3e3] shadow-[0_0_8px_rgba(168,199,250,0.9)]"
           />
         </div>
       </div>

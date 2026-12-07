@@ -1,13 +1,13 @@
 [package]
-name = "mappie-studio"
+name = "pie-aicut"
 version = "0.1.0"
-license = "MIT"
-description = "MapPie Studio — Native WebGPU Historical Map Video Editor"
-authors = ["MapPie Studio Contributors"]
+license = "Apache-2.0"
+description = "Pie AICut — Agent-Native WebGPU Video Review & Rendering Client"
+authors = ["Pie AICut Contributors"]
 edition = "2021"
 
 [lib]
-name = "mappie_studio_lib"
+name = "pie_aicut_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

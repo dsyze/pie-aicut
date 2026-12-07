@@ -210,20 +210,53 @@ async function main() {
     assert(readyStatus, "Engine did not become ready");
     console.log("Engine ready:", readyStatus);
 
-    // 1. Verify default landing layout is Minimal Director Review Studio
-    const initialMode = await cdp.evalJS(`window.__mappieDebug.getWorkspaceMode()`);
-    assert(initialMode === "review", `Expected default mode 'review', got ${initialMode}`);
-    const reviewUiPresent = await cdp.evalJS(`Boolean(
-      document.querySelector('[data-testid="minimal-review-timeline"]') &&
-      document.querySelector('[data-testid="review-feed-panel"]') &&
+    // 1. Verify default landing layout is Gemini-styled Project Hub (zero forced China map load)
+    const initialView = await cdp.evalJS(`window.__mappieDebug.getView()`);
+    assert(initialView === "hub", `Expected default view 'hub', got ${initialView}`);
+    assert(readyStatus.tileCount === 0, `Expected 0 DEM tiles on Project Hub startup, got ${readyStatus.tileCount}`);
+    const hubUiPresent = await cdp.evalJS(`Boolean(
+      document.querySelector('[data-testid="project-hub"]') &&
+      document.querySelector('[data-testid="hub-template-blank-studio"]') &&
       document.querySelector('[data-testid="btn-bridge-modal"]') &&
       !document.querySelector('[data-testid="mode-edit"]') &&
-      !document.querySelector('[data-testid="btn-ai-modal"]') &&
-      !document.querySelector('[data-testid="btn-qc-modal"]') &&
-      !document.querySelector('[data-testid="btn-wikimedia-modal"]') &&
-      !document.body.innerText.includes('属性检查器')
+      !document.querySelector('[data-testid="btn-ai-modal"]')
     )`);
-    assert(reviewUiPresent, "Minimal review UI missing or unwanted header/inspector clutter leaked into default view");
+    assert(hubUiPresent, "Gemini Project Hub missing or unwanted clutter leaked into default view");
+
+    const shotHub = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(outDir, "m5-00-gemini-project-hub.png"), Buffer.from(shotHub.data, "base64"));
+    console.log("Saved m5-00-gemini-project-hub.png");
+
+    // 1b. Click Blank Studio template -> verify instant non-map studio canvas -> return to Hub -> check Recent Projects
+    await cdp.evalJS(`document.querySelector('[data-testid="hub-template-blank-studio"]').click()`);
+    await new Promise((r) => setTimeout(r, 350));
+    const blankCheck = await cdp.evalJS(`({
+      view: window.__mappieDebug.getView(),
+      tileCount: window.__mappieDebug.getStatus().tileCount,
+      hasBack: Boolean(document.querySelector('[data-testid="btn-back-hub"]')),
+      hasTimeline: Boolean(document.querySelector('[data-testid="minimal-review-timeline"]')),
+      hasFeed: Boolean(document.querySelector('[data-testid="review-feed-panel"]')),
+    })`);
+    assert(
+      blankCheck.view === "studio" &&
+        blankCheck.tileCount === 0 &&
+        blankCheck.hasBack &&
+        blankCheck.hasTimeline &&
+        blankCheck.hasFeed,
+      `Blank studio launch failed: ${JSON.stringify(blankCheck)}`,
+    );
+
+    const shotBlank = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(outDir, "m5-00b-blank-studio-canvas.png"), Buffer.from(shotBlank.data, "base64"));
+    console.log("Saved m5-00b-blank-studio-canvas.png");
+
+    await cdp.evalJS(`document.querySelector('[data-testid="btn-back-hub"]').click()`);
+    await new Promise((r) => setTimeout(r, 250));
+    const backHubOk = await cdp.evalJS(`Boolean(
+      window.__mappieDebug.getView() === 'hub' &&
+      document.querySelector('[data-testid="hub-recent-blank-studio"]')
+    )`);
+    assert(backHubOk, "Failed to return to Project Hub with saved recent project");
 
     // 2. Load Xinhai and scrub to S12 Wuchang Uprising
     await cdp.evalJS(`(async () => {

@@ -53,7 +53,7 @@ jobs:
         with:
           projectPath: apps/desktop
           tagName: v__VERSION__
-          releaseName: "MapPie Studio v__VERSION__"
+          releaseName: "Pie AICut v__VERSION__"
           releaseBody: "See CHANGELOG / docs for release notes. Installers built via GitHub Actions."
           releaseDraft: true
           prerelease: false
