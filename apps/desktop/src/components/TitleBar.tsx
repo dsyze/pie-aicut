@@ -186,15 +186,15 @@ export function TitleBar(props: TitleBarProps) {
       {/* Center Zone: Geometrically Centered Context Slot */}
       <div className="flex items-center justify-center px-2">
         {props.view === "hub" ? (
-          <div className="flex items-center rounded-full border border-white/[0.07] bg-[#1b1c1e] p-0.5 text-xs">
+          <div className="flex items-center gap-1 rounded-full border border-white/[0.14] bg-[#1e2024] p-1 text-xs shadow-[0_2px_12px_rgba(0,0,0,0.45)]">
             <button
               type="button"
               data-testid="hub-tab-projects"
               onClick={() => props.onSelectHubTab("projects")}
-              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-full px-4 py-1 text-[12.5px] transition-all ${
                 props.hubTab === "projects"
-                  ? "bg-[#2b2d30] text-[#f1f3f4] shadow-sm"
-                  : "text-[#8e918f] hover:text-[#e3e3e3]"
+                  ? "bg-[#a8c7fa] font-semibold text-[#062e6f] shadow-[0_0_14px_rgba(168,199,250,0.35)]"
+                  : "font-medium text-[#c4c7c5] hover:bg-white/[0.08] hover:text-white"
               }`}
             >
               <FolderKanban className="h-3.5 w-3.5" /> {t("项目", "Projects")}
@@ -203,10 +203,10 @@ export function TitleBar(props: TitleBarProps) {
               type="button"
               data-testid="hub-tab-assets"
               onClick={() => props.onSelectHubTab("assets")}
-              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-full px-4 py-1 text-[12.5px] transition-all ${
                 props.hubTab === "assets"
-                  ? "bg-[#2b2d30] text-[#f1f3f4] shadow-sm"
-                  : "text-[#8e918f] hover:text-[#e3e3e3]"
+                  ? "bg-[#a8c7fa] font-semibold text-[#062e6f] shadow-[0_0_14px_rgba(168,199,250,0.35)]"
+                  : "font-medium text-[#c4c7c5] hover:bg-white/[0.08] hover:text-white"
               }`}
             >
               <Package className="h-3.5 w-3.5" /> {t("资产库", "Assets")}

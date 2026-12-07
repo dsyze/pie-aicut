@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { resolveAssetStoreUrl } from "../editor/font-loader";
 import {
   applyFocusEffectsInPlace,
   drawFramedMediaSource,
@@ -1438,8 +1439,16 @@ export function AssetPreviewCanvas({
     };
   }, [needsGeoPack]);
 
-  const isVideoUrl = Boolean(asset.previewUrl && /\.(mp4|webm)(\?|$)/i.test(asset.previewUrl));
-  const isImageUrl = Boolean(asset.previewUrl && !isVideoUrl);
+  const resolvedPreviewUrl =
+    asset.previewUrl ||
+    (asset.id === "geopack-china-cycles-8k"
+      ? "/geodata/china-cycles-8k-preview.webp"
+      : asset.kind === "geopack" && asset.installed && asset.entry && /\.(webp|png|jpe?g)$/i.test(asset.entry)
+        ? resolveAssetStoreUrl(`${asset.uri}/${asset.entry}`)
+        : undefined);
+
+  const isVideoUrl = Boolean(resolvedPreviewUrl && /\.(mp4|webm)(\?|$)/i.test(resolvedPreviewUrl));
+  const isImageUrl = Boolean(resolvedPreviewUrl && !isVideoUrl);
 
   useEffect(() => {
     if (isImageUrl || isVideoUrl) return;
@@ -1482,10 +1491,10 @@ export function AssetPreviewCanvas({
     return () => cancelAnimationFrame(rafId);
   }, [asset, params, playing, progressOverride, splitCompare, width, height, isImageUrl, isVideoUrl, geoReady]);
 
-  if (isVideoUrl && asset.previewUrl) {
+  if (isVideoUrl && resolvedPreviewUrl) {
     return (
       <video
-        src={asset.previewUrl}
+        src={resolvedPreviewUrl}
         muted
         loop
         playsInline
@@ -1495,10 +1504,10 @@ export function AssetPreviewCanvas({
     );
   }
 
-  if (isImageUrl && asset.previewUrl) {
+  if (isImageUrl && resolvedPreviewUrl) {
     return (
       <img
-        src={asset.previewUrl}
+        src={resolvedPreviewUrl}
         alt={asset.name}
         className={`h-full w-full object-cover ${className}`}
       />

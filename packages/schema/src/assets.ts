@@ -913,6 +913,7 @@ export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     license: "GPL-3.0-or-later",
     attribution: "Copernicus GLO-30/90 · Natural Earth · Blender Cycles Baked",
     entry: "basemap.webp",
+    previewUrl: "/geodata/china-cycles-8k-preview.webp",
     sizeBytes: 6151782,
     tags: ["map", "china", "east-asia", "cycles", "8k", "baked", "history"],
     trustLevel: "data",

@@ -209,14 +209,14 @@ export function createAiScienceDemoProject(): MappieProject {
         title: "并行注意力流水线",
         yearLabel: "",
         dateLabel: "",
-        leadSec: 0.3,
-        tailSec: 0.5,
+        leadSec: 0.1,
+        tailSec: 0.2,
         voice: {
-          durationSec: 9.2,
+          durationSec: 5.8,
           narration: "告别传统 RNN 串行瓶颈，自注意力机制让任意两个词元在一步矩阵运算中直接建立语义关联。",
           captions: [
-            { text: "告别 RNN 串行瓶颈：一步建立全局语义关联", start: 0.0, end: 4.6 },
-            { text: "Q · K · V 三矩阵投影驱动现代大模型基座", start: 4.6, end: 9.2 },
+            { text: "告别 RNN 串行瓶颈：一步建立全局语义关联", start: 0.0, end: 2.9 },
+            { text: "Q · K · V 三矩阵投影驱动现代大模型基座", start: 2.9, end: 5.8 },
           ],
         },
         camera: [
@@ -226,7 +226,7 @@ export function createAiScienceDemoProject(): MappieProject {
         visiblePlaces: [],
         transitionOut: {
           asset: "asset://official/transition-crossfade",
-          durationSec: 0.55,
+          durationSec: 0.38,
           params: {},
         },
         motionCards: [
@@ -265,14 +265,14 @@ export function createAiScienceDemoProject(): MappieProject {
         title: "核心公式与路径复杂度对比",
         yearLabel: "",
         dateLabel: "",
-        leadSec: 0.3,
-        tailSec: 0.5,
+        leadSec: 0.1,
+        tailSec: 0.2,
         voice: {
-          durationSec: 8.2,
+          durationSec: 5.2,
           narration: "点积后除以根号 dk 防止梯度消失，长程依赖信息直达耗时缩短至常数级。",
           captions: [
-            { text: "缩放因子 √d_k 避免 Softmax 落入饱和区", start: 0.0, end: 4.1 },
-            { text: "任意词元间最大通信路径缩短为 O(1)", start: 4.1, end: 8.2 },
+            { text: "缩放因子 √d_k 避免 Softmax 落入饱和区", start: 0.0, end: 2.6 },
+            { text: "任意词元间最大通信路径缩短为 O(1)", start: 2.6, end: 5.2 },
           ],
         },
         camera: [
@@ -282,7 +282,7 @@ export function createAiScienceDemoProject(): MappieProject {
         visiblePlaces: [],
         transitionOut: {
           asset: "asset://official/transition-wipe-left",
-          durationSec: 0.5,
+          durationSec: 0.38,
           params: { accentColor: "#a8c7fa" },
         },
         motionCards: [
@@ -325,14 +325,14 @@ export function createAiScienceDemoProject(): MappieProject {
         title: "极简内核实现与算力实测合成",
         yearLabel: "",
         dateLabel: "",
-        leadSec: 0.3,
-        tailSec: 0.5,
+        leadSec: 0.1,
+        tailSec: 0.25,
         voice: {
-          durationSec: 8.2,
+          durationSec: 5.2,
           narration: "映射到工程代码只有核心几行张量乘法，同时叠加实拍或仿真视频片段完成一条完整的科普出片。",
           captions: [
-            { text: "映射至工程代码只需核心几行矩阵乘加", start: 0.0, end: 4.1 },
-            { text: "同一审片流直接支持图表 + 代码 + 视频混合出片", start: 4.1, end: 8.2 },
+            { text: "映射至工程代码只需核心几行矩阵乘加", start: 0.0, end: 2.6 },
+            { text: "同一审片流直接支持图表 + 代码 + 视频混合出片", start: 2.6, end: 5.2 },
           ],
         },
         camera: [

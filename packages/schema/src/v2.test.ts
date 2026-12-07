@@ -25,7 +25,7 @@ describe("Milestone 7 Schema v2 & DAG timeline evaluator", () => {
     expect(vidTrack?.clips.length).toBe(1);
     const sciEval = evaluateTimelineV2(sciV2);
     expect(sciEval.warnings).toHaveLength(0);
-    expect(sciEval.totalDurationSec).toBeGreaterThan(25);
+    expect(sciEval.totalDurationSec).toBeGreaterThan(15);
   });
 
   it("resolves afterClip, captionKeyword, and safely guards cyclic dependencies", () => {

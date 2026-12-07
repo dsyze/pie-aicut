@@ -12,6 +12,19 @@
     "renderMode": "2d"
   },
   "map": {
+    "geopack": "asset://official/geopack-china-cycles-8k",
+    "bakedBasemap": {
+      "url": "asset://official/geopack-china-cycles-8k/basemap.webp",
+      "boundsMeters": [
+        -3800000.0,
+        -2288806.484679719,
+        3800000.0,
+        2511193.515320281
+      ],
+      "lon0": 104,
+      "lat0": 35,
+      "mode": "cycles-basemap"
+    },
     "projection": {
       "type": "laea",
       "lon0": 104,

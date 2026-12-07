@@ -51,18 +51,18 @@ export function createHistoryDocumentaryProject(): MappieProject {
       {
         id: "S01",
         title: "章节过场：风起武昌",
-        leadSec: 0.3,
-        tailSec: 0.5,
-        voice: voice(7.0, [
-          ["1911 年 10 月 10 日夜，武昌城内一声枪响", 0.4, 3.6],
-          ["两千年帝制的命运，从这一刻开始改写", 3.6, 7.0],
+        leadSec: 0.15,
+        tailSec: 0.25,
+        voice: voice(4.2, [
+          ["1911 年 10 月 10 日夜，武昌城内一声枪响", 0.15, 2.2],
+          ["两千年帝制的命运，从这一刻开始改写", 2.2, 4.2],
         ]),
         camera: [
           { at: { pct: 0 }, center: [106.0, 34.0], widthKm: 4600, pitchDeg: 0, ease: "easeInOutCubic" },
           { at: { pct: 1 }, center: [110.5, 32.6], widthKm: 3300, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
         visiblePlaces: ["beijing", "wuchang", "nanjing", "guangzhou"],
-        transitionOut: { asset: "asset://official/transition-ink-wash", durationSec: 1.0, params: {} },
+        transitionOut: { asset: "asset://official/transition-ink-wash", durationSec: 0.55, params: {} },
         motionCards: [
           {
             id: "mc_chapter",
@@ -72,26 +72,26 @@ export function createHistoryDocumentaryProject(): MappieProject {
             subtitle: "1911 年 10 月 10 日夜，一声枪响改写了两千年帝制的走向",
             anchor: "center",
             from: { pct: 0 },
-            to: { pct: 0.62 },
+            to: { pct: 0.65 },
           },
         ],
       },
       {
         id: "S02",
         title: "镜头推近：武昌",
-        leadSec: 0.3,
-        tailSec: 0.6,
-        voice: voice(8.0, [
-          ["镜头推近长江与汉水交汇处", 0.2, 3.8],
-          ["湖北新军工程营率先举事，三镇随即光复", 3.8, 8.0],
+        leadSec: 0.15,
+        tailSec: 0.25,
+        voice: voice(4.8, [
+          ["镜头推近长江与汉水交汇处", 0.1, 2.2],
+          ["湖北新军工程营率先举事，三镇随即光复", 2.2, 4.8],
         ]),
         camera: [
           { at: { pct: 0 }, center: [112.0, 31.6], widthKm: 2400, pitchDeg: 0, ease: "easeInOutCubic" },
           { at: { pct: 1 }, center: [114.3, 30.6], widthKm: 900, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
         visiblePlaces: ["wuchang", "changsha", "nanjing"],
-        routeEvents: [{ routeId: "r_yangtze_east", from: { pct: 0.45 }, to: { pct: 0.95 } }],
-        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.6, params: {} },
+        routeEvents: [{ routeId: "r_yangtze_east", from: { pct: 0.35 }, to: { pct: 0.95 } }],
+        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.4, params: {} },
         motionCards: [
           {
             id: "mc_place",
@@ -100,26 +100,26 @@ export function createHistoryDocumentaryProject(): MappieProject {
             title: "武昌 · 湖北新军工程营",
             subtitle: "北纬 30.5° · 长江与汉水交汇处",
             anchor: "lower-third",
-            from: { pct: 0.12 },
-            to: { pct: 0.82 },
+            from: { pct: 0.1 },
+            to: { pct: 0.85 },
           },
         ],
       },
       {
         id: "S03",
         title: "百日巨变时间轴",
-        leadSec: 0.3,
-        tailSec: 0.6,
-        voice: voice(9.0, [
-          ["从武昌首义到清帝退位", 0.2, 3.2],
-          ["只用了短短一百二十多天", 3.2, 9.0],
+        leadSec: 0.15,
+        tailSec: 0.25,
+        voice: voice(5.2, [
+          ["从武昌首义到清帝退位", 0.1, 2.0],
+          ["只用了短短一百二十多天", 2.0, 5.2],
         ]),
         camera: [
           { at: { pct: 0 }, center: [114.3, 30.6], widthKm: 1400, pitchDeg: 0, ease: "easeInOutCubic" },
           { at: { pct: 1 }, center: [113.0, 32.0], widthKm: 2800, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
         visiblePlaces: ["beijing", "wuchang", "nanjing", "changsha", "xian"],
-        transitionOut: { asset: "asset://official/transition-fade-black", durationSec: 0.8, params: {} },
+        transitionOut: { asset: "asset://official/transition-fade-black", durationSec: 0.45, params: {} },
         motionCards: [
           {
             id: "mc_timeline",
@@ -143,11 +143,11 @@ export function createHistoryDocumentaryProject(): MappieProject {
       {
         id: "S04",
         title: "引文：世界潮流",
-        leadSec: 0.3,
-        tailSec: 0.8,
-        voice: voice(9.0, [
-          ["世界潮流，浩浩荡荡", 0.4, 4.0],
-          ["顺之则昌，逆之则亡", 4.0, 9.0],
+        leadSec: 0.15,
+        tailSec: 0.35,
+        voice: voice(4.8, [
+          ["世界潮流，浩浩荡荡", 0.15, 2.2],
+          ["顺之则昌，逆之则亡", 2.2, 4.8],
         ]),
         camera: [
           { at: { pct: 0 }, center: [113.0, 32.0], widthKm: 2800, pitchDeg: 0, ease: "easeInOutCubic" },
@@ -187,11 +187,11 @@ export function createDataExplainerProject(): MappieProject {
       {
         id: "S01",
         title: "开篇",
-        leadSec: 0.2,
-        tailSec: 0.5,
-        voice: voice(6.0, [["用四张图，看懂一杯咖啡十年间的价格变化", 0.6, 6.0]]),
+        leadSec: 0.1,
+        tailSec: 0.2,
+        voice: voice(3.2, [["用四张图，看懂一杯咖啡十年间的价格变化", 0.15, 3.2]]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-slide-left", durationSec: 0.6, params: {} },
+        transitionOut: { asset: "asset://official/transition-slide-left", durationSec: 0.38, params: {} },
         motionCards: [
           {
             id: "mc_open",
@@ -208,14 +208,14 @@ export function createDataExplainerProject(): MappieProject {
       {
         id: "S02",
         title: "关键指标",
-        leadSec: 0.2,
-        tailSec: 0.6,
-        voice: voice(8.0, [
-          ["先看三个关键数字", 0.2, 3.0],
-          ["均价上涨近两成，门店却越开越多", 3.0, 8.0],
+        leadSec: 0.1,
+        tailSec: 0.25,
+        voice: voice(4.8, [
+          ["先看三个关键数字", 0.1, 1.8],
+          ["均价上涨近两成，门店却越开越多", 1.8, 4.8],
         ]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-wipe-left", durationSec: 0.6, params: { accentColor: "#d6402b" } },
+        transitionOut: { asset: "asset://official/transition-wipe-left", durationSec: 0.38, params: { accentColor: "#d6402b" } },
         motionCards: [
           {
             id: "mc_kpi",
@@ -236,14 +236,14 @@ export function createDataExplainerProject(): MappieProject {
       {
         id: "S03",
         title: "价格走势",
-        leadSec: 0.2,
-        tailSec: 0.6,
-        voice: voice(9.0, [
-          ["十年间价格几乎每年都在上涨", 0.2, 4.2],
-          ["2022 年原料成本大涨是最陡的一段", 4.2, 9.0],
+        leadSec: 0.1,
+        tailSec: 0.25,
+        voice: voice(5.2, [
+          ["十年间价格几乎每年都在上涨", 0.1, 2.4],
+          ["2022 年原料成本大涨是最陡的一段", 2.4, 5.2],
         ]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.6, params: {} },
+        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.38, params: {} },
         motionCards: [
           {
             id: "mc_line",
@@ -273,11 +273,11 @@ export function createDataExplainerProject(): MappieProject {
       {
         id: "S04",
         title: "两种增长逻辑",
-        leadSec: 0.2,
-        tailSec: 0.8,
-        voice: voice(9.0, [
-          ["连锁品牌靠规模压成本", 0.2, 4.2],
-          ["精品小店靠体验卖溢价", 4.2, 9.0],
+        leadSec: 0.1,
+        tailSec: 0.35,
+        voice: voice(5.2, [
+          ["连锁品牌靠规模压成本", 0.1, 2.4],
+          ["精品小店靠体验卖溢价", 2.4, 5.2],
         ]),
         camera: STATIC_CAMERA,
         motionCards: [
@@ -324,11 +324,11 @@ export function createPaperBreakdownProject(): MappieProject {
       {
         id: "S01",
         title: "论文封面",
-        leadSec: 0.2,
-        tailSec: 0.5,
-        voice: voice(6.0, [["今天拆解一篇改变了整个深度学习的论文", 0.6, 6.0]]),
+        leadSec: 0.1,
+        tailSec: 0.2,
+        voice: voice(3.2, [["今天拆解一篇改变了整个深度学习的论文", 0.15, 3.2]]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-zoom-fade", durationSec: 0.7, params: {} },
+        transitionOut: { asset: "asset://official/transition-zoom-fade", durationSec: 0.4, params: {} },
         motionCards: [
           {
             id: "mc_cover",
@@ -345,14 +345,14 @@ export function createPaperBreakdownProject(): MappieProject {
       {
         id: "S02",
         title: "摘要精读",
-        leadSec: 0.2,
-        tailSec: 0.6,
-        voice: voice(9.0, [
-          ["摘要里最关键的一句话", 0.2, 3.6],
-          ["完全基于注意力机制，彻底抛弃循环与卷积", 3.6, 9.0],
+        leadSec: 0.1,
+        tailSec: 0.25,
+        voice: voice(5.2, [
+          ["摘要里最关键的一句话", 0.1, 2.0],
+          ["完全基于注意力机制，彻底抛弃循环与卷积", 2.0, 5.2],
         ]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-whip-pan", durationSec: 0.6, params: { direction: "left" } },
+        transitionOut: { asset: "asset://official/transition-whip-pan", durationSec: 0.36, params: { direction: "left" } },
         motionCards: [
           {
             id: "mc_abstract",
@@ -371,14 +371,14 @@ export function createPaperBreakdownProject(): MappieProject {
       {
         id: "S03",
         title: "核心公式",
-        leadSec: 0.2,
-        tailSec: 0.6,
-        voice: voice(9.0, [
-          ["整篇论文的核心只有这一行公式", 0.2, 4.0],
-          ["缩放点积注意力", 4.0, 9.0],
+        leadSec: 0.1,
+        tailSec: 0.25,
+        voice: voice(5.2, [
+          ["整篇论文的核心只有这一行公式", 0.1, 2.4],
+          ["缩放点积注意力", 2.4, 5.2],
         ]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.6, params: {} },
+        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.38, params: {} },
         motionCards: [
           {
             id: "mc_formula",
@@ -400,11 +400,11 @@ export function createPaperBreakdownProject(): MappieProject {
       {
         id: "S04",
         title: "RNN vs Transformer",
-        leadSec: 0.2,
-        tailSec: 0.8,
-        voice: voice(9.0, [
-          ["和循环网络相比", 0.2, 3.0],
-          ["Transformer 把最长依赖路径缩短到常数级", 3.0, 9.0],
+        leadSec: 0.1,
+        tailSec: 0.35,
+        voice: voice(5.2, [
+          ["和循环网络相比", 0.1, 1.8],
+          ["Transformer 把最长依赖路径缩短到常数级", 1.8, 5.2],
         ]),
         camera: STATIC_CAMERA,
         motionCards: [
@@ -446,11 +446,11 @@ export function createVerticalKnowledgeProject(): MappieProject {
       {
         id: "S01",
         title: "3 秒钩子",
-        leadSec: 0.1,
-        tailSec: 0.3,
-        voice: voice(4.5, [["天空为什么是蓝色的？", 0.2, 4.5]]),
+        leadSec: 0.05,
+        tailSec: 0.15,
+        voice: voice(2.6, [["天空为什么是蓝色的？", 0.1, 2.6]]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-slide-up", durationSec: 0.5, params: {} },
+        transitionOut: { asset: "asset://official/transition-slide-up", durationSec: 0.32, params: {} },
         motionCards: [
           {
             id: "mc_hook",
@@ -467,14 +467,14 @@ export function createVerticalKnowledgeProject(): MappieProject {
       {
         id: "S02",
         title: "两种光",
-        leadSec: 0.1,
-        tailSec: 0.4,
-        voice: voice(6.5, [
-          ["阳光里既有红光也有蓝光", 0.2, 3.2],
-          ["蓝光的波长更短", 3.2, 6.5],
+        leadSec: 0.05,
+        tailSec: 0.15,
+        voice: voice(3.6, [
+          ["阳光里既有红光也有蓝光", 0.1, 1.8],
+          ["蓝光的波长更短", 1.8, 3.6],
         ]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-slide-up", durationSec: 0.5, params: {} },
+        transitionOut: { asset: "asset://official/transition-slide-up", durationSec: 0.32, params: {} },
         motionCards: [
           {
             id: "mc_waves",
@@ -493,14 +493,14 @@ export function createVerticalKnowledgeProject(): MappieProject {
       {
         id: "S03",
         title: "四次方",
-        leadSec: 0.1,
-        tailSec: 0.4,
-        voice: voice(6.5, [
-          ["散射强度和波长的四次方成反比", 0.2, 3.6],
-          ["蓝光被散射得多得多", 3.6, 6.5],
+        leadSec: 0.05,
+        tailSec: 0.15,
+        voice: voice(3.6, [
+          ["散射强度和波长的四次方成反比", 0.1, 2.0],
+          ["蓝光被散射得多得多", 2.0, 3.6],
         ]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-slide-up", durationSec: 0.5, params: {} },
+        transitionOut: { asset: "asset://official/transition-slide-up", durationSec: 0.32, params: {} },
         motionCards: [
           {
             id: "mc_ratio",
@@ -515,11 +515,11 @@ export function createVerticalKnowledgeProject(): MappieProject {
       {
         id: "S04",
         title: "正午 vs 日落",
-        leadSec: 0.1,
-        tailSec: 0.8,
-        voice: voice(7.5, [
-          ["那为什么日落是红色的？", 0.2, 3.2],
-          ["因为光走的路更长，蓝光早被散射光了", 3.2, 7.5],
+        leadSec: 0.05,
+        tailSec: 0.25,
+        voice: voice(4.2, [
+          ["那为什么日落是红色的？", 0.1, 1.8],
+          ["因为光走的路更长，蓝光早被散射光了", 1.8, 4.2],
         ]),
         camera: STATIC_CAMERA,
         motionCards: [
@@ -559,11 +559,11 @@ export function createCourseTutorialProject(): MappieProject {
       {
         id: "S01",
         title: "课程开场",
-        leadSec: 0.2,
-        tailSec: 0.4,
-        voice: voice(5.0, [["这一课，我们用三行代码读取一份 CSV 数据", 0.4, 5.0]]),
+        leadSec: 0.1,
+        tailSec: 0.2,
+        voice: voice(2.8, [["这一课，我们用三行代码读取一份 CSV 数据", 0.15, 2.8]]),
         camera: STATIC_CAMERA,
-        transitionOut: { asset: "asset://official/transition-zoom-fade", durationSec: 0.6, params: {} },
+        transitionOut: { asset: "asset://official/transition-zoom-fade", durationSec: 0.38, params: {} },
         motionCards: [
           {
             id: "mc_chapter",
@@ -580,24 +580,24 @@ export function createCourseTutorialProject(): MappieProject {
       {
         id: "S02",
         title: "代码讲解：局部推镜 + 光标 + 快捷键",
-        leadSec: 0.2,
-        tailSec: 0.6,
-        voice: voice(10.0, [
-          ["先导入 pandas，然后重点看第三行", 0.2, 3.6],
-          ["read_csv 一步把文件读成 DataFrame", 3.6, 7.2],
-          ["按 Shift + Enter 运行当前单元格", 7.2, 10.0],
+        leadSec: 0.1,
+        tailSec: 0.25,
+        voice: voice(6.2, [
+          ["先导入 pandas，然后重点看第三行", 0.1, 2.1],
+          ["read_csv 一步把文件读成 DataFrame", 2.1, 4.4],
+          ["按 Shift + Enter 运行当前单元格", 4.4, 6.2],
         ]),
         camera: STATIC_CAMERA,
         effects: [
           {
             asset: "asset://official/effect-focus-zoom",
             enabled: true,
-            params: { x: 0.44, y: 0.425, zoom: 1.75, easeSec: 0.7 },
-            from: { sec: 2.6 },
-            to: { sec: 7.6 },
+            params: { x: 0.44, y: 0.425, zoom: 1.75, easeSec: 0.45 },
+            from: { sec: 1.6 },
+            to: { sec: 4.7 },
           },
         ],
-        transitionOut: { asset: "asset://official/transition-slide-left", durationSec: 0.6, params: {} },
+        transitionOut: { asset: "asset://official/transition-slide-left", durationSec: 0.38, params: {} },
         motionCards: [
           {
             id: "mc_code",
@@ -622,8 +622,8 @@ export function createCourseTutorialProject(): MappieProject {
               { x: 0.41, y: 0.43, click: true, label: "read_csv：读取文件" },
             ],
             anchor: "center",
-            from: { sec: 2.2 },
-            to: { sec: 7.5 },
+            from: { sec: 1.35 },
+            to: { sec: 4.6 },
           },
           {
             id: "mc_keys",
@@ -633,7 +633,7 @@ export function createCourseTutorialProject(): MappieProject {
             items: [{ label: "Shift" }, { label: "Enter" }],
             anchor: "lower-third",
             sfx: "click-crisp",
-            from: { sec: 7.7 },
+            from: { sec: 4.75 },
             to: { pct: 1 },
           },
         ],
@@ -641,11 +641,11 @@ export function createCourseTutorialProject(): MappieProject {
       {
         id: "S03",
         title: "数据预览：放大镜 + 手绘圈画",
-        leadSec: 0.2,
-        tailSec: 0.6,
-        voice: voice(9.0, [
-          ["head() 预览前五行数据", 0.2, 3.4],
-          ["注意这里有一个缺失值 NaN", 3.4, 9.0],
+        leadSec: 0.1,
+        tailSec: 0.25,
+        voice: voice(5.4, [
+          ["head() 预览前五行数据", 0.1, 2.0],
+          ["注意这里有一个缺失值 NaN", 2.0, 5.4],
         ]),
         camera: STATIC_CAMERA,
         effects: [
@@ -653,11 +653,11 @@ export function createCourseTutorialProject(): MappieProject {
             asset: "asset://official/effect-magnifier",
             enabled: true,
             params: { x: 0.68, y: 0.479, zoom: 2.6, radius: 0.13, lensX: 0.86, lensY: 0.22, label: "缺失值 NaN" },
-            from: { sec: 4.6 },
+            from: { sec: 2.7 },
             to: { pct: 1 },
           },
         ],
-        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.6, params: {} },
+        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.38, params: {} },
         motionCards: [
           {
             id: "mc_table",
@@ -685,7 +685,7 @@ export function createCourseTutorialProject(): MappieProject {
               { x: 0.705, y: 0.501 },
             ],
             anchor: "center",
-            from: { sec: 3.4 },
+            from: { sec: 2.0 },
             to: { pct: 1 },
           },
         ],
@@ -693,11 +693,11 @@ export function createCourseTutorialProject(): MappieProject {
       {
         id: "S04",
         title: "本课小结",
-        leadSec: 0.2,
-        tailSec: 0.8,
-        voice: voice(7.0, [
-          ["总结一下本课的三个要点", 0.2, 3.0],
-          ["第二条是最容易踩坑的地方", 3.0, 7.0],
+        leadSec: 0.1,
+        tailSec: 0.35,
+        voice: voice(4.2, [
+          ["总结一下本课的三个要点", 0.1, 1.8],
+          ["第二条是最容易踩坑的地方", 1.8, 4.2],
         ]),
         camera: STATIC_CAMERA,
         motionCards: [
@@ -725,7 +725,7 @@ export function createCourseTutorialProject(): MappieProject {
             ],
             title: "重点",
             anchor: "center",
-            from: { sec: 3.2 },
+            from: { sec: 1.9 },
             to: { pct: 1 },
           },
         ],

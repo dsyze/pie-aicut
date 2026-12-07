@@ -349,6 +349,14 @@ export function convertXinhaiProject(sourceDir: string): ImportResult {
       renderMode: "2d",
     },
     map: {
+      geopack: "asset://official/geopack-china-cycles-8k",
+      bakedBasemap: {
+        url: "asset://official/geopack-china-cycles-8k/basemap.webp",
+        boundsMeters: [-3800000.0, -2288806.484679719, 3800000.0, 2511193.515320281],
+        lon0: 104.0,
+        lat0: 35.0,
+        mode: "cycles-basemap",
+      },
       projection: { type: "laea", lon0: 104.0, lat0: 35.0 },
       bounds: [73.0, 18.0, 135.0, 54.0],
       elevation: { source: "terrarium", exaggeration: 4.0, reliefHeightKm: 26.0 },
