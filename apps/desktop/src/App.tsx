@@ -53,6 +53,7 @@ import {
   installAssetFromSource,
   listInstalledAssets,
 } from "./editor/asset-manager";
+import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
 import {
   getSessionProject,
   loadRecentProjects,
@@ -338,6 +339,10 @@ export default function App() {
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MapPieEngine | null>(null);
+  const audioPreviewRef = useRef<AudioTrackPreviewPlayer | null>(null);
+  if (!audioPreviewRef.current) {
+    audioPreviewRef.current = new AudioTrackPreviewPlayer();
+  }
   const dragRef = useRef<DragInteraction>(null);
 
   const [view, setView] = useState<AppView>("hub");
@@ -355,6 +360,11 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
+  const [audioMutes, setAudioMutes] = useState<AudioTrackMutes>({ voice: false, bgm: false, sfx: false });
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [waveformRev, setWaveformRev] = useState(0);
+  const audioMutesRef = useRef<AudioTrackMutes>(audioMutes);
+  audioMutesRef.current = audioMutes;
   const [aspectMode, setAspectMode] = useState<"16:9" | "9:16">("16:9");
   const [qualityPreset, setQualityPreset] = useState<QualityPreset>("z7");
   const [encoderLabel, setEncoderLabel] = useState("探测中...");
@@ -550,7 +560,9 @@ export default function App() {
           setLoadingMsg(`正在加载 Terrarium 高程瓦片 (${loaded}/${total})...`);
         },
       });
-      await engine.preloadProjectMedia(nextProject, buildProjectMediaResolver(opts?.filePath, mediaBaseUrl));
+      const mediaResolver = buildProjectMediaResolver(opts?.filePath, mediaBaseUrl);
+      await engine.preloadProjectMedia(nextProject, mediaResolver);
+      audioPreviewRef.current?.prepareProject(nextProject, mediaResolver);
       await engine.prepareVideosForTime(0);
       engine.renderAt(0);
       const freshHist = createHistory(nextProject);
@@ -765,10 +777,15 @@ export default function App() {
 
   const handleScrub = useCallback((tSec: number) => {
     setPlaying(false);
-    const totalDur = computeProjectTimeline(historyRef.current.present).totalDurationSec;
+    const curProj = historyRef.current.present;
+    const tl = computeProjectTimeline(curProj);
+    const totalDur = tl.totalDurationSec;
     const clamped = Math.max(0, Math.min(totalDur, tSec));
     currentTimeRef.current = clamped;
     setCurrentTime(clamped);
+    audioPreviewRef.current?.pauseAll();
+    audioPreviewRef.current?.seekPaused(curProj, tl, clamped);
+    setAudioLevel(0);
     const engine = engineRef.current;
     if (engine) {
       engine.setManualCamera(null);
@@ -1261,11 +1278,10 @@ export default function App() {
           }
           commitProject(next);
           setRecentProjects(upsertRecentProject(next));
+          const patchMediaResolver = buildProjectMediaResolver(syncPathsRef.current?.projectPath);
+          audioPreviewRef.current?.prepareProject(next, patchMediaResolver);
           if (next.media.length > 0 || hasProjectMediaClips(next)) {
-            await engineRef.current?.preloadProjectMedia(
-              next,
-              buildProjectMediaResolver(syncPathsRef.current?.projectPath),
-            );
+            await engineRef.current?.preloadProjectMedia(next, patchMediaResolver);
             await engineRef.current?.prepareVideosForTime(currentTimeRef.current);
           }
           const st = engineRef.current?.renderAt(currentTimeRef.current);
@@ -1594,23 +1610,73 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleScrub, handleUndo]);
 
-  // Playback loop (supports review speed multiplier + live SFX cues + VideoLayer sync)
+  // Subscribe to background audio waveform decode updates & clean up on unmount
+  useEffect(() => {
+    const player = audioPreviewRef.current;
+    if (!player) return;
+    const unsub = player.subscribe(() => setWaveformRev((r) => r + 1));
+    return () => {
+      unsub();
+      player.dispose();
+    };
+  }, []);
+
+  const handleToggleAudioMute = useCallback((track: keyof AudioTrackMutes) => {
+    setAudioMutes((prev) => {
+      const next = { ...prev, [track]: !prev[track] };
+      audioMutesRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const getDecodedWaveform = useCallback(
+    (file: string | undefined) => audioPreviewRef.current?.getWaveform(file) ?? null,
+    [],
+  );
+
+  // Playback loop (supports review speed multiplier + live voice/BGM/SFX + VideoLayer sync)
   useEffect(() => {
     if (!playing || !ready) {
       engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
+      audioPreviewRef.current?.pauseAll();
+      setAudioLevel(0);
       return;
     }
+    const initProj = historyRef.current.present;
+    const initTl = computeProjectTimeline(initProj);
+    audioPreviewRef.current?.sync(
+      initProj,
+      initTl,
+      currentTimeRef.current,
+      true,
+      playbackSpeedRef.current,
+      audioMutesRef.current,
+    );
     let rafId = 0;
     let lastTs = performance.now();
     const tick = (now: number) => {
       const dt = ((now - lastTs) / 1000) * playbackSpeedRef.current;
       lastTs = now;
       setCurrentTime((prev) => {
+        const curProj = historyRef.current.present;
+        const curTl = computeProjectTimeline(curProj);
+        const totalDur = Math.max(0.1, curTl.totalDurationSec);
         const next = prev + dt;
-        const wrapped = next >= timeline.totalDurationSec ? 0 : next;
-        if (wrapped > prev) {
-          const cues = collectProjectSfxCues(historyRef.current.present);
+        const wrapped = next >= totalDur ? 0 : next;
+        if (wrapped > prev && !audioMutesRef.current.sfx) {
+          const cues = collectProjectSfxCues(curProj);
           sharedSfxPlayer.triggerWindow(prev, wrapped, cues);
+        }
+        const snap = audioPreviewRef.current?.sync(
+          curProj,
+          curTl,
+          wrapped,
+          true,
+          playbackSpeedRef.current,
+          audioMutesRef.current,
+        );
+        if (snap) {
+          setAudioLevel((old) => (Math.abs(old - snap.level) > 0.04 ? snap.level : old));
         }
         const engine = engineRef.current;
         if (engine) {
@@ -1626,6 +1692,8 @@ export default function App() {
     return () => {
       cancelAnimationFrame(rafId);
       engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
+      audioPreviewRef.current?.pauseAll();
+      setAudioLevel(0);
     };
   }, [playing, ready, timeline.totalDurationSec]);
 
@@ -2241,6 +2309,11 @@ export default function App() {
           notes={reviewDoc.notes}
           selectedNoteId={selectedNoteId}
           isDrawingBox={isDrawingRegionBox}
+          audioMutes={audioMutes}
+          audioLevel={audioLevel}
+          waveformRev={waveformRev}
+          getWaveform={getDecodedWaveform}
+          onToggleAudioMute={handleToggleAudioMute}
           onTogglePlay={() => setPlaying((p) => !p)}
           onChangeSpeed={setPlaybackSpeed}
           onScrub={handleScrub}
@@ -2270,6 +2343,10 @@ export default function App() {
           aspectMode={aspectMode}
           snapToCaptions={snapToCaptions}
           selection={selection}
+          audioMutes={audioMutes}
+          waveformRev={waveformRev}
+          getWaveform={getDecodedWaveform}
+          onToggleAudioMute={handleToggleAudioMute}
           onTogglePlay={() => setPlaying((p) => !p)}
           onScrub={handleScrub}
           onToggleSnap={() => setSnapToCaptions((v) => !v)}
