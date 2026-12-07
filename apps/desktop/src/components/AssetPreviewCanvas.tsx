@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  applyFocusEffectsInPlace,
   drawFramedMediaSource,
   drawVectorIcon,
   evaluateMediaMotion,
@@ -382,6 +383,38 @@ function buildEditorialSampleCard(assetId: string): MotionCardItem | null {
           { label: "WebGL 2D", cells: ["14.6 ms", "0.8 GB", "+3.3×"] },
           { label: "WebGPU 管线", cells: ["3.1 ms", "0.4 GB", "+15.5×"], highlight: true },
         ],
+        anchor: "center",
+      };
+    case "motion-keystroke-badge":
+      return {
+        ...base,
+        template: "keystroke-badge",
+        kicker: "VS Code",
+        title: "打开命令面板",
+        items: [{ label: "Ctrl" }, { label: "Shift" }, { label: "P" }],
+        anchor: "center",
+      };
+    case "motion-cursor-click":
+      return {
+        ...base,
+        template: "cursor-click",
+        points: [
+          { x: 0.22, y: 0.7 },
+          { x: 0.5, y: 0.42, click: true, label: "点击「运行」" },
+          { x: 0.76, y: 0.62, click: true },
+        ],
+        anchor: "center",
+      };
+    case "motion-pen-annotate":
+      return {
+        ...base,
+        template: "pen-annotate",
+        penShape: "circle",
+        points: [
+          { x: 0.36, y: 0.38 },
+          { x: 0.64, y: 0.6 },
+        ],
+        title: "重点！",
         anchor: "center",
       };
     case "motion-kinetic-callout":
@@ -1034,6 +1067,58 @@ const ICONPACK_SHOWCASE = [
   "solid-flame",
 ];
 
+function drawFontPreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord, p: number) {
+  const s = w / 640;
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, "#14161a");
+  bg.addColorStop(1, "#1c1f26");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = "rgba(168, 199, 250, 0.06)";
+  ctx.lineWidth = 1 * s;
+  for (let x = 40 * s; x < w; x += 56 * s) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+
+  const family = asset.fontFamily || "Noto Sans SC";
+  const isMono = asset.tags.includes("mono");
+  const isLatinOnly = asset.tags.includes("latin") || isMono;
+  const fallbackStack = isMono
+    ? `"JetBrains Mono", "Cascadia Code", monospace`
+    : asset.tags.includes("serif")
+      ? `"Noto Serif SC", "Songti SC", serif`
+      : `"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
+  const fontStack = `"${family}", ${fallbackStack}`;
+
+  const heroText = isMono ? "const elev = (R*256+G) - 32768;" : isLatinOnly ? "AaBbCc · 1911–2026" : "山河岁月 · 1911";
+  const subText = isMono
+    ? "0123456789 · fn render_relief() -> Vec<u8>"
+    : isLatinOnly
+      ? "0123456789 · Quantitative Map Graphics"
+      : "Pie AICut 2026 · 历史叙事与高精度排版";
+
+  const pulse = 0.88 + 0.12 * Math.sin(p * Math.PI * 2);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = `rgba(244, 240, 232, ${pulse.toFixed(3)})`;
+  ctx.font = `700 ${Math.round((isMono ? 27 : 44) * s)}px ${fontStack}`;
+  ctx.fillText(heroText, w * 0.5, h * 0.42);
+
+  ctx.fillStyle = "#a8c7fa";
+  ctx.font = `500 ${Math.round(16 * s)}px ${fontStack}`;
+  ctx.fillText(subText, w * 0.5, h * 0.62);
+
+  const badgeText = `${family} · ${asset.weightRange ? `W${asset.weightRange}` : "WOFF2"} · ${asset.installed ? "INSTALLED" : asset.license}`;
+  ctx.font = `600 ${Math.round(11.5 * s)}px monospace`;
+  ctx.fillStyle = asset.installed ? "#81c995" : "#9aa0a6";
+  ctx.textBaseline = "bottom";
+  ctx.fillText(badgeText.toUpperCase(), w * 0.5, h - 18 * s);
+}
+
 function drawMediaPlaceholderPreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord, p: number) {
   const s = w / 640;
   ctx.fillStyle = "#131314";
@@ -1080,24 +1165,39 @@ function drawMediaPlaceholderPreview(ctx: CanvasRenderingContext2D, w: number, h
   }
 
   // Subtle waveform bars
-  const bars = 28;
-  const gap = 8 * s;
+  const isBgm = asset.id.startsWith("bgm-");
+  const bars = 32;
+  const gap = 7 * s;
   const barW = (w - 96 * s - gap * (bars - 1)) / bars;
   for (let i = 0; i < bars; i++) {
-    const amp = 0.22 + 0.72 * Math.abs(Math.sin(i * 0.42 + p * Math.PI * 2));
-    const bh = amp * 130 * s;
+    const wave = Math.sin(i * 0.48 + p * Math.PI * 2) * 0.5 + 0.5;
+    const harmonic = Math.cos(i * 0.21 - p * Math.PI * 4) * 0.35 + 0.35;
+    const amp = 0.2 + 0.72 * Math.min(1, wave * 0.65 + harmonic * 0.45);
+    const bh = amp * 124 * s;
     const bx = 48 * s + i * (barW + gap);
-    const by = h * 0.52 - bh * 0.5;
+    const by = h * 0.48 - bh * 0.5;
     drawRoundedRect(ctx, bx, by, barW, bh, 4 * s);
-    ctx.fillStyle = i % 3 === 0 ? "#a8c7fa" : "rgba(168, 199, 250, 0.38)";
+    if (isBgm) {
+      ctx.fillStyle = i % 4 === 0 ? "#e8c87a" : i % 2 === 0 ? "rgba(232, 200, 122, 0.55)" : "rgba(168, 199, 250, 0.32)";
+    } else {
+      ctx.fillStyle = i % 3 === 0 ? "#a8c7fa" : "rgba(168, 199, 250, 0.38)";
+    }
     ctx.fill();
   }
   ctx.font = `600 ${Math.round(13 * s)}px monospace`;
-  ctx.fillStyle = "#9aa0a6";
+  ctx.fillStyle = isBgm ? "#e8c87a" : "#9aa0a6";
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
+  const durStr =
+    asset.durationSec && asset.durationSec > 0
+      ? ` · ${Math.floor(asset.durationSec / 60)}:${String(Math.round(asset.durationSec % 60)).padStart(2, "0")}`
+      : "";
   ctx.fillText(
-    asset.id === "sfxpack-builtin-dsp" ? "42 DETERMINISTIC DSP SFX · CC0-1.0" : asset.name,
+    asset.id === "sfxpack-builtin-dsp"
+      ? "42 DETERMINISTIC DSP SFX · CC0-1.0"
+      : isBgm
+        ? `BGM · ${asset.license}${durStr} · 48kHz MP3`
+        : asset.name,
     w * 0.5,
     h - 18 * s,
   );
@@ -1194,13 +1294,28 @@ function renderAssetFrame(
         );
       } else {
         drawSampleScene(ctx, w, h, "A", timeSec);
-        renderPostEffects(
-          ctx,
-          w,
-          h,
-          [{ asset: asset.uri, enabled: true, params: mergedParams }],
-          timeSec,
-        );
+        if (asset.id === "effect-magnifier" || asset.id === "effect-focus-zoom") {
+          // Frame-level focus effects: loop a 3s window over the live sample scene.
+          const cycle = 3;
+          const local = ((timeSec % cycle) + cycle) % cycle;
+          applyFocusEffectsInPlace(ctx, w, h, [
+            {
+              item: { asset: asset.uri, enabled: true, params: mergedParams },
+              id: asset.id,
+              elapsedSec: local,
+              remainSec: cycle - local,
+              durationSec: cycle,
+            },
+          ]);
+        } else {
+          renderPostEffects(
+            ctx,
+            w,
+            h,
+            [{ asset: asset.uri, enabled: true, params: mergedParams }],
+            timeSec,
+          );
+        }
       }
     };
 
@@ -1284,6 +1399,11 @@ function renderAssetFrame(
 
   if (asset.kind === "template") {
     drawTemplatePreview(ctx, w, h, asset, progress);
+    return;
+  }
+
+  if (asset.kind === "font") {
+    drawFontPreview(ctx, w, h, asset, progress);
     return;
   }
 

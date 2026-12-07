@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
-use tauri::http::{header, Response, StatusCode};
+use tauri::http::{header, Method, Response, StatusCode};
 use tauri::{AppHandle, Manager, UriSchemeResponder};
 
 type TileJob = Box<dyn FnOnce() + Send + 'static>;
@@ -83,6 +83,7 @@ pub fn handle_tile_request_async<R: tauri::Runtime>(
 }
 
 /// Serves Terrarium elevation PNG tiles via `mappie-tile://localhost/terrarium/{z}/{x}/{y}.png`
+/// and installed local assets via `mappie-tile://localhost/asset/{source}/{id}/{file}`
 /// backed by workspace cache + persistent app cache to avoid blocking or repeated S3 fetches.
 pub fn handle_tile_request<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -90,6 +91,16 @@ pub fn handle_tile_request<R: tauri::Runtime>(
 ) -> Response<Vec<u8>> {
     let path = request.uri().path().trim_start_matches('/');
     let parts: Vec<&str> = path.split('/').collect();
+
+    if parts.first().copied() == Some("asset") {
+        let range_hdr = request
+            .headers()
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok());
+        let is_head = request.method() == Method::HEAD;
+        return handle_local_asset_request(&parts[1..], range_hdr, is_head);
+    }
+
     if parts.len() != 4 || parts[0] != "terrarium" {
         return text_response(StatusCode::NOT_FOUND, "invalid tile path");
     }
@@ -144,6 +155,131 @@ pub fn handle_tile_request<R: tauri::Runtime>(
         }
         Err(err) => text_response(StatusCode::BAD_GATEWAY, &format!("tile fetch failed: {err}")),
     }
+}
+
+fn parse_http_byte_range(header_val: &str, total_len: usize) -> Option<(usize, usize)> {
+    if total_len == 0 {
+        return None;
+    }
+    let trimmed = header_val.trim();
+    let spec = trimmed
+        .get(..6)
+        .filter(|p| p.eq_ignore_ascii_case("bytes="))
+        .map(|_| &trimmed[6..])?
+        .split(',')
+        .next()?
+        .trim();
+    let (start_str, end_str) = spec.split_once('-')?;
+    let start_s = start_str.trim();
+    let end_s = end_str.trim();
+    if start_s.is_empty() {
+        let suffix: usize = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some((total_len.saturating_sub(suffix), total_len - 1));
+    }
+    let start: usize = start_s.parse().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        total_len - 1
+    } else {
+        end_s.parse::<usize>().ok()?.min(total_len - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn handle_local_asset_request(
+    segments: &[&str],
+    range_header: Option<&str>,
+    is_head: bool,
+) -> Response<Vec<u8>> {
+    if segments.len() < 2 || segments.len() > 4 {
+        return text_response(StatusCode::BAD_REQUEST, "invalid asset path");
+    }
+    let uri = format!("asset://{}", segments.join("/"));
+    let Some(file_path) = crate::assets::resolve_asset_uri_to_disk_path(&uri) else {
+        return text_response(StatusCode::NOT_FOUND, "asset file not installed");
+    };
+    let Ok(bytes) = fs::read(&file_path) else {
+        return text_response(StatusCode::NOT_FOUND, "asset file not readable");
+    };
+    let lower = file_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".woff2") {
+        "font/woff2"
+    } else if lower.ends_with(".woff") {
+        "font/woff"
+    } else if lower.ends_with(".ttf") {
+        "font/ttf"
+    } else if lower.ends_with(".otf") {
+        "font/otf"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
+    } else if lower.ends_with(".ogg") {
+        "audio/ogg"
+    } else if lower.ends_with(".m4a") {
+        "audio/mp4"
+    } else if lower.ends_with(".json") {
+        "application/json; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    let total_len = bytes.len();
+    if let Some(range_str) = range_header.filter(|s| !s.trim().is_empty()) {
+        let Some((start, end)) = parse_http_byte_range(range_str, total_len) else {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
+                .body(Vec::new())
+                .unwrap_or_default();
+        };
+        let slice = if is_head {
+            Vec::new()
+        } else {
+            bytes[start..=end].to_vec()
+        };
+        let slice_len = end - start + 1;
+        return Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total_len}"))
+            .header(header::CONTENT_LENGTH, slice_len.to_string())
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
+            .header(header::CACHE_CONTROL, "public, max-age=31536000")
+            .body(slice)
+            .unwrap_or_default();
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, total_len.to_string())
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
+        .header(header::CACHE_CONTROL, "public, max-age=31536000")
+        .body(if is_head { Vec::new() } else { bytes })
+        .unwrap_or_default()
 }
 
 fn png_response(bytes: Vec<u8>) -> Response<Vec<u8>> {

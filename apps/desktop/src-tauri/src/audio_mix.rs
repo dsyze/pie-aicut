@@ -539,13 +539,32 @@ fn run_two_pass_mix(
     Ok((final_lufs, final_tp))
 }
 
+fn resolve_audio_file_ref(raw: &str) -> String {
+    if let Some(p) = crate::assets::resolve_asset_uri_to_disk_path(raw) {
+        return p.to_string_lossy().to_string();
+    }
+    raw.to_string()
+}
+
 #[tauri::command]
-pub fn mix_audio_and_mux(config: AudioMixConfig) -> Result<AudioMixResult, String> {
+pub fn mix_audio_and_mux(mut config: AudioMixConfig) -> Result<AudioMixResult, String> {
     if !std::path::Path::new(&config.video_path).exists() {
         return Err(format!("Video file not found: {}", config.video_path));
     }
     if config.total_duration_sec <= 0.0 {
         return Err("totalDurationSec must be positive".to_string());
+    }
+    for vc in &mut config.voice_clips {
+        vc.file = resolve_audio_file_ref(&vc.file);
+    }
+    if let Some(ref mut bgm) = config.bgm {
+        bgm.file = resolve_audio_file_ref(&bgm.file);
+    }
+    for sfx in &mut config.sfx_clips {
+        sfx.file = resolve_audio_file_ref(&sfx.file);
+    }
+    for va in &mut config.video_audio_clips {
+        va.file = resolve_audio_file_ref(&va.file);
     }
     let target_lufs = config.target_lufs.unwrap_or(-14.0);
     let true_peak_db = config.true_peak_db.unwrap_or(-1.5);

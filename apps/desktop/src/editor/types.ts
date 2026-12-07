@@ -1,7 +1,12 @@
 import type { Route } from "@mappie/schema";
 
 export type EditorTool = "select" | "pan" | "place" | "route" | "paint";
-export type PresetTemplateKey = "history-documentary" | "data-explainer" | "paper-breakdown" | "vertical-knowledge";
+export type PresetTemplateKey =
+  | "history-documentary"
+  | "data-explainer"
+  | "paper-breakdown"
+  | "vertical-knowledge"
+  | "course-tutorial";
 export type SampleKey = "blank-studio" | "starter" | "xinhai" | "ai-science" | "blank" | PresetTemplateKey;
 
 /** Hub sample key → official template asset id (`asset://official/<id>`). */
@@ -10,6 +15,7 @@ export const PRESET_TEMPLATE_ASSET_IDS: Record<PresetTemplateKey, string> = {
   "data-explainer": "template-data-explainer",
   "paper-breakdown": "template-paper-breakdown",
   "vertical-knowledge": "template-vertical-knowledge",
+  "course-tutorial": "template-course-tutorial",
 };
 export type QualityPreset = "z5" | "z6" | "z7";
 

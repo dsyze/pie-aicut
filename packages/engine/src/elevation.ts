@@ -33,7 +33,7 @@ export interface ElevationGrid {
   rgba: Uint8Array;
   /** Raw meters for CPU-side 2.5D queries & testing. */
   meters: Float32Array;
-  sourceStatus: "live-terrarium" | "cached-terrarium" | "offline-fallback";
+  sourceStatus: "live-terrarium" | "cached-terrarium" | "offline-fallback" | "baked-cycles";
   tileCount: number;
   zoom: number;
 }

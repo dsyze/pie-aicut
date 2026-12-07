@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
@@ -36,6 +36,247 @@ function serveExamplesPlugin(): Plugin {
   };
   return {
     name: "serve-mappie-examples",
+    configureServer(server) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
+const SAFE_ASSET_SEG = /^[a-zA-Z0-9._-]{1,80}$/;
+
+function getLocalAssetsRoot(): string {
+  return resolve(homedir(), ".pie-aicut", "assets");
+}
+
+function stripAssetVer(seg: string): string {
+  const idx = seg.indexOf("@");
+  return idx >= 0 ? seg.slice(0, idx) : seg;
+}
+
+function readAssetEntryFromDir(dir: string): string | null {
+  const manifestPath = join(dir, "asset.json");
+  if (!existsSync(manifestPath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf-8")) as { entry?: unknown };
+    if (typeof parsed.entry === "string" && SAFE_ASSET_SEG.test(parsed.entry) && !parsed.entry.includes("..")) {
+      const target = resolve(dir, parsed.entry);
+      if (target.startsWith(dir) && existsSync(target) && statSync(target).isFile()) {
+        return target;
+      }
+    }
+  } catch {
+    // ignore corrupt manifest
+  }
+  return null;
+}
+
+function resolveAssetStoreParts(parts: string[]): { status: number; filePath?: string; error?: string } {
+  if (parts.length < 2 || parts.length > 4) {
+    return { status: 400, error: "Invalid asset path" };
+  }
+  const source = parts[0]!.toLowerCase();
+  if (!["official", "local", "community"].includes(source)) {
+    return { status: 400, error: "Invalid asset source" };
+  }
+  const assetsRoot = getLocalAssetsRoot();
+  const sourceDir = resolve(assetsRoot, source);
+
+  if (parts.length === 2) {
+    const id = stripAssetVer(parts[1]!);
+    if (!SAFE_ASSET_SEG.test(id) || id.includes("..")) return { status: 400, error: "Invalid asset id" };
+    const dir = resolve(sourceDir, id);
+    if (!dir.startsWith(sourceDir)) return { status: 400, error: "Invalid asset path" };
+    const entry = readAssetEntryFromDir(dir);
+    return entry ? { status: 200, filePath: entry } : { status: 404, error: "Asset file not installed" };
+  }
+
+  if (parts.length === 3) {
+    const seg1 = stripAssetVer(parts[1]!);
+    const seg2 = parts[2]!;
+    if (!SAFE_ASSET_SEG.test(seg1) || seg1.includes("..")) return { status: 400, error: "Invalid asset segment" };
+    if (SAFE_ASSET_SEG.test(seg2) && !seg2.includes("..")) {
+      const direct = resolve(sourceDir, seg1, seg2);
+      if (direct.startsWith(sourceDir) && existsSync(direct) && statSync(direct).isFile()) {
+        return { status: 200, filePath: direct };
+      }
+    }
+    if (source === "community") {
+      const ns = parts[1]!;
+      const id = stripAssetVer(seg2);
+      if (SAFE_ASSET_SEG.test(ns) && !ns.includes("..") && SAFE_ASSET_SEG.test(id) && !id.includes("..")) {
+        const dir = resolve(sourceDir, ns, id);
+        if (dir.startsWith(sourceDir)) {
+          const entry = readAssetEntryFromDir(dir);
+          if (entry) return { status: 200, filePath: entry };
+        }
+      }
+    }
+    return { status: 404, error: "Asset file not installed" };
+  }
+
+  if (source !== "community") {
+    return { status: 400, error: "Invalid asset path" };
+  }
+  const ns = parts[1]!;
+  const id = stripAssetVer(parts[2]!);
+  const file = parts[3]!;
+  if (
+    [ns, id, file].some((p) => p.includes("..") || !SAFE_ASSET_SEG.test(p))
+  ) {
+    return { status: 400, error: "Invalid asset segment" };
+  }
+  const target = resolve(sourceDir, ns, id, file);
+  if (!target.startsWith(sourceDir) || !existsSync(target) || !statSync(target).isFile()) {
+    return { status: 404, error: "Asset file not installed" };
+  }
+  return { status: 200, filePath: target };
+}
+
+function resolveAssetUriToDiskPathNode(raw: string): string | null {
+  const trimmed = raw.trim();
+  const m = trimmed.match(/^asset:\/\/(official|local|community)\/(.+)$/i);
+  if (!m) return null;
+  const parts = [m[1]!.toLowerCase(), ...m[2]!.split("/").filter(Boolean)];
+  const resolved = resolveAssetStoreParts(parts);
+  return resolved.filePath ?? null;
+}
+
+function resolveInputFileRef(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return resolveAssetUriToDiskPathNode(trimmed) ?? trimmed;
+}
+
+function scanInstalledDiskAssetsNode(): Array<{
+  source: string;
+  namespace: string | null;
+  uri: string;
+  localPath: string;
+  manifest: Record<string, unknown>;
+}> {
+  const root = getLocalAssetsRoot();
+  const out: Array<{
+    source: string;
+    namespace: string | null;
+    uri: string;
+    localPath: string;
+    manifest: Record<string, unknown>;
+  }> = [];
+  const scanDir = (dir: string, source: string, namespace: string | null) => {
+    if (!existsSync(dir)) return;
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const p = join(dir, ent.name);
+      const mp = join(p, "asset.json");
+      if (existsSync(mp) && statSync(mp).isFile()) {
+        try {
+          const val = JSON.parse(readFileSync(mp, "utf-8")) as Record<string, unknown>;
+          const id = typeof val.id === "string" && val.id ? val.id : ent.name;
+          const uri = namespace ? `asset://${source}/${namespace}/${id}` : `asset://${source}/${id}`;
+          out.push({ source, namespace, uri, localPath: p, manifest: val });
+        } catch {
+          // ignore invalid manifest
+        }
+      } else if (source === "community" && !namespace) {
+        scanDir(p, "community", ent.name);
+      }
+    }
+  };
+  scanDir(join(root, "official"), "official", null);
+  scanDir(join(root, "local"), "local", null);
+  scanDir(join(root, "community"), "community", null);
+  return out;
+}
+
+function streamFileWithByteRange(req: any, res: any, fp: string, mime: string, cacheControl: string): void {
+  const totalLen = statSync(fp).size;
+  const rangeHdr = req.headers?.range;
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
+  res.setHeader("Cache-Control", cacheControl);
+  res.setHeader("Content-Type", mime);
+
+  if (typeof rangeHdr === "string" && rangeHdr.trim()) {
+    const range = parseByteRange(rangeHdr, totalLen);
+    if (!range) {
+      res.statusCode = 416;
+      res.setHeader("Content-Range", `bytes */${totalLen}`);
+      res.setHeader("Content-Length", "0");
+      res.end();
+      return;
+    }
+    const [start, end] = range;
+    const len = end - start + 1;
+    res.statusCode = 206;
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${totalLen}`);
+    res.setHeader("Content-Length", String(len));
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    const stream = createReadStream(fp, { start, end });
+    stream.on("error", () => {
+      if (!res.writableEnded) res.end();
+    });
+    stream.pipe(res);
+    return;
+  }
+
+  res.statusCode = 200;
+  res.setHeader("Content-Length", String(totalLen));
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(fp);
+  stream.on("error", () => {
+    if (!res.writableEnded) res.end();
+  });
+  stream.pipe(res);
+}
+
+function serveLocalAssetStorePlugin(): Plugin {
+  const prefix = "/asset-store/";
+  const mimeOf = (p: string): string => {
+    const low = p.toLowerCase();
+    if (low.endsWith(".webp")) return "image/webp";
+    if (low.endsWith(".png")) return "image/png";
+    if (low.endsWith(".jpg") || low.endsWith(".jpeg")) return "image/jpeg";
+    if (low.endsWith(".woff2")) return "font/woff2";
+    if (low.endsWith(".woff")) return "font/woff";
+    if (low.endsWith(".ttf")) return "font/ttf";
+    if (low.endsWith(".otf")) return "font/otf";
+    if (low.endsWith(".mp3")) return "audio/mpeg";
+    if (low.endsWith(".wav")) return "audio/wav";
+    if (low.endsWith(".ogg")) return "audio/ogg";
+    if (low.endsWith(".m4a")) return "audio/mp4";
+    if (low.endsWith(".json")) return "application/json; charset=utf-8";
+    return "application/octet-stream";
+  };
+  const handler = (req: any, res: any, next: any) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    const rawUrl = req.url?.split("?")[0] ?? "";
+    if (!rawUrl.startsWith(prefix)) return next();
+    const parts = rawUrl
+      .slice(prefix.length)
+      .split("/")
+      .filter(Boolean)
+      .map((s: string) => decodeURIComponent(s));
+    const resolved = resolveAssetStoreParts(parts);
+    if (!resolved.filePath) {
+      res.statusCode = resolved.status;
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.end(resolved.error ?? "Not found");
+      return;
+    }
+    streamFileWithByteRange(req, res, resolved.filePath, mimeOf(resolved.filePath), "public, max-age=31536000");
+  };
+  return {
+    name: "serve-pie-local-asset-store",
     configureServer(server) {
       server.middlewares.use(handler);
     },
@@ -222,11 +463,11 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "assets_list",
     description:
-      "List installed and available official, local, and community assets (transitions, effects, motion packs, geopacks, templates, media, themes) with their asset:// URIs and paramsSchema.",
+      "List installed and available official, local, and community assets (transitions, effects, motion packs, geopacks, templates, media, themes, fonts) with their asset:// URIs and paramsSchema.",
     inputSchema: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: ["template", "geopack", "motion", "transition", "effect", "media", "theme"] },
+        kind: { type: "string", enum: ["template", "geopack", "motion", "transition", "effect", "media", "theme", "font"] },
         source: { type: "string", enum: ["official", "local", "community"] },
         query: { type: "string" },
       },
@@ -1080,10 +1321,107 @@ function agentBridgePreviewPlugin(): Plugin {
       }
     }
 
+    if (req.method === "GET" && path === "/__bridge/assets/scan") {
+      return sendJson(res, 200, scanInstalledDiskAssetsNode());
+    }
+
+    if (req.method === "POST" && path === "/__bridge/assets/install") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          source?: string;
+          namespace?: string | null;
+          manifest?: Record<string, unknown>;
+          downloadUrl?: string | null;
+          expectedSha256?: string | null;
+        };
+        const source = body.source === "official" ? "official" : body.source === "community" ? "community" : null;
+        if (!source) {
+          return sendJson(res, 400, { ok: false, error: `Invalid asset source: ${String(body.source)}` });
+        }
+        const manifest = { ...(body.manifest ?? {}) };
+        const id = typeof manifest.id === "string" ? manifest.id.trim() : "";
+        if (!SAFE_ASSET_SEG.test(id) || id.includes("..")) {
+          return sendJson(res, 400, { ok: false, error: `Invalid asset id: ${id}` });
+        }
+        const ns = typeof body.namespace === "string" && body.namespace.trim() ? body.namespace.trim() : null;
+        if (ns && (!SAFE_ASSET_SEG.test(ns) || ns.includes(".."))) {
+          return sendJson(res, 400, { ok: false, error: `Invalid namespace: ${ns}` });
+        }
+        const targetDir = ns
+          ? resolve(getLocalAssetsRoot(), source, ns, id)
+          : resolve(getLocalAssetsRoot(), source, id);
+        mkdirSync(targetDir, { recursive: true });
+
+        const url = (body.downloadUrl ?? (typeof manifest.downloadUrl === "string" ? manifest.downloadUrl : "") ?? "").trim();
+        const expected = (body.expectedSha256 ?? (typeof manifest.sha256 === "string" ? manifest.sha256 : "") ?? "").trim();
+        if (url) {
+          if (!/^https:\/\//i.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)/i.test(url)) {
+            return sendJson(res, 400, { ok: false, error: "Only HTTPS or localhost downloadUrl is allowed" });
+          }
+          const resp = await fetch(url, { signal: AbortSignal.timeout(120000) });
+          if (!resp.ok) {
+            return sendJson(res, 502, { ok: false, error: `HTTP ${resp.status} downloading ${url}` });
+          }
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.length > 128 * 1024 * 1024) {
+            return sendJson(res, 413, { ok: false, error: "Asset payload exceeds 128 MB limit" });
+          }
+          const actualHash = createHash("sha256").update(buf).digest("hex");
+          if (expected && actualHash.toLowerCase() !== expected.toLowerCase()) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: `SHA-256 mismatch: expected ${expected}, got ${actualHash}`,
+            });
+          }
+          const entryName =
+            typeof manifest.entry === "string" && SAFE_ASSET_SEG.test(manifest.entry) && !manifest.entry.includes("..")
+              ? manifest.entry
+              : "payload.bin";
+          writeFileSync(join(targetDir, entryName), buf);
+          manifest.sha256 = actualHash;
+        }
+        writeFileSync(join(targetDir, "asset.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
+        const uri = ns ? `asset://${source}/${ns}/${id}` : `asset://${source}/${id}`;
+        return sendJson(res, 200, { source, namespace: ns, uri, localPath: targetDir, manifest });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/assets/delete") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          source?: string;
+          id?: string;
+          namespace?: string | null;
+        };
+        const source = body.source ?? "";
+        const id = body.id ?? "";
+        const ns = typeof body.namespace === "string" && body.namespace.trim() ? body.namespace.trim() : null;
+        if (
+          !["official", "local", "community"].includes(source) ||
+          !SAFE_ASSET_SEG.test(id) ||
+          id.includes("..") ||
+          (ns && (!SAFE_ASSET_SEG.test(ns) || ns.includes("..")))
+        ) {
+          return sendJson(res, 400, { ok: false, error: "Invalid asset deletion target" });
+        }
+        const dir = ns
+          ? resolve(getLocalAssetsRoot(), source, ns, id)
+          : resolve(getLocalAssetsRoot(), source, id);
+        if (existsSync(dir)) {
+          rmSync(dir, { recursive: true, force: true });
+        }
+        return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
     if (req.method === "POST" && path === "/__bridge/probe-media") {
       try {
         const body = JSON.parse(await readBodyText(req)) as { path?: string };
-        const fp = String(body.path ?? "").trim();
+        const fp = resolveInputFileRef(String(body.path ?? ""));
         if (!fp) {
           return sendJson(res, 400, { ok: false, error: "Missing path parameter" });
         }
@@ -1095,7 +1433,7 @@ function agentBridgePreviewPlugin(): Plugin {
     }
 
     if ((req.method === "GET" || req.method === "HEAD") && path === "/api/media/file") {
-      const fp = (u.searchParams.get("path") ?? "").trim();
+      const fp = resolveInputFileRef(u.searchParams.get("path") ?? "");
       if (!fp) {
         return sendJson(res, 400, { ok: false, error: "Missing path parameter" });
       }
@@ -1106,51 +1444,7 @@ function agentBridgePreviewPlugin(): Plugin {
       if (!existsSync(fp) || !statSync(fp).isFile()) {
         return sendJson(res, 404, { ok: false, error: `Media file not found: ${fp}` });
       }
-      const totalLen = statSync(fp).size;
-      const rangeHdr = req.headers?.range;
-      res.setHeader("Accept-Ranges", "bytes");
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
-      res.setHeader("Cache-Control", "no-store");
-      res.setHeader("Content-Type", mime);
-
-      if (typeof rangeHdr === "string" && rangeHdr.trim()) {
-        const range = parseByteRange(rangeHdr, totalLen);
-        if (!range) {
-          res.statusCode = 416;
-          res.setHeader("Content-Range", `bytes */${totalLen}`);
-          res.setHeader("Content-Length", "0");
-          res.end();
-          return;
-        }
-        const [start, end] = range;
-        const len = end - start + 1;
-        res.statusCode = 206;
-        res.setHeader("Content-Range", `bytes ${start}-${end}/${totalLen}`);
-        res.setHeader("Content-Length", String(len));
-        if (req.method === "HEAD") {
-          res.end();
-          return;
-        }
-        const stream = createReadStream(fp, { start, end });
-        stream.on("error", () => {
-          if (!res.writableEnded) res.end();
-        });
-        stream.pipe(res);
-        return;
-      }
-
-      res.statusCode = 200;
-      res.setHeader("Content-Length", String(totalLen));
-      if (req.method === "HEAD") {
-        res.end();
-        return;
-      }
-      const stream = createReadStream(fp);
-      stream.on("error", () => {
-        if (!res.writableEnded) res.end();
-      });
-      stream.pipe(res);
+      streamFileWithByteRange(req, res, fp, mime, "no-store");
       return;
     }
 
@@ -1178,14 +1472,16 @@ function agentBridgePreviewPlugin(): Plugin {
         const sr = Math.max(8000, Math.min(48000, Math.round(Number(body.sampleRate ?? 24000))));
         const dir = getInspectScratchDir();
         const outPath = join(dir, `audio-${Date.now()}-${Math.floor(Math.random() * 1000)}.wav`);
-        const candidateTracks = (body.tracks ?? []).filter(
-          (t) =>
-            t.file &&
-            Number(t.gain ?? 1) > 0.0001 &&
-            existsSync(t.file) &&
-            t.startSec + Math.max(0.05, t.durationSec) > s0 &&
-            t.startSec < s1,
-        );
+        const candidateTracks = (body.tracks ?? [])
+          .map((t) => ({ ...t, file: resolveInputFileRef(t.file) }))
+          .filter(
+            (t) =>
+              t.file &&
+              Number(t.gain ?? 1) > 0.0001 &&
+              existsSync(t.file) &&
+              t.startSec + Math.max(0.05, t.durationSec) > s0 &&
+              t.startSec < s1,
+          );
         const overlapping: typeof candidateTracks = [];
         for (const tr of candidateTracks) {
           if (await hasAudioStream(tr.file)) {
@@ -1353,7 +1649,8 @@ function agentBridgePreviewPlugin(): Plugin {
           tracks?: Array<{ id: string; kind: string; file: string; startSec: number; durationSec: number }>;
         };
         const out = [];
-        for (const tr of body.tracks ?? []) {
+        for (const rawTr of body.tracks ?? []) {
+          const tr = { ...rawTr, file: resolveInputFileRef(rawTr.file) };
           if (!tr.file || !existsSync(tr.file)) {
             out.push({
               id: tr.id,
@@ -1441,7 +1738,7 @@ function agentBridgePreviewPlugin(): Plugin {
           minSilenceSec?: number;
           keepPaddingSec?: number;
         };
-        const fp = String(body.path ?? "").trim();
+        const fp = resolveInputFileRef(String(body.path ?? ""));
         if (!fp || !existsSync(fp) || !statSync(fp).isFile()) {
           return sendJson(res, 400, { ok: false, error: `Media file not found: ${fp}` });
         }
@@ -1534,7 +1831,7 @@ function agentBridgePreviewPlugin(): Plugin {
     if (req.method === "POST" && path === "/__bridge/ensure-proxy") {
       try {
         const body = JSON.parse((await readBodyText(req)) || "{}") as { path?: string };
-        const fp = String(body.path ?? "").trim();
+        const fp = resolveInputFileRef(String(body.path ?? ""));
         if (!fp || !existsSync(fp) || !statSync(fp).isFile()) {
           return sendJson(res, 400, { ok: false, error: `Video file not found: ${fp}` });
         }
@@ -1652,7 +1949,7 @@ function agentBridgePreviewPlugin(): Plugin {
           model?: string;
           forceTranscribe?: boolean;
         };
-        const fp = String(body.path ?? "").trim();
+        const fp = resolveInputFileRef(String(body.path ?? ""));
         if (!fp || !existsSync(fp) || !statSync(fp).isFile()) {
           return sendJson(res, 400, { ok: false, error: `Media file not found: ${fp}` });
         }
@@ -2127,7 +2424,14 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), serveExamplesPlugin(), terrariumTileCachePlugin(), agentBridgePreviewPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    serveExamplesPlugin(),
+    serveLocalAssetStorePlugin(),
+    terrariumTileCachePlugin(),
+    agentBridgePreviewPlugin(),
+  ],
   clearScreen: false,
   server: {
     port: 5176,

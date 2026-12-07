@@ -11,6 +11,7 @@ import {
 } from "./motion-kit.js";
 import { drawVectorIcon } from "./icon-renderer.js";
 import { renderEditorialCard } from "./motion-templates-editorial.js";
+import { COURSE_TEMPLATES, renderCourseCard } from "./motion-templates-course.js";
 import { renderWave2Card, WAVE2_TEMPLATES } from "./motion-templates-wave2.js";
 
 export interface ActiveMotionCard {
@@ -78,7 +79,9 @@ export function renderMotionGraphicsLayer(
       ? renderEditorialCard(f, active)
       : WAVE2_TEMPLATES.has(active.card.template)
         ? renderWave2Card(f, active)
-        : renderSciencePackCard(f, active);
+        : COURSE_TEMPLATES.has(active.card.template)
+          ? renderCourseCard(f, active)
+          : renderSciencePackCard(f, active);
     ctx.restore();
     if (bounds) renderedBounds.push({ ...bounds, opacity: active.opacity });
   }

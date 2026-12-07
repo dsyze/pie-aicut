@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AssetParamDef, AssetRecord } from "@mappie/schema";
-import { Check, Columns2, Copy, Pause, Play, RotateCcw, X } from "lucide-react";
+import { Check, Columns2, Copy, Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
+import { resolveAssetStoreUrl } from "../editor/font-loader";
 import { useI18n } from "../i18n";
 
 interface AssetPreviewModalProps {
@@ -192,6 +193,56 @@ function buildUsageSnippet(asset: AssetRecord, params: Record<string, unknown>):
       2,
     );
   }
+  if (asset.kind === "font") {
+    const family = asset.fontFamily ?? asset.name;
+    const isMono = asset.tags.includes("mono");
+    const isSerif = asset.tags.includes("serif") || asset.tags.includes("kai");
+    const fontKey = isMono ? "fontMono" : isSerif ? "fontDisplay" : "fontSans";
+    const fallback = isMono ? "monospace" : isSerif ? "serif" : "sans-serif";
+    return JSON.stringify(
+      {
+        themeOverrides: {
+          [fontKey]: `"${family}", ${fallback}`,
+        },
+      },
+      null,
+      2,
+    );
+  }
+  if (asset.kind === "media" && asset.id.startsWith("bgm-")) {
+    return JSON.stringify(
+      {
+        audio: {
+          bgm: {
+            file: asset.uri,
+            loop: true,
+            duckGain: 0.18,
+            openGain: 0.55,
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }
+  if (asset.kind === "geopack" && asset.id === "geopack-china-cycles-8k") {
+    return JSON.stringify(
+      {
+        map: {
+          geopack: asset.uri,
+          bakedBasemap: {
+            url: `${asset.uri}/basemap.webp`,
+            boundsMeters: [-3800000, -2288806.484679719, 3800000, 2511193.515320281],
+            lon0: 104,
+            lat0: 35,
+            mode: "cycles-basemap",
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }
   return JSON.stringify(
     {
       asset: asset.uri,
@@ -212,7 +263,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
   const [manualProgress, setManualProgress] = useState<number | null>(null);
   const [compareEnabled, setCompareEnabled] = useState<boolean>(asset.kind === "effect");
   const [splitPos, setSplitPos] = useState<number>(0.45);
-  const [copiedField, setCopiedField] = useState<"uri" | "snippet" | null>(null);
+  const [copiedField, setCopiedField] = useState<"uri" | "snippet" | "attribution" | null>(null);
 
   useEffect(() => {
     setParams(buildInitialParams(asset));
@@ -237,7 +288,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
 
   const snippet = useMemo(() => buildUsageSnippet(asset, params), [asset, params]);
 
-  const handleCopy = async (kind: "uri" | "snippet", text: string) => {
+  const handleCopy = async (kind: "uri" | "snippet" | "attribution", text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(kind);
@@ -368,6 +419,35 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
                 </div>
               )}
             </div>
+
+            {asset.kind === "media" && asset.id.startsWith("bgm-") && (
+              <div className="flex flex-col gap-2 rounded-2xl border border-white/[0.06] bg-[#131314] px-4 py-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-[#e3e3e3]">
+                    <Volume2 className="h-3.5 w-3.5 text-[#e8c87a]" />
+                    {t("本地音轨试听", "Track Audition")}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#8e918f]">
+                    {asset.installed ? t("已缓存到本地资产库", "Cached locally") : t("未安装", "Not installed")}
+                  </span>
+                </div>
+                {asset.installed ? (
+                  <audio
+                    controls
+                    preload="metadata"
+                    src={resolveAssetStoreUrl(asset.entry ? `${asset.uri}/${asset.entry}` : asset.uri)}
+                    className="h-9 w-full"
+                  />
+                ) : (
+                  <div className="text-[11px] text-[#8e918f]">
+                    {t(
+                      "在资产库点击「安装」下载到本地后，可直接在此试听并用于工程混音。",
+                      "Click Install in Assets Hub to download locally for auditioning and mixing.",
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right: Live Params + Copyable Snippet */}
@@ -529,6 +609,31 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
                 {snippet}
               </pre>
             </div>
+
+            {asset.attribution && (
+              <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-3.5">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[10px] font-medium tracking-wider text-[#8e918f] uppercase">
+                    {t("版权署名文本", "License Attribution")}
+                  </span>
+                  <button
+                    onClick={() => void handleCopy("attribution", asset.attribution!)}
+                    className="flex items-center gap-1 rounded-full bg-[#282a2c] px-2.5 py-0.5 text-[10px] text-[#c4c7c5] hover:bg-[#333537]"
+                  >
+                    {copiedField === "attribution" ? (
+                      <>
+                        <Check className="h-2.5 w-2.5 text-[#81c995]" /> {t("已复制", "Copied")}
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-2.5 w-2.5" /> {t("复制署名", "Copy Credit")}
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11px] leading-relaxed text-[#9aa0a6]">{asset.attribution}</p>
+              </div>
+            )}
           </div>
         </div>
       </div>

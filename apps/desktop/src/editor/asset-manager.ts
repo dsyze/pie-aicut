@@ -2,6 +2,7 @@ import {
   AssetManifestSchema,
   BUILTIN_OFFICIAL_ASSETS,
   buildAssetUri,
+  DOWNLOADABLE_OFFICIAL_ASSETS,
   RegistryIndexSchema,
   RegistrySourceConfigSchema,
   type AssetKind,
@@ -9,6 +10,7 @@ import {
   type AssetSource,
   type RegistrySourceConfig,
 } from "@mappie/schema";
+import { syncInstalledFontFaces } from "./font-loader";
 import {
   isTauriRuntime,
   tauriCreateLocalAsset,
@@ -28,7 +30,7 @@ const DEFAULT_REGISTRIES: RegistrySourceConfig[] = [
   {
     id: "pie-official",
     name: "Pie AICut 官方源",
-    url: "https://raw.githubusercontent.com/dsyze/mappie-studio/main/registry/index.json",
+    url: "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json",
     kind: "official",
     enabled: true,
   },
@@ -68,7 +70,25 @@ export async function loadRegistries(): Promise<RegistrySourceConfig[]> {
     if (!raw) return DEFAULT_REGISTRIES;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.map((r) => RegistrySourceConfigSchema.parse(r));
+      let migrated = false;
+      const list = parsed.map((r) => {
+        const cfg = RegistrySourceConfigSchema.parse(r);
+        if (
+          cfg.id === "pie-official" &&
+          cfg.url.includes("dsyze/mappie-studio/main/registry/index.json")
+        ) {
+          migrated = true;
+          return {
+            ...cfg,
+            url: "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json",
+          };
+        }
+        return cfg;
+      });
+      if (migrated) {
+        localStorage.setItem(BROWSER_REGISTRIES_KEY, JSON.stringify(list));
+      }
+      return list;
     }
   } catch {
     // Fallback to default
@@ -132,28 +152,35 @@ export async function listInstalledAssets(): Promise<AssetRecord[]> {
   for (const item of BUILTIN_OFFICIAL_ASSETS) {
     byUri.set(item.uri, item);
   }
+  for (const item of DOWNLOADABLE_OFFICIAL_ASSETS) {
+    byUri.set(item.uri, item);
+  }
 
-  if (isTauriRuntime()) {
-    const disk = await tauriScanInstalledAssets();
-    for (const d of disk) {
-      const parsed = AssetManifestSchema.safeParse(d.manifest);
-      if (!parsed.success) continue;
-      byUri.set(d.uri, {
-        ...parsed.data,
-        source: d.source,
-        uri: d.uri,
-        installed: true,
-        builtin: false,
-        localPath: d.localPath,
-      });
-    }
-  } else {
+  const disk = await tauriScanInstalledAssets();
+  for (const d of disk) {
+    const parsed = AssetManifestSchema.safeParse(d.manifest);
+    if (!parsed.success) continue;
+    byUri.set(d.uri, {
+      ...parsed.data,
+      source: d.source,
+      uri: d.uri,
+      installed: true,
+      builtin: false,
+      localPath: d.localPath,
+    });
+  }
+  if (!isTauriRuntime()) {
     for (const rec of loadBrowserInstalledAssets()) {
-      byUri.set(rec.uri, { ...rec, installed: true });
+      const existing = byUri.get(rec.uri);
+      if (!existing?.installed) {
+        byUri.set(rec.uri, { ...rec, installed: true });
+      }
     }
   }
 
-  return Array.from(byUri.values());
+  const all = Array.from(byUri.values());
+  void syncInstalledFontFaces(all);
+  return all;
 }
 
 export function filterAssets(
@@ -221,7 +248,7 @@ export async function installAssetFromSource(input: {
     ...input.manifest,
   });
 
-  if (isTauriRuntime()) {
+  try {
     const installed = await tauriInstallRemoteAsset({
       source,
       namespace: input.namespace,
@@ -230,7 +257,7 @@ export async function installAssetFromSource(input: {
       expectedSha256: input.sha256 ?? manifest.sha256,
     });
     const parsed = AssetManifestSchema.parse(installed.manifest);
-    return {
+    const record: AssetRecord = {
       ...parsed,
       source,
       uri: installed.uri,
@@ -238,6 +265,18 @@ export async function installAssetFromSource(input: {
       builtin: false,
       localPath: installed.localPath,
     };
+    if (record.kind === "font") {
+      await syncInstalledFontFaces([record]);
+    }
+    return record;
+  } catch (err) {
+    if (isTauriRuntime()) {
+      throw err;
+    }
+    const hasBridge = typeof window !== "undefined" && /^https?:/i.test(window.location?.protocol ?? "");
+    if (hasBridge && (input.downloadUrl ?? manifest.downloadUrl)) {
+      throw err;
+    }
   }
 
   const uri = buildAssetUri(source, manifest.id, source === "community" ? input.namespace : undefined);
@@ -251,6 +290,9 @@ export async function installAssetFromSource(input: {
   };
   const existing = loadBrowserInstalledAssets().filter((r) => r.uri !== record.uri);
   saveBrowserInstalledAssets([record, ...existing]);
+  if (record.kind === "font") {
+    await syncInstalledFontFaces([record]);
+  }
   return record;
 }
 
@@ -261,10 +303,10 @@ export async function uninstallAsset(record: AssetRecord): Promise<void> {
   const parts = record.uri.replace(/^asset:\/\/(official|local|community)\//i, "").split("/");
   const ns = record.source === "community" && parts.length >= 2 ? parts[0] : undefined;
 
-  if (isTauriRuntime()) {
-    await tauriDeleteInstalledAsset(record.source, record.id, ns);
-    return;
+  await tauriDeleteInstalledAsset(record.source, record.id, ns);
+  if (!isTauriRuntime()) {
+    const next = loadBrowserInstalledAssets().filter((r) => r.uri !== record.uri);
+    saveBrowserInstalledAssets(next);
   }
-  const next = loadBrowserInstalledAssets().filter((r) => r.uri !== record.uri);
-  saveBrowserInstalledAssets(next);
+  void listInstalledAssets();
 }

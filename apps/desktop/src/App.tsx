@@ -55,6 +55,7 @@ import {
   listInstalledAssets,
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
+import { resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
 import {
   collectEnvironmentIssues,
   formatEnvironmentResolvedSummary,
@@ -176,7 +177,7 @@ function countOpenNotesInStorage(projectId: string): number {
 function resolveProjectLocalPath(file: string, projectFilePath?: string): string {
   const trimmed = file.trim();
   if (!trimmed) return "";
-  if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/|blob:|data:)/.test(trimmed)) return trimmed;
+  if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/|blob:|data:|asset:\/\/)/i.test(trimmed)) return trimmed;
   const normProj = projectFilePath ? projectFilePath.replace(/\\/g, "/") : "";
   const baseDir = normProj.includes("/") ? normProj.slice(0, normProj.lastIndexOf("/")) : "";
   if (!baseDir) return trimmed;
@@ -529,7 +530,10 @@ export default function App() {
       (file: string): string => {
         const trimmed = file.trim();
         if (!trimmed) return trimmed;
-        if (/^(https?:|blob:|data:)/i.test(trimmed) || /^\/(examples|geodata)\//i.test(trimmed)) {
+        if (/^asset:\/\//i.test(trimmed)) {
+          return resolveAssetStoreUrl(trimmed);
+        }
+        if (/^(https?:|blob:|data:)/i.test(trimmed) || /^\/(examples|geodata|asset-store)\//i.test(trimmed)) {
           return trimmed;
         }
         const isAbs = /^([a-zA-Z]:[\\/]|\/)/.test(trimmed);
@@ -570,7 +574,9 @@ export default function App() {
       setReady(false);
       setLoadingMsg(
         mapEnabled
-          ? `正在加载地形与 Terrarium ${cfg.label} 高程瓦片...`
+          ? nextProject.map.bakedBasemap
+            ? "正在加载 Cycles 烘焙高清底图..."
+            : `正在加载地形与 Terrarium ${cfg.label} 高程瓦片...`
           : "正在准备纯暗色视频画布...",
       );
       let waterGeo: WaterGeoPack | null = null;
@@ -665,9 +671,11 @@ export default function App() {
       setLoadingMsg(
         !mapEnabled
           ? "纯画布就绪"
-          : grid.sourceStatus === "live-terrarium"
-            ? `已加载 ${grid.tileCount} 块实时 Terrarium 高程瓦片`
-            : "离线回退高程模式",
+          : grid.sourceStatus === "baked-cycles"
+            ? `已加载 Cycles 烘焙底图 (${grid.width}×${grid.height})`
+            : grid.sourceStatus === "live-terrarium"
+              ? `已加载 ${grid.tileCount} 块实时 Terrarium 高程瓦片`
+              : "离线回退高程模式",
       );
       if (opts?.recordRecent !== false) {
         setRecentProjects(
@@ -1055,6 +1063,15 @@ export default function App() {
         const blankStarter = createBlankStudioProject();
         await applyProjectToEngine(blankStarter, null, undefined, "", { recordRecent: false });
       }
+
+      void listInstalledAssets()
+        .then((assets) => syncInstalledFontFaces(assets))
+        .then((loaded) => {
+          if (!disposed && loaded.length > 0) {
+            engine.renderCurrent();
+          }
+        })
+        .catch(() => {});
 
       if (!disposed) {
         setRenderBackend(engine.getStatus().backend);
@@ -1454,7 +1471,14 @@ export default function App() {
           const all = await listInstalledAssets();
           return filterAssets(all, opts);
         },
-        installAsset: (input) => installAssetFromSource(input),
+        installAsset: async (input) => {
+          const installed = await installAssetFromSource(input);
+          if (installed.kind === "font") {
+            await syncInstalledFontFaces([installed]);
+            engineRef.current?.renderCurrent();
+          }
+          return installed;
+        },
         createLocalAsset: (manifest, files) => createLocalAsset(manifest, files),
         openProjectFile: async (filePath) => {
           const opened = await openExternalProjectFile(filePath);

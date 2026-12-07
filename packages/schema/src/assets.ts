@@ -8,6 +8,7 @@ export const AssetKindSchema = z.enum([
   "effect",
   "media",
   "theme",
+  "font",
 ]);
 export type AssetKind = z.infer<typeof AssetKindSchema>;
 
@@ -46,6 +47,10 @@ export const AssetManifestSchema = z.object({
   previewUrl: z.string().optional(),
   sha256: z.string().optional(),
   downloadUrl: z.string().optional(),
+  fontFamily: z.string().optional(),
+  weightRange: z.string().optional(),
+  durationSec: z.number().positive().optional(),
+  sizeBytes: z.number().int().nonnegative().optional(),
 });
 export type AssetManifest = z.infer<typeof AssetManifestSchema>;
 
@@ -444,6 +449,7 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
   // ───────────────────────── Official Presets · Wave 1 & Wave 2 ─────────────────────────
   ...OFFICIAL_PRESETS_WAVE1(),
   ...OFFICIAL_PRESETS_WAVE2(),
+  ...OFFICIAL_COURSE_FOCUS_KIT(),
 ];
 
 function official(
@@ -699,6 +705,80 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
  * Wave 2 official presets: 5 orthogonal motion components closing real-shot MP4 callouts,
  * structured takeaways, composition charts, multi-column benchmarks, and frameless kinetic emphasis.
  */
+/**
+ * Course Focus Kit: frame-level lenses + tutorial annotations for screen recordings, code and
+ * paper walkthroughs. All coordinates are normalized frame coords (0..1), matching `regionBox`
+ * and `layout_dump` normBoxes so agents can aim precisely.
+ */
+function OFFICIAL_COURSE_FOCUS_KIT(): AssetRecord[] {
+  return [
+    official(
+      "effect",
+      "effect-magnifier",
+      "放大镜 (Magnifier)",
+      "画面级放大镜：对完整合成帧（地图/动效卡/代码/录屏/实拍）采样放大。放在 scene.effects 并用 from/to 控制出现时段。params：x,y=放大点（0..1），zoom=倍率（默认 2），radius=镜片半径（占短边比例，默认 0.16），toX/toY=可选平滑移动到的新位置，lensX/lensY=可选「细节气泡」模式（镜片显示在别处并拉出引导线），shape=circle|rounded，label=镜片下方说明，borderColor=镜框色。字幕始终不被放大。",
+      ["magnifier", "zoom", "lens", "course", "tutorial", "focus"],
+      {
+        x: { type: "number", label: "放大点 X", default: 0.38, min: 0, max: 1, step: 0.01 },
+        y: { type: "number", label: "放大点 Y", default: 0.42, min: 0, max: 1, step: 0.01 },
+        toX: { type: "number", label: "移动到 X", default: 0.62, min: 0, max: 1, step: 0.01 },
+        toY: { type: "number", label: "移动到 Y", default: 0.55, min: 0, max: 1, step: 0.01 },
+        zoom: { type: "number", label: "放大倍率", default: 2, min: 1.2, max: 5, step: 0.1 },
+        radius: { type: "number", label: "镜片半径", default: 0.16, min: 0.06, max: 0.4, step: 0.01 },
+        shape: { type: "select", label: "镜片形状", default: "circle", options: ["circle", "rounded"] },
+        borderColor: { type: "color", label: "镜框颜色", default: "#ffffff" },
+      },
+    ),
+    official(
+      "effect",
+      "effect-focus-zoom",
+      "局部推镜 (Focus Zoom)",
+      "Screen Studio 式画面级推近：在 from/to 时段内整幅画面丝滑放大到 (x,y)，讲完自动缓动拉回。params：x,y=焦点（0..1），zoom=倍率（默认 1.8），easeSec=推拉时长（默认 0.6s），toX/toY=放大保持期间平移跟随（如跟着光标）。自动防止露出画面边界，字幕与遮幅保持不动。",
+      ["zoom", "focus", "screen-recording", "course", "tutorial", "push-in"],
+      {
+        x: { type: "number", label: "焦点 X", default: 0.62, min: 0, max: 1, step: 0.01 },
+        y: { type: "number", label: "焦点 Y", default: 0.4, min: 0, max: 1, step: 0.01 },
+        zoom: { type: "number", label: "推进倍率", default: 1.8, min: 1.1, max: 4, step: 0.1 },
+        easeSec: { type: "number", label: "推拉时长(s)", default: 0.6, min: 0.2, max: 2, step: 0.1 },
+      },
+    ),
+    official(
+      "motion",
+      "motion-keystroke-badge",
+      "快捷键徽章 (Keystroke Badge)",
+      "软件/编程教程快捷键提示：items[].label=按键（如 Ctrl / Shift / P；cmd/shift/option/enter 等自动换成 ⌘ ⇧ ⌥ ↵ 符号），title=动作说明（如「打开命令面板」），kicker=软件名。键帽依次弹出后整体「按下」并点亮强调色；默认底部居中，竖屏自动堆叠。",
+      ["keystroke", "shortcut", "keyboard", "tutorial", "software", "course"],
+      { accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" } },
+      "keystroke-badge",
+    ),
+    official(
+      "motion",
+      "motion-cursor-click",
+      "光标点击演示 (Cursor Click)",
+      "动画鼠标按 points 顺序平滑划过：points[].x/y=归一化坐标（0..1），click=到达时是否点击（默认 true，带双层涟漪与按压缩放），label=停留时的气泡提示。时间自动按卡片时长均分，带淡色轨迹虚线。常与 effect-focus-zoom 的 toX/toY 搭配做镜头跟随。",
+      ["cursor", "click", "mouse", "tutorial", "screen-recording", "course"],
+      { accentColor: { type: "color", label: "涟漪颜色（留空跟随主题）", default: "" } },
+      "cursor-click",
+    ),
+    official(
+      "motion",
+      "motion-pen-annotate",
+      "手绘标注笔 (Pen Annotate)",
+      "老师红笔式手绘标注，笔画逐步勾勒：penShape=circle|box|underline|arrow|check|cross；circle/box 用 points[0..1] 作为对角（或 target+targetRadius），underline/arrow 用 points[0]→points[1]，check/cross 用 points[0] 为中心；title=手写风批注文字（箭头时写在箭尾）。默认使用主题警示色。",
+      ["pen", "annotate", "marker", "circle", "arrow", "underline", "course"],
+      { accentColor: { type: "color", label: "笔迹颜色（留空跟随主题）", default: "" } },
+      "pen-annotate",
+    ),
+    official(
+      "template",
+      "template-course-tutorial",
+      "课程教程模板",
+      "技术课程 / 软件教程示范：章节开场 → 代码卡 + 局部推镜 + 光标点击 → 放大镜细节气泡 + 手绘圈画 → 快捷键徽章，展示课程聚焦套件的完整用法。",
+      ["course", "tutorial", "code", "screen-recording", "education"],
+    ),
+  ];
+}
+
 function OFFICIAL_PRESETS_WAVE2(): AssetRecord[] {
   const ACCENT_PARAM: Record<string, AssetParamDef> = {
     accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" },
@@ -815,3 +895,335 @@ function OFFICIAL_PRESETS_WAVE2(): AssetRecord[] {
     ),
   ];
 }
+
+/**
+ * Curated official downloadable assets hosted on dsyze/pie-aicut-assets GitHub Releases
+ * (Cycles-baked geopacks, SIL OFL 1.1 open-source fonts, and CC-BY 4.0 documentary BGM).
+ */
+export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
+  {
+    schemaVersion: 1,
+    id: "geopack-china-cycles-8k",
+    kind: "geopack",
+    name: "中国全景 Cycles 8K 烘焙底图",
+    version: "1.0.0",
+    description:
+      "Blender Cycles 路径追踪离线烘焙的中国及东亚全景 8K 地形光影底图（8192×5174 WebP，5.87 MB，LAEA 104°E/35°N 像素级对齐）。",
+    author: "Pie AICut Official",
+    license: "GPL-3.0-or-later",
+    attribution: "Copernicus GLO-30/90 · Natural Earth · Blender Cycles Baked",
+    entry: "basemap.webp",
+    sizeBytes: 6151782,
+    tags: ["map", "china", "east-asia", "cycles", "8k", "baked", "history"],
+    trustLevel: "data",
+    sha256: "9194dcae5d692c27640546abbe151acbde18515f2f321c28f3f9fd2f1bd8d9d4",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/geopack-china-cycles-8k-v1.0.0/basemap.webp",
+    source: "official",
+    uri: "asset://official/geopack-china-cycles-8k",
+    installed: false,
+    builtin: false,
+  },
+  // Open-source SIL OFL 1.1 Fonts (WOFF2)
+  {
+    schemaVersion: 1,
+    id: "font-noto-serif-sc",
+    kind: "font",
+    name: "思源宋体 Noto Serif SC（全字重）",
+    version: "2.003",
+    description:
+      "Google/Adobe 开源思源宋体可变字体（SIL OFL 1.1），覆盖 200–900 全字重，历史纪录片标题、年份大字、地图地名与古籍引文首选。",
+    author: "Google & Adobe",
+    license: "SIL OFL 1.1",
+    attribution: "Noto Serif SC — Copyright Google LLC & Adobe (SIL Open Font License 1.1)",
+    entry: "NotoSerifSC-VF.woff2",
+    fontFamily: "Noto Serif SC",
+    weightRange: "200 900",
+    sizeBytes: 11032584,
+    tags: ["font", "serif", "chinese", "documentary", "history", "ofl", "variable"],
+    trustLevel: "data",
+    sha256: "4bf055173dff156b29805d679572a2a4bd692808fc05d1171b0c0fbd16dcd5e5",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/fonts-ofl-v1.0.0/NotoSerifSC-VF.woff2",
+    source: "official",
+    uri: "asset://official/font-noto-serif-sc",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "font-noto-sans-sc",
+    kind: "font",
+    name: "思源黑体 Noto Sans SC（全字重）",
+    version: "2.004",
+    description:
+      "Google/Adobe 开源思源黑体可变字体（SIL OFL 1.1），覆盖 100–900 全字重，高可读字幕、现代科普卡片与数据图表主力无衬线字体。",
+    author: "Google & Adobe",
+    license: "SIL OFL 1.1",
+    attribution: "Noto Sans SC — Copyright Google LLC & Adobe (SIL Open Font License 1.1)",
+    entry: "NotoSansSC-VF.woff2",
+    fontFamily: "Noto Sans SC",
+    weightRange: "100 900",
+    sizeBytes: 7782212,
+    tags: ["font", "sans", "chinese", "subtitle", "science", "ofl", "variable"],
+    trustLevel: "data",
+    sha256: "9b48ddded962c7e380be9efb188e39d94ed5acb523ead248cfaa477245a38192",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/fonts-ofl-v1.0.0/NotoSansSC-VF.woff2",
+    source: "official",
+    uri: "asset://official/font-noto-sans-sc",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "font-lxgw-wenkai",
+    kind: "font",
+    name: "霞鹜文楷 LXGW WenKai",
+    version: "1.530",
+    description:
+      "开源温润楷体（SIL OFL 1.1），Medium 字重屏幕清晰度极佳，适合历史旁白引文、书信批注、文化人文专题字幕。",
+    author: "LXGW (落霞孤鹜)",
+    license: "SIL OFL 1.1",
+    attribution: "LXGW WenKai — Copyright LXGW (SIL Open Font License 1.1)",
+    entry: "LXGWWenKai-Medium.woff2",
+    fontFamily: "LXGW WenKai",
+    weightRange: "400 700",
+    sizeBytes: 9147036,
+    tags: ["font", "kai", "chinese", "calligraphy", "quote", "history", "ofl"],
+    trustLevel: "data",
+    sha256: "68eadd532095f7e1dc6065006ddbfab25506374d77d007d9ceacd701666e96a0",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/fonts-ofl-v1.0.0/LXGWWenKai-Medium.woff2",
+    source: "official",
+    uri: "asset://official/font-lxgw-wenkai",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "font-smiley-sans",
+    kind: "font",
+    name: "得意黑 Smiley Sans",
+    version: "2.0.1",
+    description:
+      "人文与几何感兼备的窄长斜体美术黑体（SIL OFL 1.1），非常适合视频封面标题、重点标签、动效强调卡片与节奏字幕。",
+    author: "Atelier Anchor (ooo.ooo)",
+    license: "SIL OFL 1.1",
+    attribution: "Smiley Sans — Copyright Atelier Anchor (SIL Open Font License 1.1)",
+    entry: "SmileySans-Oblique.woff2",
+    fontFamily: "Smiley Sans",
+    weightRange: "400 700",
+    sizeBytes: 1150924,
+    tags: ["font", "display", "chinese", "title", "cover", "motion", "ofl"],
+    trustLevel: "data",
+    sha256: "731f22973349404b15a88a99ef3b5dd4104c0965c23b7e485c1f11e84fea99e2",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/fonts-ofl-v1.0.0/SmileySans-Oblique.woff2",
+    source: "official",
+    uri: "asset://official/font-smiley-sans",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "font-inter",
+    kind: "font",
+    name: "Inter（现代英文与数字可变字体）",
+    version: "4.1.0",
+    description:
+      "极简瑞士风拉丁无衬线可变字体（SIL OFL 1.1），专为屏幕高清晰数字、英文副标题、KPI 计数器和科技信息图表设计。",
+    author: "Rasmus Andersson",
+    license: "SIL OFL 1.1",
+    attribution: "Inter — Copyright The Inter Project Authors (SIL Open Font License 1.1)",
+    entry: "InterVariable.woff2",
+    fontFamily: "Inter",
+    weightRange: "100 900",
+    sizeBytes: 352240,
+    tags: ["font", "sans", "latin", "numbers", "swiss", "tech", "ofl", "variable"],
+    trustLevel: "data",
+    sha256: "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/fonts-ofl-v1.0.0/InterVariable.woff2",
+    source: "official",
+    uri: "asset://official/font-inter",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "font-jetbrains-mono",
+    kind: "font",
+    name: "JetBrains Mono（代码与数据等宽字体）",
+    version: "2.304",
+    description:
+      "开源等宽可变字体（SIL OFL 1.1），专为代码卡片、技术公式、时间码与高精度数据表格排版优化。",
+    author: "JetBrains",
+    license: "SIL OFL 1.1",
+    attribution: "JetBrains Mono — Copyright JetBrains s.r.o. (SIL Open Font License 1.1)",
+    entry: "JetBrainsMono-VF.woff2",
+    fontFamily: "JetBrains Mono",
+    weightRange: "100 800",
+    sizeBytes: 113512,
+    tags: ["font", "mono", "code", "formula", "tech", "ofl", "variable"],
+    trustLevel: "data",
+    sha256: "6a4d7c06d894f6094988b7c6ede8afacaa37d5fbff518d0b7da99b107301e644",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/fonts-ofl-v1.0.0/JetBrainsMono-VF.woff2",
+    source: "official",
+    uri: "asset://official/font-jetbrains-mono",
+    installed: false,
+    builtin: false,
+  },
+  // Documentary & Epic BGM (CC-BY 4.0)
+  {
+    schemaVersion: 1,
+    id: "bgm-km-impact-prelude",
+    kind: "media",
+    name: "史诗开篇 · Impact Prelude",
+    version: "1.0.0",
+    description:
+      "宏大沉稳的弦乐与铜管开篇铺底（3:23），适合历史纪录片片头、宏观地理总览与时代背景引入。",
+    author: "Kevin MacLeod (incompetech.com)",
+    license: "CC-BY-4.0",
+    attribution:
+      '"Impact Prelude" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 License (http://creativecommons.org/licenses/by/4.0/)',
+    entry: "impact-prelude.mp3",
+    durationSec: 203.02,
+    sizeBytes: 4060934,
+    tags: ["bgm", "audio", "epic", "documentary", "history", "intro", "cc-by"],
+    trustLevel: "data",
+    sha256: "ec35cb928dd8f6e971a053f099a21c5ffaa196cb7cb9b0608a3bcfb95004fdb4",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/impact-prelude.mp3",
+    source: "official",
+    uri: "asset://official/bgm-km-impact-prelude",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "bgm-km-impact-andante",
+    kind: "media",
+    name: "行板叙事 · Impact Andante",
+    version: "1.0.0",
+    description:
+      "克制有节奏感的中速叙事铺底（2:49），不抢人声，非常适合历史推演、战略地图讲解与深度科普。",
+    author: "Kevin MacLeod (incompetech.com)",
+    license: "CC-BY-4.0",
+    attribution:
+      '"Impact Andante" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 License (http://creativecommons.org/licenses/by/4.0/)',
+    entry: "impact-andante.mp3",
+    durationSec: 168.89,
+    sizeBytes: 3378374,
+    tags: ["bgm", "audio", "documentary", "narration", "history", "science", "cc-by"],
+    trustLevel: "data",
+    sha256: "62cbf65daea15005c1d90db6338769345b020b0571f1a95dab47f6ef2042adf4",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/impact-andante.mp3",
+    source: "official",
+    uri: "asset://official/bgm-km-impact-andante",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "bgm-km-crossing-the-chasm",
+    kind: "media",
+    name: "暗流涌动 · Crossing the Chasm",
+    version: "1.0.0",
+    description:
+      "低沉弦乐与悬念脉冲氛围（3:17），适合危机酝酿、重大历史转折前夜、地缘冲突与深度调查。",
+    author: "Kevin MacLeod (incompetech.com)",
+    license: "CC-BY-4.0",
+    attribution:
+      '"Crossing the Chasm" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 License (http://creativecommons.org/licenses/by/4.0/)',
+    entry: "crossing-the-chasm.mp3",
+    durationSec: 196.9,
+    sizeBytes: 3938538,
+    tags: ["bgm", "audio", "tension", "suspense", "turning-point", "history", "cc-by"],
+    trustLevel: "data",
+    sha256: "a45be47735662e46de3c10d6c5e8a7ad5d5ecd0609fdfed8bf99443679893ce1",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/crossing-the-chasm.mp3",
+    source: "official",
+    uri: "asset://official/bgm-km-crossing-the-chasm",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "bgm-km-five-armies",
+    kind: "media",
+    name: "大军推进 · Five Armies",
+    version: "1.0.0",
+    description:
+      "雄壮战鼓与紧张推进弦乐（2:36），适合战役交锋、行军路线动画爆发点与高潮章节。",
+    author: "Kevin MacLeod (incompetech.com)",
+    license: "CC-BY-4.0",
+    attribution:
+      '"Five Armies" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 License (http://creativecommons.org/licenses/by/4.0/)',
+    entry: "five-armies.mp3",
+    durationSec: 155.88,
+    sizeBytes: 3118211,
+    tags: ["bgm", "audio", "battle", "war", "drums", "epic", "history", "cc-by"],
+    trustLevel: "data",
+    sha256: "aa45e9c312011bc77ef0607c1f33adb7e73ae0a1cc5d866647e5e6eef1e72d25",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/five-armies.mp3",
+    source: "official",
+    uri: "asset://official/bgm-km-five-armies",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "bgm-km-dark-times",
+    kind: "media",
+    name: "苍凉回响 · Dark Times",
+    version: "1.0.0",
+    description:
+      "低回悲壮的大提琴与钢琴（3:04），适合战乱哀思、史料宣读、反思章节与人物命运段落。",
+    author: "Kevin MacLeod (incompetech.com)",
+    license: "CC-BY-4.0",
+    attribution:
+      '"Dark Times" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 License (http://creativecommons.org/licenses/by/4.0/)',
+    entry: "dark-times.mp3",
+    durationSec: 183.72,
+    sizeBytes: 3675010,
+    tags: ["bgm", "audio", "somber", "emotional", "history", "documentary", "cc-by"],
+    trustLevel: "data",
+    sha256: "cd6e0bff706fdc6fa5935c20c4c271b43300ad7335ac19dfac2054f520568617",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/dark-times.mp3",
+    source: "official",
+    uri: "asset://official/bgm-km-dark-times",
+    installed: false,
+    builtin: false,
+  },
+  {
+    schemaVersion: 1,
+    id: "bgm-km-heroic-age",
+    kind: "media",
+    name: "时代新章 · Heroic Age",
+    version: "1.0.0",
+    description:
+      "昂扬明朗的凯旋管弦乐（1:37），适合胜利转折、科技突破揭晓与视频片尾升华总结。",
+    author: "Kevin MacLeod (incompetech.com)",
+    license: "CC-BY-4.0",
+    attribution:
+      '"Heroic Age" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 License (http://creativecommons.org/licenses/by/4.0/)',
+    entry: "heroic-age.mp3",
+    durationSec: 97.49,
+    sizeBytes: 1950370,
+    tags: ["bgm", "audio", "heroic", "uplifting", "outro", "science", "history", "cc-by"],
+    trustLevel: "data",
+    sha256: "149cde92f910f1c9009ccedde33a43d7056423b16b6fbd8589f084fb71241523",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/heroic-age.mp3",
+    source: "official",
+    uri: "asset://official/bgm-km-heroic-age",
+    installed: false,
+    builtin: false,
+  },
+];

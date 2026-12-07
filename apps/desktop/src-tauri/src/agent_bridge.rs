@@ -410,7 +410,10 @@ fn serve_media_file(
         return;
     }
 
-    let file_path = Path::new(raw_path);
+    let resolved_owned = crate::assets::resolve_asset_uri_to_disk_path(raw_path)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| raw_path.to_string());
+    let file_path = Path::new(&resolved_owned);
     let Some(mime) = media_mime_for_path(file_path) else {
         let _ = write_http_response(
             stream,
@@ -674,11 +677,11 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "assets_list",
-            "description": "List installed and available official, local, and community assets (transitions, effects, motion packs, geopacks, templates, media, themes) with their asset:// URIs and paramsSchema.",
+            "description": "List installed and available official, local, and community assets (transitions, effects, motion packs, geopacks, templates, media, themes, fonts) with their asset:// URIs and paramsSchema.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["template", "geopack", "motion", "transition", "effect", "media", "theme"] },
+                    "kind": { "type": "string", "enum": ["template", "geopack", "motion", "transition", "effect", "media", "theme", "font"] },
                     "source": { "type": "string", "enum": ["official", "local", "community"] },
                     "query": { "type": "string" }
                 }

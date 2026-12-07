@@ -17,6 +17,7 @@ import {
   Play,
   Radio,
   Smartphone,
+  GraduationCap,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -161,6 +162,19 @@ const TEMPLATES: Array<{
     iconBg: "bg-[#3a1215]/90",
     iconColor: "text-[#ff6b72]",
     Icon: Smartphone,
+  },
+  {
+    key: "course-tutorial",
+    testId: "hub-template-course-tutorial",
+    title: ["课程教程", "Course Tutorial"],
+    tag: ["官方预设 · 课程", "Official · Course"],
+    desc: [
+      "课程聚焦套件：局部推镜、放大镜、光标点击、快捷键徽章与手绘标注。",
+      "Course focus kit: focus zoom, magnifier, cursor clicks, keystroke badges & hand-drawn pen marks.",
+    ],
+    iconBg: "bg-[#16324a]/90",
+    iconColor: "text-[#8ab4f8]",
+    Icon: GraduationCap,
   },
 ];
 

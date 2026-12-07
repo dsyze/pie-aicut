@@ -34,10 +34,12 @@ import {
 } from "three/webgpu";
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
 import { renderPostEffects, renderSceneTransitionOverlay } from "./effects-pipeline.js";
+import { collectActiveFocusEffects, renderFocusEffects } from "./focus-effects.js";
 import type { ActiveIconSticker } from "./icon-renderer.js";
-import type { ActiveMotionCard } from "./motion-graphics-layer.js";
+import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
 import {
   renderOverlay2D,
+  renderOverlayChrome,
   type ActivePipState,
   type ActiveRouteState,
   type EditorOverlayHints,
@@ -45,7 +47,31 @@ import {
   type RouteHandleScreenPos,
   type SouthChinaSeaInsetData,
 } from "./overlay-canvas.js";
-import { createTerrainShader, type TerrainUniformHandle } from "./terrain-shader.js";
+import {
+  createBakedBasemapShader,
+  createTerrainShader,
+  type TerrainUniformHandle,
+} from "./terrain-shader.js";
+
+function resolveBakedBasemapUrl(rawUrl: string, isTauri?: boolean): string {
+  const m = rawUrl.trim().match(/^asset:\/\/(official|local|community)\/(.+)$/i);
+  if (!m) return rawUrl;
+  const relPath = `${m[1]!.toLowerCase()}/${m[2]!.replace(/^\/+/, "")}`;
+  const isLocalHttpServer =
+    typeof window !== "undefined" &&
+    window.location?.protocol === "http:" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  if (isLocalHttpServer) {
+    return `/asset-store/${relPath}`;
+  }
+  if (isTauri) {
+    const isWin = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || "");
+    return isWin
+      ? `http://mappie-tile.localhost/asset/${relPath}`
+      : `mappie-tile://localhost/asset/${relPath}`;
+  }
+  return `/asset-store/${relPath}`;
+}
 import {
   TerritoryLayerManager,
   type GeoJsonFeatureCollection,
@@ -128,6 +154,9 @@ function distPointToSegment(px: number, py: number, ax: number, ay: number, bx: 
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+/** Motion templates drawn in screen space (unaffected by frame-level focus zoom / magnifier). */
+const SCREEN_SPACE_TEMPLATES: ReadonlySet<string> = new Set(["keystroke-badge"]);
+
 export class MapPieEngine {
   private renderer: WebGPURenderer | null = null;
   private threeScene = new ThreeScene();
@@ -157,6 +186,17 @@ export class MapPieEngine {
 
   getThemeTokens(): ThemeTokens {
     return this.themeOf(this.project);
+  }
+
+  private focusScratch: HTMLCanvasElement | null = null;
+
+  /** Reusable full-frame composite buffer for frame-level focus effects (magnifier / focus-zoom). */
+  private ensureFocusScratch(): HTMLCanvasElement | null {
+    if (typeof document === "undefined") return null;
+    if (!this.focusScratch) this.focusScratch = document.createElement("canvas");
+    if (this.focusScratch.width !== this.width) this.focusScratch.width = this.width;
+    if (this.focusScratch.height !== this.height) this.focusScratch.height = this.height;
+    return this.focusScratch;
   }
 
   private width = 1280;
@@ -302,6 +342,78 @@ export class MapPieEngine {
     }
 
     this.threeScene.background = new Color("#0b121c");
+
+    const baked = project.map.bakedBasemap;
+    const bakedProjectionMatches =
+      baked &&
+      (baked.lon0 === undefined || Math.abs(baked.lon0 - project.map.projection.lon0) < 0.01) &&
+      (baked.lat0 === undefined || Math.abs(baked.lat0 - project.map.projection.lat0) < 0.01);
+
+    if (baked && bakedProjectionMatches) {
+      try {
+        const resolvedUrl = resolveBakedBasemapUrl(baked.url, opts?.isTauri);
+        const resp = await fetch(resolvedUrl);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} loading baked basemap ${resolvedUrl}`);
+        const blob = await resp.blob();
+        const bitmap = await createImageBitmap(blob);
+
+        const [minXM, minYM, maxXM, maxYM] = baked.boundsMeters;
+        const boundsKm = {
+          minX: minXM / 1000,
+          minY: minYM / 1000,
+          maxX: maxXM / 1000,
+          maxY: maxYM / 1000,
+        };
+        const grid: ElevationGrid = {
+          boundsKm,
+          lon0: project.map.projection.lon0,
+          lat0: project.map.projection.lat0,
+          width: bitmap.width,
+          height: bitmap.height,
+          rgba: new Uint8Array(4),
+          meters: new Float32Array(1),
+          sourceStatus: "baked-cycles",
+          tileCount: 1,
+          zoom: 0,
+        };
+        this.elevGrid = grid;
+
+        if (this.terrainMesh) {
+          this.threeScene.remove(this.terrainMesh);
+          this.terrainMesh.geometry.dispose();
+        }
+        this.terrainShader?.dispose();
+
+        const spanX = boundsKm.maxX - boundsKm.minX;
+        const spanY = boundsKm.maxY - boundsKm.minY;
+        const cx = (boundsKm.minX + boundsKm.maxX) * 0.5;
+        const cy = (boundsKm.minY + boundsKm.maxY) * 0.5;
+
+        const geo = new PlaneGeometry(spanX, spanY, 4, 4);
+        geo.rotateX(-Math.PI / 2);
+
+        this.terrainShader = createBakedBasemapShader(bitmap, project.map.stylePreset);
+        const mesh = new Mesh(geo, this.terrainShader.material);
+        mesh.position.set(cx, 0, -cy);
+        mesh.renderOrder = 1;
+        this.terrainMesh = mesh;
+        this.threeScene.add(mesh);
+
+        this.territoryLayer.loadGeoJson(
+          territoriesGeoJson,
+          project.map.projection.lon0,
+          project.map.projection.lat0,
+          project.factions,
+          {},
+        );
+
+        this.renderAt(0);
+        return grid;
+      } catch (err) {
+        console.warn("[MapPieEngine] Failed to load baked Cycles basemap, falling back to Terrarium DEM:", err);
+      }
+    }
+
     const grid = await buildLaeaElevationGrid({
       boundsLonLat: project.map.bounds,
       lon0: project.map.projection.lon0,
@@ -806,6 +918,21 @@ export class MapPieEngine {
     const activeImageClips = this.computeActiveImageClips(timed, localSec);
     const activeTheme = this.themeOf(this.project);
 
+    const mergedEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])];
+    // Frame-level focus effects (magnifier / focus-zoom) sample the full composite, so content is
+    // drawn first, lenses applied, and only then letterbox + captions ("chrome") on top.
+    const activeFocus = collectActiveFocusEffects(mergedEffects, localSec, timed.durationSec, (a) =>
+      resolveTimeAnchor(a, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec,
+    );
+    const deferChrome = activeFocus.length > 0;
+    // Screen-space annotations (keystroke badges) must stay put while the frame zooms/magnifies.
+    const screenSpaceCards = deferChrome
+      ? activeMotionCards.filter((c) => SCREEN_SPACE_TEMPLATES.has(c.card.template))
+      : [];
+    const contentCards = deferChrome
+      ? activeMotionCards.filter((c) => !SCREEN_SPACE_TEMPLATES.has(c.card.template))
+      : activeMotionCards;
+
     const linkedId = this.project.map.inset.linkedRegionId ?? "zl";
     const insetColors = {
       chinaHex: regionColors[linkedId]?.hex ?? this.project.factions["qg"]?.fill ?? "#b9ae99",
@@ -832,7 +959,7 @@ export class MapPieEngine {
           this.imageLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
         onDrawVideoClips: (clips) =>
           this.videoLayer.drawClips(this.overlayCtx, this.width, this.height, clips, activeTheme),
-        activeMotionCards,
+        activeMotionCards: contentCards,
         activeIconStickers,
         insetData: this.insetData,
         insetColors,
@@ -842,14 +969,60 @@ export class MapPieEngine {
         activeCameraKeyframes: this.getActiveCameraTrack(timed.scene),
         editorHints: this.editorHints,
         theme: activeTheme,
+        deferChrome,
       },
       laeaToScreen,
       (lon, lat) => this.sampleElevKm(lon, lat),
     );
 
-    const mergedEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])];
+    if (deferChrome) {
+      const scratch = this.ensureFocusScratch();
+      if (scratch) {
+        const sctx = scratch.getContext("2d")!;
+        sctx.clearRect(0, 0, this.width, this.height);
+        sctx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
+        if (this.overlayVisible) sctx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
+        renderFocusEffects(this.overlayCtx, this.width, this.height, activeFocus, scratch, activeTheme);
+      }
+    }
+
     if (mergedEffects.length > 0) {
       renderPostEffects(this.overlayCtx, this.width, this.height, mergedEffects, this.currentTimeSec);
+    }
+
+    if (deferChrome) {
+      if (screenSpaceCards.length > 0) {
+        const w = this.width;
+        const h = this.height;
+        for (const cb of renderMotionGraphicsLayer(this.overlayCtx, w, h, screenSpaceCards, activeTheme)) {
+          ovRes.elements.push({
+            id: cb.id,
+            kind: "motion-card",
+            label: cb.title,
+            template: cb.template,
+            anchor: cb.anchor,
+            x: Math.round(cb.x),
+            y: Math.round(cb.y),
+            width: Math.round(cb.width),
+            height: Math.round(cb.height),
+            normBox: [
+              Number((cb.x / w).toFixed(4)),
+              Number((cb.y / h).toFixed(4)),
+              Number((cb.width / w).toFixed(4)),
+              Number((cb.height / h).toFixed(4)),
+            ],
+            opacity: Number(cb.opacity.toFixed(3)),
+          });
+        }
+      }
+      const capEl = renderOverlayChrome(
+        this.overlayCtx,
+        this.width,
+        this.height,
+        { project: this.project, scene: timed.scene, activeCaption, theme: activeTheme, timeSec: this.currentTimeSec, localSec },
+        mergedEffects,
+      );
+      if (capEl) ovRes.elements.push(capEl);
     }
 
     // Scene boundary transitions (outgoing at end of current scene, incoming at start after previous scene)

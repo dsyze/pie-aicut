@@ -246,6 +246,8 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
           target: mc.target,
           targetRadius: mc.targetRadius,
           listStyle: mc.listStyle,
+          points: mc.points,
+          penShape: mc.penShape,
           icon: mc.icon,
           items: mc.items,
           anchor: mc.anchor,

@@ -32,12 +32,12 @@ describe("official presets wave 1 — catalog integrity", () => {
     expect(new Set(ids).size).toBe(ids.length);
     const count = (kind: string) => BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === kind).length;
     expect(count("transition")).toBe(10);
-    expect(count("effect")).toBe(8);
+    expect(count("effect")).toBe(10);
     expect(count("theme")).toBe(6);
-    expect(count("template")).toBe(6);
-    expect(count("motion")).toBe(17);
+    expect(count("template")).toBe(7);
+    expect(count("motion")).toBe(20);
     expect(count("media")).toBe(2);
-    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(50);
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(56);
   });
 
   it("maps every editorial motion template (wave 1 + wave 2) to a motion asset via `entry`", () => {
@@ -45,7 +45,7 @@ describe("official presets wave 1 — catalog integrity", () => {
     const editorial = MotionTemplateSchema.options.filter(
       (t) => !["title-hero", "formula-callout", "code-card", "flow-steps", "metric-bars"].includes(t),
     );
-    expect(editorial).toHaveLength(12);
+    expect(editorial).toHaveLength(15);
     for (const t of editorial) expect(entries.has(t), `missing motion asset for ${t}`).toBe(true);
   });
 

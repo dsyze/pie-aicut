@@ -10,13 +10,21 @@ export function createChinaStarterProject(): MappieProject {
     schemaVersion: 1,
     meta: {
       id: "china-relief-starter",
-      title: "历史地图演示：长江与中原山河推镜（实时 WebGPU DEM）",
+      title: "历史地图演示：长江与中原山河推镜（Cycles 8K 烘焙底图）",
       fps: 30,
       aspect: "16:9",
       resolution: [1920, 1080],
       renderMode: "2d",
     },
     map: {
+      geopack: "asset://official/geopack-china-cycles-8k",
+      bakedBasemap: {
+        url: "asset://official/geopack-china-cycles-8k/basemap.webp",
+        boundsMeters: [-3800000.0, -2288806.484679719, 3800000.0, 2511193.515320281],
+        lon0: 104.0,
+        lat0: 35.0,
+        mode: "cycles-basemap",
+      },
       projection: {
         type: "laea",
         lon0: 104.0,

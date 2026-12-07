@@ -25,6 +25,19 @@ export const ElevationConfigSchema = z.object({
 });
 export type ElevationConfig = z.infer<typeof ElevationConfigSchema>;
 
+export const BakedBasemapSchema = z.object({
+  /** Baked basemap image URL, relative path, or asset:// URI (WebP / JPG / PNG). */
+  url: z.string().min(1),
+  /** Projected LAEA bounds [minX, minY, maxX, maxY] in meters (matches Blender basemap.meta.json). */
+  boundsMeters: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  /** Optional projection center check (defaults to project.map.projection). */
+  lon0: z.number().min(-180).max(180).optional(),
+  lat0: z.number().min(-90).max(90).optional(),
+  /** Baked texture kind: full graded Cycles basemap or monochrome Cycles relief shade. */
+  mode: z.enum(["cycles-basemap", "cycles-shade"]).default("cycles-basemap"),
+});
+export type BakedBasemapConfig = z.infer<typeof BakedBasemapSchema>;
+
 export const LightingConfigSchema = z.object({
   sunAzimuthDeg: z.number().min(0).max(360).default(315),
   sunAltitudeDeg: z.number().min(5).max(85).default(36),
@@ -157,6 +170,10 @@ export const MotionTemplateSchema = z.enum([
   "donut-chart",
   "data-table",
   "kinetic-callout",
+  // Course focus kit (screen-recording / tutorial annotations)
+  "keystroke-badge",
+  "cursor-click",
+  "pen-annotate",
 ]);
 export type MotionTemplate = z.infer<typeof MotionTemplateSchema>;
 
@@ -190,6 +207,24 @@ export const MotionCardItemSchema = z.object({
   targetRadius: z.number().min(0.02).max(0.45).optional(),
   /** `bullet-list` only: row marker style (`numbered` default, `check`, or `bullet`). */
   listStyle: z.enum(["bullet", "numbered", "check"]).optional(),
+  /**
+   * `cursor-click`: ordered cursor waypoints (normalized 0..1, `click` = ripple at that stop, `label` = tooltip).
+   * `pen-annotate`: shape geometry — circle/box use points[0..1] as opposite corners (or `target`+`targetRadius`),
+   * underline/arrow use points[0] → points[1], check/cross use points[0] as center.
+   */
+  points: z
+    .array(
+      z.object({
+        x: z.number().min(0).max(1),
+        y: z.number().min(0).max(1),
+        click: z.boolean().optional(),
+        label: z.string().optional(),
+      }),
+    )
+    .max(12)
+    .optional(),
+  /** `pen-annotate` only: hand-drawn marker shape. */
+  penShape: z.enum(["circle", "box", "underline", "arrow", "check", "cross"]).optional(),
   /** Optional card-level SVG icon ID from `icons_search` (e.g. "rocket", "solid-shield") or inline `path:...` / `<svg>`. */
   icon: z.string().min(1).optional(),
   items: z.array(MotionCardItemSpecSchema).default([]),
@@ -460,6 +495,12 @@ export const EffectItemSchema = z.object({
   asset: z.string().min(1),
   enabled: z.boolean().default(true),
   params: z.record(z.string(), z.unknown()).default({}),
+  /**
+   * Optional scene-relative active window (scene-level effects only). Frame-level focus effects
+   * such as `effect-magnifier` / `effect-focus-zoom` use it to appear only while being explained.
+   */
+  from: TimeAnchorSchema.optional(),
+  to: TimeAnchorSchema.optional(),
 });
 export type EffectItem = z.infer<typeof EffectItemSchema>;
 
@@ -511,6 +552,7 @@ export type AudioConfig = z.infer<typeof AudioConfigSchema>;
 const MapLayerConfigSchema = z.object({
   enabled: z.boolean().default(true),
   geopack: z.string().optional(),
+  bakedBasemap: BakedBasemapSchema.optional(),
   projection: ProjectionSchema,
   bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
   elevation: ElevationConfigSchema,

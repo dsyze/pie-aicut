@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AssetManifestSchema,
   BUILTIN_OFFICIAL_ASSETS,
+  DOWNLOADABLE_OFFICIAL_ASSETS,
   MappieProjectSchema,
   RegistryIndexSchema,
   createAiScienceDemoProject,
@@ -58,5 +59,31 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
 
     expect(createBlankStudioProject().map.enabled).toBe(false);
     expect(createAiScienceDemoProject().map.enabled).toBe(false);
+  });
+
+  it("validates downloadable official catalog (geopack, SIL OFL fonts, CC-BY BGM)", () => {
+    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(13);
+    const fonts = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "font");
+    const bgm = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "media");
+    const geopacks = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "geopack");
+    expect(fonts).toHaveLength(6);
+    expect(bgm).toHaveLength(6);
+    expect(geopacks).toHaveLength(1);
+    for (const item of DOWNLOADABLE_OFFICIAL_ASSETS) {
+      expect(() => AssetManifestSchema.parse(item)).not.toThrow();
+      expect(item.installed).toBe(false);
+      expect(item.builtin).toBe(false);
+      expect(item.sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(item.downloadUrl).toMatch(/^https:\/\/github\.com\/dsyze\/pie-aicut-assets\/releases\/download\//);
+      expect(item.sizeBytes).toBeGreaterThan(0);
+      if (item.kind === "font") {
+        expect(item.license).toBe("SIL OFL 1.1");
+        expect(item.fontFamily).toBeTruthy();
+      }
+      if (item.kind === "media") {
+        expect(item.license).toBe("CC-BY-4.0");
+        expect(item.durationSec).toBeGreaterThan(0);
+      }
+    }
   });
 });

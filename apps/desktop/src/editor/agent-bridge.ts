@@ -2,6 +2,7 @@ import {
   BUILTIN_OFFICIAL_ASSETS,
   computeProjectTimeline,
   createProjectFromTemplate,
+  DOWNLOADABLE_OFFICIAL_ASSETS,
   evaluateTimelineV2,
   findSceneAtTime,
   MappieProjectSchema,
@@ -935,7 +936,7 @@ export function executeAgentBridgeCommand(
     const kind = typeof params.kind === "string" ? (params.kind as AssetKind) : undefined;
     const source = typeof params.source === "string" ? (params.source as AssetSource) : undefined;
     const query = typeof params.query === "string" ? params.query.trim().toLowerCase() : "";
-    const filtered = BUILTIN_OFFICIAL_ASSETS.filter((a) => {
+    const filtered = [...BUILTIN_OFFICIAL_ASSETS, ...DOWNLOADABLE_OFFICIAL_ASSETS].filter((a) => {
       if (kind && a.kind !== kind) return false;
       if (source && a.source !== source) return false;
       if (query && !`${a.id} ${a.name} ${a.description} ${a.tags.join(" ")}`.toLowerCase().includes(query)) {

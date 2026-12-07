@@ -9,7 +9,7 @@ import {
   type LayoutBox,
   type SampledPolyline,
 } from "@mappie/geo";
-import type { MappieProject, Place, Route, Scene, ThemeTokens } from "@mappie/schema";
+import type { EffectItem, MappieProject, Place, Route, Scene, ThemeTokens } from "@mappie/schema";
 import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipeline.js";
 import { renderIconStickersLayer, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
@@ -76,6 +76,11 @@ export interface OverlayRenderState {
   editorHints?: EditorOverlayHints;
   /** Resolved project theme (motion cards, captions). Defaults to the classic look. */
   theme?: ThemeTokens;
+  /**
+   * Skip letterbox + caption drawing; the caller renders them later via `renderOverlayChrome`
+   * (used when frame-level focus effects must not magnify subtitles).
+   */
+  deferChrome?: boolean;
 }
 
 export interface RouteHandleScreenPos {
@@ -83,6 +88,64 @@ export interface RouteHandleScreenPos {
   waypointIndex: number;
   sx: number;
   sy: number;
+}
+
+/**
+ * Letterbox bars + documentary caption ("chrome"). Normally called from `renderOverlay2D`;
+ * exposed so the engine can draw it AFTER frame-level focus effects.
+ * Returns the caption layout box (for `layout_dump`) or null.
+ */
+export function renderOverlayChrome(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  state: Pick<OverlayRenderState, "project" | "scene" | "activeCaption" | "theme" | "timeSec" | "localSec">,
+  mergedEffectsIn?: readonly EffectItem[],
+): LayoutElementBox | null {
+  const mergedEffects = mergedEffectsIn ?? [...(state.project.effects ?? []), ...(state.scene.effects ?? [])];
+  const scale = Math.max(width, height * 0.85) / 1920;
+  if (mergedEffects.length > 0) {
+    renderLetterboxEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);
+  }
+  if (!state.activeCaption) return null;
+
+  ctx.save();
+  // Portrait frames always keep captions above the short-video UI danger zone (bottom ~19%).
+  const portraitCap = height > width;
+  const capFont = Math.round((portraitCap ? 26 : 32) * scale);
+  ctx.font = `700 ${capFont}px ${state.theme?.fontSans ?? SANS_FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  const capY = height - Math.round(portraitCap ? height * 0.2 : 54 * scale);
+  const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 18 * scale);
+  const capH = capFont * 1.25;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 6 * scale;
+  ctx.strokeStyle = state.theme?.captionStroke ?? "rgba(8, 10, 15, 0.92)";
+  ctx.strokeText(state.activeCaption, width / 2, capY);
+  ctx.fillStyle = state.theme?.captionFill ?? "#faf6ee";
+  ctx.fillText(state.activeCaption, width / 2, capY);
+  ctx.restore();
+
+  const bx = width * 0.5 - capW * 0.5;
+  const by = capY - capH;
+  return {
+    id: "active-caption",
+    kind: "caption",
+    label: state.activeCaption,
+    anchor: "bottom-center",
+    x: Math.round(bx),
+    y: Math.round(by),
+    width: Math.round(capW),
+    height: Math.round(capH),
+    normBox: [
+      Number((bx / width).toFixed(4)),
+      Number((by / height).toFixed(4)),
+      Number((capW / width).toFixed(4)),
+      Number((capH / height).toFixed(4)),
+    ],
+    opacity: 1,
+  };
 }
 
 export interface LayoutElementBox {
@@ -830,42 +893,11 @@ export function renderOverlay2D(
     }
   }
 
-  // 3b. Cinematic letterbox bars sit under captions
-  if (mergedEffects.length > 0) {
-    renderLetterboxEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);
-  }
-
-  // 4. Bottom documentary subtitle caption
-  if (state.activeCaption) {
-    ctx.save();
-    // Portrait frames always keep captions above the short-video UI danger zone (bottom ~19%).
-    const portraitCap = height > width;
-    const capFont = Math.round((portraitCap ? 26 : 32) * scale);
-    ctx.font = `700 ${capFont}px ${state.theme?.fontSans ?? SANS_FONT}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    const capY = height - Math.round(portraitCap ? height * 0.2 : 54 * scale);
-    const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 18 * scale);
-    const capH = capFont * 1.25;
-    layoutElements.push({
-      id: "active-caption",
-      kind: "caption",
-      label: state.activeCaption,
-      anchor: "bottom-center",
-      x: Math.round(width * 0.5 - capW * 0.5),
-      y: Math.round(capY - capH),
-      width: Math.round(capW),
-      height: Math.round(capH),
-      normBox: toNormBox(width * 0.5 - capW * 0.5, capY - capH, capW, capH),
-      opacity: 1,
-    });
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 6 * scale;
-    ctx.strokeStyle = state.theme?.captionStroke ?? "rgba(8, 10, 15, 0.92)";
-    ctx.strokeText(state.activeCaption, width / 2, capY);
-    ctx.fillStyle = state.theme?.captionFill ?? "#faf6ee";
-    ctx.fillText(state.activeCaption, width / 2, capY);
-    ctx.restore();
+  // 3b + 4. Letterbox + caption "chrome". Deferred when a frame-level focus effect (magnifier /
+  // focus-zoom) runs, so the lens magnifies content but never the subtitles or letterbox bars.
+  if (!state.deferChrome) {
+    const capEl = renderOverlayChrome(ctx, width, height, state, mergedEffects);
+    if (capEl) layoutElements.push(capEl);
   }
 
   // 5. Optional 9:16 TikTok/Douyin mobile safe zone guides

@@ -416,8 +416,16 @@ export interface RegistrySourceDto {
 }
 
 export async function tauriScanInstalledAssets(): Promise<InstalledDiskAssetDto[]> {
-  if (!isTauriRuntime()) return [];
-  return invoke<InstalledDiskAssetDto[]>("assets_scan_installed");
+  if (isTauriRuntime()) {
+    return invoke<InstalledDiskAssetDto[]>("assets_scan_installed");
+  }
+  try {
+    const resp = await fetch("/__bridge/assets/scan");
+    if (resp.ok) return (await resp.json()) as InstalledDiskAssetDto[];
+  } catch {
+    // Ignore when static server has no dev bridge
+  }
+  return [];
 }
 
 export async function tauriGetAssetsRootDir(): Promise<string> {
@@ -458,13 +466,30 @@ export async function tauriInstallRemoteAsset(payload: {
   downloadUrl?: string;
   expectedSha256?: string;
 }): Promise<InstalledDiskAssetDto> {
-  return invoke<InstalledDiskAssetDto>("assets_install_remote", {
-    source: payload.source,
-    namespace: payload.namespace ?? null,
-    manifest: payload.manifest,
-    downloadUrl: payload.downloadUrl ?? null,
-    expectedSha256: payload.expectedSha256 ?? null,
+  if (isTauriRuntime()) {
+    return invoke<InstalledDiskAssetDto>("assets_install_remote", {
+      source: payload.source,
+      namespace: payload.namespace ?? null,
+      manifest: payload.manifest,
+      downloadUrl: payload.downloadUrl ?? null,
+      expectedSha256: payload.expectedSha256 ?? null,
+    });
+  }
+  const resp = await fetch("/__bridge/assets/install", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      source: payload.source,
+      namespace: payload.namespace ?? null,
+      manifest: payload.manifest,
+      downloadUrl: payload.downloadUrl ?? null,
+      expectedSha256: payload.expectedSha256 ?? null,
+    }),
   });
+  if (!resp.ok) {
+    throw new Error(await resp.text());
+  }
+  return (await resp.json()) as InstalledDiskAssetDto;
 }
 
 export async function tauriDeleteInstalledAsset(
@@ -472,12 +497,26 @@ export async function tauriDeleteInstalledAsset(
   id: string,
   namespace?: string,
 ): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke<void>("assets_delete_installed", {
-    source,
-    id,
-    namespace: namespace ?? null,
-  });
+  if (isTauriRuntime()) {
+    return invoke<void>("assets_delete_installed", {
+      source,
+      id,
+      namespace: namespace ?? null,
+    });
+  }
+  try {
+    await fetch("/__bridge/assets/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source,
+        id,
+        namespace: namespace ?? null,
+      }),
+    });
+  } catch {
+    // Ignore when static server has no dev bridge
+  }
 }
 
 export interface AudioSliceTrackDto {

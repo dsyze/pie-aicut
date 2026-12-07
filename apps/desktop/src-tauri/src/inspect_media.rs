@@ -561,18 +561,29 @@ pub fn file_has_audio_stream(path: &str) -> bool {
     }
 }
 
+fn resolve_inspect_file_ref(raw: &str) -> String {
+    if let Some(p) = crate::assets::resolve_asset_uri_to_disk_path(raw) {
+        return p.to_string_lossy().to_string();
+    }
+    raw.to_string()
+}
+
 #[tauri::command]
 pub fn inspect_probe_media(path: String) -> Result<MediaProbeResult, String> {
-    probe_media_path(&path)
+    let resolved = resolve_inspect_file_ref(&path);
+    probe_media_path(&resolved)
 }
 
 #[tauri::command]
 pub fn inspect_render_audio_clip(
-    tracks: Vec<AudioSliceTrack>,
+    mut tracks: Vec<AudioSliceTrack>,
     start_sec: f64,
     end_sec: f64,
     sample_rate: Option<u32>,
 ) -> Result<InspectAudioClipResult, String> {
+    for tr in &mut tracks {
+        tr.file = resolve_inspect_file_ref(&tr.file);
+    }
     let s0 = start_sec.max(0.0);
     let s1 = (end_sec.max(s0 + 0.25)).min(s0 + 30.0);
     let dur = ((s1 - s0) * 1000.0).round() / 1000.0;
@@ -837,7 +848,10 @@ pub fn inspect_encode_preview_clip(
 }
 
 #[tauri::command]
-pub fn inspect_audio_tracks_qc(tracks: Vec<AudioSliceTrack>) -> Result<Vec<TrackAudioQcResult>, String> {
+pub fn inspect_audio_tracks_qc(mut tracks: Vec<AudioSliceTrack>) -> Result<Vec<TrackAudioQcResult>, String> {
+    for tr in &mut tracks {
+        tr.file = resolve_inspect_file_ref(&tr.file);
+    }
     let mut results = Vec::with_capacity(tracks.len());
     for tr in tracks {
         let p = Path::new(&tr.file);

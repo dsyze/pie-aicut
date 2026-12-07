@@ -138,6 +138,89 @@ pub fn is_safe_segment(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
+fn strip_asset_version(seg: &str) -> &str {
+    seg.split_once('@').map(|(head, _)| head).unwrap_or(seg)
+}
+
+fn read_asset_entry_file(dir: &Path) -> Option<PathBuf> {
+    let manifest_path = dir.join("asset.json");
+    let raw = fs::read_to_string(&manifest_path).ok()?;
+    let val = serde_json::from_str::<Value>(&raw).ok()?;
+    let entry = val.get("entry").and_then(|v| v.as_str())?;
+    if !is_safe_segment(entry) {
+        return None;
+    }
+    let file_path = dir.join(entry);
+    file_path.is_file().then_some(file_path)
+}
+
+/// Resolves `asset://<source>/...` URIs to installed local disk paths under `~/.pie-aicut/assets/`.
+/// Supports both explicit entry filenames (`asset://official/<id>/<file>`) and manifest-resolved
+/// URIs (`asset://official/<id>` or `asset://community/<ns>/<id>`), plus optional `@version`.
+pub fn resolve_asset_uri_to_disk_path_in(base: &Path, raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .get(..8)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("asset://"))
+        .map(|_| &trimmed[8..])?;
+    let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 || parts.len() > 4 {
+        return None;
+    }
+    let source = parts[0].to_ascii_lowercase();
+    if source != "official" && source != "local" && source != "community" {
+        return None;
+    }
+    let root = assets_root_in(base).join(&source);
+    match parts.len() {
+        2 => {
+            let id = strip_asset_version(parts[1]);
+            if !is_safe_segment(id) {
+                return None;
+            }
+            read_asset_entry_file(&root.join(id))
+        }
+        3 => {
+            let seg1 = strip_asset_version(parts[1]);
+            if !is_safe_segment(seg1) {
+                return None;
+            }
+            let seg2_raw = parts[2];
+            if is_safe_segment(seg2_raw) {
+                let direct_file = root.join(seg1).join(seg2_raw);
+                if direct_file.is_file() {
+                    return Some(direct_file);
+                }
+            }
+            if source == "community" {
+                let id = strip_asset_version(seg2_raw);
+                if is_safe_segment(parts[1]) && is_safe_segment(id) {
+                    return read_asset_entry_file(&root.join(parts[1]).join(id));
+                }
+            }
+            None
+        }
+        4 => {
+            if source != "community" {
+                return None;
+            }
+            let ns = parts[1];
+            let id = strip_asset_version(parts[2]);
+            let file = parts[3];
+            if !is_safe_segment(ns) || !is_safe_segment(id) || !is_safe_segment(file) {
+                return None;
+            }
+            let candidate = root.join(ns).join(id).join(file);
+            candidate.is_file().then_some(candidate)
+        }
+        _ => None,
+    }
+}
+
+pub fn resolve_asset_uri_to_disk_path(raw: &str) -> Option<PathBuf> {
+    resolve_asset_uri_to_disk_path_in(&pie_home_dir(), raw)
+}
+
 fn scan_dir_manifests(
     dir: &Path,
     source: &str,
@@ -266,7 +349,7 @@ pub fn default_registries() -> Vec<RegistrySourceConfig> {
     vec![RegistrySourceConfig {
         id: "pie-official".to_string(),
         name: "Pie AICut 官方源".to_string(),
-        url: "https://raw.githubusercontent.com/dsyze/mappie-studio/main/registry/index.json".to_string(),
+        url: "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json".to_string(),
         kind: "official".to_string(),
         enabled: true,
     }]
@@ -275,8 +358,20 @@ pub fn default_registries() -> Vec<RegistrySourceConfig> {
 pub fn load_registries_in(base: &Path) -> Vec<RegistrySourceConfig> {
     let p = registries_file_in(base);
     if let Ok(raw) = fs::read_to_string(&p) {
-        if let Ok(list) = serde_json::from_str::<Vec<RegistrySourceConfig>>(&raw) {
+        if let Ok(mut list) = serde_json::from_str::<Vec<RegistrySourceConfig>>(&raw) {
             if !list.is_empty() {
+                let mut migrated = false;
+                for item in &mut list {
+                    if item.id == "pie-official"
+                        && item.url.contains("dsyze/mappie-studio/main/registry/index.json")
+                    {
+                        item.url = "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json".to_string();
+                        migrated = true;
+                    }
+                }
+                if migrated {
+                    let _ = save_registries_in(base, &list);
+                }
                 return list;
             }
         }
@@ -382,7 +477,8 @@ pub fn assets_install_remote(
             return Err("仅允许从 HTTPS 或本地环回地址下载资产".to_string());
         }
         let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(20))
+            .timeout_connect(Duration::from_secs(15))
+            .timeout(Duration::from_secs(120))
             .build();
         let resp = agent
             .get(&url)
@@ -391,7 +487,7 @@ pub fn assets_install_remote(
         let mut bytes = Vec::new();
         use std::io::Read;
         resp.into_reader()
-            .take(64 * 1024 * 1024)
+            .take(128 * 1024 * 1024)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("读取下载字节流失败: {e}"))?;
 
@@ -491,6 +587,65 @@ mod tests {
 
         delete_installed_in(&tmp, "local", "custom-glow", None).expect("delete local asset");
         assert!(scan_installed_in(&tmp).is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolves_asset_uri_to_installed_disk_path_and_blocks_traversal() {
+        let tmp = std::env::temp_dir().join(format!("pie-aicut-uri-resolve-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        let official_dir = assets_root_in(&tmp).join("official").join("bgm-test");
+        fs::create_dir_all(&official_dir).unwrap();
+        let mp3 = official_dir.join("track.mp3");
+        fs::write(&mp3, b"ID3test").unwrap();
+        fs::write(
+            official_dir.join("asset.json"),
+            r#"{"id":"bgm-test","kind":"media","entry":"track.mp3"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            resolve_asset_uri_to_disk_path_in(&tmp, "asset://official/bgm-test"),
+            Some(mp3.clone())
+        );
+        assert_eq!(
+            resolve_asset_uri_to_disk_path_in(&tmp, "asset://official/bgm-test@1.0.0"),
+            Some(mp3.clone())
+        );
+        assert_eq!(
+            resolve_asset_uri_to_disk_path_in(&tmp, "asset://official/bgm-test/track.mp3"),
+            Some(mp3.clone())
+        );
+
+        let comm_dir = assets_root_in(&tmp).join("community").join("acme").join("font-x");
+        fs::create_dir_all(&comm_dir).unwrap();
+        let woff2 = comm_dir.join("font.woff2");
+        fs::write(&woff2, b"wOF2").unwrap();
+        fs::write(
+            comm_dir.join("asset.json"),
+            r#"{"id":"font-x","kind":"font","entry":"font.woff2"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            resolve_asset_uri_to_disk_path_in(&tmp, "asset://community/acme/font-x"),
+            Some(woff2.clone())
+        );
+        assert_eq!(
+            resolve_asset_uri_to_disk_path_in(&tmp, "asset://community/acme/font-x/font.woff2"),
+            Some(woff2)
+        );
+
+        assert_eq!(
+            resolve_asset_uri_to_disk_path_in(&tmp, "asset://official/../etc/passwd"),
+            None
+        );
+        assert_eq!(
+            resolve_asset_uri_to_disk_path_in(&tmp, "asset://official/missing-id"),
+            None
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

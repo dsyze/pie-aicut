@@ -545,6 +545,197 @@ export function createVerticalKnowledgeProject(): MappieProject {
   });
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * 5. 课程教程 · 课程聚焦套件：局部推镜 + 光标点击 + 快捷键 + 放大镜 + 手绘标注
+ * ---------------------------------------------------------------------------------------------- */
+export function createCourseTutorialProject(): MappieProject {
+  return MappieProjectSchema.parse({
+    schemaVersion: 1,
+    meta: { id: "tpl-course-tutorial", title: "课程教程模板：用 pandas 读取 CSV", fps: 30, aspect: "16:9", resolution: [1920, 1080], renderMode: "2d" },
+    map: MAPLESS,
+    theme: "asset://official/theme-gemini-obsidian",
+    effects: [{ asset: "asset://official/effect-tech-grid", enabled: true, params: { opacity: 0.1, spacing: 64 } }],
+    scenes: [
+      {
+        id: "S01",
+        title: "课程开场",
+        leadSec: 0.2,
+        tailSec: 0.4,
+        voice: voice(5.0, [["这一课，我们用三行代码读取一份 CSV 数据", 0.4, 5.0]]),
+        camera: STATIC_CAMERA,
+        transitionOut: { asset: "asset://official/transition-zoom-fade", durationSec: 0.6, params: {} },
+        motionCards: [
+          {
+            id: "mc_chapter",
+            template: "chapter-card",
+            kicker: "第 3 课 · 03",
+            title: "用 pandas 读取 CSV 文件",
+            subtitle: "三行代码完成数据加载、预览与检查",
+            anchor: "center",
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+      {
+        id: "S02",
+        title: "代码讲解：局部推镜 + 光标 + 快捷键",
+        leadSec: 0.2,
+        tailSec: 0.6,
+        voice: voice(10.0, [
+          ["先导入 pandas，然后重点看第三行", 0.2, 3.6],
+          ["read_csv 一步把文件读成 DataFrame", 3.6, 7.2],
+          ["按 Shift + Enter 运行当前单元格", 7.2, 10.0],
+        ]),
+        camera: STATIC_CAMERA,
+        effects: [
+          {
+            asset: "asset://official/effect-focus-zoom",
+            enabled: true,
+            params: { x: 0.44, y: 0.425, zoom: 1.75, easeSec: 0.7 },
+            from: { sec: 2.6 },
+            to: { sec: 7.6 },
+          },
+        ],
+        transitionOut: { asset: "asset://official/transition-slide-left", durationSec: 0.6, params: {} },
+        motionCards: [
+          {
+            id: "mc_code",
+            template: "code-card",
+            title: "load_sales.py",
+            body: [
+              "import pandas as pd",
+              "",
+              'df = pd.read_csv("sales_2024.csv")',
+              "print(df.head())",
+              "print(df.shape)",
+            ].join("\n"),
+            anchor: "center",
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+          {
+            id: "mc_cursor",
+            template: "cursor-click",
+            points: [
+              { x: 0.7, y: 0.72 },
+              { x: 0.41, y: 0.43, click: true, label: "read_csv：读取文件" },
+            ],
+            anchor: "center",
+            from: { sec: 2.2 },
+            to: { sec: 7.5 },
+          },
+          {
+            id: "mc_keys",
+            template: "keystroke-badge",
+            kicker: "Jupyter",
+            title: "运行当前单元格",
+            items: [{ label: "Shift" }, { label: "Enter" }],
+            anchor: "lower-third",
+            sfx: "click-crisp",
+            from: { sec: 7.7 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+      {
+        id: "S03",
+        title: "数据预览：放大镜 + 手绘圈画",
+        leadSec: 0.2,
+        tailSec: 0.6,
+        voice: voice(9.0, [
+          ["head() 预览前五行数据", 0.2, 3.4],
+          ["注意这里有一个缺失值 NaN", 3.4, 9.0],
+        ]),
+        camera: STATIC_CAMERA,
+        effects: [
+          {
+            asset: "asset://official/effect-magnifier",
+            enabled: true,
+            params: { x: 0.6, y: 0.55, zoom: 2.4, radius: 0.15, lensX: 0.82, lensY: 0.3, label: "缺失值 NaN" },
+            from: { sec: 4.6 },
+            to: { pct: 1 },
+          },
+        ],
+        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.6, params: {} },
+        motionCards: [
+          {
+            id: "mc_table",
+            template: "data-table",
+            title: "df.head()",
+            columns: ["日期", "门店", "销售额", "备注"],
+            items: [
+              { label: "2024-01-01", cells: ["上海", "12,480", "—"] },
+              { label: "2024-01-02", cells: ["北京", "9,860", "—"] },
+              { label: "2024-01-03", cells: ["深圳", "NaN", "待补录"], highlight: true },
+              { label: "2024-01-04", cells: ["杭州", "11,020", "—"] },
+              { label: "2024-01-05", cells: ["成都", "8,740", "—"] },
+            ],
+            footnote: "示例数据",
+            anchor: "center",
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+          {
+            id: "mc_pen",
+            template: "pen-annotate",
+            penShape: "circle",
+            points: [
+              { x: 0.555, y: 0.525 },
+              { x: 0.645, y: 0.575 },
+            ],
+            title: "缺失！",
+            anchor: "center",
+            from: { sec: 3.4 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+      {
+        id: "S04",
+        title: "本课小结",
+        leadSec: 0.2,
+        tailSec: 0.8,
+        voice: voice(7.0, [
+          ["总结一下本课的三个要点", 0.2, 3.0],
+          ["第二条是最容易踩坑的地方", 3.0, 7.0],
+        ]),
+        camera: STATIC_CAMERA,
+        motionCards: [
+          {
+            id: "mc_summary",
+            template: "bullet-list",
+            title: "本课要点",
+            listStyle: "check",
+            items: [
+              { label: "pd.read_csv() 读取文件", detail: "返回 DataFrame" },
+              { label: "先用 head() 检查缺失值", detail: "NaN 会影响后续计算" },
+              { label: "shape 确认行列数量", detail: "行数 × 列数" },
+            ],
+            anchor: "center",
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+          {
+            id: "mc_arrow",
+            template: "pen-annotate",
+            penShape: "arrow",
+            points: [
+              { x: 0.8, y: 0.66 },
+              { x: 0.66, y: 0.52 },
+            ],
+            title: "重点",
+            anchor: "center",
+            from: { sec: 3.2 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+    ],
+    audio: { targetLufs: -14.0, truePeakDb: -1.5 },
+  });
+}
+
 /** Template asset id → project factory (lets agents & UI instantiate any official template). */
 export const OFFICIAL_TEMPLATE_FACTORIES: Readonly<Record<string, () => MappieProject>> = {
   "template-blank-studio": createBlankStudioProject,
@@ -553,6 +744,7 @@ export const OFFICIAL_TEMPLATE_FACTORIES: Readonly<Record<string, () => MappiePr
   "template-data-explainer": createDataExplainerProject,
   "template-paper-breakdown": createPaperBreakdownProject,
   "template-vertical-knowledge": createVerticalKnowledgeProject,
+  "template-course-tutorial": createCourseTutorialProject,
 };
 
 export function createProjectFromTemplate(templateIdOrUri: string): MappieProject | null {

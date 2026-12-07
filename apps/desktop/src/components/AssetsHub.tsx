@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AssetKind, AssetRecord, AssetSource, RegistrySourceConfig } from "@mappie/schema";
 import {
   Check,
@@ -40,6 +40,7 @@ const KIND_TABS: Array<{ id: "all" | "icons" | "sfx" | AssetKind; label: [string
   { id: "effect", label: ["特效与调色", "Effects"] },
   { id: "motion", label: ["动效组件", "Motion"] },
   { id: "geopack", label: ["地理包", "Geopacks"] },
+  { id: "font", label: ["字体", "Fonts"] },
   { id: "template", label: ["模板", "Templates"] },
   { id: "media", label: ["公共素材", "Media"] },
   { id: "theme", label: ["主题", "Themes"] },
@@ -60,7 +61,22 @@ const KIND_LABELS: Record<AssetKind, [string, string]> = {
   effect: ["特效", "Effect"],
   media: ["公共素材", "Media"],
   theme: ["主题", "Theme"],
+  font: ["字体", "Font"],
 };
+
+function formatAssetSize(bytes?: number): string | null {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatDurationBadge(sec?: number): string | null {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return null;
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
 const SOURCE_LABELS: Record<AssetSource, [string, string]> = {
   official: ["官方", "Official"],
@@ -83,6 +99,8 @@ export function AssetsHub() {
   const [copiedUri, setCopiedUri] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
+  const [installingUri, setInstallingUri] = useState<string | null>(null);
+  const autoSyncedRef = useRef(false);
 
   const [panelMode, setPanelMode] = useState<"none" | "registry" | "create">("none");
   const [hoveredUri, setHoveredUri] = useState<string | null>(null);
@@ -112,7 +130,27 @@ export function AssetsHub() {
   }, []);
 
   useEffect(() => {
-    void refreshAll();
+    void refreshAll().then(async () => {
+      if (autoSyncedRef.current) return;
+      autoSyncedRef.current = true;
+      try {
+        const regs = await loadRegistries();
+        const enabledOfficial = regs.filter((r) => r.enabled && r.kind === "official");
+        const fetchedAll = (
+          await Promise.all(enabledOfficial.map((reg) => fetchRemoteRegistryAssets(reg).catch(() => [])))
+        ).flat();
+        if (fetchedAll.length > 0) {
+          setRemoteAssets((prev) => {
+            const byUri = new Map<string, AssetRecord>();
+            for (const p of prev) byUri.set(p.uri, p);
+            for (const f of fetchedAll) byUri.set(f.uri, f);
+            return Array.from(byUri.values());
+          });
+        }
+      } catch {
+        // Offline graceful fallback to built-in downloadable catalog
+      }
+    });
   }, [refreshAll]);
 
   const mergedAssets = useMemo(() => {
@@ -200,6 +238,7 @@ export function AssetsHub() {
   };
 
   const handleInstallRemote = async (record: AssetRecord) => {
+    setInstallingUri(record.uri);
     try {
       const parts = record.uri.replace(/^asset:\/\/(official|community)\//i, "").split("/");
       const ns = record.source === "community" && parts.length >= 2 ? parts[0] : undefined;
@@ -214,6 +253,8 @@ export function AssetsHub() {
       flashStatus(`已安装 ${record.uri}`);
     } catch (err) {
       flashStatus(`安装失败: ${String(err)}`);
+    } finally {
+      setInstallingUri((cur) => (cur === record.uri ? null : cur));
     }
   };
 
@@ -394,9 +435,9 @@ export function AssetsHub() {
                 onChange={(e) => setNewKind(e.target.value as AssetKind)}
                 className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 text-xs text-[#e3e3e3] outline-none focus:border-[#a8c7fa] sm:col-span-2"
               >
-                {KIND_TABS.filter((t) => t.id !== "all").map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
+                {KIND_TABS.filter((tab) => tab.id !== "all" && tab.id !== "icons" && tab.id !== "sfx").map((tab) => (
+                  <option key={tab.id} value={tab.id}>
+                    {t(tab.label[0], tab.label[1])}
                   </option>
                 ))}
               </select>
@@ -567,7 +608,19 @@ export function AssetsHub() {
                       </button>
 
                       <div className="flex items-center justify-between text-[10px] text-[#6e7275]">
-                        <span className="truncate">{item.license}</span>
+                        <div className="flex min-w-0 items-center gap-1.5 truncate">
+                          <span className="truncate">{item.license}</span>
+                          {formatAssetSize(item.sizeBytes) && (
+                            <span className="shrink-0 rounded bg-[#131314] px-1.5 py-0.5 font-mono text-[9px] text-[#9aa0a6]">
+                              {formatAssetSize(item.sizeBytes)}
+                            </span>
+                          )}
+                          {formatDurationBadge(item.durationSec) && (
+                            <span className="shrink-0 rounded bg-[#131314] px-1.5 py-0.5 font-mono text-[9px] text-[#9aa0a6]">
+                              {formatDurationBadge(item.durationSec)}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() =>
@@ -599,9 +652,15 @@ export function AssetsHub() {
                           ) : (
                             <button
                               onClick={() => void handleInstallRemote(item)}
-                              className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
+                              disabled={installingUri === item.uri}
+                              className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc] disabled:opacity-60"
                             >
-                              <Download className="h-3 w-3" /> {t("安装", "Install")}
+                              {installingUri === item.uri ? (
+                                <RefreshCw className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Download className="h-3 w-3" />
+                              )}
+                              {installingUri === item.uri ? t("下载中...", "Downloading...") : t("安装", "Install")}
                             </button>
                           )}
                         </div>

@@ -29,9 +29,12 @@ import {
 import {
   ClampToEdgeWrapping,
   DataTexture,
+  LinearFilter,
   MeshBasicNodeMaterial,
   NearestFilter,
   RGBAFormat,
+  SRGBColorSpace,
+  Texture,
   UnsignedByteType,
 } from "three/webgpu";
 import type { ElevationGrid } from "./elevation.js";
@@ -40,7 +43,7 @@ type Node = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export interface TerrainUniformHandle {
   material: MeshBasicNodeMaterial;
-  texture: DataTexture;
+  texture: DataTexture | Texture;
   setLighting(lighting: LightingConfig): void;
   setStyle(style: StylePreset): void;
   setElevationParams(exaggeration: number, reliefHeightKm: number, reliefMix: number): void;
@@ -343,6 +346,77 @@ export function createTerrainShader(
     dispose() {
       material.dispose();
       elevTex.dispose();
+    },
+  };
+}
+
+/**
+ * Renders a pre-baked Blender Cycles basemap (WebP/JPG/PNG) directly on the LAEA terrain plane.
+ * Preserves 100% Cycles path-traced lighting while keeping instant style tint switching.
+ */
+export function createBakedBasemapShader(
+  image: ImageBitmap,
+  initialStyle: StylePreset,
+): TerrainUniformHandle {
+  const tex = new Texture(image);
+  tex.flipY = false;
+  tex.minFilter = LinearFilter;
+  tex.magFilter = LinearFilter;
+  tex.wrapS = ClampToEdgeWrapping;
+  tex.wrapT = ClampToEdgeWrapping;
+  tex.colorSpace = SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+
+  const uStyleId = uniform(STYLE_TO_ID[initialStyle]);
+  const material = new MeshBasicNodeMaterial();
+
+  material.colorNode = Fn(() => {
+    // PlaneGeometry rotated -PI/2 around X has uv.y=1 at North (-Z) and uv.y=0 at South (+Z).
+    // Standard image row 0 is North (top), so sample with (u, 1 - v) when flipY=false.
+    const sampleUV = vec2(uv().x, float(1.0).sub(uv().y));
+    const linearRgb: Node = texture(tex, sampleUV).rgb;
+
+    const isParch = smoothstep(float(0.5), float(1.5), uStyleId).mul(
+      float(1.0).sub(smoothstep(float(1.5), float(2.5), uStyleId)),
+    );
+    const isSlate = smoothstep(float(1.5), float(2.5), uStyleId);
+
+    // Classic dark: 100% original Cycles basemap untouched.
+    // Parchment / Slate: gentle non-destructive grading preserving Cycles GI detail.
+    const lum = linearRgb.x.mul(0.2126).add(linearRgb.y.mul(0.7152)).add(linearRgb.z.mul(0.0722));
+    const parchRgb = clamp(
+      mix(vec3(lum), linearRgb, float(0.45)).mul(vec3(2.35, 2.08, 1.65)).add(vec3(0.18, 0.14, 0.09)),
+      0.0,
+      1.0,
+    );
+    const slateRgb = clamp(
+      mix(vec3(lum), linearRgb, float(0.35)).mul(vec3(0.86, 0.94, 1.08)),
+      0.0,
+      1.0,
+    );
+
+    const out1 = mix(linearRgb, parchRgb, isParch);
+    return mix(out1, slateRgb, isSlate);
+  })();
+
+  return {
+    material,
+    texture: tex,
+    setLighting() {
+      // Lighting is baked into the Cycles texture.
+    },
+    setStyle(style) {
+      uStyleId.value = STYLE_TO_ID[style];
+    },
+    setElevationParams() {
+      // Flat baked Cycles basemap (2D).
+    },
+    dispose() {
+      material.dispose();
+      tex.dispose();
+      image.close();
     },
   };
 }
