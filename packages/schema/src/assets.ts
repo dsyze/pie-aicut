@@ -673,5 +673,14 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
         color: { type: "color", label: "遮幅颜色", default: "#000000" },
       },
     ),
+
+    // Built-in SVG Vector Icon Library (searchable via icons_search / GET /api/icons)
+    official(
+      "media",
+      "iconpack-builtin-svg",
+      "内置矢量图标库 (1,641 枚 SVG)",
+      "包含 1,593 枚 Lucide 线性图标（ISC）与 48 枚 CC0 实心徽章图标，自动跟随主题色并支持同步 Path2D 渲染。AI 请调用 icons_search / GET /api/icons 按中英文关键词按需检索，再将图标 ID 填入动效卡片 `icon` 或场景 `iconStickers`。",
+      ["svg", "icon", "vector", "lucide", "cc0", "sticker", "badge"],
+    ),
   ];
 }

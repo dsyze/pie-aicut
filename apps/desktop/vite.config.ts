@@ -252,6 +252,23 @@ const MCP_TOOLS_SCHEMA = [
     },
   },
   {
+    name: "icons_search",
+    description:
+      "Search the built-in 1,641-icon SVG vector catalog (Lucide stroke ISC + CC0 solid badges) by English or Chinese keywords, category, and style. Always search here before using an icon ID in motion cards (`icon`) or standalone `iconStickers` instead of hand-writing SVG paths.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        q: { type: "string", description: "English or Chinese keywords (e.g. 'cpu', '芯片', 'trending', '战争', 'arrow')" },
+        category: {
+          type: "string",
+          enum: ["tech", "finance", "science", "history", "media", "people", "arrows", "shapes", "general"],
+        },
+        style: { type: "string", enum: ["all", "stroke", "fill"], default: "all" },
+        limit: { type: "number", minimum: 1, maximum: 50, default: 15 },
+      },
+    },
+  },
+  {
     name: "project_open_file",
     description:
       "Open an external Agent-managed .mappie.json project file directly by disk path without copying project media into Pie AICut.",
@@ -967,6 +984,16 @@ function agentBridgePreviewPlugin(): Plugin {
     if (req.method === "POST" && path === "/api/assets/local") {
       const body = JSON.parse((await readBodyText(req)) || "{}");
       const reply = await dispatchToBrowser("assets_create_local", body);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "GET" && path === "/api/icons") {
+      const p: Record<string, unknown> = {};
+      const qStr = u.searchParams.get("q") ?? u.searchParams.get("query");
+      if (qStr) p.q = qStr;
+      if (u.searchParams.get("category")) p.category = u.searchParams.get("category");
+      if (u.searchParams.get("style")) p.style = u.searchParams.get("style");
+      if (u.searchParams.has("limit")) p.limit = Number(u.searchParams.get("limit"));
+      const reply = await dispatchToBrowser("icons_search", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if (req.method === "POST" && path === "/api/project/open") {

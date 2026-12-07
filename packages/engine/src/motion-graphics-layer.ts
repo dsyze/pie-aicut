@@ -9,6 +9,7 @@ import {
   withAlpha,
   type MotionFrame,
 } from "./motion-kit.js";
+import { drawVectorIcon } from "./icon-renderer.js";
 import { renderEditorialCard } from "./motion-templates-editorial.js";
 
 export interface ActiveMotionCard {
@@ -110,16 +111,32 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
     ctx.fillStyle = accent;
     ctx.fillRect(cx + 28 * scale, cy + 28 * scale, 56 * scale, 4 * scale);
 
+    const hasHeroIcon = Boolean(card.icon);
+    const heroIconBox = 64 * scale;
+    const heroTextX = cx + (hasHeroIcon ? 28 * scale + heroIconBox + 20 * scale : 28 * scale);
+    if (hasHeroIcon) {
+      roundedRect(ctx, cx + 28 * scale, cy + 52 * scale, heroIconBox, heroIconBox, Math.min(R, 12) * scale);
+      ctx.fillStyle = withAlpha(accent, 0.16);
+      ctx.fill();
+      ctx.strokeStyle = withAlpha(accent, 0.45);
+      ctx.lineWidth = 1.5 * scale;
+      ctx.stroke();
+      drawVectorIcon(ctx, card.icon, cx + 28 * scale + 14 * scale, cy + 52 * scale + 14 * scale, heroIconBox - 28 * scale, {
+        color: accent,
+        strokeWidth: 2,
+      });
+    }
+
     setFont(ctx, theme.displayWeight, 34 * scale, theme.fontDisplay);
     ctx.fillStyle = theme.text;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(card.title, cx + 28 * scale, cy + 44 * scale, cardW - 56 * scale);
+    ctx.fillText(card.title, heroTextX, cy + 44 * scale, cardW - (heroTextX - cx) - 28 * scale);
 
     if (card.subtitle) {
       setFont(ctx, 500, 19 * scale, theme.fontSans);
       ctx.fillStyle = theme.textMuted;
-      ctx.fillText(card.subtitle, cx + 28 * scale, cy + 104 * scale, cardW - 56 * scale);
+      ctx.fillText(card.subtitle, heroTextX, cy + 104 * scale, cardW - (heroTextX - cx) - 28 * scale);
     }
     return boundsOf(card, cx, cy, cardW, cardH);
   }
@@ -240,16 +257,24 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
         ctx.lineWidth = (isCurrent ? 2.5 : 1.5) * scale;
         ctx.stroke();
 
+        if (step.icon) {
+          const iconSz = 30 * scale;
+          drawVectorIcon(ctx, step.icon, sx + boxW / 2 - iconSz / 2, boxY + 18 * scale, iconSz, {
+            color: isCurrent ? accent : theme.accent2,
+            strokeWidth: 2,
+          });
+        }
+
         setFont(ctx, 700, 19 * scale, theme.fontSans);
         ctx.fillStyle = isCurrent ? accent : theme.text;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(step.label, sx + boxW / 2, boxY + 56 * scale, boxW - 22 * scale);
+        ctx.fillText(step.label, sx + boxW / 2, boxY + (step.icon ? 76 : 56) * scale, boxW - 22 * scale);
 
         if (step.detail) {
           setFont(ctx, 500, 15 * scale, theme.fontSans);
           ctx.fillStyle = theme.textMuted;
-          ctx.fillText(step.detail, sx + boxW / 2, boxY + 106 * scale, boxW - 22 * scale);
+          ctx.fillText(step.detail, sx + boxW / 2, boxY + (step.icon ? 120 : 106) * scale, boxW - 22 * scale);
         }
 
         if (idx < steps.length - 1) {
@@ -301,10 +326,18 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
       const fillW = Math.max(8 * scale, barWMax * (val / maxVal) * grow);
       const barColor = it.highlight ? theme.accent : baseBar;
 
+      let labelX = cx + 26 * scale;
+      if (it.icon) {
+        const iconSz = 18 * scale;
+        if (drawVectorIcon(ctx, it.icon, labelX, ry - 1 * scale, iconSz, { color: barColor, strokeWidth: 2 })) {
+          labelX += iconSz + 8 * scale;
+        }
+      }
+
       setFont(ctx, 600, 16 * scale, theme.fontSans);
       ctx.fillStyle = it.highlight ? theme.accent : theme.text;
       ctx.textAlign = "left";
-      ctx.fillText(it.label, cx + 26 * scale, ry);
+      ctx.fillText(it.label, labelX, ry);
 
       setFont(ctx, 700, 16 * scale, theme.fontMono);
       ctx.fillStyle = barColor;

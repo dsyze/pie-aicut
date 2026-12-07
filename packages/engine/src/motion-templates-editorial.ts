@@ -1,4 +1,5 @@
 import type { MotionCardItem, MotionCardItemSpec } from "@mappie/schema";
+import { drawVectorIcon } from "./icon-renderer.js";
 import {
   clamp01,
   countDecimals,
@@ -227,12 +228,15 @@ function renderLowerThird(f: MotionFrame, active: EditorialActive): EditorialBou
   const rolePx = 22 * s;
   const padX = 28 * s;
   const barW = 6 * s;
+  const hasLtIcon = Boolean(card.icon);
+  const ltIconSize = 44 * s;
+  const ltIconGap = hasLtIcon ? ltIconSize + 18 * s : 0;
 
   setFont(ctx, theme.displayWeight, namePx, theme.fontDisplay);
   const nameW = ctx.measureText(card.title).width;
   setFont(ctx, 500, rolePx, theme.fontSans);
   const roleW = card.subtitle ? ctx.measureText(card.subtitle).width : 0;
-  const w = Math.min(width * (f.portrait ? 0.86 : 0.6), Math.max(nameW, roleW) + padX * 2 + barW);
+  const w = Math.min(width * (f.portrait ? 0.86 : 0.6), Math.max(nameW, roleW) + padX * 2 + barW + ltIconGap);
   const h = (24 + 40 * 1.15 + (card.subtitle ? 10 + 22 * 1.35 : 0) + 22) * s;
   const anchor = card.anchor === "center" || card.anchor === "lower-third" ? "bottom-left" : card.anchor;
   const [x, y0lt] = resolveCardBox(f, anchor, w, h);
@@ -252,10 +256,21 @@ function renderLowerThird(f: MotionFrame, active: EditorialActive): EditorialBou
   ctx.globalAlpha *= textE;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  const tx = x + barW + padX + (1 - textE) * -18 * s;
+  const baseLeft = x + barW + padX + (1 - textE) * -18 * s;
+  if (hasLtIcon) {
+    const iy = y + (h - ltIconSize) * 0.5;
+    roundedRect(ctx, baseLeft, iy, ltIconSize, ltIconSize, Math.min(theme.radius, 10) * s);
+    ctx.fillStyle = withAlpha(accent, 0.16);
+    ctx.fill();
+    drawVectorIcon(ctx, card.icon, baseLeft + 9 * s, iy + 9 * s, ltIconSize - 18 * s, {
+      color: accent,
+      strokeWidth: 2,
+    });
+  }
+  const tx = baseLeft + ltIconGap;
   setFont(ctx, theme.displayWeight, namePx, theme.fontDisplay);
   ctx.fillStyle = theme.text;
-  ctx.fillText(card.title, tx, y + 24 * s, w - barW - padX * 2);
+  ctx.fillText(card.title, tx, y + 24 * s, w - barW - padX * 2 - ltIconGap);
   if (card.subtitle) {
     setFont(ctx, 500, rolePx, theme.fontSans);
     ctx.fillStyle = theme.textMuted;
@@ -463,12 +478,27 @@ function renderKpiCounter(f: MotionFrame, active: EditorialActive): EditorialBou
     const lift = (1 - reveal) * 12 * s;
     let cy = tyTop + (vertical ? 22 * s : 6 * s) + lift;
 
-    // Label
+    // Label (with optional leading icon)
     setFont(ctx, 600, 22 * s, theme.fontSans);
     ctx.fillStyle = theme.textMuted;
-    ctx.textAlign = hero ? "center" : "left";
-    ctx.fillText(it.label, hero ? innerX + innerW / 2 : innerX, cy, innerW);
-    ctx.textAlign = "left";
+    const kpiIconSz = 22 * s;
+    if (it.icon) {
+      if (hero) {
+        const lw = Math.min(innerW - kpiIconSz - 8 * s, ctx.measureText(it.label).width);
+        const startX = innerX + (innerW - (kpiIconSz + 8 * s + lw)) * 0.5;
+        drawVectorIcon(ctx, it.icon, startX, cy, kpiIconSz, { color: it.highlight ? accent : theme.textMuted, strokeWidth: 2 });
+        ctx.textAlign = "left";
+        ctx.fillText(it.label, startX + kpiIconSz + 8 * s, cy, innerW - kpiIconSz - 8 * s);
+      } else {
+        drawVectorIcon(ctx, it.icon, innerX, cy, kpiIconSz, { color: it.highlight ? accent : theme.textMuted, strokeWidth: 2 });
+        ctx.textAlign = "left";
+        ctx.fillText(it.label, innerX + kpiIconSz + 8 * s, cy, innerW - kpiIconSz - 8 * s);
+      }
+    } else {
+      ctx.textAlign = hero ? "center" : "left";
+      ctx.fillText(it.label, hero ? innerX + innerW / 2 : innerX, cy, innerW);
+      ctx.textAlign = "left";
+    }
     cy += 40 * s;
 
     // Number (layout from final value to keep it steady while counting)
@@ -600,14 +630,20 @@ function renderCompareSplit(f: MotionFrame, active: EditorialActive): EditorialB
         ctx.fillStyle = withAlpha(color, theme.mode === "light" ? 0.08 : 0.12);
         ctx.fill();
       }
-      // Marker
-      ctx.fillStyle = color;
-      if (it.highlight) {
-        ctx.beginPath();
-        ctx.arc(cx + 7 * s, ry + 30 * s, 7 * s, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillRect(cx + 2 * s, ry + 27 * s, 10 * s, 3 * s);
+      // Marker (custom icon if specified, else default dot/dash)
+      const cmpIconSz = 20 * s;
+      const drewCmpIcon = it.icon
+        ? drawVectorIcon(ctx, it.icon, cx - 2 * s, ry + 18 * s, cmpIconSz, { color, strokeWidth: 2 })
+        : false;
+      if (!drewCmpIcon) {
+        ctx.fillStyle = color;
+        if (it.highlight) {
+          ctx.beginPath();
+          ctx.arc(cx + 7 * s, ry + 30 * s, 7 * s, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillRect(cx + 2 * s, ry + 27 * s, 10 * s, 3 * s);
+        }
       }
       const valueStr = it.value !== undefined ? `${formatNumber(it.value, countDecimals(it.value))}${it.unit ?? card.unit ?? ""}` : "";
       setFont(ctx, 700, 24 * s, theme.fontMono);

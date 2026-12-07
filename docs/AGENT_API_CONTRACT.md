@@ -14,7 +14,7 @@
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
-- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 17 个工具）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 18 个工具）
 - **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
@@ -30,7 +30,7 @@
 
 ---
 
-## 3. 接口总览（17 项 MCP 工具 ↔ REST 路由）
+## 3. 接口总览（18 项 MCP 工具 ↔ REST 路由）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
@@ -52,10 +52,11 @@
 | `assets_list` | `GET /api/assets?kind=&source=&q=` | `kind`（7 类资产）、`source`（`official\|local\|community`）、`q` | `{ count, assets: AssetRecord[] }`（含 `asset://` URI 与 `paramsSchema`） |
 | `assets_install` | `POST /api/assets/install` | `{ source?: "official"\|"community", namespace?, manifest, downloadUrl?, sha256? }` | 安装后的 `AssetRecord`（写入 `~/.pie-aicut/assets/` 并执行 SHA-256 校验） |
 | `assets_create_local` | `POST /api/assets/local` | `{ manifest, files?: Array<{ name, content }> }`（兼容扁平 `{ id, name, kind, ... }`） | 在 `~/.pie-aicut/assets/local/<id>/` 创建跨项目可复用资产 |
+| `icons_search` | `GET /api/icons?q=&category=&style=&limit=15` | `q`（中英文关键词，如 `"芯片"` / `"cpu"` / `"战争"`）、`category`、`style`（`all\|stroke\|fill`）、`limit`（1–50） | **内置 1,641 枚 SVG 矢量图标检索**（Lucide 线性 ISC + CC0 实心徽章），仅返回精简 `{ id, category, style, pack, license }`，不占上下文 |
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 17 个工具的 JSON Schema
+- `tools/list` → 返回以上全部 18 个工具的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -78,8 +79,10 @@ type ProjectPatchOp =
   | { op: "update_camera_keyframe"; sceneId: string; index: number; aspect?: "16:9" | "9:16"; patch: { at?: TimeAnchor; center?: [number, number]; widthKm?: number; pitchDeg?: number; bearingDeg?: number; ease?: "linear" | "easeInOutCubic" } }
   | { op: "update_faction"; factionId: string; patch: { name?: string; fill?: string; stroke?: string; legend?: boolean } }
   | { op: "update_lighting"; patch: { renderMode?: "2d" | "2.5d"; stylePreset?: "mappie-classic-dark" | "parchment-antique" | "tactical-slate"; sunAzimuthDeg?: number; sunAltitudeDeg?: number; exaggeration?: number; reliefHeightKm?: number; shadowSoftness?: number; ambientOcclusion?: number } }
-  | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: MotionTemplate; title?: string; subtitle?: string; body?: string; kicker?: string; footnote?: string; unit?: string; columns?: [string, string]; items?: Array<{ label: string; value?: number; unit?: string; highlight?: boolean; detail?: string; side?: "left" | "right" }>; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; accentColor?: string /* 省略则跟随主题 */; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
+  | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: MotionTemplate; title?: string; subtitle?: string; body?: string; kicker?: string; footnote?: string; unit?: string; columns?: [string, string]; icon?: string; items?: Array<{ label: string; value?: number; unit?: string; highlight?: boolean; detail?: string; side?: "left" | "right"; icon?: string }>; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; accentColor?: string /* 省略则跟随主题 */; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
+  | { op: "upsert_icon_sticker"; sceneId: string; sticker: { id: string; icon: string /* 来自 icons_search 的 ID，或 path:/fill:/<svg> */; x?: number /* 0..1 */; y?: number /* 0..1 */; size?: number /* 0.02..0.6 */; color?: string; bgColor?: string /* hex 或 theme-surface / theme-accent */; bgShape?: "none" | "circle" | "rounded" | "pill"; strokeWidth?: number; rotationDeg?: number; opacity?: number; label?: string; animation?: "pop" | "fade" | "draw" | "float" | "pulse" | "none"; from: TimeAnchor; to: TimeAnchor } }
+  | { op: "delete_icon_sticker"; sceneId: string; stickerId: string }
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown> }> }
   | { op: "set_project_theme"; theme: string | null; overrides?: Record<string, string | number | null> | null }
   | { op: "load_template"; template: string /* 如 "template-data-explainer" */ }
@@ -96,6 +99,7 @@ type MotionTemplate =
 - **主题 (`project.theme`)**：`asset://official/theme-gemini-obsidian`、`theme-parchment-antique`、`theme-editorial-paper`（浅色）、`theme-documentary-noir`、`theme-blackboard-math`、`theme-swiss-mono`（浅色）。主题统一驱动动效卡、字幕、无地图画布底色与转场幕色；`themeOverrides` 可局部覆盖 `accent`、`radius`、`fontDisplay` 等令牌。
 - **工程模板 (`load_template`)**：`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-blank-studio`。推荐先 `load_template` 再用 `upsert_motion_card` / `update_scene` 替换文案与数据。
 - **卡片编排约定**：同一时刻一张主卡；`chapter-card` 居中为全屏章节页；`lower-third` 自动落在左下并避让字幕；竖屏工程的编辑包组件会自动切换为纵向布局。
+- **SVG 图标使用约定**：需要图标时**先调 `icons_search`**（支持中英文如 `q="芯片"`、`q="上涨"`、`style="fill"`），再将返回的 `id` 填入动效卡片 `card.icon` / `items[].icon`，或用 `upsert_icon_sticker` 自由摆放到画布任意坐标 `(x, y)`，避免手写复杂 SVG 路径。
 
 ### 常用内置转场 & 特效资产 URI（可通过 `assets_list` 动态查最新参数）
 - **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`、`transition-whip-pan`、`transition-slide-up`、`transition-ink-wash`

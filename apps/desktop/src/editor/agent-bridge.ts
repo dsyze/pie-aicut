@@ -6,6 +6,7 @@ import {
   findSceneAtTime,
   MappieProjectSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
+  searchIcons,
   upcastV1ToV2,
   type AssetKind,
   type AssetRecord,
@@ -13,6 +14,7 @@ import {
   type CameraKeyframe,
   type EffectItem,
   type Faction,
+  type IconSticker,
   type LabelOffset,
   type MappieProject,
   type MotionCardItem,
@@ -65,6 +67,8 @@ export type ProjectPatchOp =
     }
   | { op: "upsert_motion_card"; sceneId: string; card: MotionCardItem }
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
+  | { op: "upsert_icon_sticker"; sceneId: string; sticker: IconSticker }
+  | { op: "delete_icon_sticker"; sceneId: string; stickerId: string }
   | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
   | { op: "load_template"; template: string }
@@ -234,6 +238,30 @@ export function applyProjectPatchOps(
             : sc,
         ),
       };
+    } else if (op.op === "upsert_icon_sticker") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) => {
+          if (sc.id !== op.sceneId) return sc;
+          const existing = sc.iconStickers ?? [];
+          const has = existing.some((s) => s.id === op.sticker.id);
+          return {
+            ...sc,
+            iconStickers: has
+              ? existing.map((s) => (s.id === op.sticker.id ? op.sticker : s))
+              : [...existing, op.sticker],
+          };
+        }),
+      };
+    } else if (op.op === "delete_icon_sticker") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) =>
+          sc.id === op.sceneId
+            ? { ...sc, iconStickers: (sc.iconStickers ?? []).filter((s) => s.id !== op.stickerId) }
+            : sc,
+        ),
+      };
     } else if (op.op === "set_project_effects") {
       cur = {
         ...cur,
@@ -299,6 +327,20 @@ export function executeAgentBridgeCommand(
         collisionCount: host.getCollisionCount(),
       },
       summary: "健康状态检查",
+    };
+  }
+
+  if (command === "icons_search") {
+    const q = typeof params.q === "string" ? params.q : typeof params.query === "string" ? params.query : undefined;
+    const category = typeof params.category === "string" ? params.category : undefined;
+    const rawStyle = typeof params.style === "string" ? params.style : undefined;
+    const style = rawStyle === "stroke" || rawStyle === "fill" || rawStyle === "all" ? rawStyle : undefined;
+    const limit = typeof params.limit === "number" ? params.limit : undefined;
+    const res = searchIcons({ q, category, style, limit });
+    return {
+      ok: true,
+      data: res,
+      summary: `搜索内置 SVG 图标 (${res.icons.length}/${res.matched}，总库 ${res.totalCatalog})`,
     };
   }
 

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
 import { AssetPreviewModal } from "./AssetPreviewModal";
+import { SvgIconsBrowser } from "./SvgIconsBrowser";
 import { useI18n } from "../i18n";
 import {
   addCommunityRegistry,
@@ -30,8 +31,9 @@ import {
   uninstallAsset,
 } from "../editor/asset-manager";
 
-const KIND_TABS: Array<{ id: "all" | AssetKind; label: [string, string] }> = [
+const KIND_TABS: Array<{ id: "all" | "icons" | AssetKind; label: [string, string] }> = [
   { id: "all", label: ["全部", "All"] },
+  { id: "icons", label: ["SVG 图标", "SVG Icons"] },
   { id: "transition", label: ["转场", "Transitions"] },
   { id: "effect", label: ["特效与调色", "Effects"] },
   { id: "motion", label: ["动效组件", "Motion"] },
@@ -71,9 +73,10 @@ export function AssetsHub() {
   const [registries, setRegistries] = useState<RegistrySourceConfig[]>([]);
   const [rootDir, setRootDir] = useState("~/.pie-aicut/assets");
 
-  const [kindFilter, setKindFilter] = useState<"all" | AssetKind>("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "icons" | AssetKind>("all");
   const [sourceFilter, setSourceFilter] = useState<"all" | AssetSource>("all");
   const [query, setQuery] = useState("");
+  const [iconQuery, setIconQuery] = useState("");
   const [copiedUri, setCopiedUri] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
@@ -118,7 +121,7 @@ export function AssetsHub() {
       map.set(inst.uri, inst);
     }
     return filterAssets(Array.from(map.values()), {
-      kind: kindFilter === "all" ? undefined : kindFilter,
+      kind: kindFilter === "all" || kindFilter === "icons" ? undefined : kindFilter,
       source: sourceFilter === "all" ? undefined : sourceFilter,
       query,
     });
@@ -436,37 +439,41 @@ export function AssetsHub() {
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center rounded-full bg-[#1e1f20] p-0.5">
-              {SOURCE_TABS.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setSourceFilter(s.id)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] transition ${
-                    sourceFilter === s.id
-                      ? "bg-[#282a2c] font-medium text-[#e3e3e3]"
-                      : "text-[#8e918f] hover:text-[#e3e3e3]"
-                  }`}
-                >
-                  {t(s.label[0], s.label[1])}
-                </button>
-              ))}
-            </div>
+          {kindFilter !== "icons" && (
+            <div className="flex items-center gap-2">
+              <div className="flex items-center rounded-full bg-[#1e1f20] p-0.5">
+                {SOURCE_TABS.map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => setSourceFilter(s.id)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] transition ${
+                      sourceFilter === s.id
+                        ? "bg-[#282a2c] font-medium text-[#e3e3e3]"
+                        : "text-[#8e918f] hover:text-[#e3e3e3]"
+                    }`}
+                  >
+                    {t(s.label[0], s.label[1])}
+                  </button>
+                ))}
+              </div>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-3 h-3.5 w-3.5 text-[#8e918f]" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("搜索资产名称 / URI...", "Search assets / URI...")}
-                className="w-48 rounded-full border border-white/[0.08] bg-[#1e1f20] py-1.5 pr-3 pl-8 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa]"
-              />
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-2 left-3 h-3.5 w-3.5 text-[#8e918f]" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("搜索资产名称 / URI...", "Search assets / URI...")}
+                  className="w-48 rounded-full border border-white/[0.08] bg-[#1e1f20] py-1.5 pr-3 pl-8 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa]"
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Assets Grid */}
-        {mergedAssets.length === 0 ? (
+        {/* SVG Vector Icons Browser or Assets Grid */}
+        {kindFilter === "icons" ? (
+          <SvgIconsBrowser query={iconQuery} onQueryChange={setIconQuery} />
+        ) : mergedAssets.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-10 text-center text-xs text-[#8e918f]">
             {t(
               "没有匹配的资产。可以点击右上角「新建本地资产」或「管理源」接入社区资产。",
@@ -489,8 +496,14 @@ export function AssetsHub() {
                   <button
                     type="button"
                     data-testid={`btn-preview-asset-${item.id}`}
-                    onClick={() => setPreviewAsset(item)}
-                    title={t("点击打开大图实时调参预览", "Click to open live parameter preview")}
+                    onClick={() =>
+                      item.id === "iconpack-builtin-svg" ? setKindFilter("icons") : setPreviewAsset(item)
+                    }
+                    title={
+                      item.id === "iconpack-builtin-svg"
+                        ? t("打开 SVG 图标浏览器", "Open SVG Icons Browser")
+                        : t("点击打开大图实时调参预览", "Click to open live parameter preview")
+                    }
                     className="relative aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-[#131314] text-left"
                   >
                     <AssetPreviewCanvas
@@ -546,10 +559,12 @@ export function AssetsHub() {
                         <span className="truncate">{item.license}</span>
                         <div className="flex items-center gap-1.5">
                           <button
-                            onClick={() => setPreviewAsset(item)}
+                            onClick={() =>
+                              item.id === "iconpack-builtin-svg" ? setKindFilter("icons") : setPreviewAsset(item)
+                            }
                             className="rounded-full bg-[#131314] px-2.5 py-0.5 text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                           >
-                            {t("预览", "Preview")}
+                            {item.id === "iconpack-builtin-svg" ? t("浏览图标", "Browse Icons") : t("预览", "Preview")}
                           </button>
                           {item.builtin ? (
                             <span className="rounded-full bg-[#131314] px-2 py-0.5 text-[#8e918f]">

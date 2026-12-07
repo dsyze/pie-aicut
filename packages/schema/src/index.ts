@@ -129,6 +129,8 @@ export const MotionCardItemSpecSchema = z.object({
   side: z.enum(["left", "right"]).optional(),
   /** Per-item unit, overrides the card-level `unit`. */
   unit: z.string().optional(),
+  /** Optional SVG icon ID from `icons_search` (e.g. "cpu", "trending-up", "solid-star") or inline `path:...` / `<svg>`. */
+  icon: z.string().min(1).optional(),
 });
 export type MotionCardItemSpec = z.infer<typeof MotionCardItemSpecSchema>;
 
@@ -174,6 +176,8 @@ export const MotionCardItemSchema = z.object({
   unit: z.string().optional(),
   /** `compare-split` column headers `[left, right]`. */
   columns: z.tuple([z.string(), z.string()]).optional(),
+  /** Optional card-level SVG icon ID from `icons_search` (e.g. "rocket", "solid-shield") or inline `path:...` / `<svg>`. */
+  icon: z.string().min(1).optional(),
   items: z.array(MotionCardItemSpecSchema).default([]),
   anchor: MotionAnchorSchema.default("center"),
   /** Optional: when omitted the active project theme accent is used. */
@@ -183,6 +187,45 @@ export const MotionCardItemSchema = z.object({
   to: TimeAnchorSchema,
 });
 export type MotionCardItem = z.infer<typeof MotionCardItemSchema>;
+
+export const IconStickerAnimationSchema = z.enum([
+  "pop",
+  "fade",
+  "draw",
+  "float",
+  "pulse",
+  "none",
+]);
+export type IconStickerAnimation = z.infer<typeof IconStickerAnimationSchema>;
+
+export const IconStickerBgShapeSchema = z.enum(["none", "circle", "rounded", "pill"]);
+export type IconStickerBgShape = z.infer<typeof IconStickerBgShapeSchema>;
+
+export const IconStickerSchema = z.object({
+  id: z.string().min(1),
+  /** Built-in icon ID from `icons_search` (e.g. "cpu", "solid-star") or inline `path:...` / `fill:...` / `<svg>...</svg>`. */
+  icon: z.string().min(1),
+  /** Normalized horizontal center on canvas (0..1). */
+  x: z.number().min(0).max(1).default(0.5),
+  /** Normalized vertical center on canvas (0..1). */
+  y: z.number().min(0).max(1).default(0.5),
+  /** Icon size as fraction of canvas short edge (0.02..0.6, default 0.08). */
+  size: z.number().min(0.02).max(0.6).default(0.08),
+  /** Hex foreground color; omit to inherit active project theme `accent`. */
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  /** Optional badge background hex color (or `"theme-surface"` / `"theme-accent"`). */
+  bgColor: z.string().min(1).optional(),
+  bgShape: IconStickerBgShapeSchema.default("none"),
+  strokeWidth: z.number().min(0.5).max(6).default(2),
+  rotationDeg: z.number().min(-360).max(360).default(0),
+  opacity: z.number().min(0).max(1).default(1),
+  /** Optional short caption rendered beneath the sticker. */
+  label: z.string().optional(),
+  animation: IconStickerAnimationSchema.default("pop"),
+  from: TimeAnchorSchema,
+  to: TimeAnchorSchema,
+});
+export type IconSticker = z.infer<typeof IconStickerSchema>;
 
 export const VideoClipOverlaySchema = z.object({
   id: z.string().min(1),
@@ -239,6 +282,7 @@ export const SceneSchema = z.object({
   visiblePlaces: z.array(z.string()).default([]),
   pip: z.array(PipEventSchema).default([]),
   motionCards: z.array(MotionCardItemSchema).optional(),
+  iconStickers: z.array(IconStickerSchema).optional(),
   videoClips: z.array(VideoClipOverlaySchema).optional(),
   transform: TransformSpecSchema.optional(),
   transitionOut: SceneTransitionSchema.optional(),
@@ -328,6 +372,7 @@ export const MappieProjectSchema = z.object({
 export type MappieProject = z.infer<typeof MappieProjectSchema>;
 
 export * from "./assets.js";
+export * from "./icons.js";
 export * from "./themes.js";
 export * from "./timing.js";
 export * from "./starter.js";

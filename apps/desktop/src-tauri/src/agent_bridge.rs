@@ -119,6 +119,7 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "GET /api/assets?kind=&source=&q=",
             "POST /api/assets/install",
             "POST /api/assets/local",
+            "GET /api/icons?q=&category=&style=&limit=15",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -493,6 +494,19 @@ pub fn mcp_tools_schema() -> Value {
             }
         },
         {
+            "name": "icons_search",
+            "description": "Search the built-in 1,641-icon SVG vector catalog (Lucide stroke ISC + CC0 solid badges) by English or Chinese keywords, category, and style. Always search here before using an icon ID in motion cards (`icon`) or standalone `iconStickers` instead of hand-writing SVG paths.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "description": "English or Chinese keywords (e.g. 'cpu', '芯片', 'trending', '战争', 'arrow')" },
+                    "category": { "type": "string", "enum": ["tech", "finance", "science", "history", "media", "people", "arrows", "shapes", "general"] },
+                    "style": { "type": "string", "enum": ["all", "stroke", "fill"], "default": "all" },
+                    "limit": { "type": "number", "minimum": 1, "maximum": 50, "default": 15 }
+                }
+            }
+        },
+        {
             "name": "project_open_file",
             "description": "Open an external Agent-managed .mappie.json project file directly by disk path without copying project media into Pie AICut.",
             "inputSchema": {
@@ -858,6 +872,23 @@ where
     if method.eq_ignore_ascii_case("POST") && path == "/api/assets/local" {
         let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
         return rest_reply(dispatch("assets_create_local", params));
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/icons" {
+        let mut p = serde_json::Map::new();
+        if let Some(query) = q.get("q").or_else(|| q.get("query")).filter(|s| !s.is_empty()) {
+            p.insert("q".to_string(), json!(query));
+        }
+        if let Some(cat) = q.get("category").filter(|s| !s.is_empty()) {
+            p.insert("category".to_string(), json!(cat));
+        }
+        if let Some(style) = q.get("style").filter(|s| !s.is_empty()) {
+            p.insert("style".to_string(), json!(style));
+        }
+        if let Some(limit) = q.get("limit").and_then(|s| s.parse::<u64>().ok()) {
+            p.insert("limit".to_string(), json!(limit));
+        }
+        return rest_reply(dispatch("icons_search", Value::Object(p)));
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/project/open" {

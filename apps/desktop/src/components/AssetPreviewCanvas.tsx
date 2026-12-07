@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  drawVectorIcon,
   renderBackgroundEffects,
   renderMotionGraphicsLayer,
   renderPostEffects,
@@ -652,10 +653,65 @@ function drawTemplatePreview(ctx: CanvasRenderingContext2D, w: number, h: number
   ctx.fillText("map.enabled = false · READY FOR AI AGENT", w * 0.5, h * 0.57);
 }
 
+const ICONPACK_SHOWCASE = [
+  "cpu",
+  "trending-up",
+  "solid-star",
+  "rocket",
+  "landmark",
+  "solid-shield",
+  "brain",
+  "solid-bolt",
+  "globe",
+  "solid-trophy",
+  "sparkles",
+  "solid-flame",
+];
+
 function drawMediaPlaceholderPreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord, p: number) {
   const s = w / 640;
   ctx.fillStyle = "#131314";
   ctx.fillRect(0, 0, w, h);
+
+  if (asset.id === "iconpack-builtin-svg") {
+    const cols = 4;
+    const rows = 3;
+    const gap = 14 * s;
+    const cellW = 104 * s;
+    const cellH = 74 * s;
+    const gridW = cols * cellW + (cols - 1) * gap;
+    const gridH = rows * cellH + (rows - 1) * gap;
+    const gx = (w - gridW) * 0.5;
+    const gy = (h - gridH) * 0.45;
+    const activeIdx = Math.floor(p * ICONPACK_SHOWCASE.length) % ICONPACK_SHOWCASE.length;
+
+    ICONPACK_SHOWCASE.forEach((iconId, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = gx + col * (cellW + gap);
+      const y = gy + row * (cellH + gap);
+      const isActive = idx === activeIdx;
+      drawRoundedRect(ctx, x, y, cellW, cellH, 12 * s);
+      ctx.fillStyle = isActive ? "rgba(168, 199, 250, 0.16)" : "#1e1f20";
+      ctx.fill();
+      ctx.strokeStyle = isActive ? "rgba(168, 199, 250, 0.65)" : "rgba(255, 255, 255, 0.08)";
+      ctx.lineWidth = Math.max(1, 1.2 * s);
+      ctx.stroke();
+
+      const iconSz = 30 * s;
+      drawVectorIcon(ctx, iconId, x + (cellW - iconSz) * 0.5, y + (cellH - iconSz) * 0.5, iconSz, {
+        color: isActive ? "#a8c7fa" : iconId.startsWith("solid-") ? "#f6c945" : "#e3e3e3",
+        strokeWidth: 2,
+      });
+    });
+
+    ctx.font = `600 ${Math.round(13 * s)}px monospace`;
+    ctx.fillStyle = "#9aa0a6";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("1,641 SVG ICONS · LUCIDE + CC0", w * 0.5, h - 16 * s);
+    return;
+  }
 
   // Subtle waveform bars
   const bars = 28;

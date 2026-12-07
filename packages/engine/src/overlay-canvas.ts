@@ -11,6 +11,7 @@ import {
 } from "@mappie/geo";
 import type { MappieProject, Place, Route, Scene, ThemeTokens } from "@mappie/schema";
 import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipeline.js";
+import { renderIconStickersLayer, type ActiveIconSticker } from "./icon-renderer.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
 import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
 
@@ -61,6 +62,7 @@ export interface OverlayRenderState {
   activeVideoClips?: ActiveVideoClip[];
   onDrawVideoClips?: (clips: readonly ActiveVideoClip[]) => RenderedVideoBounds[] | void;
   activeMotionCards?: ActiveMotionCard[];
+  activeIconStickers?: ActiveIconSticker[];
   insetData?: SouthChinaSeaInsetData | null;
   insetColors?: { chinaHex: string; twHex: string };
   activeCaption: string | null;
@@ -81,7 +83,7 @@ export interface RouteHandleScreenPos {
 
 export interface LayoutElementBox {
   id: string;
-  kind: "motion-card" | "video-clip" | "pip-image" | "caption" | "place-label";
+  kind: "motion-card" | "icon-sticker" | "video-clip" | "pip-image" | "caption" | "place-label";
   label: string;
   template?: string;
   anchor?: string;
@@ -750,6 +752,23 @@ export function renderOverlay2D(
         height: Math.round(cb.height),
         normBox: toNormBox(cb.x, cb.y, cb.width, cb.height),
         opacity: Number(cb.opacity.toFixed(3)),
+      });
+    }
+  }
+  if (state.activeIconStickers && state.activeIconStickers.length > 0) {
+    const stickerBounds = renderIconStickersLayer(ctx, width, height, state.activeIconStickers, state.theme);
+    for (const sb of stickerBounds) {
+      layoutElements.push({
+        id: sb.id,
+        kind: "icon-sticker",
+        label: sb.label,
+        template: sb.icon,
+        x: Math.round(sb.x),
+        y: Math.round(sb.y),
+        width: Math.round(sb.width),
+        height: Math.round(sb.height),
+        normBox: toNormBox(sb.x, sb.y, sb.width, sb.height),
+        opacity: Number(sb.opacity.toFixed(3)),
       });
     }
   }

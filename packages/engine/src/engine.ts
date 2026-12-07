@@ -33,6 +33,7 @@ import {
 } from "three/webgpu";
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
 import { renderPostEffects, renderSceneTransitionOverlay } from "./effects-pipeline.js";
+import type { ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveMotionCard } from "./motion-graphics-layer.js";
 import {
   renderOverlay2D,
@@ -765,6 +766,25 @@ export class MapPieEngine {
       });
     }
 
+    const activeIconStickers: ActiveIconSticker[] = [];
+    for (const st of timed.scene.iconStickers ?? []) {
+      const tFrom = resolveTimeAnchor(st.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tTo = resolveTimeAnchor(st.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      if (localSec < tFrom || localSec > tTo) continue;
+      const span = Math.max(0.1, tTo - tFrom);
+      const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
+      const fadeSec = Math.min(0.25, span * 0.2);
+      const fadeIn = tFrom <= 0.01 ? 1 : Math.min(1, (localSec - tFrom) / fadeSec);
+      const fadeOut = tTo >= timed.durationSec - 0.01 ? 1 : Math.min(1, (tTo - localSec) / fadeSec);
+      activeIconStickers.push({
+        sticker: st,
+        progress,
+        opacity: Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut))),
+        elapsedSec: Math.max(0, localSec - tFrom),
+        durationSec: span,
+      });
+    }
+
     const activeVideoClips: ActiveVideoClip[] = [];
     for (const vc of timed.scene.videoClips ?? []) {
       const tFrom = resolveTimeAnchor(vc.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
@@ -805,6 +825,7 @@ export class MapPieEngine {
         activeVideoClips,
         onDrawVideoClips: (clips) => this.videoLayer.drawClips(this.overlayCtx, this.width, this.height, clips),
         activeMotionCards,
+        activeIconStickers,
         insetData: this.insetData,
         insetColors,
         activeCaption,
