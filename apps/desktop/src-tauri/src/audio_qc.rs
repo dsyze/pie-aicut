@@ -179,7 +179,7 @@ pub fn detect_silences_in_pcm(
     cuts
 }
 
-fn decode_audio_to_mono_pcm(path: &str) -> Result<(Vec<f32>, u32), String> {
+pub(crate) fn decode_audio_to_mono_pcm(path: &str) -> Result<(Vec<f32>, u32), String> {
     let file = File::open(path).map_err(|e| format!("Failed to open audio {path}: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();

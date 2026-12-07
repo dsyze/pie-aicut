@@ -1,7 +1,17 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawn } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
 function serveExamplesPlugin(): Plugin {
@@ -126,7 +136,7 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "render_frame_at",
     description:
-      "Render the real WebGPU frame at timeSec as PNG. If noteId has a regionBox, overlays a crisp dashed box for visual inspection.",
+      "L1 single-frame visual inspection: render the real WebGPU frame at timeSec as PNG. Supports output='inline' or output='path' (auto-pruned temp file).",
     inputSchema: {
       type: "object",
       properties: {
@@ -134,6 +144,7 @@ const MCP_TOOLS_SCHEMA = [
         noteId: { type: "string" },
         aspect: { type: "string", enum: ["16:9", "9:16"] },
         width: { type: "integer", default: 1280 },
+        output: { type: "string", enum: ["inline", "path"], default: "inline" },
       },
       required: ["timeSec"],
     },
@@ -141,7 +152,7 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "render_strip",
     description:
-      "Render a 2-column storyboard contact sheet PNG across [startSec, endSec] to inspect motion and transitions.",
+      "L2 multi-frame temporal contact sheet PNG across [startSec, endSec] (up to 12 frames). Supports output='inline' or output='path'.",
     inputSchema: {
       type: "object",
       properties: {
@@ -149,6 +160,7 @@ const MCP_TOOLS_SCHEMA = [
         endSec: { type: "number" },
         count: { type: "integer", default: 4 },
         aspect: { type: "string", enum: ["16:9", "9:16"] },
+        output: { type: "string", enum: ["inline", "path"], default: "inline" },
       },
       required: ["startSec", "endSec"],
     },
@@ -239,7 +251,154 @@ const MCP_TOOLS_SCHEMA = [
       required: ["manifest"],
     },
   },
+  {
+    name: "project_open_file",
+    description:
+      "Open an external Agent-managed .mappie.json project file directly by disk path without copying project media into Pie AICut.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "layout_dump",
+    description:
+      "L0 vision-free spatial layout inspection: returns exact pixel and normalized [0..1] bounding boxes of all motion cards, video layers, captions, and map labels, plus overlap IoU and warnings.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        timeSec: { type: "number" },
+        aspect: { type: "string", enum: ["16:9", "9:16"] },
+        width: { type: "integer", default: 1920 },
+      },
+      required: ["timeSec"],
+    },
+  },
+  {
+    name: "render_preview_clip",
+    description:
+      "L3 native 4D video+audio inspection: renders a short lightweight H.264+AAC MP4 clip across [startSec, endSec] into an auto-pruned temp directory.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        startSec: { type: "number" },
+        endSec: { type: "number" },
+        fps: { type: "integer", default: 15 },
+        width: { type: "integer", default: 960 },
+        aspect: { type: "string", enum: ["16:9", "9:16"] },
+        withAudio: { type: "boolean", default: true },
+      },
+      required: ["startSec", "endSec"],
+    },
+  },
+  {
+    name: "render_audio_clip",
+    description:
+      "Native audio modality inspection: slices and mixes active project voice & BGM tracks over [startSec, endSec] into an auto-pruned temp WAV file.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        startSec: { type: "number" },
+        endSec: { type: "number" },
+        sampleRate: { type: "integer", default: 24000 },
+      },
+      required: ["startSec", "endSec"],
+    },
+  },
+  {
+    name: "audio_qc_check",
+    description:
+      "Non-audio LLM structured audio inspection: analyzes voice/BGM tracks for RMS/peak dBFS, clipping, whistles, silence gaps, caption sync drift, missing disk audio files, and polyphones.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        startSec: { type: "number" },
+        endSec: { type: "number" },
+      },
+    },
+  },
 ];
+
+function readBodyBuffer(req: any): Promise<Buffer> {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => resolveBody(Buffer.concat(chunks)));
+    req.on("error", rejectBody);
+  });
+}
+
+function getInspectScratchDir(): string {
+  const dir = join(tmpdir(), "pie-aicut-inspect");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function pruneInspectScratch(dir: string, maxFiles = 24): void {
+  try {
+    const entries = readdirSync(dir)
+      .map((name) => {
+        const full = join(dir, name);
+        try {
+          const st = statSync(full);
+          return st.isFile() ? { full, mtime: st.mtimeMs } : null;
+        } catch {
+          return null;
+        }
+      })
+      .filter((x): x is { full: string; mtime: number } => Boolean(x))
+      .sort((a, b) => a.mtime - b.mtime);
+    if (entries.length <= maxFiles) return;
+    for (const old of entries.slice(0, entries.length - maxFiles)) {
+      try {
+        rmSync(old.full, { force: true });
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function buildSilentWavBuffer(durationSec: number, sampleRate: number): Buffer {
+  const sr = Math.max(8000, Math.min(48000, Math.round(sampleRate)));
+  const numSamples = Math.round(Math.max(0.1, Math.min(30, durationSec)) * sr);
+  const dataBytes = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8);
+  buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sr, 24);
+  buf.writeUInt32LE(sr * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(dataBytes, 40);
+  return buf;
+}
+
+function runFfmpeg(args: string[], stdinBuf?: Buffer): Promise<{ code: number; stderr: string }> {
+  return new Promise((resolveRun, rejectRun) => {
+    const proc = spawn("ffmpeg", args, { stdio: [stdinBuf ? "pipe" : "ignore", "ignore", "pipe"] });
+    const errChunks: Buffer[] = [];
+    proc.stderr?.on("data", (c: Buffer) => errChunks.push(c));
+    proc.on("error", rejectRun);
+    proc.on("close", (code) => {
+      resolveRun({ code: code ?? 1, stderr: Buffer.concat(errChunks).toString("utf-8") });
+    });
+    if (stdinBuf && proc.stdin) {
+      proc.stdin.end(stdinBuf);
+    }
+  });
+}
 
 function readBodyText(req: any): Promise<string> {
   return new Promise((resolveBody, rejectBody) => {
@@ -271,11 +430,12 @@ function agentBridgePreviewPlugin(): Plugin {
 
   const dispatchToBrowser = (command: string, params: Record<string, unknown>): Promise<BridgeRes> => {
     const requestId = `vite-bridge-${seq++}`;
+    const timeoutMs = command === "render_preview_clip" ? 45000 : 15000;
     return new Promise((resolveReply) => {
       const timer = setTimeout(() => {
         waiters.delete(requestId);
         resolveReply({ ok: false, data: null, error: "Timed out waiting for browser Studio tab" });
-      }, 15000);
+      }, timeoutMs);
       waiters.set(requestId, { resolve: resolveReply, timer });
       const job: PendingJob = { requestId, command, params };
       if (pollWaiter) {
@@ -358,6 +518,261 @@ function agentBridgePreviewPlugin(): Plugin {
           waiter.resolve({ ok: Boolean(payload.ok), data: payload.data, error: payload.error });
         }
         return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/read-file") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as { path?: string };
+        const fp = String(body.path ?? "").trim();
+        if (!fp || !existsSync(fp)) {
+          return sendJson(res, 404, { ok: false, error: `File not found: ${fp}` });
+        }
+        return sendJson(res, 200, { ok: true, content: readFileSync(fp, "utf-8") });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/inspect-write") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          prefix?: string;
+          ext?: string;
+          base64?: string;
+        };
+        const dir = getInspectScratchDir();
+        const safePrefix = String(body.prefix ?? "inspect").replace(/[^a-zA-Z0-9_-]/g, "") || "inspect";
+        const safeExt = String(body.ext ?? "bin").replace(/[^a-zA-Z0-9_-]/g, "") || "bin";
+        const raw = Buffer.from(String(body.base64 ?? ""), "base64");
+        const outPath = join(dir, `${safePrefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}.${safeExt}`);
+        writeFileSync(outPath, raw);
+        pruneInspectScratch(dir);
+        return sendJson(res, 200, { filePath: outPath, bytes: raw.length });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/render-audio") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          tracks?: Array<{ id: string; kind: string; file: string; startSec: number; durationSec: number; gain?: number }>;
+          startSec?: number;
+          endSec?: number;
+          sampleRate?: number;
+        };
+        const s0 = Math.max(0, Number(body.startSec ?? 0));
+        const s1 = Math.min(s0 + 30, Math.max(s0 + 0.25, Number(body.endSec ?? s0 + 5)));
+        const dur = Number((s1 - s0).toFixed(3));
+        const sr = Math.max(8000, Math.min(48000, Math.round(Number(body.sampleRate ?? 24000))));
+        const dir = getInspectScratchDir();
+        const outPath = join(dir, `audio-${Date.now()}-${Math.floor(Math.random() * 1000)}.wav`);
+        const overlapping = (body.tracks ?? []).filter(
+          (t) => t.file && existsSync(t.file) && t.startSec + Math.max(0.1, t.durationSec) > s0 && t.startSec < s1,
+        );
+
+        if (overlapping.length === 0) {
+          const wav = buildSilentWavBuffer(dur, sr);
+          writeFileSync(outPath, wav);
+          pruneInspectScratch(dir);
+          return sendJson(res, 200, {
+            filePath: outPath,
+            mimeType: "audio/wav",
+            startSec: s0,
+            endSec: s1,
+            durationSec: dur,
+            sampleRate: sr,
+            hasSourceAudio: false,
+            activeTracks: [],
+            bytes: wav.length,
+          });
+        }
+
+        const ffArgs: string[] = ["-y", "-f", "lavfi", "-i", `anullsrc=r=${sr}:cl=mono:d=${dur.toFixed(3)}`];
+        const filters: string[] = [`[0:a]atrim=0:${dur.toFixed(3)}[base]`];
+        const mixInputs: string[] = ["[base]"];
+        const activeTracks: string[] = [];
+        overlapping.forEach((tr, idx) => {
+          const inIdx = idx + 1;
+          ffArgs.push("-i", tr.file);
+          const trimStart = Math.max(0, s0 - tr.startSec);
+          const delayMs = Math.round(Math.max(0, tr.startSec - s0) * 1000);
+          const maxLen = Math.max(0.05, s1 - Math.max(s0, tr.startSec));
+          const gain = Math.max(0, Math.min(2, Number(tr.gain ?? 1)));
+          filters.push(
+            `[${inIdx}:a]aformat=sample_rates=${sr}:channel_layouts=mono,atrim=start=${trimStart.toFixed(3)}:duration=${maxLen.toFixed(3)},asetpts=PTS-STARTPTS,volume=${gain.toFixed(3)},adelay=${delayMs}|${delayMs}[t${inIdx}]`,
+          );
+          mixInputs.push(`[t${inIdx}]`);
+          activeTracks.push(tr.id);
+        });
+        filters.push(`${mixInputs.join("")}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`);
+        ffArgs.push("-filter_complex", filters.join(";"), "-map", "[out]", "-t", dur.toFixed(3), "-c:a", "pcm_s16le", outPath);
+        const run = await runFfmpeg(ffArgs);
+        if (run.code !== 0) {
+          return sendJson(res, 500, { ok: false, error: `ffmpeg audio slice failed: ${run.stderr.slice(-400)}` });
+        }
+        const bytes = statSync(outPath).size;
+        pruneInspectScratch(dir);
+        return sendJson(res, 200, {
+          filePath: outPath,
+          mimeType: "audio/wav",
+          startSec: s0,
+          endSec: s1,
+          durationSec: dur,
+          sampleRate: sr,
+          hasSourceAudio: true,
+          activeTracks,
+          bytes,
+        });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/encode-clip") {
+      try {
+        const w = Math.floor(Math.max(320, Math.min(1280, Number(u.searchParams.get("width") ?? 960))) / 2) * 2;
+        const h = Math.floor(Math.max(180, Math.min(1280, Number(u.searchParams.get("height") ?? 540))) / 2) * 2;
+        const fps = Math.max(5, Math.min(30, Math.round(Number(u.searchParams.get("fps") ?? 15))));
+        const audioPath = u.searchParams.get("audioPath") ?? "";
+        const rawBuf = await readBodyBuffer(req);
+        const frameBytes = w * h * 4;
+        const frameCount = Math.floor(rawBuf.length / frameBytes);
+        if (frameCount < 1) {
+          return sendJson(res, 400, { ok: false, error: "Empty RGBA frame payload" });
+        }
+        const dur = Number((frameCount / fps).toFixed(3));
+        const dir = getInspectScratchDir();
+        const outPath = join(dir, `clip-${Date.now()}-${Math.floor(Math.random() * 1000)}.mp4`);
+        const ffArgs: string[] = [
+          "-y",
+          "-f",
+          "rawvideo",
+          "-pix_fmt",
+          "rgba",
+          "-s",
+          `${w}x${h}`,
+          "-r",
+          String(fps),
+          "-i",
+          "pipe:0",
+        ];
+        if (audioPath && existsSync(audioPath)) {
+          ffArgs.push("-i", audioPath);
+        } else {
+          ffArgs.push("-f", "lavfi", "-i", `anullsrc=r=44100:cl=mono:d=${dur.toFixed(3)}`);
+        }
+        ffArgs.push(
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-crf",
+          "24",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "96k",
+          "-shortest",
+          "-movflags",
+          "+faststart",
+          outPath,
+        );
+        const run = await runFfmpeg(ffArgs, rawBuf.subarray(0, frameCount * frameBytes));
+        if (run.code !== 0) {
+          return sendJson(res, 500, { ok: false, error: `ffmpeg clip encode failed: ${run.stderr.slice(-400)}` });
+        }
+        const bytes = statSync(outPath).size;
+        pruneInspectScratch(dir);
+        return sendJson(res, 200, {
+          filePath: outPath,
+          mimeType: "video/mp4",
+          width: w,
+          height: h,
+          fps,
+          frameCount,
+          durationSec: dur,
+          hasAudio: true,
+          bytes,
+        });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/audio-qc") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          tracks?: Array<{ id: string; kind: string; file: string; startSec: number; durationSec: number }>;
+        };
+        const out = [];
+        for (const tr of body.tracks ?? []) {
+          if (!tr.file || !existsSync(tr.file)) {
+            out.push({
+              id: tr.id,
+              kind: tr.kind,
+              file: tr.file,
+              exists: false,
+              metrics: null,
+              whistles: [],
+              silences: [],
+              warnings: [`未找到磁盘音频文件: ${tr.file}`],
+            });
+            continue;
+          }
+          const run = await runFfmpeg([
+            "-i",
+            tr.file,
+            "-af",
+            "volumedetect,silencedetect=n=-38dB:d=0.5",
+            "-f",
+            "null",
+            "-",
+          ]);
+          const meanMatch = run.stderr.match(/mean_volume:\s*([-0-9.]+)\s*dB/);
+          const maxMatch = run.stderr.match(/max_volume:\s*([-0-9.]+)\s*dB/);
+          const rmsDb = meanMatch ? Number(meanMatch[1]) : -120;
+          const peakDb = maxMatch ? Number(maxMatch[1]) : -120;
+          const silences: Array<{ startSec: number; endSec: number; durationSec: number }> = [];
+          const silRegex = /silence_end:\s*([0-9.]+)\s*\|\s*silence_duration:\s*([0-9.]+)/g;
+          let m: RegExpExecArray | null;
+          while ((m = silRegex.exec(run.stderr)) !== null) {
+            const endSec = Number(m[1]);
+            const durationSec = Number(m[2]);
+            silences.push({
+              startSec: Number(Math.max(0, endSec - durationSec).toFixed(2)),
+              endSec: Number(endSec.toFixed(2)),
+              durationSec: Number(durationSec.toFixed(2)),
+            });
+          }
+          const warnings: string[] = [];
+          if (peakDb >= -0.1) warnings.push(`检测到接近 0 dBFS 削波风险 (peak=${peakDb} dB)`);
+          if (rmsDb < -34) warnings.push(`整体音量偏小 (mean=${rmsDb} dB)`);
+          if (silences.length >= 3) warnings.push(`检测到 ${silences.length} 处长静音空洞`);
+          out.push({
+            id: tr.id,
+            kind: tr.kind,
+            file: tr.file,
+            exists: true,
+            metrics: {
+              durationSec: tr.durationSec,
+              sampleRate: 44100,
+              rmsDb,
+              peakDb,
+              clippingCount: peakDb >= -0.05 ? 1 : 0,
+              silenceRatio: 0,
+            },
+            whistles: [],
+            silences,
+            warnings,
+          });
+        }
+        return sendJson(res, 200, out);
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: String(err) });
       }
@@ -484,6 +899,7 @@ function agentBridgePreviewPlugin(): Plugin {
       if (u.searchParams.has("noteId")) p.noteId = u.searchParams.get("noteId");
       if (u.searchParams.has("aspect")) p.aspect = u.searchParams.get("aspect");
       if (u.searchParams.has("width")) p.width = Number(u.searchParams.get("width"));
+      if (u.searchParams.has("output")) p.output = u.searchParams.get("output");
       const reply = await dispatchToBrowser("render_frame_at", p);
       if (u.searchParams.get("format") === "png" && reply.ok && typeof reply.data?.base64 === "string") {
         res.statusCode = 200;
@@ -500,6 +916,7 @@ function agentBridgePreviewPlugin(): Plugin {
       const count = Number(u.searchParams.get("count") ?? 4);
       const p: Record<string, unknown> = { startSec, endSec, count };
       if (u.searchParams.has("aspect")) p.aspect = u.searchParams.get("aspect");
+      if (u.searchParams.has("output")) p.output = u.searchParams.get("output");
       const reply = await dispatchToBrowser("render_strip", p);
       if (u.searchParams.get("format") === "png" && reply.ok && typeof reply.data?.base64 === "string") {
         res.statusCode = 200;
@@ -550,6 +967,69 @@ function agentBridgePreviewPlugin(): Plugin {
     if (req.method === "POST" && path === "/api/assets/local") {
       const body = JSON.parse((await readBodyText(req)) || "{}");
       const reply = await dispatchToBrowser("assets_create_local", body);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "POST" && path === "/api/project/open") {
+      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const reply = await dispatchToBrowser("project_open_file", body);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "GET" && path === "/api/layout") {
+      const p: Record<string, unknown> = {};
+      if (u.searchParams.has("t")) p.timeSec = Number(u.searchParams.get("t"));
+      if (u.searchParams.has("aspect")) p.aspect = u.searchParams.get("aspect");
+      if (u.searchParams.has("width")) p.width = Number(u.searchParams.get("width"));
+      const reply = await dispatchToBrowser("layout_dump", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/preview/clip") {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : {
+              startSec: Number(u.searchParams.get("start") ?? 0),
+              endSec: Number(u.searchParams.get("end") ?? Number(u.searchParams.get("start") ?? 0) + 3),
+              ...(u.searchParams.has("fps") ? { fps: Number(u.searchParams.get("fps")) } : {}),
+              ...(u.searchParams.has("width") ? { width: Number(u.searchParams.get("width")) } : {}),
+              ...(u.searchParams.has("aspect") ? { aspect: u.searchParams.get("aspect") } : {}),
+              ...(u.searchParams.has("withAudio")
+                ? { withAudio: u.searchParams.get("withAudio") !== "false" && u.searchParams.get("withAudio") !== "0" }
+                : {}),
+            };
+      const reply = await dispatchToBrowser("render_preview_clip", p);
+      if (u.searchParams.get("format") === "mp4" && reply.ok && typeof reply.data?.filePath === "string" && existsSync(reply.data.filePath)) {
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "video/mp4");
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.end(readFileSync(reply.data.filePath));
+        return;
+      }
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/preview/audio") {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : {
+              startSec: Number(u.searchParams.get("start") ?? 0),
+              endSec: Number(u.searchParams.get("end") ?? Number(u.searchParams.get("start") ?? 0) + 5),
+              ...(u.searchParams.has("sampleRate") ? { sampleRate: Number(u.searchParams.get("sampleRate")) } : {}),
+            };
+      const reply = await dispatchToBrowser("render_audio_clip", p);
+      if (u.searchParams.get("format") === "wav" && reply.ok && typeof reply.data?.filePath === "string" && existsSync(reply.data.filePath)) {
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "audio/wav");
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.end(readFileSync(reply.data.filePath));
+        return;
+      }
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "GET" && path === "/api/qc/audio") {
+      const p: Record<string, unknown> = {};
+      if (u.searchParams.has("start")) p.startSec = Number(u.searchParams.get("start"));
+      if (u.searchParams.has("end")) p.endSec = Number(u.searchParams.get("end"));
+      const reply = await dispatchToBrowser("audio_qc_check", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
 

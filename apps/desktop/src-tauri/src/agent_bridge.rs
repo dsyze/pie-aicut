@@ -382,28 +382,30 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "render_frame_at",
-            "description": "Render the real WebGPU frame at timeSec as PNG. If noteId has a regionBox, overlays a crisp dashed box for visual inspection.",
+            "description": "L1 single-frame visual inspection: render the real WebGPU frame at timeSec as PNG. Supports output='inline' (MCP image block) or output='path' (auto-pruned temp file path for external vision tools / low token usage).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "timeSec": { "type": "number" },
                     "noteId": { "type": "string" },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
-                    "width": { "type": "integer", "default": 1280 }
+                    "width": { "type": "integer", "default": 1280 },
+                    "output": { "type": "string", "enum": ["inline", "path"], "default": "inline" }
                 },
                 "required": ["timeSec"]
             }
         },
         {
             "name": "render_strip",
-            "description": "Render a 2-column storyboard contact sheet PNG across [startSec, endSec] to inspect motion and transitions.",
+            "description": "L2 multi-frame temporal contact sheet PNG across [startSec, endSec] (up to 12 frames) for image-only Agents to inspect pacing and transitions. Supports output='inline' or output='path'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "startSec": { "type": "number" },
                     "endSec": { "type": "number" },
                     "count": { "type": "integer", "default": 4 },
-                    "aspect": { "type": "string", "enum": ["16:9", "9:16"] }
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
+                    "output": { "type": "string", "enum": ["inline", "path"], "default": "inline" }
                 },
                 "required": ["startSec", "endSec"]
             }
@@ -488,6 +490,70 @@ pub fn mcp_tools_schema() -> Value {
                     "files": { "type": "array", "items": { "type": "object" } }
                 },
                 "required": ["manifest"]
+            }
+        },
+        {
+            "name": "project_open_file",
+            "description": "Open an external Agent-managed .mappie.json project file directly by disk path without copying project media into Pie AICut.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "layout_dump",
+            "description": "L0 vision-free spatial layout inspection: returns exact pixel and normalized [0..1] bounding boxes of all motion cards, video layers, captions, and map labels, plus overlap IoU, edge-clipping warnings, and canvas occupancy ratio.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeSec": { "type": "number" },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
+                    "width": { "type": "integer", "default": 1920 }
+                },
+                "required": ["timeSec"]
+            }
+        },
+        {
+            "name": "render_preview_clip",
+            "description": "L3 native 4D video+audio inspection: renders a short lightweight H.264+AAC MP4 clip across [startSec, endSec] into an auto-pruned temp directory so video-native AI models can inspect motion pacing, transitions, and A/V sync.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "startSec": { "type": "number" },
+                    "endSec": { "type": "number" },
+                    "fps": { "type": "integer", "default": 15 },
+                    "width": { "type": "integer", "default": 960 },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
+                    "withAudio": { "type": "boolean", "default": true }
+                },
+                "required": ["startSec", "endSec"]
+            }
+        },
+        {
+            "name": "render_audio_clip",
+            "description": "Native audio modality inspection: slices and mixes active project voice & BGM tracks over [startSec, endSec] into an auto-pruned temp WAV file so audio-capable Agents can directly listen to pacing, pronunciation, and mix balance.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "startSec": { "type": "number" },
+                    "endSec": { "type": "number" },
+                    "sampleRate": { "type": "integer", "default": 24000 }
+                },
+                "required": ["startSec", "endSec"]
+            }
+        },
+        {
+            "name": "audio_qc_check",
+            "description": "Non-audio LLM structured audio inspection: analyzes voice/BGM tracks for RMS/peak dBFS, clipping, 1800Hz whistles, long silence gaps, caption-vs-voice sync drift, missing disk audio files, and polyphones.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "startSec": { "type": "number" },
+                    "endSec": { "type": "number" }
+                }
             }
         }
     ])
@@ -686,6 +752,9 @@ where
         if let Some(w) = q.get("width").and_then(|s| s.parse::<u64>().ok()) {
             p.insert("width".to_string(), json!(w));
         }
+        if let Some(out_mode) = q.get("output") {
+            p.insert("output".to_string(), json!(out_mode));
+        }
         let reply = dispatch("render_frame_at", Value::Object(p));
         let want_png = q.get("format").map(|f| f == "png").unwrap_or(false);
         if want_png && reply.ok {
@@ -711,6 +780,11 @@ where
         if let Some(asp) = q.get("aspect") {
             if let Some(obj) = p.as_object_mut() {
                 obj.insert("aspect".to_string(), json!(asp));
+            }
+        }
+        if let Some(out_mode) = q.get("output") {
+            if let Some(obj) = p.as_object_mut() {
+                obj.insert("output".to_string(), json!(out_mode));
             }
         }
         let reply = dispatch("render_strip", p);
@@ -786,6 +860,111 @@ where
         return rest_reply(dispatch("assets_create_local", params));
     }
 
+    if method.eq_ignore_ascii_case("POST") && path == "/api/project/open" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("project_open_file", params));
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/layout" {
+        let mut p = serde_json::Map::new();
+        if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
+            p.insert("timeSec".to_string(), json!(t));
+        }
+        if let Some(asp) = q.get("aspect") {
+            p.insert("aspect".to_string(), json!(asp));
+        }
+        if let Some(w) = q.get("width").and_then(|s| s.parse::<u64>().ok()) {
+            p.insert("width".to_string(), json!(w));
+        }
+        return rest_reply(dispatch("layout_dump", Value::Object(p)));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/preview/clip"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let start = q.get("start").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let end = q.get("end").and_then(|s| s.parse::<f64>().ok()).unwrap_or(start + 3.0);
+            let mut m = serde_json::Map::new();
+            m.insert("startSec".to_string(), json!(start));
+            m.insert("endSec".to_string(), json!(end));
+            if let Some(fps) = q.get("fps").and_then(|s| s.parse::<u64>().ok()) {
+                m.insert("fps".to_string(), json!(fps));
+            }
+            if let Some(w) = q.get("width").and_then(|s| s.parse::<u64>().ok()) {
+                m.insert("width".to_string(), json!(w));
+            }
+            if let Some(asp) = q.get("aspect") {
+                m.insert("aspect".to_string(), json!(asp));
+            }
+            if let Some(wa) = q.get("withAudio") {
+                m.insert("withAudio".to_string(), json!(wa != "false" && wa != "0"));
+            }
+            Value::Object(m)
+        };
+        let reply = dispatch("render_preview_clip", params);
+        let want_mp4 = q.get("format").map(|f| f == "mp4").unwrap_or(false);
+        if want_mp4 && reply.ok {
+            if let Some(fp) = reply.data.get("filePath").and_then(|v| v.as_str()) {
+                if let Ok(bytes) = fs::read(fp) {
+                    return HttpOut {
+                        status_code: 200,
+                        status_text: "OK",
+                        content_type: "video/mp4",
+                        body: bytes,
+                    };
+                }
+            }
+        }
+        return rest_reply(reply);
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/preview/audio"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let start = q.get("start").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let end = q.get("end").and_then(|s| s.parse::<f64>().ok()).unwrap_or(start + 5.0);
+            let mut m = serde_json::Map::new();
+            m.insert("startSec".to_string(), json!(start));
+            m.insert("endSec".to_string(), json!(end));
+            if let Some(sr) = q.get("sampleRate").and_then(|s| s.parse::<u64>().ok()) {
+                m.insert("sampleRate".to_string(), json!(sr));
+            }
+            Value::Object(m)
+        };
+        let reply = dispatch("render_audio_clip", params);
+        let want_wav = q.get("format").map(|f| f == "wav").unwrap_or(false);
+        if want_wav && reply.ok {
+            if let Some(fp) = reply.data.get("filePath").and_then(|v| v.as_str()) {
+                if let Ok(bytes) = fs::read(fp) {
+                    return HttpOut {
+                        status_code: 200,
+                        status_text: "OK",
+                        content_type: "audio/wav",
+                        body: bytes,
+                    };
+                }
+            }
+        }
+        return rest_reply(reply);
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/qc/audio" {
+        let mut p = serde_json::Map::new();
+        if let Some(s) = q.get("start").and_then(|s| s.parse::<f64>().ok()) {
+            p.insert("startSec".to_string(), json!(s));
+        }
+        if let Some(e) = q.get("end").and_then(|s| s.parse::<f64>().ok()) {
+            p.insert("endSec".to_string(), json!(e));
+        }
+        return rest_reply(dispatch("audio_qc_check", Value::Object(p)));
+    }
+
     json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
 }
 
@@ -853,7 +1032,7 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 12);
+        assert_eq!(tools.len(), 17);
     }
 
     #[test]

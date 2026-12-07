@@ -6,6 +6,18 @@ export interface ActiveMotionCard {
   opacity: number;
 }
 
+export interface RenderedCardBounds {
+  id: string;
+  template: string;
+  title: string;
+  anchor: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  opacity: number;
+}
+
 const SANS_FONT = `"Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif`;
 const MONO_FONT = `"JetBrains Mono", "Cascadia Code", "Consolas", monospace`;
 
@@ -56,9 +68,10 @@ export function renderMotionGraphicsLayer(
   width: number,
   height: number,
   cards: readonly ActiveMotionCard[],
-): void {
-  if (cards.length === 0) return;
+): RenderedCardBounds[] {
+  if (cards.length === 0) return [];
   const scale = Math.min(width / 1920, height / 1080);
+  const renderedBounds: RenderedCardBounds[] = [];
 
   // Draw at most one shared backdrop dim scrim if any card specifies backdropDim > 0
   let maxDim = 0;
@@ -87,6 +100,17 @@ export function renderMotionGraphicsLayer(
       const cardH = Math.round(176 * scale);
       const [cx, cy0] = resolveCardBox(card.anchor, cardW, cardH, width, height, scale);
       const cy = cy0 + liftY;
+      renderedBounds.push({
+        id: card.id,
+        template: card.template,
+        title: card.title,
+        anchor: card.anchor,
+        x: cx,
+        y: cy,
+        width: cardW,
+        height: cardH,
+        opacity,
+      });
 
       drawRoundedRect(ctx, cx, cy, cardW, cardH, 14 * scale);
       ctx.fillStyle = "rgba(11, 16, 25, 0.92)";
@@ -114,6 +138,17 @@ export function renderMotionGraphicsLayer(
       const cardH = Math.round((card.items.length > 0 ? 310 : 230) * scale);
       const [cx, cy0] = resolveCardBox(card.anchor, cardW, cardH, width, height, scale);
       const cy = cy0 + liftY;
+      renderedBounds.push({
+        id: card.id,
+        template: card.template,
+        title: card.title,
+        anchor: card.anchor,
+        x: cx,
+        y: cy,
+        width: cardW,
+        height: cardH,
+        opacity,
+      });
 
       ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
       ctx.shadowBlur = 24 * scale;
@@ -194,6 +229,17 @@ export function renderMotionGraphicsLayer(
       const cardH = Math.round(310 * scale);
       const [cx, cy0] = resolveCardBox(card.anchor, cardW, cardH, width, height, scale);
       const cy = cy0 + liftY;
+      renderedBounds.push({
+        id: card.id,
+        template: card.template,
+        title: card.title,
+        anchor: card.anchor,
+        x: cx,
+        y: cy,
+        width: cardW,
+        height: cardH,
+        opacity,
+      });
 
       drawRoundedRect(ctx, cx, cy, cardW, cardH, 16 * scale);
       ctx.fillStyle = "rgba(11, 16, 25, 0.92)";
@@ -275,6 +321,17 @@ export function renderMotionGraphicsLayer(
       const cardH = Math.round(92 * scale + items.length * rowH);
       const [cx, cy0] = resolveCardBox(card.anchor, cardW, cardH, width, height, scale);
       const cy = cy0 + liftY;
+      renderedBounds.push({
+        id: card.id,
+        template: card.template,
+        title: card.title,
+        anchor: card.anchor,
+        x: cx,
+        y: cy,
+        width: cardW,
+        height: cardH,
+        opacity,
+      });
 
       drawRoundedRect(ctx, cx, cy, cardW, cardH, 14 * scale);
       ctx.fillStyle = "rgba(11, 16, 25, 0.93)";
@@ -324,6 +381,17 @@ export function renderMotionGraphicsLayer(
       const cardH = Math.round((110 + Math.max(3, lines.length) * 38) * scale);
       const [cx, cy0] = resolveCardBox(card.anchor, cardW, cardH, width, height, scale);
       const cy = cy0 + liftY;
+      renderedBounds.push({
+        id: card.id,
+        template: card.template,
+        title: card.title || "snippet.ts",
+        anchor: card.anchor,
+        x: cx,
+        y: cy,
+        width: cardW,
+        height: cardH,
+        opacity,
+      });
 
       drawRoundedRect(ctx, cx, cy, cardW, cardH, 12 * scale);
       ctx.fillStyle = "rgba(10, 14, 22, 0.95)";
@@ -370,4 +438,5 @@ export function renderMotionGraphicsLayer(
 
     ctx.restore();
   }
+  return renderedBounds;
 }

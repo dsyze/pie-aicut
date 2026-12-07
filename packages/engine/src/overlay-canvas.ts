@@ -12,7 +12,7 @@ import {
 import type { MappieProject, Place, Route, Scene } from "@mappie/schema";
 import { renderBackgroundEffects } from "./effects-pipeline.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
-import type { ActiveVideoClip } from "./video-layer.js";
+import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
 
 export interface ActiveRouteState {
   route: Route;
@@ -59,7 +59,7 @@ export interface OverlayRenderState {
   activeRoutes: ActiveRouteState[];
   activePips?: ActivePipState[];
   activeVideoClips?: ActiveVideoClip[];
-  onDrawVideoClips?: (clips: readonly ActiveVideoClip[]) => void;
+  onDrawVideoClips?: (clips: readonly ActiveVideoClip[]) => RenderedVideoBounds[] | void;
   activeMotionCards?: ActiveMotionCard[];
   insetData?: SouthChinaSeaInsetData | null;
   insetColors?: { chinaHex: string; twHex: string };
@@ -77,6 +77,20 @@ export interface RouteHandleScreenPos {
   sy: number;
 }
 
+export interface LayoutElementBox {
+  id: string;
+  kind: "motion-card" | "video-clip" | "pip-image" | "caption" | "place-label";
+  label: string;
+  template?: string;
+  anchor?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  normBox: [number, number, number, number];
+  opacity: number;
+}
+
 export interface OverlayRenderResult {
   collisions: CollisionPair[];
   labelAnchors: LabelAnchorInput[];
@@ -85,6 +99,7 @@ export interface OverlayRenderResult {
   placeScreenPos: Record<string, [number, number]>;
   routeHandleScreenPos: RouteHandleScreenPos[];
   activeRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }>;
+  elements: LayoutElementBox[];
 }
 
 const SERIF_FONT = `"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif`;
@@ -677,11 +692,64 @@ export function renderOverlay2D(
   }
 
   // 3d. VideoLayer overlays (mixed real footage / UE renders) & MotionGraphicsLayer cards
+  const layoutElements: LayoutElementBox[] = [];
+  const toNormBox = (x: number, y: number, w: number, h: number): [number, number, number, number] => [
+    Number((x / Math.max(1, width)).toFixed(4)),
+    Number((y / Math.max(1, height)).toFixed(4)),
+    Number((w / Math.max(1, width)).toFixed(4)),
+    Number((h / Math.max(1, height)).toFixed(4)),
+  ];
+
+  for (const lb of boxes) {
+    layoutElements.push({
+      id: lb.id,
+      kind: "place-label",
+      label: lb.id,
+      x: Math.round(lb.x),
+      y: Math.round(lb.y),
+      width: Math.round(lb.width),
+      height: Math.round(lb.height),
+      normBox: toNormBox(lb.x, lb.y, lb.width, lb.height),
+      opacity: 1,
+    });
+  }
+
   if (state.activeVideoClips && state.activeVideoClips.length > 0 && state.onDrawVideoClips) {
-    state.onDrawVideoClips(state.activeVideoClips);
+    const vidBounds = state.onDrawVideoClips(state.activeVideoClips);
+    if (Array.isArray(vidBounds)) {
+      for (const vb of vidBounds) {
+        layoutElements.push({
+          id: vb.id,
+          kind: "video-clip",
+          label: vb.caption || vb.file,
+          anchor: vb.layout,
+          x: Math.round(vb.x),
+          y: Math.round(vb.y),
+          width: Math.round(vb.width),
+          height: Math.round(vb.height),
+          normBox: toNormBox(vb.x, vb.y, vb.width, vb.height),
+          opacity: Number(vb.opacity.toFixed(3)),
+        });
+      }
+    }
   }
   if (state.activeMotionCards && state.activeMotionCards.length > 0) {
-    renderMotionGraphicsLayer(ctx, width, height, state.activeMotionCards);
+    const cardBounds = renderMotionGraphicsLayer(ctx, width, height, state.activeMotionCards);
+    for (const cb of cardBounds) {
+      layoutElements.push({
+        id: cb.id,
+        kind: "motion-card",
+        label: cb.title,
+        template: cb.template,
+        anchor: cb.anchor,
+        x: Math.round(cb.x),
+        y: Math.round(cb.y),
+        width: Math.round(cb.width),
+        height: Math.round(cb.height),
+        normBox: toNormBox(cb.x, cb.y, cb.width, cb.height),
+        opacity: Number(cb.opacity.toFixed(3)),
+      });
+    }
   }
 
   // 4. Bottom documentary subtitle caption
@@ -692,6 +760,20 @@ export function renderOverlay2D(
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     const capY = height - Math.round((state.showSafeZone && height > width ? height * 0.20 : 54 * scale));
+    const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 18 * scale);
+    const capH = capFont * 1.25;
+    layoutElements.push({
+      id: "active-caption",
+      kind: "caption",
+      label: state.activeCaption,
+      anchor: "bottom-center",
+      x: Math.round(width * 0.5 - capW * 0.5),
+      y: Math.round(capY - capH),
+      width: Math.round(capW),
+      height: Math.round(capH),
+      normBox: toNormBox(width * 0.5 - capW * 0.5, capY - capH, capW, capH),
+      opacity: 1,
+    });
     ctx.lineJoin = "round";
     ctx.lineWidth = 6 * scale;
     ctx.strokeStyle = "rgba(8, 10, 15, 0.92)";
@@ -759,5 +841,6 @@ export function renderOverlay2D(
     placeScreenPos,
     routeHandleScreenPos,
     activeRouteScreenPolys,
+    elements: layoutElements,
   };
 }

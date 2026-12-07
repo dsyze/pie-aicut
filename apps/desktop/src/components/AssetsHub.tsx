@@ -32,7 +32,7 @@ const KIND_TABS: Array<{ id: "all" | AssetKind; label: string }> = [
   { id: "motion", label: "动效组件" },
   { id: "geopack", label: "地理包" },
   { id: "template", label: "模板" },
-  { id: "media", label: "素材" },
+  { id: "media", label: "公共素材" },
   { id: "theme", label: "主题" },
 ];
 
@@ -49,7 +49,7 @@ const KIND_LABELS: Record<AssetKind, string> = {
   motion: "动效",
   transition: "转场",
   effect: "特效",
-  media: "素材",
+  media: "公共素材",
   theme: "主题",
 };
 
@@ -224,7 +224,7 @@ export function AssetsHub() {
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-[#e3e3e3]">资产库</h1>
             <p className="mt-1 text-xs text-[#8e918f]">
-              官方基础包 · 本地自建（<code className="font-mono text-[#c4c7c5]">{rootDir}</code>）· 社区源按需接入，AI 可通过 <code className="font-mono text-[#c4c7c5]">GET /api/assets</code> 自动检索与创建
+              仅存放跨项目复用的转场、特效、动效与地理包（<code className="font-mono text-[#c4c7c5]">{rootDir}</code>）· 单项目音视频素材留存在各自工作目录，零服务器静态社区源按需订阅
             </p>
           </div>
 

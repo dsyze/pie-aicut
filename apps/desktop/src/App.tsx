@@ -42,6 +42,7 @@ import { ProjectHub } from "./components/ProjectHub";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
 import {
+  buildFallbackTimelineAudioQc,
   executeAgentBridgeCommandAsync,
   type AgentBridgeHost,
   type BridgeActivityEntry,
@@ -53,8 +54,8 @@ import {
   listInstalledAssets,
 } from "./editor/asset-manager";
 import {
+  getSessionProject,
   loadRecentProjects,
-  parseRecentProject,
   removeRecentProject,
   upsertRecentProject,
   type RecentProjectEntry,
@@ -117,6 +118,10 @@ import {
 import {
   getBridgeInfo,
   getFileMtime,
+  inspectAudioTracksQc,
+  inspectEncodePreviewClip,
+  inspectRenderAudioClip,
+  inspectWriteScratchBase64,
   isTauriRuntime,
   listenBridgeRequests,
   loadXinhaiFromHost,
@@ -125,6 +130,7 @@ import {
   resolveWorkspaceReviewPaths,
   respondToBridgeRequest,
   writeTextFile,
+  type AudioSliceTrackDto,
   type BridgeInfo,
   type WorkspaceSyncPaths,
 } from "./tauri-bridge";
@@ -146,6 +152,46 @@ function countOpenNotesInStorage(projectId: string): number {
   } catch {
     return 0;
   }
+}
+
+function resolveProjectAudioTracks(
+  project: MappieProject,
+  projectFilePath?: string,
+): AudioSliceTrackDto[] {
+  const tl = computeProjectTimeline(project);
+  const normProj = projectFilePath ? projectFilePath.replace(/\\/g, "/") : "";
+  const baseDir = normProj.includes("/") ? normProj.slice(0, normProj.lastIndexOf("/")) : "";
+  const resolveFile = (f: string) => {
+    const trimmed = f.trim();
+    if (!trimmed) return "";
+    if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/)/.test(trimmed) || !baseDir) return trimmed;
+    return `${baseDir}/${trimmed.replace(/^\.\//, "")}`;
+  };
+
+  const tracks: AudioSliceTrackDto[] = [];
+  for (const ts of tl.scenes) {
+    if (ts.scene.voice.file) {
+      tracks.push({
+        id: `voice:${ts.scene.id}`,
+        kind: "voice",
+        file: resolveFile(ts.scene.voice.file),
+        startSec: ts.voiceStartSec,
+        durationSec: ts.scene.voice.durationSec,
+        gain: 1.0,
+      });
+    }
+  }
+  if (project.audio?.bgm?.file) {
+    tracks.push({
+      id: "bgm:main",
+      kind: "bgm",
+      file: resolveFile(project.audio.bgm.file),
+      startSec: 0,
+      durationSec: tl.totalDurationSec,
+      gain: project.audio.bgm.duckGain ?? project.audio.bgm.openGain ?? 0.25,
+    });
+  }
+  return tracks;
 }
 
 function loadReviewDocFromStorage(project: MappieProject): ReviewNotesDocument {
@@ -344,7 +390,7 @@ export default function App() {
       geoJson: GeoJsonFeatureCollection | null,
       qOverride?: QualityPreset,
       mediaBaseUrl = "",
-      opts?: { recordRecent?: boolean; sourceSample?: "xinhai" },
+      opts?: { recordRecent?: boolean; sourceSample?: SampleKey; filePath?: string },
     ) => {
       const engine = engineRef.current;
       if (!engine) return;
@@ -385,7 +431,27 @@ export default function App() {
 
       // Load/bind director review notes for this project
       let loadedDoc = loadReviewDocFromStorage(nextProject);
-      if (isTauriRuntime()) {
+      if (opts?.filePath) {
+        const normalized = opts.filePath.replace(/\\/g, "/");
+        const dir = normalized.includes("/") ? normalized.slice(0, normalized.lastIndexOf("/")) : ".";
+        const notesPath = `${dir}/review.notes.json`;
+        syncPathsRef.current = { projectPath: opts.filePath, notesPath };
+        if (isTauriRuntime()) {
+          try {
+            const [projMtime, notesMtime] = await Promise.all([
+              getFileMtime(opts.filePath),
+              getFileMtime(notesPath),
+            ]);
+            lastMtimeRef.current = { proj: projMtime, notes: notesMtime };
+            if (notesMtime > 0) {
+              const rawNotes = await readTextFile(notesPath);
+              loadedDoc = parseReviewNotesJson(rawNotes, nextProject);
+            }
+          } catch {
+            // Ignore workspace path sync errors during initial load
+          }
+        }
+      } else if (isTauriRuntime()) {
         try {
           const paths = await resolveWorkspaceReviewPaths(nextProject.meta.id);
           syncPathsRef.current = paths;
@@ -429,7 +495,12 @@ export default function App() {
             : "离线回退高程模式",
       );
       if (opts?.recordRecent !== false) {
-        setRecentProjects(upsertRecentProject(nextProject, opts?.sourceSample));
+        setRecentProjects(
+          upsertRecentProject(nextProject, {
+            filePath: opts?.filePath,
+            sourceSample: opts?.sourceSample,
+          }),
+        );
       }
       setReady(true);
     },
@@ -441,13 +512,25 @@ export default function App() {
       viewRef.current = "studio";
       setView("studio");
       if (key === "blank-studio") {
-        await applyProjectToEngine(createBlankStudioProject(), null);
+        await applyProjectToEngine(createBlankStudioProject(), null, undefined, "", {
+          recordRecent: true,
+          sourceSample: "blank-studio",
+        });
       } else if (key === "starter") {
-        await applyProjectToEngine(createChinaStarterProject(), null);
+        await applyProjectToEngine(createChinaStarterProject(), null, undefined, "", {
+          recordRecent: true,
+          sourceSample: "starter",
+        });
       } else if (key === "ai-science") {
-        await applyProjectToEngine(createAiScienceDemoProject(), null);
+        await applyProjectToEngine(createAiScienceDemoProject(), null, undefined, "", {
+          recordRecent: true,
+          sourceSample: "ai-science",
+        });
       } else if (key === "blank") {
-        await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
+        await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current, undefined, "", {
+          recordRecent: true,
+          sourceSample: "blank",
+        });
       } else {
         const bundle = await loadXinhaiFromHost();
         const parsed = MappieProjectSchema.parse(JSON.parse(bundle.projectJson));
@@ -463,29 +546,61 @@ export default function App() {
     [applyProjectToEngine],
   );
 
+  const openExternalProjectFile = useCallback(
+    async (filePath: string) => {
+      const trimmed = filePath.trim();
+      if (!trimmed) throw new Error("工程文件路径不能为空");
+      let rawText: string;
+      if (isTauriRuntime()) {
+        rawText = await readTextFile(trimmed);
+      } else {
+        const resp = await fetch("/__bridge/read-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: trimmed }),
+        });
+        if (!resp.ok) {
+          throw new Error(`读取工程文件失败 (${resp.status}): ${await resp.text()}`);
+        }
+        const payload = (await resp.json()) as { content: string };
+        rawText = payload.content;
+      }
+      const parsed = MappieProjectSchema.parse(JSON.parse(rawText));
+      viewRef.current = "studio";
+      setView("studio");
+      await applyProjectToEngine(parsed, geoJsonRef.current, undefined, "", {
+        recordRecent: true,
+        filePath: trimmed,
+      });
+      return parsed;
+    },
+    [applyProjectToEngine],
+  );
+
   const openRecentEntry = useCallback(
     async (entry: RecentProjectEntry) => {
       try {
-        const parsed = parseRecentProject(entry);
-        viewRef.current = "studio";
-        setView("studio");
-        if (entry.sourceSample === "xinhai") {
-          const bundle = await loadXinhaiFromHost();
-          const geo = bundle.territoriesGeojson
-            ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection)
-            : null;
-          await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported", {
-            recordRecent: true,
-            sourceSample: "xinhai",
-          });
-        } else {
-          await applyProjectToEngine(parsed, null, undefined, "", { recordRecent: true });
+        if (entry.pointerKind === "file" && entry.filePath) {
+          await openExternalProjectFile(entry.filePath);
+          return;
         }
+        if (entry.pointerKind === "sample" && entry.sourceSample) {
+          await openSampleTemplate(entry.sourceSample);
+          return;
+        }
+        const cached = getSessionProject(entry.id);
+        if (cached) {
+          viewRef.current = "studio";
+          setView("studio");
+          await applyProjectToEngine(cached, null, undefined, "", { recordRecent: true });
+          return;
+        }
+        alert("该会话工程未绑定外部磁盘路径（Pie AICut 不囤积项目副本），请重新从工作目录打开 .mappie.json 或由 AI 通过 project_open_file 打开。");
       } catch (err) {
         alert(`打开最近项目失败: ${String(err)}`);
       }
     },
-    [applyProjectToEngine],
+    [applyProjectToEngine, openExternalProjectFile, openSampleTemplate],
   );
 
   // M5 stable helpers for review notes & scrubbing (must have [] deps so WebGPU init never restarts)
@@ -1035,6 +1150,86 @@ export default function App() {
         },
         installAsset: (input) => installAssetFromSource(input),
         createLocalAsset: (manifest, files) => createLocalAsset(manifest, files),
+        openProjectFile: async (filePath) => {
+          const opened = await openExternalProjectFile(filePath);
+          const tl = computeProjectTimeline(opened);
+          return {
+            id: opened.meta.id,
+            title: opened.meta.title,
+            scenes: opened.scenes.length,
+            totalDurationSec: Number(tl.totalDurationSec.toFixed(2)),
+            filePath,
+          };
+        },
+        inspectLayout: (tSec, opts) => {
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          return engineRef.current.inspectLayoutAt(tSec, opts);
+        },
+        writeScratchBase64: (prefix, ext, base64) => inspectWriteScratchBase64(prefix, ext, base64),
+        renderAudioClip: async ({ startSec, endSec, sampleRate }) => {
+          const tracks = resolveProjectAudioTracks(
+            historyRef.current.present,
+            syncPathsRef.current?.projectPath,
+          );
+          return inspectRenderAudioClip(tracks, startSec, endSec, sampleRate);
+        },
+        renderPreviewClip: async ({ startSec, endSec, fps, width, aspect, withAudio }) => {
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          const captured = engineRef.current.capturePreviewFrames(startSec, endSec, {
+            fps,
+            width,
+            aspect,
+          });
+          let audioWavPath: string | undefined;
+          let hasSourceAudio = false;
+          if (withAudio !== false) {
+            const tracks = resolveProjectAudioTracks(
+              historyRef.current.present,
+              syncPathsRef.current?.projectPath,
+            );
+            const audioSlice = await inspectRenderAudioClip(
+              tracks,
+              captured.startSec,
+              captured.endSec,
+              24000,
+            );
+            audioWavPath = audioSlice.filePath;
+            hasSourceAudio = audioSlice.hasSourceAudio;
+          }
+          const clip = await inspectEncodePreviewClip(
+            captured.width,
+            captured.height,
+            captured.fps,
+            captured.framesRgba,
+            audioWavPath,
+          );
+          return {
+            ...clip,
+            startSec: captured.startSec,
+            endSec: captured.endSec,
+            hasSourceAudio,
+          };
+        },
+        runAudioQc: async ({ startSec, endSec }) => {
+          const curProj = historyRef.current.present;
+          const base = buildFallbackTimelineAudioQc(curProj, startSec, endSec);
+          const allTracks = resolveProjectAudioTracks(curProj, syncPathsRef.current?.projectPath);
+          const w0 = base.window.startSec;
+          const w1 = base.window.endSec;
+          const scopedTracks = allTracks.filter(
+            (t) => t.startSec + Math.max(0.1, t.durationSec) >= w0 && t.startSec <= w1,
+          );
+          const trackMetrics =
+            scopedTracks.length > 0 ? await inspectAudioTracksQc(scopedTracks) : [];
+          return {
+            ...base,
+            trackMetrics,
+          };
+        },
       };
 
       const res = await executeAgentBridgeCommandAsync(command, params, host);
@@ -1130,7 +1325,7 @@ export default function App() {
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       ctrl.abort();
     };
-  }, [applyProjectToEngine, commitProject, persistReviewDoc]);
+  }, [applyProjectToEngine, commitProject, openExternalProjectFile, persistReviewDoc]);
 
   // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {

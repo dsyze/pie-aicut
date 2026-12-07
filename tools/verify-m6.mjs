@@ -261,12 +261,17 @@ async function main() {
 
     const listRpc = await callMcp(mcpUrl, 2, "tools/list", {});
     const toolNames = (listRpc.result?.tools ?? []).map((t) => t.name);
-    assert(toolNames.length >= 12, `Expected >= 12 MCP tools, got ${toolNames.length}`);
+    assert(toolNames.length >= 17, `Expected >= 17 MCP tools, got ${toolNames.length}`);
     assert(
       toolNames.includes("assets_list") &&
         toolNames.includes("assets_install") &&
-        toolNames.includes("assets_create_local"),
-      `Missing asset MCP tools: ${toolNames.join(", ")}`,
+        toolNames.includes("assets_create_local") &&
+        toolNames.includes("project_open_file") &&
+        toolNames.includes("layout_dump") &&
+        toolNames.includes("render_preview_clip") &&
+        toolNames.includes("render_audio_clip") &&
+        toolNames.includes("audio_qc_check"),
+      `Missing expected multimodal/asset MCP tools: ${toolNames.join(", ")}`,
     );
     console.log("MCP tools verified:", toolNames.join(", "));
 
@@ -364,6 +369,76 @@ async function main() {
     });
     const resolvedPayload = JSON.parse(resolveRpc.result.content[0].text);
     assert(resolvedPayload.status === "resolved", "MCP review_mark_resolved failed");
+
+    // Verify L0 layout_dump, output="path" PNG, L3 4D preview MP4 clip, audio WAV slice & audio_qc_check
+    const layoutResp = await fetch(`${previewUrl}api/layout?t=${s12Time}`);
+    assert(layoutResp.ok, `GET /api/layout HTTP ${layoutResp.status}`);
+    const layoutPayload = await layoutResp.json();
+    assert(
+      layoutPayload.scene?.id === "S12" && Array.isArray(layoutPayload.elements) && layoutPayload.elements.length > 0,
+      `Invalid layout_dump payload: ${JSON.stringify(layoutPayload).slice(0, 300)}`,
+    );
+
+    const pathFrameRpc = await callMcp(mcpUrl, 8, "tools/call", {
+      name: "render_frame_at",
+      arguments: { timeSec: s12Time, width: 640, output: "path" },
+    });
+    const pathFramePayload = JSON.parse(pathFrameRpc.result.content[0].text);
+    assert(
+      pathFramePayload.output === "path" &&
+        typeof pathFramePayload.filePath === "string" &&
+        existsSync(pathFramePayload.filePath) &&
+        !("base64" in pathFramePayload),
+      `MCP render_frame_at(output='path') failed: ${JSON.stringify(pathFramePayload)}`,
+    );
+    assertPngBuffer(readFileSync(pathFramePayload.filePath), "output='path' frame");
+
+    const audioClipRpc = await callMcp(mcpUrl, 9, "tools/call", {
+      name: "render_audio_clip",
+      arguments: { startSec: s12Time, endSec: s12Time + 1.5, sampleRate: 16000 },
+    });
+    const audioClipPayload = JSON.parse(audioClipRpc.result.content[0].text);
+    assert(
+      typeof audioClipPayload.filePath === "string" && existsSync(audioClipPayload.filePath),
+      `MCP render_audio_clip failed: ${JSON.stringify(audioClipPayload)}`,
+    );
+    const wavHeader = readFileSync(audioClipPayload.filePath).subarray(0, 12);
+    assert(
+      wavHeader.subarray(0, 4).toString("ascii") === "RIFF" &&
+        wavHeader.subarray(8, 12).toString("ascii") === "WAVE",
+      "render_audio_clip did not produce valid RIFF/WAVE file",
+    );
+
+    const previewClipRpc = await callMcp(mcpUrl, 10, "tools/call", {
+      name: "render_preview_clip",
+      arguments: { startSec: s12Time, endSec: s12Time + 1.2, fps: 10, width: 640, withAudio: true },
+    });
+    const previewClipPayload = JSON.parse(previewClipRpc.result.content[0].text);
+    assert(
+      typeof previewClipPayload.filePath === "string" && existsSync(previewClipPayload.filePath),
+      `MCP render_preview_clip failed: ${JSON.stringify(previewClipPayload)}`,
+    );
+    const clipProbe = JSON.parse(
+      execFileSync(
+        "ffprobe",
+        ["-v", "error", "-show_streams", "-of", "json", previewClipPayload.filePath],
+        { encoding: "utf-8" },
+      ),
+    );
+    const hasVideo = clipProbe.streams.some((s) => s.codec_type === "video" && s.codec_name === "h264");
+    const hasAudio = clipProbe.streams.some((s) => s.codec_type === "audio" && s.codec_name === "aac");
+    assert(hasVideo && hasAudio, `L3 preview MP4 missing H.264/AAC streams: ${JSON.stringify(clipProbe.streams)}`);
+
+    const audioQcResp = await fetch(`${previewUrl}api/qc/audio?start=${s12Time - 2}&end=${s12Time + 10}`);
+    assert(audioQcResp.ok, `GET /api/qc/audio HTTP ${audioQcResp.status}`);
+    const audioQcPayload = await audioQcResp.json();
+    assert(
+      Array.isArray(audioQcPayload.voiceSummary) && audioQcPayload.voiceSummary.length > 0,
+      `Invalid /api/qc/audio response: ${JSON.stringify(audioQcPayload).slice(0, 300)}`,
+    );
+    console.log(
+      `Multimodal L0/L1-path/L3-MP4/Audio verified (layoutElems=${layoutPayload.elements.length}, clipBytes=${previewClipPayload.bytes}, wavBytes=${audioClipPayload.bytes})`,
+    );
 
     // Open Bridge Modal in UI and capture live activity log screenshot
     await cdp.evalJS(`document.querySelector('[data-testid="btn-bridge-modal"]').click()`);

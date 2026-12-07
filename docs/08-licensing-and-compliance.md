@@ -1,44 +1,44 @@
-# 08 · 开源许可、数据源署名与合规边界
+# 08 · 开源许可（GPLv3+）、数据源署名与合规边界
 
-选择 **路线 C（纯原生 Tauri v2 + Three.js WebGPU + 自研导出管线）** 的一大隐形战略优势，是**彻底扫清了桌面软件分发的许可雷区**。
+Pie AICut 采用与 **Blender** 一致的 **[GNU General Public License v3.0 or later (GPL-3.0-or-later)](../LICENSE)** 开源协议，确保软件本体及其衍生客户端永远保持开放、透明、社区共建，同时保障创作者产出视频作品的完全商业自由。
 
 ---
 
-## 1. 相比旧管线的许可红利
+## 1. 许可边界总览
 
-| 依赖 | 旧管线 (`mappie-toolkit`) | MapPie Studio (路线 C) |
+| 归属对象 | 许可策略 | 说明 |
 |---|---|---|
-| **Remotion** | 4 人及以上商业团队须另购 Remotion 商业许可；且不利于封装进免费大众桌面客户端 | **完全移除（零依赖）**，渲染与导出 100% 自主代码 |
-| **Blender (GPL-3.0)** | 需用户本地安装 Blender 跑无头晕渲 | **完全移除（零依赖）**，由 MIT 协议的 Three.js + 自研 TSL 着色器替代 |
-| **Fish Speech S2 Pro** | Fish Audio Research License 仅限非商业/科研 | **不内置、不捆绑**；软件仅负责导入用户合法获得的音频与字幕，并运行纯 MIT 自研 Rust FFT 质检 |
+| **Pie AICut 源代码** | **GPL-3.0-or-later** | 与 Blender 一致；任何人可免费使用、学习、修改与商用部署，但分发修改后的客户端源码须同样以 GPLv3+ 回馈社区 |
+| **用户创作的视频成片与工程 JSON** | **100% 归创作者所有** | 如同 Blender 渲染出的影片，使用 Pie AICut 导出的视频、封面与 `project.mappie.json` **不受 GPL 传染**，可用于任意商业发布 |
+| **外部 AI Agent（经本地 HTTP/MCP 端口协作）** | **进程与网络隔离，不受 GPL 传染** | 任何闭源或开源 AI Agent、CLI、脚本通过 `127.0.0.1` HTTP/MCP 端口与 Pie AICut 通信，属于独立进程通信，不受软件协议限制 |
+| **社区资产包（转场/特效/模板/地理包/素材）** | **各资产在 `asset.json` 独立声明** | 资产包以数据清单与脚本形式按需加载，各自在 `asset.json` 明确声明 `license` 与 `attribution`（支持 CC0 / CC-BY / MIT / Apache-2.0 / GPL-3.0-or-later） |
+| **FFmpeg 外部进程边界** | **独立子进程管道调用** | 仅通过命令行子进程与系统或用户按需安装的 `ffmpeg` 通信，不静态链接非自由编解码库 |
 
 ---
 
-## 2. 本仓库与依赖组件许可边界
+## 2. 核心上游依赖
 
-1. **MapPie Studio 源代码**：采用 **MIT License** 开源，个人与商业机构均可免费使用、修改与分发。
-2. **核心开源运行时依赖**（全部商业友好）：
-   - Tauri v2（MIT / Apache-2.0）
-   - Three.js（MIT）
-   - React / Vite / Tailwind CSS / Zustand（MIT）
-   - Rust 生态（`serde` / `reqwest` / `rustfft` / `symphonia` 等，MIT / Apache-2.0 / MPL-2.0）
-3. **FFmpeg 外部进程边界**：
-   - 软件以独立子进程（命令行管道）方式调用系统已有或用户按需下载的 FFmpeg 可执行文件，不静态链接任何 GPL 代码，保持严格的进程隔离。
+所有上游运行时依赖均与 GPL-3.0-or-later 完全兼容：
+- **Tauri v2**（MIT / Apache-2.0）
+- **Three.js**（MIT）
+- **React / Vite / Tailwind CSS / Lucide / Zod**（MIT）
+- **Rust 生态**（`serde` / `reqwest` / `rustfft` / `symphonia` 等，MIT / Apache-2.0 / MPL-2.0）
+
+相比早期命令行管线，Pie AICut 移除了 Remotion 商业许可门槛与对本地 Python / Blender / GDAL 环境栈的强依赖。
 
 ---
 
 ## 3. 地理数据源署名与自动生成致谢
 
-软件导出成片时，会在输出目录自动生成一份 `CREDITS.txt`（并在导出完成页提供“一键复制视频简介署名”按钮），根据用户本次实际启用的数据源动态拼装：
+当项目启用可选地图层并导出成片时，系统自动汇总本次实际使用的数据源与资产署名：
 
-- **AWS Mapzen Terrarium 瓦片**：汇总自 Copernicus / SRTM / GMTED / ETOPO1 等开放数据（遵循各自开放许可，提供标准署名文本）。
-- **Copernicus DEM（若用户导入本地切片）**：自动附带 `© DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under COPERNICUS by the European Union and ESA`。
+- **AWS Mapzen Terrarium 瓦片**：汇总自 Copernicus / SRTM / GMTED / ETOPO1 等开放高程数据（遵循各自开放许可）。
 - **Natural Earth 10m**：Public Domain（公有领域）。
-- **Wikimedia Commons 历史照片**：工程内 `media[].license` 与 `sourceUrl` 自动汇总至简介署名区。
+- **Wikimedia Commons 历史照片与社区素材**：依据工程内 `media[].license` 与资产清单 `attribution` 自动汇总。
 
 ---
 
 ## 4. 地图出版与审图合规提示
 
-- MapPie Studio 本身是通用历史地理地图可视化与视频编辑工具，不预设任何政治立场。
-- 软件内嵌合规提示：凡使用本工具制作并面向中国大陆公开发布涉及中国版图的地图视频，创作者须自行核对并严格遵守《中华人民共和国地图管理条例》及自然资源部标准地图规范（如完整展示藏南、阿克赛钦、台湾省、钓鱼岛及其附属岛屿与南海诸岛附图）。
+- Pie AICut 为通用 AI 视频审片与 WebGPU 渲染工具（默认不加载任何地图），地理图层仅在地图类项目中按需启用。
+- 凡使用地图包制作并面向中国大陆公开发布涉及中国版图的视频内容，创作者须自行核对并严格遵守《中华人民共和国地图管理条例》及自然资源部标准地图规范。

@@ -132,7 +132,7 @@ export function ProjectHub(props: ProjectHubProps) {
             <span className="gemini-gradient-text">你好，准备剪点什么？</span>
           </h1>
           <p className="max-w-2xl text-sm leading-relaxed text-[#9aa0a6]">
-            选择一个模板或本地工程进入极简审片预览，也可以直接让 AI 通过本地接口推送新工程——收到后将自动打开画布。
+            视频工程与音视频素材由你或 AI Agent 在各自工作目录独立管理，Pie AICut 只按路径直读渲染、绝不拷贝囤积媒体。
           </p>
 
           {/* Gemini Pill Action / Drop Bar */}
@@ -227,6 +227,14 @@ export function ProjectHub(props: ProjectHubProps) {
                             <Clock className="h-3 w-3" /> {formatDuration(item.durationSec)}
                           </span>
                         </div>
+                        {item.filePath && (
+                          <div
+                            className="mt-1.5 truncate font-mono text-[10px] text-[#6e7275]"
+                            title={item.filePath}
+                          >
+                            {item.filePath}
+                          </div>
+                        )}
                       </div>
                       <button
                         onClick={(e) => {

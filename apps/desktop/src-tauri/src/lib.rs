@@ -4,6 +4,7 @@ mod audio_mix;
 mod audio_qc;
 mod export;
 mod ffmpeg;
+mod inspect_media;
 mod media_proxy;
 mod project_io;
 mod tiles;
@@ -42,6 +43,10 @@ pub fn run() {
             assets::assets_create_local,
             assets::assets_install_remote,
             assets::assets_delete_installed,
+            inspect_media::inspect_write_scratch_base64,
+            inspect_media::inspect_render_audio_clip,
+            inspect_media::inspect_encode_preview_clip,
+            inspect_media::inspect_audio_tracks_qc,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pie AICut");

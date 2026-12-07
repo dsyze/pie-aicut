@@ -37,6 +37,7 @@ import {
   type ActivePipState,
   type ActiveRouteState,
   type EditorOverlayHints,
+  type LayoutElementBox,
   type RouteHandleScreenPos,
   type SouthChinaSeaInsetData,
 } from "./overlay-canvas.js";
@@ -64,6 +65,48 @@ export interface ManualCameraOverride {
   center: [number, number];
   widthKm: number;
   pitchDeg: number;
+}
+
+export interface FrameElementOverlap {
+  aId: string;
+  aKind: string;
+  bId: string;
+  bKind: string;
+  overlapPx: number;
+  iou: number;
+}
+
+export interface FrameLayoutDump {
+  timeSec: number;
+  aspect: "16:9" | "9:16";
+  canvas: { width: number; height: number };
+  mapEnabled: boolean;
+  scene: {
+    id: string;
+    title: string;
+    startSec: number;
+    endSec: number;
+    localSec: number;
+    durationSec: number;
+  };
+  activeEffects: string[];
+  activeTransition: { asset: string; phase: "in" | "out"; progress: number } | null;
+  elements: LayoutElementBox[];
+  labelCollisionCount: number;
+  elementOverlaps: FrameElementOverlap[];
+  warnings: string[];
+  occupancyRatio: number;
+}
+
+export interface CapturedPreviewClipFrames {
+  width: number;
+  height: number;
+  fps: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  timestamps: number[];
+  framesRgba: Uint8Array[];
 }
 
 export type EntityHitResult =
@@ -114,6 +157,8 @@ export class MapPieEngine {
   private videoLayer = new VideoLayerManager();
 
   private lastCollisions: CollisionPair[] = [];
+  private lastLayoutElements: LayoutElementBox[] = [];
+  private lastActiveTransition: { asset: string; phase: "in" | "out"; progress: number } | null = null;
   private lastLabelAnchors: LabelAnchorInput[] = [];
   private lastLabelBoxes: LayoutBox[] = [];
   private lastLabelGapPx = 6;
@@ -760,18 +805,21 @@ export class MapPieEngine {
     }
 
     // Scene boundary transitions (outgoing at end of current scene, incoming at start after previous scene)
+    let activeTrans: { asset: string; phase: "in" | "out"; progress: number } | null = null;
     const prevTimed = timed.index > 0 ? this.timeline.scenes[timed.index - 1] : undefined;
     const prevTransition = prevTimed?.scene.transitionOut;
     if (prevTransition && prevTransition.durationSec > 0.01) {
       const halfIn = Math.min(prevTransition.durationSec * 0.5, timed.durationSec * 0.45);
       if (halfIn > 0.01 && localSec <= halfIn) {
+        const progress = localSec / halfIn;
+        activeTrans = { asset: prevTransition.asset, phase: "in", progress: Number(progress.toFixed(3)) };
         renderSceneTransitionOverlay(
           this.overlayCtx,
           this.width,
           this.height,
           prevTransition,
           "in",
-          localSec / halfIn,
+          progress,
           this.currentTimeSec,
         );
       }
@@ -782,18 +830,22 @@ export class MapPieEngine {
       const halfOut = Math.min(outTransition.durationSec * 0.5, timed.durationSec * 0.45);
       const remain = timed.durationSec - localSec;
       if (halfOut > 0.01 && remain <= halfOut) {
+        const progress = 1 - remain / halfOut;
+        activeTrans = { asset: outTransition.asset, phase: "out", progress: Number(progress.toFixed(3)) };
         renderSceneTransitionOverlay(
           this.overlayCtx,
           this.width,
           this.height,
           outTransition,
           "out",
-          1 - remain / halfOut,
+          progress,
           this.currentTimeSec,
         );
       }
     }
+    this.lastActiveTransition = activeTrans;
     this.lastCollisions = ovRes.collisions;
+    this.lastLayoutElements = ovRes.elements;
     this.lastLabelAnchors = ovRes.labelAnchors;
     this.lastLabelBoxes = ovRes.labelBoxes;
     this.lastLabelGapPx = ovRes.labelGapPx;
@@ -927,7 +979,7 @@ export class MapPieEngine {
     count = 4,
     aspect?: "16:9" | "9:16",
   ): { base64: string; width: number; height: number; timestamps: number[] } {
-    const n = Math.max(2, Math.min(6, Math.round(count)));
+    const n = Math.max(2, Math.min(12, Math.round(count)));
     const s0 = Math.max(0, startSec);
     const s1 = Math.max(s0 + 0.1, endSec);
     const timestamps = Array.from({ length: n }, (_, i) =>
@@ -1001,6 +1053,197 @@ export class MapPieEngine {
       const dataUrl = stripCanvas.toDataURL("image/png");
       const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
       return { base64, width: stripW, height: stripH, timestamps };
+    } finally {
+      this.manualOverride = prevManual;
+      this.editorHints = prevHints;
+      this.showSafeZone = prevSafe;
+      this.showCollisions = prevCols;
+      this.activeAspect = prevAspect;
+      this.resize(prevW, prevH);
+      this.renderAt(prevTime);
+    }
+  }
+
+  /**
+   * L0 vision-free structured spatial layout inspection for pure-text LLMs and automated QC.
+   */
+  inspectLayoutAt(
+    timeSec: number,
+    opts?: { aspect?: "16:9" | "9:16"; width?: number },
+  ): FrameLayoutDump {
+    if (!this.project || !this.timeline) {
+      throw new Error("No project loaded");
+    }
+    const prevTime = this.currentTimeSec;
+    const prevAspect = this.activeAspect;
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevManual = this.manualOverride;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+
+    const aspect = opts?.aspect ?? prevAspect;
+    const reqW = Math.max(320, Math.min(1920, Math.round(opts?.width ?? 1920)));
+    const tw = aspect === "9:16" ? Math.round((reqW * 9) / 16) : reqW;
+    const th = aspect === "9:16" ? reqW : Math.round((reqW * 9) / 16);
+
+    try {
+      this.manualOverride = null;
+      this.editorHints = {};
+      this.showSafeZone = false;
+      this.activeAspect = aspect;
+      this.resize(tw, th);
+      this.renderAt(timeSec);
+
+      const timed = findSceneAtTime(this.timeline, this.currentTimeSec);
+      const localSec = Math.max(0, this.currentTimeSec - timed.startSec);
+      const elements = this.lastLayoutElements.slice();
+      const warnings: string[] = [];
+      const elementOverlaps: FrameElementOverlap[] = [];
+
+      // Check overlaps among major overlay elements (motion-card, video-clip, pip-image, caption)
+      const major = elements.filter((e) => e.kind !== "place-label");
+      for (let i = 0; i < major.length; i++) {
+        const a = major[i]!;
+        if (a.x < 0 || a.y < 0 || a.x + a.width > tw || a.y + a.height > th) {
+          warnings.push(`元素 ${a.id} (${a.kind}) 超出画布边界 [${a.x},${a.y},${a.width}x${a.height}]`);
+        }
+        for (let j = i + 1; j < major.length; j++) {
+          const b = major[j]!;
+          const ix0 = Math.max(a.x, b.x);
+          const iy0 = Math.max(a.y, b.y);
+          const ix1 = Math.min(a.x + a.width, b.x + b.width);
+          const iy1 = Math.min(a.y + a.height, b.y + b.height);
+          const iw = Math.max(0, ix1 - ix0);
+          const ih = Math.max(0, iy1 - iy0);
+          const inter = iw * ih;
+          if (inter > 16) {
+            const areaA = Math.max(1, a.width * a.height);
+            const areaB = Math.max(1, b.width * b.height);
+            const iou = inter / (areaA + areaB - inter);
+            elementOverlaps.push({
+              aId: a.id,
+              aKind: a.kind,
+              bId: b.id,
+              bKind: b.kind,
+              overlapPx: Math.round(inter),
+              iou: Number(iou.toFixed(4)),
+            });
+            warnings.push(`元素 ${a.id} 与 ${b.id} 存在画面重叠 (IoU=${iou.toFixed(2)})`);
+          }
+        }
+      }
+
+      if (this.lastCollisions.length > 0) {
+        warnings.push(`地图地名存在 ${this.lastCollisions.length} 处标注碰撞，可调用 auto_avoid_labels 自动避让`);
+      }
+
+      const canvasArea = Math.max(1, tw * th);
+      const totalElemArea = major.reduce((acc, el) => acc + Math.max(0, el.width * el.height), 0);
+      const occupancyRatio = Number(Math.min(1, totalElemArea / canvasArea).toFixed(4));
+      const activeEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])]
+        .filter((e) => e.enabled !== false)
+        .map((e) => e.asset);
+
+      return {
+        timeSec: Number(this.currentTimeSec.toFixed(3)),
+        aspect,
+        canvas: { width: tw, height: th },
+        mapEnabled: this.project.map.enabled !== false,
+        scene: {
+          id: timed.scene.id,
+          title: timed.scene.title,
+          startSec: Number(timed.startSec.toFixed(3)),
+          endSec: Number(timed.endSec.toFixed(3)),
+          localSec: Number(localSec.toFixed(3)),
+          durationSec: Number(timed.durationSec.toFixed(3)),
+        },
+        activeEffects,
+        activeTransition: this.lastActiveTransition,
+        elements,
+        labelCollisionCount: this.lastCollisions.length,
+        elementOverlaps,
+        warnings,
+        occupancyRatio,
+      };
+    } finally {
+      this.manualOverride = prevManual;
+      this.editorHints = prevHints;
+      this.showSafeZone = prevSafe;
+      this.activeAspect = prevAspect;
+      this.resize(prevW, prevH);
+      this.renderAt(prevTime);
+    }
+  }
+
+  /**
+   * L3 native 4D video modality frame sampler: captures a short deterministic sequence of RGBA frames
+   * across [startSec, endSec] so Rust/Vite FFmpeg can mux a fast review MP4 with synced audio.
+   */
+  capturePreviewFrames(
+    startSec: number,
+    endSec: number,
+    opts?: { fps?: number; width?: number; aspect?: "16:9" | "9:16" },
+  ): CapturedPreviewClipFrames {
+    const fps = Math.max(5, Math.min(30, Math.round(opts?.fps ?? 15)));
+    const aspect = opts?.aspect ?? this.activeAspect;
+    const rawW = Math.max(320, Math.min(1280, Math.round(opts?.width ?? 960)));
+    // H.264 yuv420p requires even width & height
+    const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
+    const tw = makeEven(aspect === "9:16" ? Math.round((rawW * 9) / 16) : rawW);
+    const th = makeEven(aspect === "9:16" ? rawW : Math.round((rawW * 9) / 16));
+
+    const totalProjDur = this.timeline?.totalDurationSec ?? 10;
+    const s0 = Math.max(0, Math.min(totalProjDur, startSec));
+    const s1 = Math.max(s0 + 0.25, Math.min(totalProjDur, Math.min(s0 + 15, endSec)));
+    const durationSec = Number((s1 - s0).toFixed(3));
+    const frameCount = Math.max(2, Math.min(180, Math.round(durationSec * fps)));
+
+    const prevTime = this.currentTimeSec;
+    const prevAspect = this.activeAspect;
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevManual = this.manualOverride;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+    const prevCols = this.showCollisions;
+
+    const framesRgba: Uint8Array[] = [];
+    const timestamps: number[] = [];
+
+    try {
+      this.manualOverride = null;
+      this.editorHints = {};
+      this.showSafeZone = false;
+      this.showCollisions = false;
+      this.activeAspect = aspect;
+      this.resize(tw, th);
+
+      for (let i = 0; i < frameCount; i++) {
+        const t = s0 + i / fps;
+        timestamps.push(Number(t.toFixed(3)));
+        this.renderAt(t);
+        this.compositeCtx.clearRect(0, 0, tw, th);
+        if (this.renderer) {
+          this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
+        }
+        if (this.overlayVisible) {
+          this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, tw, th);
+        }
+        const img = this.compositeCtx.getImageData(0, 0, tw, th);
+        framesRgba.push(new Uint8Array(img.data.buffer.slice(0)));
+      }
+
+      return {
+        width: tw,
+        height: th,
+        fps,
+        startSec: Number(s0.toFixed(3)),
+        endSec: Number(s1.toFixed(3)),
+        durationSec,
+        timestamps,
+        framesRgba,
+      };
     } finally {
       this.manualOverride = prevManual;
       this.editorHints = prevHints;

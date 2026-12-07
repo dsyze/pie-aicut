@@ -116,6 +116,36 @@ export interface AgentBridgeHost {
     manifest: Record<string, unknown>,
     files?: Array<{ name: string; content: string }>,
   ) => Promise<AssetRecord>;
+  openProjectFile?: (filePath: string) => Promise<{
+    id: string;
+    title: string;
+    scenes: number;
+    totalDurationSec: number;
+    filePath: string;
+  }>;
+  inspectLayout?: (
+    timeSec: number,
+    opts?: { aspect?: "16:9" | "9:16"; width?: number },
+  ) => unknown;
+  writeScratchBase64?: (
+    prefix: string,
+    ext: string,
+    base64: string,
+  ) => Promise<{ filePath: string; bytes: number }>;
+  renderPreviewClip?: (opts: {
+    startSec: number;
+    endSec: number;
+    fps?: number;
+    width?: number;
+    aspect?: "16:9" | "9:16";
+    withAudio?: boolean;
+  }) => Promise<unknown>;
+  renderAudioClip?: (opts: {
+    startSec: number;
+    endSec: number;
+    sampleRate?: number;
+  }) => Promise<unknown>;
+  runAudioQc?: (opts: { startSec?: number; endSec?: number }) => Promise<unknown>;
 }
 
 export function applyProjectPatchOps(
@@ -468,6 +498,27 @@ export function executeAgentBridgeCommand(
     };
   }
 
+  if (command === "layout_dump") {
+    if (!host.inspectLayout) {
+      return { ok: false, error: "引擎尚未就绪，无法导出空间布局" };
+    }
+    const timeSec =
+      typeof params.timeSec === "number" && Number.isFinite(params.timeSec)
+        ? params.timeSec
+        : host.getCurrentTimeSec();
+    const aspect = params.aspect === "9:16" || params.aspect === "16:9" ? params.aspect : undefined;
+    const width =
+      typeof params.width === "number" && Number.isFinite(params.width)
+        ? Math.max(320, Math.min(1920, Math.round(params.width)))
+        : 1920;
+    const layout = host.inspectLayout(timeSec, { aspect, width });
+    return {
+      ok: true,
+      data: layout,
+      summary: `L0 空间布局分析 @ ${timeSec.toFixed(1)}s`,
+    };
+  }
+
   return { ok: false, error: `未知 Bridge 指令: ${command}` };
 }
 
@@ -476,6 +527,126 @@ export async function executeAgentBridgeCommandAsync(
   params: Record<string, unknown>,
   host: AgentBridgeHost,
 ): Promise<{ ok: true; data: unknown; summary: string } | { ok: false; error: string }> {
+  if (command === "project_open_file") {
+    if (!host.openProjectFile) {
+      return { ok: false, error: "当前宿主未启用外部工程路径打开能力" };
+    }
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
+    try {
+      const opened = await host.openProjectFile(filePath);
+      return {
+        ok: true,
+        data: opened,
+        summary: `直接打开外部工程 ${opened.title} (${opened.filePath})`,
+      };
+    } catch (err) {
+      return { ok: false, error: `打开外部工程失败: ${String(err)}` };
+    }
+  }
+
+  if ((command === "render_frame_at" || command === "render_strip") && params.output === "path") {
+    const syncRes = executeAgentBridgeCommand(command, params, host);
+    if (!syncRes.ok) return syncRes;
+    if (!host.writeScratchBase64) {
+      return { ok: false, error: "当前宿主未启用临时文件落盘能力" };
+    }
+    const rawData = syncRes.data as Record<string, unknown>;
+    const b64 = typeof rawData.base64 === "string" ? rawData.base64 : "";
+    if (!b64) return { ok: false, error: "渲染结果缺少图像数据" };
+    try {
+      const prefix = command === "render_frame_at" ? "frame" : "strip";
+      const written = await host.writeScratchBase64(prefix, "png", b64);
+      const { base64: _drop, ...meta } = rawData;
+      return {
+        ok: true,
+        data: { ...meta, output: "path", filePath: written.filePath, bytes: written.bytes },
+        summary: `${syncRes.summary} → ${written.filePath}`,
+      };
+    } catch (err) {
+      return { ok: false, error: `写入临时图片失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "render_preview_clip") {
+    if (!host.renderPreviewClip) {
+      return { ok: false, error: "当前宿主未启用 L3 预览短片渲染能力" };
+    }
+    const startSec =
+      typeof params.startSec === "number" && Number.isFinite(params.startSec)
+        ? Math.max(0, params.startSec)
+        : 0;
+    const endSec =
+      typeof params.endSec === "number" && Number.isFinite(params.endSec)
+        ? Math.max(startSec + 0.25, params.endSec)
+        : startSec + 3.0;
+    const fps = typeof params.fps === "number" && Number.isFinite(params.fps) ? params.fps : 15;
+    const width =
+      typeof params.width === "number" && Number.isFinite(params.width) ? params.width : 960;
+    const aspect = params.aspect === "9:16" || params.aspect === "16:9" ? params.aspect : undefined;
+    const withAudio = params.withAudio !== false;
+    try {
+      const data = await host.renderPreviewClip({ startSec, endSec, fps, width, aspect, withAudio });
+      return {
+        ok: true,
+        data,
+        summary: `L3 渲染预览短片 (${startSec.toFixed(1)}s~${endSec.toFixed(1)}s, ${fps}fps)`,
+      };
+    } catch (err) {
+      return { ok: false, error: `渲染预览短片失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "render_audio_clip") {
+    if (!host.renderAudioClip) {
+      return { ok: false, error: "当前宿主未启用音频切片能力" };
+    }
+    const startSec =
+      typeof params.startSec === "number" && Number.isFinite(params.startSec)
+        ? Math.max(0, params.startSec)
+        : 0;
+    const endSec =
+      typeof params.endSec === "number" && Number.isFinite(params.endSec)
+        ? Math.max(startSec + 0.25, params.endSec)
+        : startSec + 5.0;
+    const sampleRate =
+      typeof params.sampleRate === "number" && Number.isFinite(params.sampleRate)
+        ? params.sampleRate
+        : 24000;
+    try {
+      const data = await host.renderAudioClip({ startSec, endSec, sampleRate });
+      return {
+        ok: true,
+        data,
+        summary: `导出局部音频审听切片 (${startSec.toFixed(1)}s~${endSec.toFixed(1)}s)`,
+      };
+    } catch (err) {
+      return { ok: false, error: `导出音频切片失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "audio_qc_check") {
+    const startSec =
+      typeof params.startSec === "number" && Number.isFinite(params.startSec)
+        ? params.startSec
+        : undefined;
+    const endSec =
+      typeof params.endSec === "number" && Number.isFinite(params.endSec)
+        ? params.endSec
+        : undefined;
+    try {
+      const data = host.runAudioQc
+        ? await host.runAudioQc({ startSec, endSec })
+        : buildFallbackTimelineAudioQc(host.getProject(), startSec, endSec);
+      return {
+        ok: true,
+        data,
+        summary: "音频结构化质检完成",
+      };
+    } catch (err) {
+      return { ok: false, error: `音频质检失败: ${String(err)}` };
+    }
+  }
   if (command === "assets_list" && host.listAssets) {
     try {
       const kind = typeof params.kind === "string" ? (params.kind as AssetKind) : undefined;
@@ -550,4 +721,73 @@ export async function executeAgentBridgeCommandAsync(
   }
 
   return executeAgentBridgeCommand(command, params, host);
+}
+
+export interface TimelineAudioIssue {
+  sceneId?: string;
+  severity: "info" | "warn";
+  code: string;
+  message: string;
+}
+
+export function buildFallbackTimelineAudioQc(
+  project: MappieProject,
+  startSec?: number,
+  endSec?: number,
+) {
+  const tl = computeProjectTimeline(project);
+  const w0 = startSec ?? 0;
+  const w1 = endSec ?? tl.totalDurationSec;
+  const issues: TimelineAudioIssue[] = [];
+  const voiceSummary: Array<{
+    sceneId: string;
+    startSec: number;
+    durationSec: number;
+    file: string | null;
+    captionCount: number;
+    maxCaptionEndSec: number;
+  }> = [];
+
+  for (const ts of tl.scenes) {
+    if (ts.endSec < w0 || ts.startSec > w1) continue;
+    const maxCapEnd = ts.scene.voice.captions.reduce((m, c) => Math.max(m, c.end), 0);
+    voiceSummary.push({
+      sceneId: ts.scene.id,
+      startSec: Number(ts.voiceStartSec.toFixed(3)),
+      durationSec: Number(ts.scene.voice.durationSec.toFixed(3)),
+      file: ts.scene.voice.file ?? null,
+      captionCount: ts.scene.voice.captions.length,
+      maxCaptionEndSec: Number(maxCapEnd.toFixed(3)),
+    });
+    if (!ts.scene.voice.file) {
+      issues.push({
+        sceneId: ts.scene.id,
+        severity: "info",
+        code: "voice_file_unbound",
+        message: `场次 ${ts.scene.id} 尚未绑定旁白音频文件（仅字幕文本预览态）`,
+      });
+    }
+    if (maxCapEnd > ts.scene.voice.durationSec + 0.35) {
+      issues.push({
+        sceneId: ts.scene.id,
+        severity: "warn",
+        code: "caption_exceeds_voice",
+        message: `场次 ${ts.scene.id} 字幕末尾 (${maxCapEnd.toFixed(2)}s) 超出旁白时长 (${ts.scene.voice.durationSec.toFixed(2)}s)`,
+      });
+    }
+  }
+
+  const polyphones = scanProjectPolyphones(project);
+  return {
+    window: { startSec: Number(w0.toFixed(3)), endSec: Number(w1.toFixed(3)) },
+    totalDurationSec: Number(tl.totalDurationSec.toFixed(3)),
+    hasBgm: Boolean(project.audio?.bgm?.file),
+    bgmFile: project.audio?.bgm?.file ?? null,
+    targetLufs: project.audio?.targetLufs ?? -14,
+    voiceSummary,
+    trackMetrics: [],
+    timelineIssues: issues,
+    polyphoneCount: polyphones.length,
+    polyphones: polyphones.slice(0, 20),
+  };
 }

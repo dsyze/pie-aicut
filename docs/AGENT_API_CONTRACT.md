@@ -1,66 +1,61 @@
-# Pie AICut Agent API Contract
+# Pie AICut — Local AI Agent API Contract
 
-> 本文件是 Pie AICut 本地 AI 直连端口的**唯一接口契约**（编译期内嵌于客户端进程，随版本严格同步）。
-> 运行时统一通过 **`GET http://127.0.0.1:<port>/api/contract`**（以及 `GET /`、`GET /llms.txt`）实时获取，不落盘本地副本，避免版本漂移。
-
----
-
-## 1. 运行环境与服务发现
-
-1. **读取运行发现文件**：`~/.pie-aicut/bridge.json`（Windows 为 `%USERPROFILE%\.pie-aicut\bridge.json`）。
-   ```json
-   {
-     "running": true,
-     "port": 17420,
-     "url": "http://127.0.0.1:17420",
-     "mcpUrl": "http://127.0.0.1:17420/mcp",
-     "contractUrl": "http://127.0.0.1:17420/api/contract",
-     "pid": 12345
-   }
-   ```
-2. **默认端口**：桌面端优先监听 `127.0.0.1:17420`（冲突时回退至空闲端口并写入 `bridge.json`）；Web 开发预览模式镜像提供在 `http://127.0.0.1:5176`。
-3. **双协议等价**：同时支持标准 **MCP JSON-RPC 2.0 (`POST /mcp`)** 与轻量 **REST (`/api/*`)**，所有读写能力 1:1 对齐，仅监听本机环回 `127.0.0.1`。
+> **实时自描述契约**：本接口文档由运行中的 Pie AICut 通过 `GET /api/contract`（或 `GET /llms.txt`）直接下发，严格对应当前版本。
+>
+> **核心理念**：
+> 1. **零人工搬运**：不要要求人类复制粘贴备注，直接通过本机端口读备注、检视画面/视频/音频、打补丁改片并标绿待验。
+> 2. **工程归属 Agent 工作目录**：项目 JSON 与单项目音视频素材留在你的工作目录，通过 `project_open_file` 直读，Pie AICut 绝不囤积媒体副本。
+> 3. **按自身模态按需取料**：依据自身是否支持原生视频 / 音频 / 图像 / 纯文本，从下方 L0–L3 与音频工具中择优调用。
 
 ---
 
-## 2. 标准审片改片闭环（无需人工复制粘贴）
+## 1. 服务发现与协议入口
 
-当用户要求处理 Pie AICut 中的审片备注或调整视频时，按以下 4 步自主闭环：
-
-1. **拉取待改备注**：调用 `review_list_notes`（`status: "open"`）或 `GET /api/review/notes?status=open`。
-2. **看画面 + 看上下文**：
-   - 调用 `render_frame_at(timeSec, noteId)` 或 `GET /api/frame?t=<sec>&noteId=<id>&format=png` 获取真实 WebGPU 渲染帧；若该备注带有画布框选 `regionBox`，接口会自动在画面上叠画红色虚线框。
-   - 若需查看镜头运镜或转场节奏，调用 `render_strip(startSec, endSec, count)`。
-   - 调用 `project_get_context(timeSec / sceneId)` 读取该时间点对应的紧凑场次 JSON，避免拉取整份冗余工程。
-3. **提交原子修改**：调用 `project_apply_patch(ops, summary)` 或 `POST /api/project/patch`。
-   - 服务端自动执行 Zod Schema 校验，校验通过后压入人类 `Ctrl+Z` 撤销栈并毫秒级刷新预览画布。
-4. **自检并标绿待验**：
-   - 重新调用 `render_frame_at` 或 `qc_check` 核实画面无碰撞/遮挡。
-   - 调用 `review_mark_resolved(noteId, reply)` 或 `POST /api/review/notes/{noteId}/resolve`，将时间轴旗标翻绿并附带修改说明，等待人类最终点「验收通过」。
+- **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
+- **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
+- **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 17 个工具）
+- **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
 
-## 3. 接口总览（MCP 工具 ↔ REST 路由）
+## 2. 按自身 AI 模态选择检视工具（推荐策略）
+
+| 你的能力模态 | 优先调用 | 说明 |
+|---|---|---|
+| **L3 原生视频+音频（如 Gemini）** | `render_preview_clip` | 导出 3–10s 轻量 H.264+AAC MP4（落盘自动清理临时目录），直接看运镜节奏、转场、音画同步 |
+| **音频原生听觉模态** | `render_audio_clip` | 切片混音 `[startSec, endSec]` 输出 WAV，直接听语速、停顿、BGM 平衡 |
+| **L1/L2 仅图像模态** | `render_frame_at`（单帧）<br>`render_strip`（2–12 帧拼图） | 单帧精确看布局与红框；多帧拼图看转场与运镜轨迹 |
+| **L0 纯文本 / 无视觉 / 外挂视觉** | `layout_dump` + `audio_qc_check`<br>以及 `output="path"` | `layout_dump` 给全量边界框/重叠 IoU/出界告警；`audio_qc_check` 给响度/削波/哨音/静音 JSON；传 `output="path"` 可把图片落盘交外挂工具读 |
+
+---
+
+## 3. 接口总览（17 项 MCP 工具 ↔ REST 路由）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
 | — | `GET /api/contract`<br>`GET /llms.txt`<br>`GET /`（桌面端） | 无 | 本文档（`text/markdown; charset=utf-8`） |
-| `studio_health` | `GET /api/health` | 无 | 当前工程 ID/标题、场次数、总时长、播放头时间、画幅、待改备注数、碰撞数 |
+| `studio_health` | `GET /api/health` | 无 | 工程 ID/标题、场次数、总时长、播放头、画幅、待改备注数、碰撞数 |
+| `project_open_file` | `POST /api/project/open` | `{ "path": "D:/videos/ep01/project.mappie.json" }` | 按路径直读外部工作目录工程并建立热重载关联（零媒体拷贝） |
 | `review_list_notes` | `GET /api/review/notes?status=open` | `status`: `"open" \| "resolved" \| "approved" \| "all"`（默认 `"open"`） | 审片备注数组（含时间码、场次、字幕摘要、`regionBox`、状态） |
-| `project_get_context` | `GET /api/project/context?t=10&sceneId=S01` | `timeSec`（REST 为 `t`）或 `sceneId` | 该场次的镜头关键帧、可见地名、路线、阵营与时间窗口 |
-| `render_frame_at` | `GET /api/frame?t=10&noteId=r-001&aspect=16:9&width=1280&format=png` | `timeSec`（必填，REST 为 `t`）、`noteId`（可选，叠加红框）、`aspect`、 `width`（默认 1280）、REST `format=png` 返回二进制 PNG | MCP 返回多模态 `image/png` + 元数据 JSON；REST 默认 JSON（含 `base64`），`format=png` 返回原始 PNG |
-| `render_strip` | `GET /api/strip?start=0&end=10&count=4&aspect=16:9&format=png` | `startSec`（REST `start`）、`endSec`（REST `end`）、`count`（默认 4）、`aspect` | 2 列拼接分镜联系表 PNG（MCP 多模态 / REST `format=png`） |
-| `project_apply_patch` | `POST /api/project/patch` | JSON Body: `{ "ops": ProjectPatchOp[], "summary"?: string }` | `{ ok, appliedCount, collisionCount, summary }`（失败返回 Zod 校验明细） |
-| `review_mark_resolved` | `POST /api/review/notes/{noteId}/resolve` | `noteId`、`reply`（修改说明）、`status`（默认 `"resolved"`，可选 `"open" \| "approved"`） | 更新后的 `ReviewNote` 对象 |
-| `qc_check` | `GET /api/qc?t=10` | `timeSec`（可选，REST 为 `t`） | `{ collisionCount, polyphoneCount, highRiskCount, polyphones }` |
+| `project_get_context` | `GET /api/project/context?t=10&sceneId=S01` | `timeSec`（REST `t`）或 `sceneId` | 场次配置、镜头关键帧、可见地名、路线、阵营与时间窗 |
+| `layout_dump` | `GET /api/layout?t=10&aspect=16:9&width=1920` | `timeSec`（REST `t`）、`aspect`、`width` | **L0 无视觉布局报告**：所有动效卡/视频层/字幕/地名像素与归一化边界框、重叠 IoU、出界告警与画布占比 |
+| `render_frame_at` | `GET /api/frame?t=10&noteId=r-001&output=inline&format=png` | `timeSec`（必填）、`noteId`（叠红框）、`aspect`、`width`（默认 1280）、`output`: `"inline" \| "path"` | **L1 单帧检视**：`output="inline"` 返回 MCP 图片块 / JSON base64（REST `format=png` 返回二进制）；`output="path"` 落盘至 `<tmpdir>/pie-aicut-inspect/` 返回 `filePath` |
+| `render_strip` | `GET /api/strip?start=0&end=10&count=4&output=inline&format=png` | `startSec`、`endSec`、`count`（2–12，默认 4）、`aspect`、`output`: `"inline" \| "path"` | **L2 多帧拼图**：2 列带时间码分镜联系表 PNG（支持内联或 `output="path"` 落盘） |
+| `render_preview_clip` | `GET/POST /api/preview/clip?start=0&end=4&fps=15&width=960&withAudio=true&format=mp4` | `startSec`、`endSec`（单次最长 15s）、`fps`（5–30，默认 15）、`width`（320–1280，默认 960）、`aspect`、`withAudio`（默认 `true`） | **L3 4D 预览短片**：自动清理临时目录中的轻量 H.264+AAC MP4 路径 `{ filePath, durationSec, fps, width, height, hasAudio, hasSourceAudio, bytes }`（REST `format=mp4` 直出二进制流） |
+| `render_audio_clip` | `GET/POST /api/preview/audio?start=0&end=5&sampleRate=24000&format=wav` | `startSec`、`endSec`（最长 30s）、`sampleRate`（8000–48000，默认 24000） | **音频模态审听切片**：混音裁切后的 16-bit PCM WAV 路径 `{ filePath, durationSec, hasSourceAudio, activeTracks, bytes }`（REST `format=wav` 直出二进制流） |
+| `audio_qc_check` | `GET /api/qc/audio?start=0&end=30` | `startSec`、`endSec`（可选时间窗） | **非听觉结构化音频体检**：每条音轨 RMS/Peak dBFS、削波点、1.2–2.2kHz 哨音、长静音空洞，以及缺失音轨、字幕超长漂移与多音字告警 |
+| `qc_check` | `GET /api/qc?t=10` | `timeSec`（可选，REST `t`） | `{ collisionCount, polyphoneCount, highRiskCount, polyphones }` |
+| `project_apply_patch` | `POST /api/project/patch` | JSON Body: `{ "ops": ProjectPatchOp[], "summary"?: string }` | `{ ok, appliedCount, collisionCount, summary }`（自动进 `Ctrl+Z` 撤销栈，失败返 Zod 明细） |
+| `review_mark_resolved` | `POST /api/review/notes/{noteId}/resolve` | `noteId`、`reply`、`status`（默认 `"resolved"`，可选 `"open" \| "approved"`） | 更新后的 `ReviewNote`（时间轴旗标变绿待人类验收） |
 | `project_export_v2` | `GET /api/project/v2` | 无 | Schema v2 多轨对象与已求值的 DAG 时间轴 |
-| `assets_list` | `GET /api/assets?kind=&source=&q=` | `kind`（`template\|geopack\|motion\|transition\|effect\|media\|theme`）、`source`（`official\|local\|community`）、`q` | `{ count, assets: AssetRecord[] }`（含 `asset://` URI 与 `paramsSchema`） |
-| `assets_install` | `POST /api/assets/install` | `{ source?: "official"\|"community", namespace?, manifest, downloadUrl?, sha256? }` | 安装后的 `AssetRecord`（写入 `~/.pie-aicut/assets/` 并做 SHA-256 校验） |
-| `assets_create_local` | `POST /api/assets/local` | `{ manifest, files?: Array<{ name, content }> }` | 在 `~/.pie-aicut/assets/local/<id>/` 新建的可复用 `AssetRecord` |
+| `assets_list` | `GET /api/assets?kind=&source=&q=` | `kind`（7 类资产）、`source`（`official\|local\|community`）、`q` | `{ count, assets: AssetRecord[] }`（含 `asset://` URI 与 `paramsSchema`） |
+| `assets_install` | `POST /api/assets/install` | `{ source?: "official"\|"community", namespace?, manifest, downloadUrl?, sha256? }` | 安装后的 `AssetRecord`（写入 `~/.pie-aicut/assets/` 并执行 SHA-256 校验） |
+| `assets_create_local` | `POST /api/assets/local` | `{ manifest, files?: Array<{ name, content }> }`（兼容扁平 `{ id, name, kind, ... }`） | 在 `~/.pie-aicut/assets/local/<id>/` 创建跨项目可复用资产 |
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 12 个工具的 JSON Schema
+- `tools/list` → 返回以上全部 17 个工具的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -76,37 +71,16 @@ type TimeAnchor =
   | { keyword: string; offsetSec?: number };
 
 type ProjectPatchOp =
-  // 1. 一键计算当前画面全部城市地名的四向避让方位（消除标签重叠）
   | { op: "auto_avoid_labels" }
-
-  // 2. 修改城市地名属性（tier: "capital"|"major"|"city"|"battle"|"region"; labelOffset: "right"|"left"|"top"|"bottom"）
   | { op: "update_place"; placeId: string; patch: { name?: string; lon?: number; lat?: number; tier?: string; labelOffset?: "right" | "left" | "top" | "bottom" } }
-
-  // 3. 向指定场次新增城市地名
   | { op: "add_place"; sceneId: string; place: { id: string; name: string; lon: number; lat: number; tier?: string; labelOffset?: "right" | "left" | "top" | "bottom" } }
-
-  // 4. 修改场次配置（title, yearLabel, dateLabel, leadSec, tailSec, voice, visiblePlaces, territoryChanges, routeEvents, pip, motionCards, videoClips, transform, transitionOut, effects 等）
   | { op: "update_scene"; sceneId: string; patch: Record<string, unknown> }
-
-  // 5. 修改场次镜头关键帧（ease: "linear"|"easeInOutCubic"; pitchDeg: 0..70; bearingDeg: -180..180）
   | { op: "update_camera_keyframe"; sceneId: string; index: number; aspect?: "16:9" | "9:16"; patch: { at?: TimeAnchor; center?: [number, number]; widthKm?: number; pitchDeg?: number; bearingDeg?: number; ease?: "linear" | "easeInOutCubic" } }
-
-  // 6. 修改阵营名称或配色（fill / stroke 必须是 6 位十六进制色值如 "#3f9a8c"）
   | { op: "update_faction"; factionId: string; patch: { name?: string; fill?: string; stroke?: string; legend?: boolean } }
-
-  // 7. 调整渲染模式、地图预设与 3D 光照（stylePreset: "mappie-classic-dark"|"parchment-antique"|"tactical-slate"）
   | { op: "update_lighting"; patch: { renderMode?: "2d" | "2.5d"; stylePreset?: "mappie-classic-dark" | "parchment-antique" | "tactical-slate"; sunAzimuthDeg?: number; sunAltitudeDeg?: number; exaggeration?: number; reliefHeightKm?: number; shadowSoftness?: number; ambientOcclusion?: number } }
-
-  // 8. 新增或更新科普/信息动效卡片（template: "title-hero"|"formula-callout"|"code-card"|"flow-steps"|"metric-bars"; anchor: "top-right"|"bottom-right"|"top-left"|"center"|"lower-third"）
   | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: string; title?: string; subtitle?: string; body?: string; items?: Array<{ label: string; value?: number; highlight?: boolean; detail?: string }>; anchor?: string; accentColor?: string; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
-
-  // 9. 删除指定动效卡片
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
-
-  // 10. 设置全局后处理特效栈（例如暗角、胶片颗粒、科技网格、历史暖调、赛博色差）
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown> }> }
-
-  // 11. 整体替换工程（非地图视频省略 map 或设 map.enabled: false 即可秒开纯暗色画布）
   | { op: "replace_project"; project: Record<string, unknown> };
 ```
 
@@ -136,5 +110,5 @@ type ProjectPatchOp =
 }
 ```
 
-- `regionBox`: 归一化画布坐标 `[x, y, width, height]`（取值 `0..1`，原点左上角）。在调用 `render_frame_at` 时直接传 `noteId` 即可在输出 PNG 上自动叠加该红框。
-- `status` 状态流转：`open`（人类待改）→ `resolved`（AI 已改待验，时间轴旗标变绿）→ `approved`（人类验收通过）。
+- `regionBox`：归一化画布坐标 `[x, y, width, height]`（`0..1`，原点左上角）。调用 `render_frame_at` 时传 `noteId` 即自动叠画红框。
+- `status` 流转：`open`（人类待改）→ `resolved`（AI 已改待验，时间轴旗标变绿）→ `approved`（人类验收通过）。

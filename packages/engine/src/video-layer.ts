@@ -7,6 +7,18 @@ export interface ActiveVideoClip {
   opacity: number;
 }
 
+export interface RenderedVideoBounds {
+  id: string;
+  file: string;
+  layout: string;
+  caption?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  opacity: number;
+}
+
 const SANS_FONT = `"Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif`;
 
 export class VideoLayerManager {
@@ -63,9 +75,10 @@ export class VideoLayerManager {
     width: number,
     height: number,
     clips: readonly ActiveVideoClip[],
-  ): void {
-    if (clips.length === 0) return;
+  ): RenderedVideoBounds[] {
+    if (clips.length === 0) return [];
     const scale = Math.min(width / 1920, height / 1080);
+    const bounds: RenderedVideoBounds[] = [];
 
     for (const active of clips) {
       const { clip, mediaTimeSec, opacity } = active;
@@ -94,6 +107,18 @@ export class VideoLayerManager {
         rx = width - padX - rw;
         ry = Math.round(54 * scale);
       }
+
+      bounds.push({
+        id: clip.id,
+        file: clip.file,
+        layout: clip.layout,
+        caption: clip.caption,
+        x: rx,
+        y: ry,
+        width: rw,
+        height: rh,
+        opacity: opacity * clip.opacity,
+      });
 
       ctx.save();
       ctx.globalAlpha = opacity * clip.opacity;
@@ -156,6 +181,7 @@ export class VideoLayerManager {
 
       ctx.restore();
     }
+    return bounds;
   }
 
   dispose(): void {

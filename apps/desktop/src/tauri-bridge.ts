@@ -320,3 +320,166 @@ export async function tauriDeleteInstalledAsset(
     namespace: namespace ?? null,
   });
 }
+
+export interface AudioSliceTrackDto {
+  id: string;
+  kind: "voice" | "bgm";
+  file: string;
+  startSec: number;
+  durationSec: number;
+  gain?: number;
+}
+
+export interface ScratchFileResultDto {
+  filePath: string;
+  bytes: number;
+}
+
+export interface InspectAudioClipResultDto {
+  filePath: string;
+  mimeType: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  sampleRate: number;
+  hasSourceAudio: boolean;
+  activeTracks: string[];
+  bytes: number;
+}
+
+export interface InspectVideoClipResultDto {
+  filePath: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  fps: number;
+  frameCount: number;
+  durationSec: number;
+  hasAudio: boolean;
+  bytes: number;
+}
+
+export interface TrackAudioQcResultDto {
+  id: string;
+  kind: string;
+  file: string;
+  exists: boolean;
+  metrics: {
+    durationSec: number;
+    sampleRate: number;
+    rmsDb: number;
+    peakDb: number;
+    clippingCount: number;
+    silenceRatio: number;
+  } | null;
+  whistles: Array<{ startSec: number; endSec: number; peakHz: number; ratio: number }>;
+  silences: Array<{ startSec: number; endSec: number; durationSec: number }>;
+  warnings: string[];
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export async function inspectWriteScratchBase64(
+  prefix: string,
+  ext: string,
+  base64: string,
+): Promise<ScratchFileResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<ScratchFileResultDto>("inspect_write_scratch_base64", {
+      prefix,
+      ext,
+      base64Data: base64,
+    });
+  }
+  const resp = await fetch("/__bridge/inspect-write", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prefix, ext, base64 }),
+  });
+  if (!resp.ok) throw new Error(`inspect-write failed: ${await resp.text()}`);
+  return resp.json();
+}
+
+export async function inspectRenderAudioClip(
+  tracks: AudioSliceTrackDto[],
+  startSec: number,
+  endSec: number,
+  sampleRate?: number,
+): Promise<InspectAudioClipResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<InspectAudioClipResultDto>("inspect_render_audio_clip", {
+      tracks,
+      startSec,
+      endSec,
+      sampleRate: sampleRate ?? null,
+    });
+  }
+  const resp = await fetch("/__bridge/render-audio", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tracks, startSec, endSec, sampleRate }),
+  });
+  if (!resp.ok) throw new Error(`render-audio failed: ${await resp.text()}`);
+  return resp.json();
+}
+
+export async function inspectEncodePreviewClip(
+  width: number,
+  height: number,
+  fps: number,
+  framesRgba: Uint8Array[],
+  audioWavPath?: string,
+): Promise<InspectVideoClipResultDto> {
+  if (isTauriRuntime()) {
+    const framesBase64 = framesRgba.map((f) => uint8ToBase64(f));
+    return invoke<InspectVideoClipResultDto>("inspect_encode_preview_clip", {
+      width,
+      height,
+      fps,
+      framesBase64,
+      audioWavPath: audioWavPath ?? null,
+    });
+  }
+  const totalBytes = framesRgba.reduce((acc, f) => acc + f.byteLength, 0);
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const f of framesRgba) {
+    merged.set(f, offset);
+    offset += f.byteLength;
+  }
+  const q = new URLSearchParams({
+    width: String(width),
+    height: String(height),
+    fps: String(fps),
+    ...(audioWavPath ? { audioPath: audioWavPath } : {}),
+  });
+  const resp = await fetch(`/__bridge/encode-clip?${q.toString()}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: merged,
+  });
+  if (!resp.ok) throw new Error(`encode-clip failed: ${await resp.text()}`);
+  return resp.json();
+}
+
+export async function inspectAudioTracksQc(
+  tracks: AudioSliceTrackDto[],
+): Promise<TrackAudioQcResultDto[]> {
+  if (isTauriRuntime()) {
+    return invoke<TrackAudioQcResultDto[]>("inspect_audio_tracks_qc", { tracks });
+  }
+  const resp = await fetch("/__bridge/audio-qc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tracks }),
+  });
+  if (!resp.ok) throw new Error(`audio-qc failed: ${await resp.text()}`);
+  return resp.json();
+}
