@@ -216,4 +216,58 @@ describe("environment-issues unified diagnostics & AI agent prompts", () => {
       expect(payload.environment?.ffmpeg?.preferredEncoder).toBe("h264_nvenc");
     }
   });
+
+  it("emits info-level asr-missing with faster-whisper AI setup prompt when local ASR is unavailable", () => {
+    const issues = collectEnvironmentIssues(
+      {
+        isDesktop: true,
+        platform: "windows",
+        renderBackend: "webgpu",
+        ffmpeg: {
+          available: true,
+          ffprobeAvailable: true,
+          preferredEncoder: "libx264",
+          availableEncoders: ["libx264"],
+        },
+        asr: {
+          available: false,
+          preferredEngine: "none",
+          fasterWhisperAvailable: false,
+          whisperCliAvailable: false,
+        },
+        bridgeInfo: {
+          running: true,
+          port: 17420,
+          url: "http://127.0.0.1:17420",
+          discoveryPath: "~/.pie-aicut/bridge.json",
+        },
+      },
+      "zh",
+    );
+
+    expect(issues.map((i) => i.id)).toEqual(["asr-missing"]);
+    expect(issues[0]!.severity).toBe("info");
+    expect(issues[0]!.aiPrompt).toContain("pip install -U faster-whisper");
+    expect(issues[0]!.aiPrompt).toContain("/api/health?refresh=1");
+
+    const okSummary = formatEnvironmentResolvedSummary(
+      {
+        renderBackend: "webgpu",
+        ffmpeg: {
+          available: true,
+          ffprobeAvailable: true,
+          preferredEncoder: "libx264",
+          availableEncoders: ["libx264"],
+        },
+        asr: {
+          available: true,
+          preferredEngine: "faster-whisper",
+          fasterWhisperAvailable: true,
+          whisperCliAvailable: false,
+        },
+      },
+      "zh",
+    );
+    expect(okSummary).toContain("faster-whisper");
+  });
 });

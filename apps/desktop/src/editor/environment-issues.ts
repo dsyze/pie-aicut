@@ -1,11 +1,12 @@
 import type { Locale } from "../i18n";
-import type { BridgeInfo, FfmpegCapabilities, HostPlatform } from "../tauri-bridge";
+import type { AsrCapabilities, BridgeInfo, FfmpegCapabilities, HostPlatform } from "../tauri-bridge";
 
 export type EnvironmentSeverity = "error" | "warning" | "info";
 
 export type EnvironmentIssueId =
   | "ffmpeg-missing"
   | "ffprobe-missing"
+  | "asr-missing"
   | "webgpu-fallback"
   | "desktop-runtime-required"
   | "bridge-offline"
@@ -49,6 +50,7 @@ export interface EnvironmentSnapshot {
   platform: HostPlatform;
   renderBackend: "webgpu" | "webgl2";
   ffmpeg: FfmpegCapabilities | null;
+  asr?: AsrCapabilities | null;
   bridgeInfo: Pick<BridgeInfo, "running" | "port" | "url" | "discoveryPath">;
 }
 
@@ -495,6 +497,85 @@ export function buildBridgeOfflineIssue(ctx: {
   };
 }
 
+export function buildAsrEnvironmentIssue(
+  asr: AsrCapabilities | null | undefined,
+  ctx: {
+    platform: HostPlatform;
+    bridgeUrl?: string;
+    locale: Locale;
+  },
+): EnvironmentIssue | null {
+  if (!asr || asr.available) return null;
+
+  const osName = platformLabel(ctx.platform, ctx.locale);
+  const healthRefreshUrl = ctx.bridgeUrl ? `${ctx.bridgeUrl.replace(/\/$/, "")}/api/health?refresh=1` : null;
+  const installCmd = ctx.platform === "windows" ? "pip install -U faster-whisper" : "pip3 install -U faster-whisper";
+
+  return {
+    id: "asr-missing",
+    severity: "info",
+    badgeLabel: ctx.locale === "en" ? "Local ASR Optional" : "未装本地转写",
+    title:
+      ctx.locale === "en"
+        ? "Local speech-to-text engine (faster-whisper) not detected"
+        : "未检测到本地语音转写引擎（faster-whisper）",
+    summary:
+      ctx.locale === "en"
+        ? "Long talking-head rough cuts can read sibling .srt/.vtt/.whisper.json files immediately, or run local faster-whisper to auto-transcribe 30-min raw MP4s into timestamped scripts."
+        : "长口播粗剪可直接秒读同目录 .srt/.vtt/.whisper.json 字幕；若希望直接对 30 分钟原始 MP4 自动语音转写并去 NG 废片，建议安装本地 faster-whisper。",
+    affectedFeatures:
+      ctx.locale === "en"
+        ? ["Auto Talking-Head Transcription", "NG Retake Rough Cut", "Word-Level Captions"]
+        : ["长口播自动语音转写", "废片 NG 自动筛选", "逐词时间戳字幕"],
+    aiPrompt:
+      ctx.locale === "en"
+        ? [
+            `Pie AICut on ${osName} did not find a local speech-to-text backend (\`faster-whisper\` Python module or \`whisper\` CLI) for \`media_transcribe\`.`,
+            "1. Check whether Python 3 (3.9–3.12) is installed (`python --version` / `python3 --version`) and whether a user/venv environment already has `faster-whisper`.",
+            `2. Install \`faster-whisper\` into the default Python environment that GUI apps can invoke (\`${installCmd}\`), keeping CPU/GPU wheels compatible with this machine.`,
+            "3. Verify in terminal: `python -c \"import faster_whisper; print(faster_whisper.__version__)\"`.",
+            ...(healthRefreshUrl
+              ? [`4. Call \`GET ${healthRefreshUrl}\` so Pie AICut refreshes its ASR status immediately without restarting.`]
+              : []),
+          ].join("\n")
+        : [
+            `我当前 ${osName} 电脑上的 Pie AICut 未检测到本地语音转写引擎（\`faster-whisper\` 或 \`whisper\` CLI），影响长口播自动转写（\`media_transcribe\`）。`,
+            "1. 请先检查本机 Python 3 环境（`python --version` / `py -3 --version`）及是否已在其他环境装过 `faster-whisper`。",
+            `2. 在桌面程序可直接调用的默认 Python 环境中执行 \`${installCmd}\` 安装 \`faster-whisper\`（如网络慢可配置镜像源）。`,
+            "3. 在终端运行 `python -c \"import faster_whisper; print(faster_whisper.__version__)\"` 验证导入成功。",
+            ...(healthRefreshUrl
+              ? [`4. 最后访问 \`GET ${healthRefreshUrl}\` 触发 Pie AICut 免重启实时复检，确认 \`environment.asr.available\` 为 \`true\`。`]
+              : []),
+          ].join("\n"),
+    aiPromptTitle:
+      ctx.locale === "en"
+        ? "Copy prompt for your AI Agent to install faster-whisper"
+        : "复制提示词给 AI Agent，一键安装本地 faster-whisper 转写引擎",
+    aiPromptHint:
+      ctx.locale === "en"
+        ? "Optional: if you already export .srt subtitles next to your MP4, Pie AICut reads them directly with zero install."
+        : "可选组件：如果素材同目录已有同名 .srt/.vtt 字幕，Pie AICut 会直接秒读，无需安装。",
+    manualCommand: installCmd,
+    manualCommandNote:
+      ctx.locale === "en"
+        ? "After installing, click Re-check below — no restart needed."
+        : "安装完成后点击下方「重新检测」即可生效，无需重启。",
+    details: [
+      {
+        label: ctx.locale === "en" ? "Sidecar Subtitles" : "外挂字幕直读",
+        value: ctx.locale === "en" ? "Ready (.srt / .vtt / .whisper.json)" : "已就绪（.srt / .vtt / .whisper.json）",
+        mono: true,
+      },
+      {
+        label: ctx.locale === "en" ? "Local ASR Engine" : "本地转写引擎",
+        value: "faster-whisper / whisper CLI (not found)",
+        mono: true,
+      },
+    ],
+    canRecheck: true,
+  };
+}
+
 const SEVERITY_RANK: Record<EnvironmentSeverity, number> = {
   error: 0,
   warning: 1,
@@ -532,11 +613,18 @@ export function collectEnvironmentIssues(
     if (bridgeIssue) issues.push(bridgeIssue);
   }
 
+  const asrIssue = buildAsrEnvironmentIssue(snapshot.asr, {
+    platform: snapshot.platform,
+    bridgeUrl: snapshot.bridgeInfo.running ? snapshot.bridgeInfo.url : undefined,
+    locale,
+  });
+  if (asrIssue) issues.push(asrIssue);
+
   return issues.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
 }
 
 export function formatEnvironmentResolvedSummary(
-  snapshot: Pick<EnvironmentSnapshot, "ffmpeg" | "renderBackend">,
+  snapshot: Pick<EnvironmentSnapshot, "ffmpeg" | "asr" | "renderBackend">,
   locale: Locale,
 ): string {
   const parts: string[] = [];
@@ -547,6 +635,13 @@ export function formatEnvironmentResolvedSummary(
       locale === "en"
         ? `FFmpeg ready (${enc}${bin ? ` · ${bin}` : ""})`
         : `FFmpeg 已就绪（${enc}${bin ? ` · ${bin}` : ""}）`,
+    );
+  }
+  if (snapshot.asr?.available) {
+    parts.push(
+      locale === "en"
+        ? `ASR ready (${snapshot.asr.preferredEngine})`
+        : `语音转写已就绪（${snapshot.asr.preferredEngine}）`,
     );
   }
   parts.push(

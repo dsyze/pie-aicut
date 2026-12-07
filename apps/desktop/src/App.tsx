@@ -140,12 +140,14 @@ import {
   isTauriRuntime,
   listenBridgeRequests,
   loadXinhaiFromHost,
+  probeAsr,
   probeFfmpeg,
   readTextFile,
   resolveWorkspaceReviewPaths,
   respondToBridgeRequest,
   transcribeMedia,
   writeTextFile,
+  type AsrCapabilities,
   type AudioSliceTrackDto,
   type BridgeInfo,
   type FfmpegCapabilities,
@@ -383,6 +385,9 @@ export default function App() {
   const [ffmpegCaps, setFfmpegCaps] = useState<FfmpegCapabilities | null>(null);
   const ffmpegCapsRef = useRef<FfmpegCapabilities | null>(null);
   ffmpegCapsRef.current = ffmpegCaps;
+  const [asrCaps, setAsrCaps] = useState<AsrCapabilities | null>(null);
+  const asrCapsRef = useRef<AsrCapabilities | null>(null);
+  asrCapsRef.current = asrCaps;
   const [renderBackend, setRenderBackend] = useState<"webgpu" | "webgl2">("webgpu");
   const [envModalOpen, setEnvModalOpen] = useState(false);
   const [envModalFocusId, setEnvModalFocusId] = useState<EnvironmentIssueId | null>(null);
@@ -1055,10 +1060,12 @@ export default function App() {
         setRenderBackend(engine.getStatus().backend);
       }
 
-      const ff = await probeFfmpeg();
+      const [ff, asr] = await Promise.all([probeFfmpeg(), probeAsr()]);
       if (!disposed) {
         ffmpegCapsRef.current = ff;
         setFfmpegCaps(ff);
+        asrCapsRef.current = asr;
+        setAsrCaps(asr);
         setEncoderLabel(
           ff.available
             ? ff.ffprobeAvailable === false
@@ -1298,9 +1305,11 @@ export default function App() {
   const refreshEnvironment = useCallback(async (forceRefresh = true) => {
     setEnvRechecking(true);
     try {
-      const ff = await probeFfmpeg(forceRefresh);
+      const [ff, asr] = await Promise.all([probeFfmpeg(forceRefresh), probeAsr()]);
       ffmpegCapsRef.current = ff;
       setFfmpegCaps(ff);
+      asrCapsRef.current = asr;
+      setAsrCaps(asr);
       setEncoderLabel(
         ff.available
           ? ff.ffprobeAvailable === false
@@ -1324,6 +1333,7 @@ export default function App() {
         platform: ff.platform ?? detectHostPlatform(),
         renderBackend: backend,
         ffmpeg: ff,
+        asr,
         bridgeRunning: bridgeInfoRef.current?.running ?? true,
       };
     } finally {
@@ -1540,6 +1550,7 @@ export default function App() {
             platform: ffmpegCapsRef.current.platform ?? detectHostPlatform(),
             renderBackend: backend,
             ffmpeg: ffmpegCapsRef.current,
+            asr: asrCapsRef.current,
             bridgeRunning: bridgeInfoRef.current?.running ?? true,
           };
         },
@@ -1977,15 +1988,16 @@ export default function App() {
           platform: hostPlatform,
           renderBackend,
           ffmpeg: ffmpegCaps,
+          asr: asrCaps,
           bridgeInfo: activeBridgeInfo,
         },
         locale,
       ),
-    [activeBridgeInfo, ffmpegCaps, hostPlatform, locale, renderBackend],
+    [activeBridgeInfo, asrCaps, ffmpegCaps, hostPlatform, locale, renderBackend],
   );
   const envResolvedSummary = useMemo(
-    () => formatEnvironmentResolvedSummary({ ffmpeg: ffmpegCaps, renderBackend }, locale),
-    [ffmpegCaps, locale, renderBackend],
+    () => formatEnvironmentResolvedSummary({ ffmpeg: ffmpegCaps, asr: asrCaps, renderBackend }, locale),
+    [asrCaps, ffmpegCaps, locale, renderBackend],
   );
 
   const handleCopyAgentConnectPrompt = async () => {
@@ -2054,6 +2066,10 @@ export default function App() {
           onImportJsonFile={(raw) => void handleImportJsonText(raw)}
           onOpenBridgeModal={() => setBridgeModalOpen(true)}
           getOpenNoteCount={countOpenNotesInStorage}
+          envIssues={envIssues}
+          recheckingEnv={envRechecking}
+          onRecheckEnv={() => void refreshEnvironment(true)}
+          onOpenEnvModal={openEnvModal}
         />
       )}
 
@@ -2542,6 +2558,10 @@ export default function App() {
         <AgentBridgeModal
           bridgeInfo={bridgeInfo}
           activities={bridgeActivities}
+          envIssues={envIssues}
+          recheckingEnv={envRechecking}
+          onRecheckEnv={() => void refreshEnvironment(true)}
+          onOpenEnvModal={openEnvModal}
           onClose={() => setBridgeModalOpen(false)}
         />
       )}

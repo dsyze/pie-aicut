@@ -1593,6 +1593,56 @@ function agentBridgePreviewPlugin(): Plugin {
       }
     }
 
+    if (req.method === "GET" && path === "/__bridge/probe-asr") {
+      try {
+        let fasterWhisperAvailable = false;
+        let pythonBin: string | null = null;
+        for (const [bin, prefixArgs] of [
+          ["python", []],
+          ["py", ["-3"]],
+          ["python3", []],
+        ] as Array<[string, string[]]>) {
+          const r = await runProcess(
+            bin,
+            [
+              ...prefixArgs,
+              "-c",
+              "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)",
+            ],
+            5000,
+          );
+          if (r.code === 0) {
+            fasterWhisperAvailable = true;
+            pythonBin = prefixArgs.length > 0 ? `${bin} ${prefixArgs.join(" ")}` : bin;
+            break;
+          }
+        }
+        let whisperCliAvailable = false;
+        const wRun = await runProcess("whisper", ["--help"], 5000);
+        if (wRun.code === 0) whisperCliAvailable = true;
+        const preferredEngine = fasterWhisperAvailable
+          ? "faster-whisper"
+          : whisperCliAvailable
+            ? "whisper-cli"
+            : "none";
+        return sendJson(res, 200, {
+          available: fasterWhisperAvailable || whisperCliAvailable,
+          preferredEngine,
+          pythonBin,
+          fasterWhisperAvailable,
+          whisperCliAvailable,
+        });
+      } catch {
+        return sendJson(res, 200, {
+          available: false,
+          preferredEngine: "none",
+          pythonBin: null,
+          fasterWhisperAvailable: false,
+          whisperCliAvailable: false,
+        });
+      }
+    }
+
     if (req.method === "POST" && path === "/__bridge/transcribe-media") {
       try {
         const body = JSON.parse((await readBodyText(req)) || "{}") as {

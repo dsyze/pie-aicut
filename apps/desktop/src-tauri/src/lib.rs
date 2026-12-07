@@ -157,6 +157,7 @@ pub fn run() {
             audio_qc::analyze_audio_qc,
             audio_qc::detect_audio_silences,
             media_proxy::ensure_video_proxy,
+            transcribe::probe_asr,
             transcribe::transcribe_media,
             project_io::read_text_file,
             project_io::write_text_file,

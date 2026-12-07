@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 
 #[cfg(target_os = "windows")]
@@ -499,6 +499,92 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
         let _ = fs::write(&cache_file, json_str);
     }
     Ok(result)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrCapabilities {
+    pub available: bool,
+    pub preferred_engine: String,
+    pub python_bin: Option<String>,
+    pub faster_whisper_available: bool,
+    pub whisper_cli_available: bool,
+}
+
+pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
+    let mut python_bin: Option<String> = None;
+    let mut faster_whisper_available = false;
+
+    let py_candidates: &[(&str, &[&str])] = if cfg!(target_os = "windows") {
+        &[("python", &[]), ("py", &["-3"]), ("python3", &[])]
+    } else {
+        &[("python3", &[]), ("python", &[])]
+    };
+
+    for (bin, prefix) in py_candidates {
+        let mut cmd = Command::new(bin);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.args(*prefix)
+            .args([
+                "-c",
+                "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Ok(status) = cmd.status() {
+            if status.success() {
+                faster_whisper_available = true;
+                python_bin = Some(if prefix.is_empty() {
+                    (*bin).to_string()
+                } else {
+                    format!("{bin} {}", prefix.join(" "))
+                });
+                break;
+            }
+        }
+    }
+
+    let mut whisper_cli_available = false;
+    {
+        let mut cmd = Command::new("whisper");
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.arg("--help").stdout(Stdio::null()).stderr(Stdio::null());
+        if let Ok(status) = cmd.status() {
+            if status.success() {
+                whisper_cli_available = true;
+            }
+        }
+    }
+
+    let preferred_engine = if faster_whisper_available {
+        "faster-whisper"
+    } else if whisper_cli_available {
+        "whisper-cli"
+    } else {
+        "none"
+    }
+    .to_string();
+
+    AsrCapabilities {
+        available: faster_whisper_available || whisper_cli_available,
+        preferred_engine,
+        python_bin,
+        faster_whisper_available,
+        whisper_cli_available,
+    }
+}
+
+#[tauri::command]
+pub fn probe_asr() -> AsrCapabilities {
+    probe_asr_capabilities_impl()
 }
 
 #[tauri::command]

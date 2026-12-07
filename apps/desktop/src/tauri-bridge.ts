@@ -51,6 +51,35 @@ export function isMacOS(): boolean {
   return detectHostPlatform() === "macos";
 }
 
+export interface AsrCapabilities {
+  available: boolean;
+  preferredEngine: "faster-whisper" | "whisper-cli" | "none";
+  pythonBin?: string | null;
+  fasterWhisperAvailable: boolean;
+  whisperCliAvailable: boolean;
+}
+
+export async function probeAsr(): Promise<AsrCapabilities> {
+  if (isTauriRuntime()) {
+    return invoke<AsrCapabilities>("probe_asr");
+  }
+  try {
+    const resp = await fetch("/__bridge/probe-asr");
+    if (resp.ok) {
+      return (await resp.json()) as AsrCapabilities;
+    }
+  } catch {
+    // Ignore probe errors in static/offline web preview
+  }
+  return {
+    available: false,
+    preferredEngine: "none",
+    pythonBin: null,
+    fasterWhisperAvailable: false,
+    whisperCliAvailable: false,
+  };
+}
+
 export async function probeFfmpeg(refresh = false): Promise<FfmpegCapabilities> {
   if (!isTauriRuntime()) {
     return {
