@@ -18,6 +18,7 @@ import {
   createProjectFromTemplate,
   findSceneAtTime,
   MappieProjectSchema,
+  resolveTimeAnchor,
   type Faction,
   type MappieProject,
   type Place,
@@ -121,6 +122,7 @@ import {
   getFileMtime,
   inspectAudioTracksQc,
   inspectEncodePreviewClip,
+  inspectProbeMedia,
   inspectRenderAudioClip,
   inspectWriteScratchBase64,
   isMacOS,
@@ -156,19 +158,26 @@ function countOpenNotesInStorage(projectId: string): number {
   }
 }
 
+function resolveProjectLocalPath(file: string, projectFilePath?: string): string {
+  const trimmed = file.trim();
+  if (!trimmed) return "";
+  if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/|blob:|data:)/.test(trimmed)) return trimmed;
+  const normProj = projectFilePath ? projectFilePath.replace(/\\/g, "/") : "";
+  const baseDir = normProj.includes("/") ? normProj.slice(0, normProj.lastIndexOf("/")) : "";
+  if (!baseDir) return trimmed;
+  return `${baseDir}/${trimmed.replace(/^\.\//, "")}`;
+}
+
+function hasProjectVideoClips(project: MappieProject): boolean {
+  return project.scenes.some((s) => (s.videoClips?.length ?? 0) > 0);
+}
+
 function resolveProjectAudioTracks(
   project: MappieProject,
   projectFilePath?: string,
 ): AudioSliceTrackDto[] {
   const tl = computeProjectTimeline(project);
-  const normProj = projectFilePath ? projectFilePath.replace(/\\/g, "/") : "";
-  const baseDir = normProj.includes("/") ? normProj.slice(0, normProj.lastIndexOf("/")) : "";
-  const resolveFile = (f: string) => {
-    const trimmed = f.trim();
-    if (!trimmed) return "";
-    if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/)/.test(trimmed) || !baseDir) return trimmed;
-    return `${baseDir}/${trimmed.replace(/^\.\//, "")}`;
-  };
+  const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
 
   const tracks: AudioSliceTrackDto[] = [];
   for (const ts of tl.scenes) {
@@ -180,6 +189,34 @@ function resolveProjectAudioTracks(
         startSec: ts.voiceStartSec,
         durationSec: ts.scene.voice.durationSec,
         gain: 1.0,
+      });
+    }
+    for (const vc of ts.scene.videoClips ?? []) {
+      if (vc.muted || (vc.volume ?? 1) <= 0.001) continue;
+      const tFrom = resolveTimeAnchor(
+        vc.from,
+        ts.durationSec,
+        ts.scene.voice.captions,
+        ts.scene.leadSec,
+      ).sec;
+      const tTo = resolveTimeAnchor(
+        vc.to,
+        ts.durationSec,
+        ts.scene.voice.captions,
+        ts.scene.leadSec,
+      ).sec;
+      const clipDur = Math.max(0.05, tTo - tFrom);
+      const resolvedVideo = resolveFile(vc.file);
+      if (!resolvedVideo) continue;
+      tracks.push({
+        id: `video:${ts.scene.id}:${vc.id}`,
+        kind: "video",
+        file: resolvedVideo,
+        startSec: ts.startSec + tFrom,
+        durationSec: clipDur,
+        sourceOffsetSec: vc.trimInSec ?? 0,
+        playbackRate: vc.playbackRate ?? 1,
+        gain: vc.volume ?? 1,
       });
     }
   }
@@ -203,14 +240,7 @@ async function resolveProjectAudioTracksWithSfx(
   projectFilePath?: string,
 ): Promise<AudioSliceTrackDto[]> {
   const tracks = resolveProjectAudioTracks(project, projectFilePath);
-  const normProj = projectFilePath ? projectFilePath.replace(/\\/g, "/") : "";
-  const baseDir = normProj.includes("/") ? normProj.slice(0, normProj.lastIndexOf("/")) : "";
-  const resolveFile = (f: string) => {
-    const trimmed = f.trim();
-    if (!trimmed) return "";
-    if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/)/.test(trimmed) || !baseDir) return trimmed;
-    return `${baseDir}/${trimmed.replace(/^\.\//, "")}`;
-  };
+  const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
 
   const cues = collectProjectSfxCues(project);
   for (const cue of cues) {
@@ -355,6 +385,8 @@ export default function App() {
   const [bridgeModalOpen, setBridgeModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [bridgeInfo, setBridgeInfo] = useState<BridgeInfo | null>(null);
+  const bridgeInfoRef = useRef<BridgeInfo | null>(null);
+  bridgeInfoRef.current = bridgeInfo;
   const [bridgeActivities, setBridgeActivities] = useState<BridgeActivityEntry[]>([]);
   const [agentToast, setAgentToast] = useState<string | null>(null);
   const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
@@ -453,6 +485,28 @@ export default function App() {
     return () => window.clearTimeout(handle);
   }, [project, ready]);
 
+  const buildProjectMediaResolver = useCallback(
+    (projectFilePath?: string, mediaBaseUrl = "") =>
+      (file: string): string => {
+        const trimmed = file.trim();
+        if (!trimmed) return trimmed;
+        if (/^(https?:|blob:|data:)/i.test(trimmed) || /^\/(examples|geodata)\//i.test(trimmed)) {
+          return trimmed;
+        }
+        const isAbs = /^([a-zA-Z]:[\\/]|\/)/.test(trimmed);
+        if (!isAbs && mediaBaseUrl && /^(\/|https?:)/i.test(mediaBaseUrl)) {
+          return `${mediaBaseUrl.replace(/\/+$/, "")}/${trimmed.replace(/^\.\//, "")}`;
+        }
+        const diskPath = resolveProjectLocalPath(trimmed, projectFilePath);
+        if (!diskPath) return trimmed;
+        const bridgeOrigin = isTauriRuntime()
+          ? (bridgeInfoRef.current?.url ?? "http://127.0.0.1:17420")
+          : "";
+        return `${bridgeOrigin}/api/media/file?path=${encodeURIComponent(diskPath)}`;
+      },
+    [],
+  );
+
   const applyProjectToEngine = useCallback(
     async (
       nextProject: MappieProject,
@@ -493,7 +547,9 @@ export default function App() {
           setLoadingMsg(`正在加载 Terrarium 高程瓦片 (${loaded}/${total})...`);
         },
       });
-      await engine.preloadProjectMedia(nextProject, mediaBaseUrl);
+      await engine.preloadProjectMedia(nextProject, buildProjectMediaResolver(opts?.filePath, mediaBaseUrl));
+      await engine.prepareVideosForTime(0);
+      engine.renderAt(0);
       const freshHist = createHistory(nextProject);
       historyRef.current = freshHist;
       setHistory(freshHist);
@@ -573,7 +629,7 @@ export default function App() {
       }
       setReady(true);
     },
-    [],
+    [buildProjectMediaResolver],
   );
 
   const openSampleTemplate = useCallback(
@@ -1179,7 +1235,7 @@ export default function App() {
     const runCommand = async (command: string, params: Record<string, unknown>) => {
       const host: AgentBridgeHost = {
         getProject: () => historyRef.current.present,
-        commitProject: (next) => {
+        commitProject: async (next) => {
           const prevAspect = historyRef.current.present.meta.aspect;
           if (next.meta.aspect !== prevAspect && (next.meta.aspect === "9:16" || next.meta.aspect === "16:9")) {
             aspectRef.current = next.meta.aspect;
@@ -1194,17 +1250,23 @@ export default function App() {
             setView("studio");
           }
           if (enteringFromHub || prevMapEnabled !== nextMapEnabled) {
-            void applyProjectToEngine(next, geoJsonRef.current, undefined, "", { recordRecent: true });
+            await applyProjectToEngine(next, geoJsonRef.current, undefined, "", {
+              recordRecent: true,
+              filePath: syncPathsRef.current?.projectPath,
+            });
             return;
           }
           commitProject(next);
           setRecentProjects(upsertRecentProject(next));
-          engineRef.current?.renderAt(currentTimeRef.current);
-          if (next.media.length > 0) {
-            void engineRef.current?.preloadProjectMedia(next, "").then(() => {
-              engineRef.current?.renderAt(currentTimeRef.current);
-            });
+          if (next.media.length > 0 || hasProjectVideoClips(next)) {
+            await engineRef.current?.preloadProjectMedia(
+              next,
+              buildProjectMediaResolver(syncPathsRef.current?.projectPath),
+            );
+            await engineRef.current?.prepareVideosForTime(currentTimeRef.current);
           }
+          const st = engineRef.current?.renderAt(currentTimeRef.current);
+          if (st) setStatus(st);
         },
         getAutoAvoidOffsets: () => engineRef.current?.computeAutoAvoidOffsets() ?? {},
         getCollisionCount: () => engineRef.current?.getStatus().collisionCount ?? 0,
@@ -1220,12 +1282,26 @@ export default function App() {
           }
           return engineRef.current.captureFrameForAgent(tSec, opts);
         },
+        captureFrameForAgentAsync: async (tSec, opts) => {
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          return engineRef.current.captureFrameForAgentAsync(tSec, opts);
+        },
         captureStoryboardStrip: (s0, s1, count, aspect) => {
           if (!engineRef.current) {
             throw new Error("WebGPU engine not initialized");
           }
           return engineRef.current.captureStoryboardStrip(s0, s1, count, aspect);
         },
+        captureStoryboardStripAsync: async (s0, s1, count, aspect) => {
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          return engineRef.current.captureStoryboardStripAsync(s0, s1, count, aspect);
+        },
+        probeMedia: (rawPath) =>
+          inspectProbeMedia(resolveProjectLocalPath(rawPath, syncPathsRef.current?.projectPath)),
         getCurrentTimeSec: () => currentTimeRef.current,
         renderAt: (tSec) => {
           const st = engineRef.current?.renderAt(tSec);
@@ -1269,7 +1345,7 @@ export default function App() {
           if (!engineRef.current) {
             throw new Error("WebGPU engine not initialized");
           }
-          const captured = engineRef.current.capturePreviewFrames(startSec, endSec, {
+          const captured = await engineRef.current.capturePreviewFramesAsync(startSec, endSec, {
             fps,
             width,
             aspect,
@@ -1357,6 +1433,7 @@ export default function App() {
         });
         const info = await getBridgeInfo();
         if (!disposed && info) {
+          bridgeInfoRef.current = info;
           setBridgeInfo(info);
         }
       })();
@@ -1370,14 +1447,16 @@ export default function App() {
     // Browser dev/preview fallback: long-poll Vite middleware so `node tools/verify-m6.mjs` or curl works seamlessly
     const origin = window.location.origin;
     const portNum = Number(window.location.port) || 5176;
-    setBridgeInfo({
+    const browserInfo: BridgeInfo = {
       running: true,
       port: portNum,
       url: origin,
       mcpUrl: `${origin}/mcp`,
       discoveryPath: "~/.pie-aicut/bridge.json（开发态镜像）",
       contractUrl: `${origin}/api/contract`,
-    });
+    };
+    bridgeInfoRef.current = browserInfo;
+    setBridgeInfo(browserInfo);
 
     const ctrl = new AbortController();
     void (async () => {
@@ -1418,7 +1497,7 @@ export default function App() {
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       ctrl.abort();
     };
-  }, [applyProjectToEngine, commitProject, openExternalProjectFile, persistReviewDoc]);
+  }, [applyProjectToEngine, buildProjectMediaResolver, commitProject, openExternalProjectFile, persistReviewDoc]);
 
   // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {
@@ -1512,9 +1591,12 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleScrub, handleUndo]);
 
-  // Playback loop (supports review speed multiplier + live SFX cues)
+  // Playback loop (supports review speed multiplier + live SFX cues + VideoLayer sync)
   useEffect(() => {
-    if (!playing || !ready) return;
+    if (!playing || !ready) {
+      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
+      return;
+    }
     let rafId = 0;
     let lastTs = performance.now();
     const tick = (now: number) => {
@@ -1531,13 +1613,17 @@ export default function App() {
         if (engine) {
           engine.setManualCamera(null);
           setStatus(engine.renderAt(wrapped));
+          engine.syncVideoPlayback(true, playbackSpeedRef.current);
         }
         return wrapped;
       });
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
+    };
   }, [playing, ready, timeline.totalDurationSec]);
 
   const handleImportJsonText = async (text: string) => {

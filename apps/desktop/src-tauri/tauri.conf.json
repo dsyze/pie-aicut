@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' blob: data: mappie-tile: http://mappie-tile.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mappie-tile: http://mappie-tile.localhost https://s3.amazonaws.com https://upload.wikimedia.org; connect-src 'self' http://127.0.0.1:* mappie-tile: http://mappie-tile.localhost https://s3.amazonaws.com https://commons.wikimedia.org https://upload.wikimedia.org;"
+      "csp": "default-src 'self' blob: data: mappie-tile: http://mappie-tile.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* mappie-tile: http://mappie-tile.localhost https://s3.amazonaws.com https://upload.wikimedia.org; media-src 'self' blob: data: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:* mappie-tile: http://mappie-tile.localhost https://s3.amazonaws.com https://commons.wikimedia.org https://upload.wikimedia.org;"
     }
   },
   "bundle": {

@@ -2,6 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { spawn } from "node:child_process";
 import {
+  createReadStream,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
 function serveExamplesPlugin(): Plugin {
@@ -285,6 +286,18 @@ const MCP_TOOLS_SCHEMA = [
     },
   },
   {
+    name: "media_probe",
+    description:
+      "Probe a local MP4/MOV/audio/image file via ffprobe to inspect durationSec, display width/height, fps, codecs, rotation, and whether an audio stream is present before cutting or inserting `videoClips`.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute path or path relative to the active project directory" },
+      },
+      required: ["path"],
+    },
+  },
+  {
     name: "project_open_file",
     description:
       "Open an external Agent-managed .mappie.json project file directly by disk path without copying project media into Pie AICut.",
@@ -433,6 +446,248 @@ function runFfmpeg(args: string[], stdinBuf?: Buffer): Promise<{ code: number; s
   });
 }
 
+function runFfprobe(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolveRun, rejectRun) => {
+    const proc = spawn("ffprobe", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    proc.stdout?.on("data", (c: Buffer) => outChunks.push(c));
+    proc.stderr?.on("data", (c: Buffer) => errChunks.push(c));
+    proc.on("error", rejectRun);
+    proc.on("close", (code) => {
+      resolveRun({
+        code: code ?? 1,
+        stdout: Buffer.concat(outChunks).toString("utf-8"),
+        stderr: Buffer.concat(errChunks).toString("utf-8"),
+      });
+    });
+  });
+}
+
+const MEDIA_MIME_BY_EXT: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/mp4",
+  ".flac": "audio/flac",
+  ".ogg": "audio/ogg",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+function parseByteRange(header: string, totalLen: number): [number, number] | null {
+  if (totalLen <= 0) return null;
+  const trimmed = header.trim();
+  if (!/^bytes=/i.test(trimmed)) return null;
+  const spec = trimmed.slice(6).split(",")[0]?.trim() ?? "";
+  const dashIdx = spec.indexOf("-");
+  if (dashIdx < 0) return null;
+  const startStr = spec.slice(0, dashIdx).trim();
+  const endStr = spec.slice(dashIdx + 1).trim();
+  if (!startStr) {
+    if (!endStr) return null;
+    const suffix = Number(endStr);
+    if (!Number.isInteger(suffix) || suffix <= 0) return null;
+    return [Math.max(0, totalLen - suffix), totalLen - 1];
+  }
+  const start = Number(startStr);
+  if (!Number.isInteger(start) || start < 0 || start >= totalLen) return null;
+  const end = endStr ? Math.min(totalLen - 1, Number(endStr)) : totalLen - 1;
+  if (!Number.isInteger(end) || end < start) return null;
+  return [start, end];
+}
+
+function buildAtempoFilters(rate: number): string[] {
+  let r = Number.isFinite(rate) ? Math.max(0.25, Math.min(4, rate)) : 1;
+  if (Math.abs(r - 1) <= 0.001) return [];
+  const filters: string[] = [];
+  while (r > 2.0 + 1e-6) {
+    filters.push("atempo=2.0");
+    r /= 2.0;
+  }
+  while (r < 0.5 - 1e-6) {
+    filters.push("atempo=0.5");
+    r /= 0.5;
+  }
+  if (Math.abs(r - 1) > 0.001) {
+    filters.push(`atempo=${r.toFixed(4)}`);
+  }
+  return filters;
+}
+
+function parseFfprobeRatio(raw: unknown): number | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim();
+  if (!s || s === "0/0") return null;
+  let val = NaN;
+  if (s.includes("/")) {
+    const [a, b] = s.split("/");
+    const num = Number(a);
+    const den = Number(b);
+    if (den > 0) val = num / den;
+  } else {
+    val = Number(s);
+  }
+  return Number.isFinite(val) && val > 0 ? Math.round(val * 1000) / 1000 : null;
+}
+
+function parseStreamRotation(stream: any): number {
+  const tagRot = Number(stream?.tags?.rotate);
+  if (Number.isFinite(tagRot)) return Math.round(tagRot);
+  if (Array.isArray(stream?.side_data_list)) {
+    for (const item of stream.side_data_list) {
+      const sdRot = Number(item?.rotation);
+      if (Number.isFinite(sdRot)) return Math.round(sdRot);
+    }
+  }
+  return 0;
+}
+
+const hasAudioStreamCache = new Map<string, boolean>();
+async function hasAudioStream(filePath: string): Promise<boolean> {
+  if (!filePath || !existsSync(filePath)) return false;
+  try {
+    const st = statSync(filePath);
+    if (!st.isFile()) return false;
+    const key = `${filePath}|${st.mtimeMs}|${st.size}`;
+    const cached = hasAudioStreamCache.get(key);
+    if (cached !== undefined) return cached;
+    const res = await runFfprobe([
+      "-v",
+      "error",
+      "-select_streams",
+      "a:0",
+      "-show_entries",
+      "stream=codec_type",
+      "-of",
+      "csv=p=0",
+      filePath,
+    ]);
+    const has = res.code === 0 && res.stdout.trim().length > 0;
+    if (hasAudioStreamCache.size > 256) hasAudioStreamCache.clear();
+    hasAudioStreamCache.set(key, has);
+    return has;
+  } catch {
+    return /\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(filePath);
+  }
+}
+
+async function probeMediaFile(filePath: string) {
+  if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) {
+    return {
+      path: filePath,
+      exists: false,
+      bytes: 0,
+      formatName: null,
+      durationSec: null,
+      bitrateKbps: null,
+      hasVideo: false,
+      width: null,
+      height: null,
+      fps: null,
+      videoCodec: null,
+      pixelFormat: null,
+      rotationDeg: 0,
+      hasAudio: false,
+      audioCodec: null,
+      audioSampleRate: null,
+      audioChannels: null,
+    };
+  }
+  const bytes = statSync(filePath).size;
+  const run = await runFfprobe(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", filePath]);
+  if (run.code !== 0) {
+    throw new Error(`ffprobe failed: ${run.stderr.trim()}`);
+  }
+  const parsed = JSON.parse(run.stdout) as { format?: any; streams?: any[] };
+  const fmt = parsed.format ?? {};
+  const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+  const rawDur = Number(fmt.duration);
+  let durationSec = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur * 1000) / 1000 : null;
+  const rawBitrate = Number(fmt.bit_rate);
+  const bitrateKbps = Number.isFinite(rawBitrate) && rawBitrate > 0 ? Math.floor(rawBitrate / 1000) : null;
+
+  const vs =
+    streams.find((s) => s.codec_type === "video" && s.disposition?.attached_pic !== 1) ??
+    streams.find((s) => s.codec_type === "video");
+  const aus = streams.find((s) => s.codec_type === "audio");
+
+  let hasVideo = false;
+  let width: number | null = null;
+  let height: number | null = null;
+  let fps: number | null = null;
+  let videoCodec: string | null = null;
+  let pixelFormat: string | null = null;
+  let rotationDeg = 0;
+
+  if (vs) {
+    hasVideo = true;
+    const codedW = Number.isFinite(Number(vs.width)) ? Number(vs.width) : null;
+    const codedH = Number.isFinite(Number(vs.height)) ? Number(vs.height) : null;
+    rotationDeg = parseStreamRotation(vs);
+    if (Math.abs(rotationDeg) % 180 === 90) {
+      width = codedH;
+      height = codedW;
+    } else {
+      width = codedW;
+      height = codedH;
+    }
+    fps = parseFfprobeRatio(vs.avg_frame_rate) ?? parseFfprobeRatio(vs.r_frame_rate);
+    videoCodec = typeof vs.codec_name === "string" ? vs.codec_name : null;
+    pixelFormat = typeof vs.pix_fmt === "string" ? vs.pix_fmt : null;
+    if (durationSec === null) {
+      const vd = Number(vs.duration);
+      if (Number.isFinite(vd) && vd > 0) durationSec = Math.round(vd * 1000) / 1000;
+    }
+  }
+
+  let hasAudio = false;
+  let audioCodec: string | null = null;
+  let audioSampleRate: number | null = null;
+  let audioChannels: number | null = null;
+  if (aus) {
+    hasAudio = true;
+    audioCodec = typeof aus.codec_name === "string" ? aus.codec_name : null;
+    const sr = Number(aus.sample_rate);
+    audioSampleRate = Number.isFinite(sr) && sr > 0 ? sr : null;
+    const ch = Number(aus.channels);
+    audioChannels = Number.isFinite(ch) && ch > 0 ? ch : null;
+    if (durationSec === null) {
+      const ad = Number(aus.duration);
+      if (Number.isFinite(ad) && ad > 0) durationSec = Math.round(ad * 1000) / 1000;
+    }
+  }
+
+  return {
+    path: filePath,
+    exists: true,
+    bytes,
+    formatName: typeof fmt.format_name === "string" ? fmt.format_name : null,
+    durationSec,
+    bitrateKbps,
+    hasVideo,
+    width,
+    height,
+    fps,
+    videoCodec,
+    pixelFormat,
+    rotationDeg,
+    hasAudio,
+    audioCodec,
+    audioSampleRate,
+    audioChannels,
+  };
+}
+
 function readBodyText(req: any): Promise<string> {
   return new Promise((resolveBody, rejectBody) => {
     const chunks: Buffer[] = [];
@@ -463,7 +718,16 @@ function agentBridgePreviewPlugin(): Plugin {
 
   const dispatchToBrowser = (command: string, params: Record<string, unknown>): Promise<BridgeRes> => {
     const requestId = `vite-bridge-${seq++}`;
-    const timeoutMs = command === "render_preview_clip" ? 45000 : 15000;
+    const timeoutMs =
+      command === "render_preview_clip"
+        ? 90000
+        : command === "render_strip" ||
+            command === "render_frame_at" ||
+            command === "project_apply_patch" ||
+            command === "project_open_file" ||
+            command === "render_audio_clip"
+          ? 30000
+          : 15000;
     return new Promise((resolveReply) => {
       const timer = setTimeout(() => {
         waiters.delete(requestId);
@@ -589,10 +853,93 @@ function agentBridgePreviewPlugin(): Plugin {
       }
     }
 
+    if (req.method === "POST" && path === "/__bridge/probe-media") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as { path?: string };
+        const fp = String(body.path ?? "").trim();
+        if (!fp) {
+          return sendJson(res, 400, { ok: false, error: "Missing path parameter" });
+        }
+        const result = await probeMediaFile(fp);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if ((req.method === "GET" || req.method === "HEAD") && path === "/api/media/file") {
+      const fp = (u.searchParams.get("path") ?? "").trim();
+      if (!fp) {
+        return sendJson(res, 400, { ok: false, error: "Missing path parameter" });
+      }
+      const mime = MEDIA_MIME_BY_EXT[extname(fp).toLowerCase()];
+      if (!mime) {
+        return sendJson(res, 403, { ok: false, error: "Only media file extensions are allowed on /api/media/file" });
+      }
+      if (!existsSync(fp) || !statSync(fp).isFile()) {
+        return sendJson(res, 404, { ok: false, error: `Media file not found: ${fp}` });
+      }
+      const totalLen = statSync(fp).size;
+      const rangeHdr = req.headers?.range;
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Content-Type", mime);
+
+      if (typeof rangeHdr === "string" && rangeHdr.trim()) {
+        const range = parseByteRange(rangeHdr, totalLen);
+        if (!range) {
+          res.statusCode = 416;
+          res.setHeader("Content-Range", `bytes */${totalLen}`);
+          res.setHeader("Content-Length", "0");
+          res.end();
+          return;
+        }
+        const [start, end] = range;
+        const len = end - start + 1;
+        res.statusCode = 206;
+        res.setHeader("Content-Range", `bytes ${start}-${end}/${totalLen}`);
+        res.setHeader("Content-Length", String(len));
+        if (req.method === "HEAD") {
+          res.end();
+          return;
+        }
+        const stream = createReadStream(fp, { start, end });
+        stream.on("error", () => {
+          if (!res.writableEnded) res.end();
+        });
+        stream.pipe(res);
+        return;
+      }
+
+      res.statusCode = 200;
+      res.setHeader("Content-Length", String(totalLen));
+      if (req.method === "HEAD") {
+        res.end();
+        return;
+      }
+      const stream = createReadStream(fp);
+      stream.on("error", () => {
+        if (!res.writableEnded) res.end();
+      });
+      stream.pipe(res);
+      return;
+    }
+
     if (req.method === "POST" && path === "/__bridge/render-audio") {
       try {
         const body = JSON.parse(await readBodyText(req)) as {
-          tracks?: Array<{ id: string; kind: string; file: string; startSec: number; durationSec: number; gain?: number }>;
+          tracks?: Array<{
+            id: string;
+            kind: string;
+            file: string;
+            startSec: number;
+            durationSec: number;
+            gain?: number;
+            sourceOffsetSec?: number;
+            playbackRate?: number;
+          }>;
           startSec?: number;
           endSec?: number;
           sampleRate?: number;
@@ -603,9 +950,20 @@ function agentBridgePreviewPlugin(): Plugin {
         const sr = Math.max(8000, Math.min(48000, Math.round(Number(body.sampleRate ?? 24000))));
         const dir = getInspectScratchDir();
         const outPath = join(dir, `audio-${Date.now()}-${Math.floor(Math.random() * 1000)}.wav`);
-        const overlapping = (body.tracks ?? []).filter(
-          (t) => t.file && existsSync(t.file) && t.startSec + Math.max(0.1, t.durationSec) > s0 && t.startSec < s1,
+        const candidateTracks = (body.tracks ?? []).filter(
+          (t) =>
+            t.file &&
+            Number(t.gain ?? 1) > 0.0001 &&
+            existsSync(t.file) &&
+            t.startSec + Math.max(0.05, t.durationSec) > s0 &&
+            t.startSec < s1,
         );
+        const overlapping: typeof candidateTracks = [];
+        for (const tr of candidateTracks) {
+          if (await hasAudioStream(tr.file)) {
+            overlapping.push(tr);
+          }
+        }
 
         if (overlapping.length === 0) {
           const wav = buildSilentWavBuffer(dur, sr);
@@ -630,14 +988,30 @@ function agentBridgePreviewPlugin(): Plugin {
         const activeTracks: string[] = [];
         overlapping.forEach((tr, idx) => {
           const inIdx = idx + 1;
-          ffArgs.push("-i", tr.file);
-          const trimStart = Math.max(0, s0 - tr.startSec);
-          const delayMs = Math.round(Math.max(0, tr.startSec - s0) * 1000);
-          const maxLen = Math.max(0.05, s1 - Math.max(s0, tr.startSec));
+          const winStart = Math.max(s0, tr.startSec);
+          const winEnd = Math.min(s1, tr.startSec + Math.max(0.05, tr.durationSec));
+          const outLen = Math.max(0.05, winEnd - winStart);
+          const rawRate = Number(tr.playbackRate ?? 1);
+          const rate = Number.isFinite(rawRate) ? Math.max(0.25, Math.min(4, rawRate)) : 1;
+          const srcStart = Math.max(0, Number(tr.sourceOffsetSec ?? 0)) + Math.max(0, winStart - tr.startSec) * rate;
+          const srcLen = Math.max(0.05, outLen * rate);
+          const delayMs = Math.round(Math.max(0, winStart - s0) * 1000);
           const gain = Math.max(0, Math.min(2, Number(tr.gain ?? 1)));
-          filters.push(
-            `[${inIdx}:a]aformat=sample_rates=${sr}:channel_layouts=mono,atrim=start=${trimStart.toFixed(3)}:duration=${maxLen.toFixed(3)},asetpts=PTS-STARTPTS,volume=${gain.toFixed(3)},adelay=${delayMs}|${delayMs}[t${inIdx}]`,
-          );
+          if (srcStart > 0.001) {
+            ffArgs.push("-ss", srcStart.toFixed(3));
+          }
+          ffArgs.push("-i", tr.file);
+          const chain = [
+            `[${inIdx}:a]aformat=sample_rates=${sr}:channel_layouts=mono`,
+            `atrim=duration=${srcLen.toFixed(3)}`,
+            "asetpts=PTS-STARTPTS",
+            ...buildAtempoFilters(rate),
+            `atrim=duration=${outLen.toFixed(3)}`,
+            "asetpts=PTS-STARTPTS",
+            `volume=${gain.toFixed(3)}`,
+            `adelay=${delayMs}|${delayMs}`,
+          ];
+          filters.push(`${chain.join(",")}[t${inIdx}]`);
           mixInputs.push(`[t${inIdx}]`);
           activeTracks.push(tr.id);
         });
@@ -755,6 +1129,19 @@ function agentBridgePreviewPlugin(): Plugin {
               whistles: [],
               silences: [],
               warnings: [`未找到磁盘音频文件: ${tr.file}`],
+            });
+            continue;
+          }
+          if (tr.kind === "video" && !(await hasAudioStream(tr.file))) {
+            out.push({
+              id: tr.id,
+              kind: tr.kind,
+              file: tr.file,
+              exists: true,
+              metrics: null,
+              whistles: [],
+              silences: [],
+              warnings: ["视频片段不含音轨（静音素材）"],
             });
             continue;
           }
@@ -1024,6 +1411,14 @@ function agentBridgePreviewPlugin(): Plugin {
     if (req.method === "POST" && path === "/api/project/open") {
       const body = JSON.parse((await readBodyText(req)) || "{}");
       const reply = await dispatchToBrowser("project_open_file", body);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/media/probe") {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : { ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}) };
+      const reply = await dispatchToBrowser("media_probe", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if (req.method === "GET" && path === "/api/layout") {

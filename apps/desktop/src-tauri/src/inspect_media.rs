@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent_bridge::decode_base64;
@@ -17,16 +20,46 @@ const MAX_INSPECT_FILES: usize = 24;
 #[serde(rename_all = "camelCase")]
 pub struct AudioSliceTrack {
     pub id: String,
-    pub kind: String, // "voice" | "bgm"
+    pub kind: String, // "voice" | "bgm" | "sfx" | "video"
     pub file: String,
     pub start_sec: f64,
     pub duration_sec: f64,
     #[serde(default = "default_gain")]
     pub gain: f64,
+    #[serde(default)]
+    pub source_offset_sec: f64,
+    #[serde(default = "default_playback_rate")]
+    pub playback_rate: f64,
 }
 
 fn default_gain() -> f64 {
     1.0
+}
+
+fn default_playback_rate() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaProbeResult {
+    pub path: String,
+    pub exists: bool,
+    pub bytes: u64,
+    pub format_name: Option<String>,
+    pub duration_sec: Option<f64>,
+    pub bitrate_kbps: Option<u64>,
+    pub has_video: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    pub video_codec: Option<String>,
+    pub pixel_format: Option<String>,
+    pub rotation_deg: i32,
+    pub has_audio: bool,
+    pub audio_codec: Option<String>,
+    pub audio_sample_rate: Option<u32>,
+    pub audio_channels: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -245,6 +278,292 @@ pub fn inspect_write_scratch_base64(
     })
 }
 
+pub fn build_atempo_filters(rate: f64) -> Vec<String> {
+    let mut r = if rate.is_finite() {
+        rate.clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
+    if (r - 1.0).abs() <= 0.001 {
+        return Vec::new();
+    }
+    let mut filters = Vec::new();
+    while r > 2.0 + 1e-6 {
+        filters.push("atempo=2.0".to_string());
+        r /= 2.0;
+    }
+    while r < 0.5 - 1e-6 {
+        filters.push("atempo=0.5".to_string());
+        r /= 0.5;
+    }
+    if (r - 1.0).abs() > 0.001 {
+        filters.push(format!("atempo={r:.4}"));
+    }
+    filters
+}
+
+fn parse_ffprobe_f64(val: Option<&Value>) -> Option<f64> {
+    let v = val?;
+    if let Some(n) = v.as_f64() {
+        return if n.is_finite() { Some(n) } else { None };
+    }
+    let s = v.as_str()?.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("N/A") {
+        return None;
+    }
+    s.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+fn parse_ffprobe_u64(val: Option<&Value>) -> Option<u64> {
+    let v = val?;
+    if let Some(n) = v.as_u64() {
+        return Some(n);
+    }
+    v.as_str()?.trim().parse::<u64>().ok()
+}
+
+fn parse_ffprobe_ratio(raw: Option<&str>) -> Option<f64> {
+    let s = raw?.trim();
+    if s.is_empty() || s == "0/0" {
+        return None;
+    }
+    let ratio = if let Some((a, b)) = s.split_once('/') {
+        let num = a.trim().parse::<f64>().ok()?;
+        let den = b.trim().parse::<f64>().ok()?;
+        if den <= 0.0 {
+            return None;
+        }
+        num / den
+    } else {
+        s.parse::<f64>().ok()?
+    };
+    if ratio.is_finite() && ratio > 0.0 {
+        Some((ratio * 1000.0).round() / 1000.0)
+    } else {
+        None
+    }
+}
+
+fn parse_stream_rotation(stream: &Value) -> i32 {
+    if let Some(rot) = parse_ffprobe_f64(stream.get("tags").and_then(|t| t.get("rotate"))) {
+        return rot.round() as i32;
+    }
+    if let Some(side_data) = stream.get("side_data_list").and_then(|v| v.as_array()) {
+        for item in side_data {
+            if let Some(rot) = parse_ffprobe_f64(item.get("rotation")) {
+                return rot.round() as i32;
+            }
+        }
+    }
+    0
+}
+
+pub fn probe_media_path(path: &str) -> Result<MediaProbeResult, String> {
+    let p = Path::new(path);
+    if !p.is_file() {
+        return Ok(MediaProbeResult {
+            path: path.to_string(),
+            exists: false,
+            bytes: 0,
+            format_name: None,
+            duration_sec: None,
+            bitrate_kbps: None,
+            has_video: false,
+            width: None,
+            height: None,
+            fps: None,
+            video_codec: None,
+            pixel_format: None,
+            rotation_deg: 0,
+            has_audio: false,
+            audio_codec: None,
+            audio_sample_rate: None,
+            audio_channels: None,
+        });
+    }
+
+    let bytes = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let output = crate::ffmpeg::ffprobe_command()?
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            path,
+        ])
+        .output()
+        .map_err(|e| format!("Failed to run ffprobe: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("ffprobe failed: {}", stderr.trim()));
+    }
+
+    let parsed: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Failed to parse ffprobe JSON: {e}"))?;
+    let format = parsed.get("format");
+    let format_name = format
+        .and_then(|f| f.get("format_name"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let mut duration_sec =
+        parse_ffprobe_f64(format.and_then(|f| f.get("duration"))).map(|d| (d * 1000.0).round() / 1000.0);
+    let bitrate_kbps =
+        parse_ffprobe_u64(format.and_then(|f| f.get("bit_rate"))).map(|b| b / 1000);
+
+    let streams = parsed
+        .get("streams")
+        .and_then(|v| v.as_array())
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+
+    let video_stream = streams
+        .iter()
+        .find(|s| {
+            s.get("codec_type").and_then(|v| v.as_str()) == Some("video")
+                && s.get("disposition")
+                    .and_then(|d| d.get("attached_pic"))
+                    .and_then(|v| v.as_i64())
+                    != Some(1)
+        })
+        .or_else(|| {
+            streams
+                .iter()
+                .find(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("video"))
+        });
+
+    let mut has_video = false;
+    let mut width = None;
+    let mut height = None;
+    let mut fps = None;
+    let mut video_codec = None;
+    let mut pixel_format = None;
+    let mut rotation_deg = 0;
+
+    if let Some(vs) = video_stream {
+        has_video = true;
+        let coded_w = parse_ffprobe_u64(vs.get("width")).map(|n| n as u32);
+        let coded_h = parse_ffprobe_u64(vs.get("height")).map(|n| n as u32);
+        rotation_deg = parse_stream_rotation(vs);
+        if rotation_deg.abs() % 180 == 90 {
+            width = coded_h;
+            height = coded_w;
+        } else {
+            width = coded_w;
+            height = coded_h;
+        }
+        fps = parse_ffprobe_ratio(vs.get("avg_frame_rate").and_then(|v| v.as_str()))
+            .or_else(|| parse_ffprobe_ratio(vs.get("r_frame_rate").and_then(|v| v.as_str())));
+        video_codec = vs
+            .get("codec_name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        pixel_format = vs
+            .get("pix_fmt")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        if duration_sec.is_none() {
+            duration_sec =
+                parse_ffprobe_f64(vs.get("duration")).map(|d| (d * 1000.0).round() / 1000.0);
+        }
+    }
+
+    let audio_stream = streams
+        .iter()
+        .find(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("audio"));
+    let mut has_audio = false;
+    let mut audio_codec = None;
+    let mut audio_sample_rate = None;
+    let mut audio_channels = None;
+
+    if let Some(aus) = audio_stream {
+        has_audio = true;
+        audio_codec = aus
+            .get("codec_name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        audio_sample_rate = parse_ffprobe_u64(aus.get("sample_rate")).map(|n| n as u32);
+        audio_channels = parse_ffprobe_u64(aus.get("channels")).map(|n| n as u32);
+        if duration_sec.is_none() {
+            duration_sec =
+                parse_ffprobe_f64(aus.get("duration")).map(|d| (d * 1000.0).round() / 1000.0);
+        }
+    }
+
+    Ok(MediaProbeResult {
+        path: path.to_string(),
+        exists: true,
+        bytes,
+        format_name,
+        duration_sec,
+        bitrate_kbps,
+        has_video,
+        width,
+        height,
+        fps,
+        video_codec,
+        pixel_format,
+        rotation_deg,
+        has_audio,
+        audio_codec,
+        audio_sample_rate,
+        audio_channels,
+    })
+}
+
+pub fn file_has_audio_stream(path: &str) -> bool {
+    let p = Path::new(path);
+    if !p.is_file() {
+        return false;
+    }
+    let meta = fs::metadata(p).ok();
+    let bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime_ms = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let cache_key = format!("{path}|{mtime_ms}|{bytes}");
+
+    static HAS_AUDIO_CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let cache = HAS_AUDIO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(&cached) = guard.get(&cache_key) {
+            return cached;
+        }
+    }
+
+    match probe_media_path(path) {
+        Ok(res) => {
+            if let Ok(mut guard) = cache.lock() {
+                if guard.len() > 256 {
+                    guard.clear();
+                }
+                guard.insert(cache_key, res.has_audio);
+            }
+            res.has_audio
+        }
+        Err(_) => {
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            matches!(
+                ext.as_str(),
+                "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus"
+            )
+        }
+    }
+}
+
+#[tauri::command]
+pub fn inspect_probe_media(path: String) -> Result<MediaProbeResult, String> {
+    probe_media_path(&path)
+}
+
 #[tauri::command]
 pub fn inspect_render_audio_clip(
     tracks: Vec<AudioSliceTrack>,
@@ -263,8 +582,13 @@ pub fn inspect_render_audio_clip(
     let overlapping: Vec<AudioSliceTrack> = tracks
         .into_iter()
         .filter(|t| {
-            let te = t.start_sec + t.duration_sec.max(0.1);
-            !t.file.trim().is_empty() && Path::new(&t.file).is_file() && te > s0 && t.start_sec < s1
+            let te = t.start_sec + t.duration_sec.max(0.05);
+            !t.file.trim().is_empty()
+                && t.gain > 0.0001
+                && Path::new(&t.file).is_file()
+                && te > s0
+                && t.start_sec < s1
+                && file_has_audio_stream(&t.file)
         })
         .collect();
 
@@ -297,16 +621,39 @@ pub fn inspect_render_audio_clip(
 
     for (idx, tr) in overlapping.iter().enumerate() {
         let input_idx = idx + 1;
-        args.push("-i".into());
-        args.push(tr.file.clone());
-        let trim_start = (s0 - tr.start_sec).max(0.0);
-        let delay_ms = ((tr.start_sec - s0).max(0.0) * 1000.0).round() as u64;
-        let max_len = (s1 - tr.start_sec.max(s0)).max(0.05);
+        let win_start = s0.max(tr.start_sec);
+        let win_end = s1.min(tr.start_sec + tr.duration_sec.max(0.05));
+        let out_len = (win_end - win_start).max(0.05);
+        let rate = if tr.playback_rate.is_finite() {
+            tr.playback_rate.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
+        let src_start = tr.source_offset_sec.max(0.0) + (win_start - tr.start_sec).max(0.0) * rate;
+        let src_len = (out_len * rate).max(0.05);
+        let delay_ms = ((win_start - s0).max(0.0) * 1000.0).round() as u64;
         let gain = tr.gain.clamp(0.0, 2.0);
         let label = format!("t{input_idx}");
-        filter_parts.push(format!(
-            "[{input_idx}:a]aformat=sample_rates={sr}:channel_layouts=mono,atrim=start={trim_start:.3}:duration={max_len:.3},asetpts=PTS-STARTPTS,volume={gain:.3},adelay={delay_ms}|{delay_ms}[{label}]"
-        ));
+
+        if src_start > 0.001 {
+            args.push("-ss".into());
+            args.push(format!("{src_start:.3}"));
+        }
+        args.push("-i".into());
+        args.push(tr.file.clone());
+
+        let mut chain = vec![
+            format!("[{input_idx}:a]aformat=sample_rates={sr}:channel_layouts=mono"),
+            format!("atrim=duration={src_len:.3}"),
+            "asetpts=PTS-STARTPTS".to_string(),
+        ];
+        chain.extend(build_atempo_filters(rate));
+        chain.push(format!("atrim=duration={out_len:.3}"));
+        chain.push("asetpts=PTS-STARTPTS".to_string());
+        chain.push(format!("volume={gain:.3}"));
+        chain.push(format!("adelay={delay_ms}|{delay_ms}"));
+        filter_parts.push(format!("{}[{label}]", chain.join(",")));
+
         mix_inputs.push(format!("[{label}]"));
         active_tracks.push(tr.id.clone());
     }
@@ -496,6 +843,19 @@ pub fn inspect_audio_tracks_qc(tracks: Vec<AudioSliceTrack>) -> Result<Vec<Track
             });
             continue;
         }
+        if tr.kind == "video" && !file_has_audio_stream(&tr.file) {
+            results.push(TrackAudioQcResult {
+                id: tr.id,
+                kind: tr.kind,
+                file: tr.file,
+                exists: true,
+                metrics: None,
+                whistles: vec![],
+                silences: vec![],
+                warnings: vec!["视频片段不含音轨（静音素材）".into()],
+            });
+            continue;
+        }
         match decode_audio_to_mono_pcm(&tr.file) {
             Ok((mono, sr)) => {
                 let metrics = analyze_pcm_metrics(&mono, sr);
@@ -587,5 +947,124 @@ mod tests {
         let remaining = fs::read_dir(&dir).unwrap().flatten().count();
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(remaining, 3);
+    }
+
+    #[test]
+    fn builds_chained_atempo_filters() {
+        assert!(build_atempo_filters(1.0).is_empty());
+        assert_eq!(build_atempo_filters(1.5), vec!["atempo=1.5000"]);
+        assert_eq!(
+            build_atempo_filters(4.0),
+            vec!["atempo=2.0", "atempo=2.0000"]
+        );
+        assert_eq!(
+            build_atempo_filters(0.25),
+            vec!["atempo=0.5", "atempo=0.5000"]
+        );
+    }
+
+    #[test]
+    fn probes_synthetic_mp4_and_slices_video_audio_safely() {
+        let dir = std::env::temp_dir().join(format!("pie-mp4-probe-test-{}", unique_stamp()));
+        fs::create_dir_all(&dir).unwrap();
+        let av_mp4 = dir.join("av.mp4");
+        let silent_mp4 = dir.join("silent.mp4");
+
+        let mk_av = crate::ffmpeg::ffmpeg_command()
+            .unwrap()
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=320x180:r=30:d=2.0",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=2.0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                av_mp4.to_string_lossy().as_ref(),
+            ])
+            .output()
+            .unwrap();
+        assert!(mk_av.status.success(), "ffmpeg av.mp4 failed");
+
+        let mk_silent = crate::ffmpeg::ffmpeg_command()
+            .unwrap()
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=320x180:r=30:d=1.0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-an",
+                silent_mp4.to_string_lossy().as_ref(),
+            ])
+            .output()
+            .unwrap();
+        assert!(mk_silent.status.success(), "ffmpeg silent.mp4 failed");
+
+        let missing = probe_media_path(dir.join("missing.mp4").to_string_lossy().as_ref()).unwrap();
+        assert!(!missing.exists);
+
+        let probed = probe_media_path(av_mp4.to_string_lossy().as_ref()).unwrap();
+        assert!(probed.exists);
+        assert!(probed.has_video);
+        assert!(probed.has_audio);
+        assert_eq!(probed.width, Some(320));
+        assert_eq!(probed.height, Some(180));
+        assert!(probed.duration_sec.unwrap_or(0.0) >= 1.8);
+
+        let probed_silent = probe_media_path(silent_mp4.to_string_lossy().as_ref()).unwrap();
+        assert!(probed_silent.has_video);
+        assert!(!probed_silent.has_audio);
+
+        let sliced = inspect_render_audio_clip(
+            vec![
+                AudioSliceTrack {
+                    id: "video:S01:vc_silent".into(),
+                    kind: "video".into(),
+                    file: silent_mp4.to_string_lossy().to_string(),
+                    start_sec: 0.0,
+                    duration_sec: 1.0,
+                    gain: 1.0,
+                    source_offset_sec: 0.0,
+                    playback_rate: 1.0,
+                },
+                AudioSliceTrack {
+                    id: "video:S01:vc_av".into(),
+                    kind: "video".into(),
+                    file: av_mp4.to_string_lossy().to_string(),
+                    start_sec: 0.2,
+                    duration_sec: 1.0,
+                    gain: 0.8,
+                    source_offset_sec: 0.5,
+                    playback_rate: 1.5,
+                },
+            ],
+            0.0,
+            1.5,
+            Some(24000),
+        )
+        .unwrap();
+        assert!(sliced.has_source_audio);
+        assert_eq!(sliced.active_tracks, vec!["video:S01:vc_av"]);
+        assert!(sliced.bytes > 44);
+
+        let _ = fs::remove_file(&sliced.file_path);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

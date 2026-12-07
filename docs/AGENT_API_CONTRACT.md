@@ -14,7 +14,7 @@
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
-- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 19 个工具）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 20 个工具）
 - **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
@@ -30,7 +30,7 @@
 
 ---
 
-## 3. 接口总览（19 项 MCP 工具 ↔ REST 路由）
+## 3. 接口总览（20 项 MCP 工具 ↔ REST 路由）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
@@ -54,10 +54,11 @@
 | `assets_create_local` | `POST /api/assets/local` | `{ manifest, files?: Array<{ name, content }> }`（兼容扁平 `{ id, name, kind, ... }`） | 在 `~/.pie-aicut/assets/local/<id>/` 创建跨项目可复用资产 |
 | `icons_search` | `GET /api/icons?q=&category=&style=&limit=15` | `q`（中英文关键词，如 `"芯片"` / `"cpu"` / `"战争"`）、`category`、`style`（`all\|stroke\|fill`）、`limit`（1–50） | **内置 1,641 枚 SVG 矢量图标检索**（Lucide 线性 ISC + CC0 实心徽章），仅返回精简 `{ id, category, style, pack, license }`，不占上下文 |
 | `sfx_search` | `GET /api/sfx?q=&category=&limit=15` | `q`（中英文关键词，如 `"转场"` / `"弹出"` / `"盖章"` / `"whoosh"`）、`category`（`transition\|ui\|accent\|documentary\|data`）、`limit` | **内置 42 组确定性 DSP 音效检索**（CC0-1.0），返回 `{ id, name, category, durationSec, defaultVolume, description }`，支持挂在卡片/贴纸/转场或字幕关键词打点 |
+| `media_probe` | `GET/POST /api/media/probe?path=` | `path`（本地绝对路径或相对当前工程目录的路径） | **输入素材探测（`ffprobe`）**：返回 `{ exists, bytes, formatName, durationSec, bitrateKbps, hasVideo, width, height, fps, videoCodec, pixelFormat, rotationDeg, hasAudio, audioCodec, audioSampleRate, audioChannels }` |
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 19 个工具的 JSON Schema
+- `tools/list` → 返回以上全部 20 个工具的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -86,6 +87,9 @@ type ProjectPatchOp =
   | { op: "delete_icon_sticker"; sceneId: string; stickerId: string }
   | { op: "upsert_sfx_event"; sceneId: string; event: { id: string; sfx: string /* 来自 sfx_search 的 ID 或外部音频路径 */; at: TimeAnchor /* 支持 sec / pct / 字幕 keyword 精准对齐 */; volume?: number; pitch?: number /* 0.5..2.0 */; durationSec?: number } }
   | { op: "delete_sfx_event"; sceneId: string; eventId: string }
+  | { op: "upsert_video_clip"; sceneId: string; clip: { id: string; file: string /* 本地 MP4/MOV 路径或 URL */; caption?: string; layout?: "fullscreen" | "pip-right" | "pip-left" | "split-right" | "split-left"; rect?: [number, number, number, number] /* 归一化 [x,y,w,h] */; fit?: "cover" | "contain" | "fill"; trimInSec?: number; playbackRate?: number /* 0.25..4 */; volume?: number /* 0..2 */; muted?: boolean; fadeSec?: number /* 0 为硬切 */; opacity?: number; from: TimeAnchor; to: TimeAnchor } }
+  | { op: "delete_video_clip"; sceneId: string; clipId: string }
+  | { op: "split_video_clip"; sceneId: string; clipId: string; atSec: number /* 场景局部时间（秒） */; newClipId?: string }
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown> }> }
   | { op: "set_project_theme"; theme: string | null; overrides?: Record<string, string | number | null> | null }
   | { op: "load_template"; template: string /* 如 "template-data-explainer" */ }
@@ -104,6 +108,7 @@ type MotionTemplate =
 - **卡片编排约定**：同一时刻一张主卡；`chapter-card` 居中为全屏章节页；`lower-third` 自动落在左下并避让字幕；竖屏工程的编辑包组件会自动切换为纵向布局。
 - **SVG 图标使用约定**：需要图标时**先调 `icons_search`**（支持中英文如 `q="芯片"`、`q="上涨"`、`style="fill"`），再将返回的 `id` 填入动效卡片 `card.icon` / `items[].icon`，或用 `upsert_icon_sticker` 自由摆放到画布任意坐标 `(x, y)`，避免手写复杂 SVG 路径。
 - **SFX 音效使用约定**：需要配音效时**先调 `sfx_search`**（如 `q="转场"`、`q="弹出"`、`q="盖章"`），优先将 `sfx` 直接挂在卡片 `card.sfx`、贴纸 `sticker.sfx` 或转场 `scene.transitionOut.sfx` 上（改时间轴自动跟随）；独立打点用 `upsert_sfx_event` 并支持 `{ keyword: "关键词" }` 字幕自动对齐。SFX 独立成轨，不触发 BGM 闪避，并自动混入 `render_preview_clip` / `render_audio_clip` 与离线导出。
+- **实拍 MP4 剪辑约定**：挂载或裁剪本地实拍 MP4 前，先调 `media_probe(path)` 探测总时长、显示宽高（已含旋转校正）、帧率及是否包含音轨；再用 `upsert_video_clip` 设定 `trimInSec`、`from`/`to`、`layout`（全屏硬切推荐 `layout="fullscreen"` 与 `fadeSec=0`）、`fit`、`playbackRate`、`volume`/`muted`，需要切分时调用 `split_video_clip`（自动按 `playbackRate` 换算后半段 `trimInSec`）或 `delete_video_clip` 删除废片；完成后可用 `render_frame_at`、`render_strip`、`render_preview_clip`（含实拍原声混音）与 `render_audio_clip` 核验画面和声音。
 
 ### 常用内置转场 & 特效资产 URI（可通过 `assets_list` 动态查最新参数）
 - **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`、`transition-whip-pan`、`transition-slide-up`、`transition-ink-wash`

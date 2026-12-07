@@ -1,10 +1,10 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
@@ -121,6 +121,8 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/assets/local",
             "GET /api/icons?q=&category=&style=&limit=15",
             "GET /api/sfx?q=&category=&limit=15",
+            "GET /api/media/probe?path=",
+            "GET /api/media/file?path=",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -183,7 +185,17 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
         };
     }
 
-    match rx.recv_timeout(Duration::from_secs(15)) {
+    let timeout_secs = match command {
+        "render_preview_clip" => 90,
+        "render_strip"
+        | "render_frame_at"
+        | "project_apply_patch"
+        | "project_open_file"
+        | "render_audio_clip" => 30,
+        _ => 15,
+    };
+
+    match rx.recv_timeout(Duration::from_secs(timeout_secs)) {
         Ok(reply) => reply,
         Err(_) => {
             if let Ok(mut map) = pending_map().lock() {
@@ -240,6 +252,7 @@ where
     let path_and_query = parts.next().unwrap_or("/");
 
     let mut content_len: usize = 0;
+    let mut range_header: Option<String> = None;
     let mut line = String::new();
     while reader.read_line(&mut line).unwrap_or(0) > 0 {
         let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
@@ -249,9 +262,22 @@ where
         if let Some((k, v)) = trimmed.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
                 content_len = v.trim().parse().unwrap_or(0);
+            } else if k.trim().eq_ignore_ascii_case("range") {
+                range_header = Some(v.trim().to_string());
             }
         }
         line.clear();
+    }
+
+    let (req_path, req_query) = path_and_query
+        .split_once('?')
+        .unwrap_or((path_and_query, ""));
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD"))
+        && req_path == "/api/media/file"
+    {
+        serve_media_file(&mut stream, method, req_query, range_header.as_deref());
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        return;
     }
 
     let mut body = vec![0u8; content_len.min(16 * 1024 * 1024)];
@@ -260,11 +286,13 @@ where
             &mut stream,
             json_out(400, "Bad Request", json!({ "ok": false, "error": "Incomplete body" })),
         );
+        let _ = stream.shutdown(std::net::Shutdown::Write);
         return;
     }
 
     let out = handle_http_request(method, path_and_query, &body, &dispatch);
     let _ = write_http_response(&mut stream, out);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 fn write_http_response(stream: &mut TcpStream, out: HttpOut) -> std::io::Result<()> {
@@ -287,6 +315,179 @@ fn json_out(status_code: u16, status_text: &'static str, value: Value) -> HttpOu
         content_type: "application/json; charset=utf-8",
         body: serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
     }
+}
+
+fn media_mime_for_path(path: &Path) -> Option<&'static str> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "mp4" | "m4v" => Some("video/mp4"),
+        "mov" => Some("video/quicktime"),
+        "webm" => Some("video/webm"),
+        "mkv" => Some("video/x-matroska"),
+        "avi" => Some("video/x-msvideo"),
+        "mp3" => Some("audio/mpeg"),
+        "wav" => Some("audio/wav"),
+        "m4a" | "aac" => Some("audio/mp4"),
+        "flac" => Some("audio/flac"),
+        "ogg" => Some("audio/ogg"),
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn parse_byte_range(header: &str, total_len: u64) -> Result<(u64, u64), ()> {
+    if total_len == 0 {
+        return Err(());
+    }
+    let trimmed = header.trim();
+    if trimmed.len() < 6 || !trimmed[..6].eq_ignore_ascii_case("bytes=") {
+        return Err(());
+    }
+    let spec = trimmed[6..].split(',').next().unwrap_or("").trim();
+    let (start_s, end_s) = spec.split_once('-').ok_or(())?;
+    let start_t = start_s.trim();
+    let end_t = end_s.trim();
+    if start_t.is_empty() {
+        if end_t.is_empty() {
+            return Err(());
+        }
+        let suffix: u64 = end_t.parse().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        let start = total_len.saturating_sub(suffix);
+        return Ok((start, total_len - 1));
+    }
+    let start: u64 = start_t.parse().map_err(|_| ())?;
+    if start >= total_len {
+        return Err(());
+    }
+    let end = if end_t.is_empty() {
+        total_len - 1
+    } else {
+        end_t.parse::<u64>().map_err(|_| ())?.min(total_len - 1)
+    };
+    if end < start {
+        return Err(());
+    }
+    Ok((start, end))
+}
+
+fn is_benign_stream_err(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+    )
+}
+
+fn serve_media_file(
+    stream: &mut TcpStream,
+    method: &str,
+    query_str: &str,
+    range_header: Option<&str>,
+) {
+    let q = parse_query(query_str);
+    let raw_path = q.get("path").map(|s| s.trim()).unwrap_or("");
+    if raw_path.is_empty() {
+        let _ = write_http_response(
+            stream,
+            json_out(400, "Bad Request", json!({ "ok": false, "error": "Missing path parameter" })),
+        );
+        return;
+    }
+
+    let file_path = Path::new(raw_path);
+    let Some(mime) = media_mime_for_path(file_path) else {
+        let _ = write_http_response(
+            stream,
+            json_out(
+                403,
+                "Forbidden",
+                json!({ "ok": false, "error": "Only media file extensions are allowed on /api/media/file" }),
+            ),
+        );
+        return;
+    };
+
+    if !file_path.is_file() {
+        let _ = write_http_response(
+            stream,
+            json_out(
+                404,
+                "Not Found",
+                json!({ "ok": false, "error": format!("Media file not found: {raw_path}") }),
+            ),
+        );
+        return;
+    }
+
+    let mut file = match File::open(file_path) {
+        Ok(f) => f,
+        Err(err) => {
+            let _ = write_http_response(
+                stream,
+                json_out(500, "Internal Server Error", json!({ "ok": false, "error": err.to_string() })),
+            );
+            return;
+        }
+    };
+    let total_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let is_head = method.eq_ignore_ascii_case("HEAD");
+
+    if let Some(rh) = range_header {
+        match parse_byte_range(rh, total_len) {
+            Ok((start, end)) => {
+                let len = end - start + 1;
+                let header = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total_len}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                );
+                if stream.write_all(header.as_bytes()).is_err() {
+                    return;
+                }
+                if !is_head {
+                    if file.seek(SeekFrom::Start(start)).is_ok() {
+                        let mut limited = file.take(len);
+                        if let Err(e) = std::io::copy(&mut limited, stream) {
+                            if !is_benign_stream_err(&e) {
+                                eprintln!("[agent_bridge] media range stream error: {e}");
+                            }
+                        }
+                    }
+                }
+                let _ = stream.flush();
+                return;
+            }
+            Err(()) => {
+                let header = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.flush();
+                return;
+            }
+        }
+    }
+
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {total_len}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(header.as_bytes()).is_err() {
+        return;
+    }
+    if !is_head {
+        if let Err(e) = std::io::copy(&mut file, stream) {
+            if !is_benign_stream_err(&e) {
+                eprintln!("[agent_bridge] media stream error: {e}");
+            }
+        }
+    }
+    let _ = stream.flush();
 }
 
 fn parse_query(query: &str) -> HashMap<String, String> {
@@ -517,6 +718,17 @@ pub fn mcp_tools_schema() -> Value {
                     "category": { "type": "string", "enum": ["transition", "ui", "accent", "documentary", "data"] },
                     "limit": { "type": "number", "minimum": 1, "maximum": 50, "default": 15 }
                 }
+            }
+        },
+        {
+            "name": "media_probe",
+            "description": "Probe a local MP4/MOV/audio/image file via ffprobe to inspect durationSec, display width/height, fps, codecs, rotation, and whether an audio stream is present before cutting or inserting `videoClips`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path or path relative to the active project directory" }
+                },
+                "required": ["path"]
             }
         },
         {
@@ -923,6 +1135,21 @@ where
         return rest_reply(dispatch("project_open_file", params));
     }
 
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/probe"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            if let Some(p) = q.get("path").filter(|s| !s.is_empty()) {
+                m.insert("path".to_string(), json!(p));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_probe", params));
+    }
+
     if method.eq_ignore_ascii_case("GET") && path == "/api/layout" {
         let mut p = serde_json::Map::new();
         if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
@@ -1090,7 +1317,94 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 20);
+        assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
+        assert!(tools.iter().any(|t| t["name"] == "media_probe"));
+    }
+
+    #[test]
+    fn streams_media_file_with_range_and_rejects_non_media() {
+        let dir = std::env::temp_dir().join(format!("pie-media-http-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mp4_path = dir.join("clip.mp4");
+        let txt_path = dir.join("secret.txt");
+        let payload = b"0123456789ABCDEF";
+        fs::write(&mp4_path, payload).unwrap();
+        fs::write(&txt_path, b"secret").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = thread::spawn(move || {
+            for _ in 0..3 {
+                let (stream, _) = listener.accept().unwrap();
+                serve_connection(stream, |_cmd, _p| BridgeReply {
+                    ok: true,
+                    data: json!({}),
+                    error: None,
+                });
+            }
+        });
+
+        let mp4_encoded = mp4_path.to_string_lossy().replace(' ', "%20");
+        let txt_encoded = txt_path.to_string_lossy().replace(' ', "%20");
+
+        let mut s1 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        let req1 = format!(
+            "GET /api/media/file?path={mp4_encoded} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=2-7\r\nConnection: close\r\n\r\n"
+        );
+        s1.write_all(req1.as_bytes()).unwrap();
+        let mut resp1 = Vec::new();
+        s1.read_to_end(&mut resp1).unwrap();
+        let split1 = resp1.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let hdr1 = std::str::from_utf8(&resp1[..split1]).unwrap();
+        let body1 = &resp1[split1 + 4..];
+        assert!(hdr1.contains("206 Partial Content"));
+        assert!(hdr1.contains("Content-Range: bytes 2-7/16"));
+        assert!(hdr1.contains("Accept-Ranges: bytes"));
+        assert!(hdr1.contains("Access-Control-Allow-Origin: *"));
+        assert_eq!(body1, b"234567");
+
+        let mut s2 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        let req2 = format!(
+            "GET /api/media/file?path={txt_encoded} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        );
+        s2.write_all(req2.as_bytes()).unwrap();
+        let mut resp2 = String::new();
+        s2.read_to_string(&mut resp2).unwrap();
+        assert!(resp2.contains("403 Forbidden"));
+
+        let mut s3 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        let req3 = format!(
+            "GET /api/media/file?path={mp4_encoded} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=99-120\r\nConnection: close\r\n\r\n"
+        );
+        s3.write_all(req3.as_bytes()).unwrap();
+        let mut resp3 = String::new();
+        s3.read_to_string(&mut resp3).unwrap();
+        assert!(resp3.contains("416 Range Not Satisfiable"));
+
+        srv.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatches_media_probe_rest_route() {
+        let out = handle_http_request(
+            "GET",
+            "/api/media/probe?path=D%3A%2Ffootage%2Fclip.mp4",
+            b"",
+            &|cmd, params| {
+                assert_eq!(cmd, "media_probe");
+                assert_eq!(params["path"], "D:/footage/clip.mp4");
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "exists": true, "durationSec": 6.0 }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(out.status_code, 200);
+        let body: Value = serde_json::from_slice(&out.body).unwrap();
+        assert_eq!(body["exists"], true);
     }
 
     #[test]

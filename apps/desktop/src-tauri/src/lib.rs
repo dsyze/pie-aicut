@@ -135,6 +135,7 @@ pub fn run() {
             assets::assets_install_remote,
             assets::assets_delete_installed,
             inspect_media::inspect_write_scratch_base64,
+            inspect_media::inspect_probe_media,
             inspect_media::inspect_render_audio_clip,
             inspect_media::inspect_encode_preview_clip,
             inspect_media::inspect_audio_tracks_qc,

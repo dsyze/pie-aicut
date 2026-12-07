@@ -179,6 +179,69 @@ pub fn ffmpeg_command() -> Result<Command, String> {
     Ok(build_command(&bin))
 }
 
+fn ffprobe_binary_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "ffprobe.exe"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "ffprobe"
+    }
+}
+
+/// Resolve an executable FFprobe binary path, caching successful lookups.
+pub fn resolve_ffprobe_path() -> Option<PathBuf> {
+    static CACHED: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(path) = CACHED.get() {
+        return Some(path.clone());
+    }
+
+    let mut candidates = Vec::new();
+    if let Some(explicit) = std::env::var_os("PIE_AICUT_FFPROBE") {
+        let p = PathBuf::from(explicit);
+        if !p.as_os_str().is_empty() {
+            candidates.push(p);
+        }
+    }
+    if let Some(ffmpeg_bin) = resolve_ffmpeg_path() {
+        if let Some(dir) = ffmpeg_bin.parent() {
+            if !dir.as_os_str().is_empty() {
+                candidates.push(dir.join(ffprobe_binary_name()));
+            }
+        }
+    }
+    candidates.push(PathBuf::from("ffprobe"));
+    for c in candidate_ffmpeg_paths() {
+        if let Some(name) = c.file_name().and_then(|n| n.to_str()) {
+            if name.eq_ignore_ascii_case("ffmpeg.exe") {
+                candidates.push(c.with_file_name("ffprobe.exe"));
+            } else if name.eq_ignore_ascii_case("ffmpeg") {
+                candidates.push(c.with_file_name("ffprobe"));
+            }
+        }
+    }
+
+    for candidate in candidates {
+        if is_executable_ffmpeg(&candidate) {
+            let _ = CACHED.set(candidate.clone());
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Create a `Command` bound to the resolved FFprobe binary (with `CREATE_NO_WINDOW` on Windows).
+pub fn ffprobe_command() -> Result<Command, String> {
+    let bin = resolve_ffprobe_path().ok_or_else(|| {
+        format!(
+            "未检测到 FFprobe（通常随 FFmpeg 一同安装）。{}",
+            install_hint_message()
+        )
+    })?;
+    Ok(build_command(&bin))
+}
+
 fn is_hardware_encoder(enc: &str) -> bool {
     matches!(
         enc,
@@ -297,6 +360,7 @@ mod tests {
         if caps.available {
             assert!(ENCODER_PRIORITY.contains(&caps.preferred_encoder.as_str()));
             assert!(caps.binary_path.is_some());
+            assert!(resolve_ffprobe_path().is_some());
         } else {
             assert!(caps.install_hint.is_some());
         }

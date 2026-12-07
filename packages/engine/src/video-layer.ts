@@ -1,5 +1,7 @@
 import type { MappieProject, VideoClipOverlay } from "@mappie/schema";
 
+export type VideoUrlResolver = string | ((file: string) => string);
+
 export interface ActiveVideoClip {
   clip: VideoClipOverlay;
   mediaTimeSec: number;
@@ -21,16 +23,64 @@ export interface RenderedVideoBounds {
 
 const SANS_FONT = `"Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif`;
 
-export class VideoLayerManager {
-  private videos = new Map<string, HTMLVideoElement>();
+function resolveMediaUrl(file: string, urlResolver: VideoUrlResolver): string {
+  if (typeof urlResolver === "function") {
+    return urlResolver(file);
+  }
+  const prefix = urlResolver.replace(/\/+$/, "");
+  if (
+    file.startsWith("http") ||
+    file.startsWith("/") ||
+    file.startsWith("blob:") ||
+    file.startsWith("data:") ||
+    !prefix
+  ) {
+    return file;
+  }
+  return `${prefix}/${file}`;
+}
 
-  async preload(project: MappieProject, baseUrl = ""): Promise<void> {
+function clampVideoTargetSec(video: HTMLVideoElement, mediaTimeSec: number): number {
+  const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+  const maxSec = Number.isFinite(dur) ? Math.max(0, dur - 0.02) : mediaTimeSec;
+  return Math.max(0, Math.min(mediaTimeSec, maxSec));
+}
+
+function teardownVideoElement(video: HTMLVideoElement): void {
+  try {
+    video.pause();
+  } catch {
+    // ignore
+  }
+  video.removeAttribute("src");
+  try {
+    video.load();
+  } catch {
+    // ignore
+  }
+}
+
+export class VideoLayerManager {
+  private videos = new Map<string, { video: HTMLVideoElement; url: string }>();
+  private onFrameReady: (() => void) | null = null;
+
+  setOnFrameReady(cb: (() => void) | null): void {
+    this.onFrameReady = cb;
+  }
+
+  async preload(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
     if (typeof document === "undefined") return;
-    const prefix = baseUrl.replace(/\/+$/, "");
     const clips: VideoClipOverlay[] = [];
     for (const s of project.scenes) {
       for (const vc of s.videoClips ?? []) {
         clips.push(vc);
+      }
+    }
+    const activeIds = new Set(clips.map((c) => c.id));
+    for (const [id, entry] of this.videos.entries()) {
+      if (!activeIds.has(id)) {
+        teardownVideoElement(entry.video);
+        this.videos.delete(id);
       }
     }
     if (clips.length === 0) return;
@@ -39,35 +89,186 @@ export class VideoLayerManager {
       clips.map(
         (vc) =>
           new Promise<void>((resolve) => {
-            if (this.videos.has(vc.id)) {
+            const url = resolveMediaUrl(vc.file, urlResolver);
+            const existing = this.videos.get(vc.id);
+            if (existing && existing.url === url && existing.video.error == null && existing.video.readyState >= 2) {
               resolve();
               return;
             }
-            const url =
-              vc.file.startsWith("http") || vc.file.startsWith("/") || !prefix
-                ? vc.file
-                : `${prefix}/${vc.file}`;
+            if (existing) {
+              teardownVideoElement(existing.video);
+              this.videos.delete(vc.id);
+            }
+
             const video = document.createElement("video");
             video.muted = true;
             video.playsInline = true;
             video.preload = "auto";
             video.crossOrigin = "anonymous";
 
-            const timer = window.setTimeout(() => resolve(), 2500);
-            const done = () => {
+            let settled = false;
+            const cleanup = () => {
               window.clearTimeout(timer);
-              this.videos.set(vc.id, video);
+              video.removeEventListener("loadeddata", onLoaded);
+              video.removeEventListener("canplay", onLoaded);
+              video.removeEventListener("error", onError);
+            };
+            const onLoaded = () => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              this.videos.set(vc.id, { video, url });
               resolve();
             };
-            video.onloadeddata = done;
-            video.onerror = () => {
-              window.clearTimeout(timer);
+            const onError = () => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              teardownVideoElement(video);
               resolve();
             };
+            const timer = window.setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              if (video.readyState >= 2 && video.videoWidth > 0) {
+                this.videos.set(vc.id, { video, url });
+              } else {
+                teardownVideoElement(video);
+              }
+              resolve();
+            }, 8000);
+
+            video.addEventListener("loadeddata", onLoaded);
+            video.addEventListener("canplay", onLoaded);
+            video.addEventListener("error", onError);
             video.src = url;
           }),
       ),
     );
+  }
+
+  async seekActiveVideos(clips: readonly ActiveVideoClip[], timeoutMs = 2000): Promise<void> {
+    if (typeof window === "undefined" || clips.length === 0) return;
+    await Promise.all(
+      clips.map(
+        (active) =>
+          new Promise<void>((resolve) => {
+            const entry = this.videos.get(active.clip.id);
+            if (!entry) {
+              resolve();
+              return;
+            }
+            const { video } = entry;
+            if (video.readyState < 1 || video.error) {
+              resolve();
+              return;
+            }
+            if (!video.paused) {
+              try {
+                video.pause();
+              } catch {
+                // ignore
+              }
+            }
+            video.muted = true;
+            const targetSec = clampVideoTargetSec(video, active.mediaTimeSec);
+            if (Math.abs(video.currentTime - targetSec) <= 0.015 && video.readyState >= 2 && !video.seeking) {
+              resolve();
+              return;
+            }
+
+            let settled = false;
+            const cleanup = () => {
+              window.clearTimeout(timer);
+              video.removeEventListener("seeked", done);
+              video.removeEventListener("error", done);
+            };
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve();
+            };
+            const timer = window.setTimeout(done, timeoutMs);
+            video.addEventListener("seeked", done);
+            video.addEventListener("error", done);
+            try {
+              video.currentTime = targetSec;
+            } catch {
+              done();
+            }
+          }),
+      ),
+    );
+  }
+
+  syncPlayback(clips: readonly ActiveVideoClip[], playing: boolean, speedMultiplier = 1): void {
+    if (!playing) {
+      for (const entry of this.videos.values()) {
+        if (!entry.video.paused) {
+          try {
+            entry.video.pause();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return;
+    }
+
+    const activeMap = new Map<string, ActiveVideoClip>();
+    for (const c of clips) {
+      activeMap.set(c.clip.id, c);
+    }
+
+    for (const [id, entry] of this.videos.entries()) {
+      const active = activeMap.get(id);
+      const { video } = entry;
+      if (!active) {
+        if (!video.paused) {
+          try {
+            video.pause();
+          } catch {
+            // ignore
+          }
+        }
+        continue;
+      }
+      if (video.readyState < 2 || video.error) continue;
+
+      const rate = Math.max(0.25, Math.min(4, (active.clip.playbackRate ?? 1) * speedMultiplier));
+      if (Math.abs(video.playbackRate - rate) > 0.01) {
+        try {
+          video.playbackRate = rate;
+        } catch {
+          // ignore unsupported rate
+        }
+      }
+
+      const wantMuted = Boolean(active.clip.muted) || (active.clip.volume ?? 1) <= 0.001;
+      video.muted = wantMuted;
+      if (!wantMuted) {
+        video.volume = Math.max(0, Math.min(1, active.clip.volume ?? 1));
+      }
+
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+      const targetSec = clampVideoTargetSec(video, active.mediaTimeSec);
+      if (Math.abs(video.currentTime - targetSec) > 0.25 && !video.seeking) {
+        try {
+          video.currentTime = targetSec;
+        } catch {
+          // ignore
+        }
+      }
+
+      if (video.paused && (!Number.isFinite(dur) || targetSec < dur - 0.04)) {
+        void video.play().catch(() => {
+          video.muted = true;
+          return video.play().catch(() => {});
+        });
+      }
+    }
   }
 
   drawClips(
@@ -91,7 +292,12 @@ export class VideoLayerManager {
       const padX = Math.round(48 * scale);
       const padBottom = Math.round(height > width ? height * 0.22 : 126 * scale);
 
-      if (clip.layout === "pip-right") {
+      if (clip.rect) {
+        rx = Math.round(clip.rect[0] * width);
+        ry = Math.round(clip.rect[1] * height);
+        rw = Math.max(2, Math.round(clip.rect[2] * width));
+        rh = Math.max(2, Math.round(clip.rect[3] * height));
+      } else if (clip.layout === "pip-right") {
         rw = Math.round(460 * scale);
         rh = Math.round(280 * scale);
         rx = width - padX - rw;
@@ -105,6 +311,11 @@ export class VideoLayerManager {
         rw = Math.round(width * 0.44);
         rh = Math.round(height - 180 * scale);
         rx = width - padX - rw;
+        ry = Math.round(54 * scale);
+      } else if (clip.layout === "split-left") {
+        rw = Math.round(width * 0.44);
+        rh = Math.round(height - 180 * scale);
+        rx = padX;
         ry = Math.round(54 * scale);
       }
 
@@ -123,16 +334,59 @@ export class VideoLayerManager {
       ctx.save();
       ctx.globalAlpha = opacity * clip.opacity;
 
-      const video = this.videos.get(clip.id);
+      const entry = this.videos.get(clip.id);
+      const video = entry?.video;
       if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-        if (Math.abs(video.currentTime - mediaTimeSec) > 0.12) {
+        const targetSec = clampVideoTargetSec(video, mediaTimeSec);
+        if (video.paused && !video.seeking && Math.abs(video.currentTime - targetSec) > 0.04) {
+          const notifyReady = () => {
+            video.removeEventListener("seeked", notifyReady);
+            this.onFrameReady?.();
+          };
+          video.addEventListener("seeked", notifyReady, { once: true });
           try {
-            video.currentTime = Math.max(0, mediaTimeSec);
+            video.currentTime = targetSec;
           } catch {
-            // Ignore unseekable streams during rapid scrubbing
+            video.removeEventListener("seeked", notifyReady);
           }
         }
-        ctx.drawImage(video, rx, ry, rw, rh);
+
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const fit = clip.fit ?? "cover";
+        if (fit === "fill") {
+          ctx.drawImage(video, rx, ry, rw, rh);
+        } else if (fit === "contain") {
+          ctx.fillStyle = "#080c12";
+          ctx.fillRect(rx, ry, rw, rh);
+          const srcAspect = vw / Math.max(1, vh);
+          const dstAspect = rw / Math.max(1, rh);
+          let dw = rw;
+          let dh = rh;
+          if (srcAspect > dstAspect) {
+            dh = Math.round(rw / srcAspect);
+          } else {
+            dw = Math.round(rh * srcAspect);
+          }
+          const dx = rx + Math.round((rw - dw) * 0.5);
+          const dy = ry + Math.round((rh - dh) * 0.5);
+          ctx.drawImage(video, dx, dy, dw, dh);
+        } else {
+          const srcAspect = vw / Math.max(1, vh);
+          const dstAspect = rw / Math.max(1, rh);
+          let sx = 0;
+          let sy = 0;
+          let sw = vw;
+          let sh = vh;
+          if (srcAspect > dstAspect) {
+            sw = vh * dstAspect;
+            sx = (vw - sw) * 0.5;
+          } else {
+            sh = vw / dstAspect;
+            sy = (vh - sh) * 0.5;
+          }
+          ctx.drawImage(video, sx, sy, sw, sh, rx, ry, rw, rh);
+        }
       } else {
         // Stylized VideoLayer preview frame when no external MP4 is attached yet
         ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
@@ -163,7 +417,8 @@ export class VideoLayerManager {
         ctx.fillText(`t = ${mediaTimeSec.toFixed(2)}s`, rx + 16 * scale, ry + 84 * scale);
       }
 
-      if (clip.layout !== "fullscreen") {
+      const isFullscreen = clip.layout === "fullscreen" && !clip.rect;
+      if (!isFullscreen) {
         if (clip.caption) {
           const barH = Math.round(32 * scale);
           ctx.fillStyle = "rgba(8, 12, 18, 0.82)";
@@ -185,8 +440,8 @@ export class VideoLayerManager {
   }
 
   dispose(): void {
-    for (const v of this.videos.values()) {
-      v.src = "";
+    for (const entry of this.videos.values()) {
+      teardownVideoElement(entry.video);
     }
     this.videos.clear();
   }

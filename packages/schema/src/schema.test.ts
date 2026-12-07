@@ -5,6 +5,7 @@ import {
   findSceneAtTime,
   MappieProjectSchema,
   resolveTimeAnchor,
+  VideoClipOverlaySchema,
 } from "./index.js";
 
 describe("@mappie/schema", () => {
@@ -51,5 +52,70 @@ describe("@mappie/schema", () => {
     expect(parsed.places[0]!.labelOffset).toBe("top");
     expect(parsed.scenes[0]!.camera916).toHaveLength(1);
     expect(parsed.scenes[0]!.camera916![0]!.widthKm).toBe(900);
+  });
+
+  it("validates VideoClipOverlay defaults, real-shot editing fields, and rejects invalid bounds", () => {
+    const legacy = VideoClipOverlaySchema.parse({
+      id: "vc1",
+      file: "broll.mp4",
+      from: { sec: 0 },
+      to: { sec: 4 },
+    });
+    expect(legacy.layout).toBe("pip-right");
+    expect(legacy.fit).toBe("cover");
+    expect(legacy.trimInSec).toBe(0);
+    expect(legacy.playbackRate).toBe(1);
+    expect(legacy.volume).toBe(1);
+    expect(legacy.muted).toBe(false);
+    expect(legacy.fadeSec).toBeUndefined();
+
+    const custom = VideoClipOverlaySchema.parse({
+      id: "vc2",
+      file: "E:/footage/interview.mp4",
+      layout: "split-left",
+      rect: [0.05, 0.1, 0.45, 0.8],
+      fit: "contain",
+      trimInSec: 12.5,
+      playbackRate: 1.5,
+      volume: 1.2,
+      muted: true,
+      fadeSec: 0,
+      opacity: 0.9,
+      from: { sec: 1 },
+      to: { sec: 5 },
+    });
+    expect(custom.layout).toBe("split-left");
+    expect(custom.rect).toEqual([0.05, 0.1, 0.45, 0.8]);
+    expect(custom.fit).toBe("contain");
+    expect(custom.playbackRate).toBe(1.5);
+    expect(custom.fadeSec).toBe(0);
+
+    expect(() =>
+      VideoClipOverlaySchema.parse({
+        id: "bad-rate",
+        file: "a.mp4",
+        playbackRate: 10,
+        from: { sec: 0 },
+        to: { sec: 2 },
+      }),
+    ).toThrow();
+    expect(() =>
+      VideoClipOverlaySchema.parse({
+        id: "bad-vol",
+        file: "a.mp4",
+        volume: -0.5,
+        from: { sec: 0 },
+        to: { sec: 2 },
+      }),
+    ).toThrow();
+    expect(() =>
+      VideoClipOverlaySchema.parse({
+        id: "bad-trim",
+        file: "a.mp4",
+        trimInSec: -1,
+        from: { sec: 0 },
+        to: { sec: 2 },
+      }),
+    ).toThrow();
   });
 });

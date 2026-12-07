@@ -96,6 +96,15 @@ export interface SfxClipSpec {
   gain?: number;
 }
 
+export interface VideoAudioClipSpec {
+  file: string;
+  startSec: number;
+  durationSec: number;
+  sourceOffsetSec?: number;
+  playbackRate?: number;
+  gain?: number;
+}
+
 export interface AudioMixConfig {
   videoPath: string;
   outPath: string;
@@ -104,6 +113,7 @@ export interface AudioMixConfig {
   voiceClips: VoiceClipSpec[];
   bgm?: BgmSpec;
   sfxClips?: SfxClipSpec[];
+  videoAudioClips?: VideoAudioClipSpec[];
   targetLufs?: number;
   truePeakDb?: number;
 }
@@ -347,11 +357,33 @@ export async function tauriDeleteInstalledAsset(
 
 export interface AudioSliceTrackDto {
   id: string;
-  kind: "voice" | "bgm" | "sfx";
+  kind: "voice" | "bgm" | "sfx" | "video";
   file: string;
   startSec: number;
   durationSec: number;
   gain?: number;
+  sourceOffsetSec?: number;
+  playbackRate?: number;
+}
+
+export interface MediaProbeResultDto {
+  path: string;
+  exists: boolean;
+  bytes: number;
+  formatName: string | null;
+  durationSec: number | null;
+  bitrateKbps: number | null;
+  hasVideo: boolean;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  videoCodec: string | null;
+  pixelFormat: string | null;
+  rotationDeg: number;
+  hasAudio: boolean;
+  audioCodec: string | null;
+  audioSampleRate: number | null;
+  audioChannels: number | null;
 }
 
 export interface ScratchFileResultDto {
@@ -505,5 +537,18 @@ export async function inspectAudioTracksQc(
     body: JSON.stringify({ tracks }),
   });
   if (!resp.ok) throw new Error(`audio-qc failed: ${await resp.text()}`);
+  return resp.json();
+}
+
+export async function inspectProbeMedia(path: string): Promise<MediaProbeResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<MediaProbeResultDto>("inspect_probe_media", { path });
+  }
+  const resp = await fetch("/__bridge/probe-media", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!resp.ok) throw new Error(`probe-media failed: ${await resp.text()}`);
   return resp.json();
 }

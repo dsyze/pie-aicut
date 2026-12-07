@@ -6,6 +6,7 @@ import {
   findSceneAtTime,
   MappieProjectSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
+  resolveTimeAnchor,
   searchIcons,
   searchSfx,
   upcastV1ToV2,
@@ -24,6 +25,7 @@ import {
   type SfxEvent,
   type StylePreset,
   type ThemeOverrides,
+  type VideoClipOverlay,
 } from "@mappie/schema";
 import { scanProjectPolyphones } from "./polyphone-qc";
 import {
@@ -73,6 +75,9 @@ export type ProjectPatchOp =
   | { op: "delete_icon_sticker"; sceneId: string; stickerId: string }
   | { op: "upsert_sfx_event"; sceneId: string; event: SfxEvent }
   | { op: "delete_sfx_event"; sceneId: string; eventId: string }
+  | { op: "upsert_video_clip"; sceneId: string; clip: VideoClipOverlay }
+  | { op: "delete_video_clip"; sceneId: string; clipId: string }
+  | { op: "split_video_clip"; sceneId: string; clipId: string; atSec: number; newClipId?: string }
   | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
   | { op: "load_template"; template: string }
@@ -88,7 +93,7 @@ export interface BridgeActivityEntry {
 
 export interface AgentBridgeHost {
   getProject: () => MappieProject;
-  commitProject: (next: MappieProject, summary?: string) => void;
+  commitProject: (next: MappieProject, summary?: string) => void | Promise<void>;
   getAutoAvoidOffsets: () => Record<string, LabelOffset>;
   getCollisionCount: () => number;
   getReviewDoc: () => ReviewNotesDocument;
@@ -107,12 +112,29 @@ export interface AgentBridgeHost {
       showCollisions?: boolean;
     },
   ) => { base64: string; width: number; height: number; collisionCount: number };
+  captureFrameForAgentAsync?: (
+    timeSec: number,
+    opts?: {
+      aspect?: "16:9" | "9:16";
+      width?: number;
+      highlightBox?: RegionBox;
+      highlightLabel?: string;
+      showCollisions?: boolean;
+    },
+  ) => Promise<{ base64: string; width: number; height: number; collisionCount: number }>;
   captureStoryboardStrip: (
     startSec: number,
     endSec: number,
     count?: number,
     aspect?: "16:9" | "9:16",
   ) => { base64: string; width: number; height: number; timestamps: number[] };
+  captureStoryboardStripAsync?: (
+    startSec: number,
+    endSec: number,
+    count?: number,
+    aspect?: "16:9" | "9:16",
+  ) => Promise<{ base64: string; width: number; height: number; timestamps: number[] }>;
+  probeMedia?: (path: string) => Promise<unknown>;
   getCurrentTimeSec: () => number;
   renderAt: (timeSec: number) => number;
   getAspectMode: () => "16:9" | "9:16";
@@ -289,6 +311,81 @@ export function applyProjectPatchOps(
             ? { ...sc, sfxEvents: (sc.sfxEvents ?? []).filter((e) => e.id !== op.eventId) }
             : sc,
         ),
+      };
+    } else if (op.op === "upsert_video_clip") {
+      const targetScene = cur.scenes.find((sc) => sc.id === op.sceneId);
+      if (!targetScene) {
+        return { ok: false, error: `未找到场景: ${op.sceneId}` };
+      }
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) => {
+          if (sc.id !== op.sceneId) return sc;
+          const existing = sc.videoClips ?? [];
+          const has = existing.some((vc) => vc.id === op.clip.id);
+          return {
+            ...sc,
+            videoClips: has
+              ? existing.map((vc) => (vc.id === op.clip.id ? op.clip : vc))
+              : [...existing, op.clip],
+          };
+        }),
+      };
+    } else if (op.op === "delete_video_clip") {
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) =>
+          sc.id === op.sceneId
+            ? { ...sc, videoClips: (sc.videoClips ?? []).filter((vc) => vc.id !== op.clipId) }
+            : sc,
+        ),
+      };
+    } else if (op.op === "split_video_clip") {
+      const targetScene = cur.scenes.find((sc) => sc.id === op.sceneId);
+      if (!targetScene) {
+        return { ok: false, error: `未找到场景: ${op.sceneId}` };
+      }
+      const existing = targetScene.videoClips ?? [];
+      const targetIdx = existing.findIndex((vc) => vc.id === op.clipId);
+      if (targetIdx < 0) {
+        return { ok: false, error: `场景 ${op.sceneId} 中未找到视频片段: ${op.clipId}` };
+      }
+      const clip = existing[targetIdx]!;
+      const sceneDur = targetScene.leadSec + targetScene.voice.durationSec + targetScene.tailSec;
+      const tFrom = resolveTimeAnchor(clip.from, sceneDur, targetScene.voice.captions, targetScene.leadSec).sec;
+      const tTo = resolveTimeAnchor(clip.to, sceneDur, targetScene.voice.captions, targetScene.leadSec).sec;
+      if (!Number.isFinite(op.atSec) || op.atSec <= tFrom + 0.05 || op.atSec >= tTo - 0.05) {
+        return {
+          ok: false,
+          error: `分割时间点 atSec (${op.atSec}) 必须严格位于片段区间 (${tFrom.toFixed(2)}s, ${tTo.toFixed(2)}s) 内（两端至少保留 0.05s）`,
+        };
+      }
+      const splitSec = Number(op.atSec.toFixed(3));
+      const rate = clip.playbackRate ?? 1;
+      const rightTrimIn = Number(((clip.trimInSec ?? 0) + (splitSec - tFrom) * rate).toFixed(3));
+      const usedIds = new Set(existing.map((vc) => vc.id));
+      let rightId = op.newClipId?.trim() || `${clip.id}_b`;
+      if (usedIds.has(rightId)) {
+        let suffix = 2;
+        while (usedIds.has(`${rightId}_${suffix}`)) suffix += 1;
+        rightId = `${rightId}_${suffix}`;
+      }
+      const leftClip: VideoClipOverlay = { ...clip, to: { sec: splitSec } };
+      const rightClip: VideoClipOverlay = {
+        ...clip,
+        id: rightId,
+        trimInSec: rightTrimIn,
+        from: { sec: splitSec },
+      };
+      const nextClips = [
+        ...existing.slice(0, targetIdx),
+        leftClip,
+        rightClip,
+        ...existing.slice(targetIdx + 1),
+      ];
+      cur = {
+        ...cur,
+        scenes: cur.scenes.map((sc) => (sc.id === op.sceneId ? { ...sc, videoClips: nextClips } : sc)),
       };
     } else if (op.op === "set_project_effects") {
       cur = {
@@ -651,27 +748,151 @@ export async function executeAgentBridgeCommandAsync(
     }
   }
 
-  if ((command === "render_frame_at" || command === "render_strip") && params.output === "path") {
-    const syncRes = executeAgentBridgeCommand(command, params, host);
-    if (!syncRes.ok) return syncRes;
-    if (!host.writeScratchBase64) {
-      return { ok: false, error: "当前宿主未启用临时文件落盘能力" };
+  if (command === "media_probe") {
+    if (!host.probeMedia) {
+      return { ok: false, error: "当前宿主未启用媒体文件探测能力" };
     }
-    const rawData = syncRes.data as Record<string, unknown>;
-    const b64 = typeof rawData.base64 === "string" ? rawData.base64 : "";
-    if (!b64) return { ok: false, error: "渲染结果缺少图像数据" };
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
     try {
-      const prefix = command === "render_frame_at" ? "frame" : "strip";
-      const written = await host.writeScratchBase64(prefix, "png", b64);
-      const { base64: _drop, ...meta } = rawData;
+      const info = await host.probeMedia(filePath);
       return {
         ok: true,
-        data: { ...meta, output: "path", filePath: written.filePath, bytes: written.bytes },
-        summary: `${syncRes.summary} → ${written.filePath}`,
+        data: info,
+        summary: `探测媒体文件 ${filePath}`,
       };
     } catch (err) {
-      return { ok: false, error: `写入临时图片失败: ${String(err)}` };
+      return { ok: false, error: `探测媒体文件失败: ${String(err)}` };
     }
+  }
+
+  if (command === "project_apply_patch") {
+    const project = host.getProject();
+    const ops = Array.isArray(params.ops) ? (params.ops as ProjectPatchOp[]) : [];
+    const summary =
+      typeof params.summary === "string" && params.summary.trim()
+        ? params.summary.trim()
+        : `AI 执行 ${ops.length} 项修改`;
+    if (ops.length === 0) {
+      return { ok: false, error: "ops 数组不能为空" };
+    }
+    const patched = applyProjectPatchOps(project, ops, host.getAutoAvoidOffsets);
+    if (!patched.ok) {
+      return patched;
+    }
+    await host.commitProject(patched.project, summary);
+    return {
+      ok: true,
+      data: {
+        ok: true,
+        appliedCount: patched.appliedCount,
+        collisionCount: host.getCollisionCount(),
+        summary,
+      },
+      summary,
+    };
+  }
+
+  if (command === "render_frame_at" || command === "render_strip") {
+    const project = host.getProject();
+    const reviewDoc = host.getReviewDoc();
+    let resultData: Record<string, unknown>;
+    let resultSummary: string;
+
+    if (command === "render_frame_at") {
+      const timeSec =
+        typeof params.timeSec === "number" && Number.isFinite(params.timeSec)
+          ? Math.max(0, params.timeSec)
+          : host.getCurrentTimeSec();
+      const noteId = typeof params.noteId === "string" && params.noteId.trim() ? params.noteId.trim() : undefined;
+      const note = noteId ? reviewDoc.notes.find((n) => n.id === noteId) : undefined;
+      const aspect =
+        params.aspect === "9:16" || params.aspect === "16:9"
+          ? params.aspect
+          : note?.aspect ?? host.getAspectMode();
+      const width =
+        typeof params.width === "number" && Number.isFinite(params.width) ? params.width : 1280;
+      const frame = host.captureFrameForAgentAsync
+        ? await host.captureFrameForAgentAsync(timeSec, {
+            aspect,
+            width,
+            highlightBox: note?.regionBox,
+            highlightLabel: note ? `${note.id} (${note.sceneId})` : undefined,
+            showCollisions: true,
+          })
+        : host.captureFrameForAgent(timeSec, {
+            aspect,
+            width,
+            highlightBox: note?.regionBox,
+            highlightLabel: note ? `${note.id} (${note.sceneId})` : undefined,
+            showCollisions: true,
+          });
+      const ctx = findCaptionAtTime(project, timeSec);
+      resultData = {
+        mimeType: "image/png",
+        base64: frame.base64,
+        width: frame.width,
+        height: frame.height,
+        timeSec: Number(timeSec.toFixed(2)),
+        sceneId: ctx.sceneId,
+        sceneTitle: ctx.sceneTitle,
+        captionExcerpt: ctx.captionExcerpt,
+        noteId: note?.id ?? null,
+        collisionCount: frame.collisionCount,
+      };
+      resultSummary = `渲染帧截图 @ ${timeSec.toFixed(1)}s${note ? ` (叠加 ${note.id} 框选)` : ""}`;
+    } else {
+      const tl = computeProjectTimeline(project);
+      const startSec =
+        typeof params.startSec === "number" && Number.isFinite(params.startSec)
+          ? Math.max(0, params.startSec)
+          : 0;
+      const endSec =
+        typeof params.endSec === "number" && Number.isFinite(params.endSec)
+          ? Math.min(tl.totalDurationSec, Math.max(startSec + 0.2, params.endSec))
+          : Math.min(tl.totalDurationSec, startSec + 10);
+      const count =
+        typeof params.count === "number" && Number.isFinite(params.count) ? params.count : 4;
+      const aspect =
+        params.aspect === "9:16" || params.aspect === "16:9" ? params.aspect : host.getAspectMode();
+      const strip = host.captureStoryboardStripAsync
+        ? await host.captureStoryboardStripAsync(startSec, endSec, count, aspect)
+        : host.captureStoryboardStrip(startSec, endSec, count, aspect);
+      resultData = {
+        mimeType: "image/png",
+        base64: strip.base64,
+        width: strip.width,
+        height: strip.height,
+        timestamps: strip.timestamps,
+      };
+      resultSummary = `生成分镜预览条 (${strip.timestamps.length} 帧: ${startSec.toFixed(1)}s~${endSec.toFixed(1)}s)`;
+    }
+
+    if (params.output === "path") {
+      if (!host.writeScratchBase64) {
+        return { ok: false, error: "当前宿主未启用临时文件落盘能力" };
+      }
+      const b64 = typeof resultData.base64 === "string" ? resultData.base64 : "";
+      if (!b64) return { ok: false, error: "渲染结果缺少图像数据" };
+      try {
+        const prefix = command === "render_frame_at" ? "frame" : "strip";
+        const written = await host.writeScratchBase64(prefix, "png", b64);
+        const { base64: _drop, ...meta } = resultData;
+        return {
+          ok: true,
+          data: { ...meta, output: "path", filePath: written.filePath, bytes: written.bytes },
+          summary: `${resultSummary} → ${written.filePath}`,
+        };
+      } catch (err) {
+        return { ok: false, error: `写入临时图片失败: ${String(err)}` };
+      }
+    }
+
+    return {
+      ok: true,
+      data: resultData,
+      summary: resultSummary,
+    };
   }
 
   if (command === "render_preview_clip") {

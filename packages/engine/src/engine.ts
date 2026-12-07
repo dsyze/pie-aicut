@@ -8,6 +8,7 @@ import {
   type ProjectTimeline,
   type StylePreset,
   type ThemeTokens,
+  type TimedScene,
 } from "@mappie/schema";
 import {
   interpolateCameraKeyframes,
@@ -51,7 +52,7 @@ import {
   type TerritoryColorTarget,
   type TerritoryHitResult,
 } from "./territory-layer.js";
-import { VideoLayerManager, type ActiveVideoClip } from "./video-layer.js";
+import { VideoLayerManager, type ActiveVideoClip, type VideoUrlResolver } from "./video-layer.js";
 
 export interface EngineStatus {
   backend: "webgpu" | "webgl2";
@@ -206,6 +207,11 @@ export class MapPieEngine {
 
     this.threeScene.background = new Color("#0b121c");
     this.threeScene.add(this.territoryLayer.group);
+    this.videoLayer.setOnFrameReady(() => {
+      if (this.project && this.timeline) {
+        this.renderCurrent();
+      }
+    });
   }
 
   async init(container: HTMLElement, width = 1280, height = 720): Promise<void> {
@@ -425,18 +431,24 @@ export class MapPieEngine {
     this.renderCurrent();
   }
 
-  async preloadProjectMedia(project: MappieProject, baseUrl = ""): Promise<void> {
-    await this.videoLayer.preload(project, baseUrl);
+  async preloadProjectMedia(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
+    await this.videoLayer.preload(project, urlResolver);
     if (typeof Image === "undefined" || project.media.length === 0) {
       this.renderCurrent();
       return;
     }
-    const prefix = baseUrl.replace(/\/+$/, "");
+    const resolveImageUrl = (file: string) => {
+      if (typeof urlResolver === "function") return urlResolver(file);
+      const prefix = urlResolver.replace(/\/+$/, "");
+      return file.startsWith("http") || file.startsWith("/") || file.startsWith("blob:") || file.startsWith("data:") || !prefix
+        ? file
+        : `${prefix}/${file}`;
+    };
     await Promise.all(
       project.media.map(
         (m) =>
           new Promise<void>((resolve) => {
-            const url = m.file.startsWith("http") || m.file.startsWith("/") ? m.file : `${prefix}/${m.file}`;
+            const url = resolveImageUrl(m.file);
             const img = new Image();
             img.crossOrigin = "anonymous";
             img.onload = () => {
@@ -785,24 +797,7 @@ export class MapPieEngine {
       });
     }
 
-    const activeVideoClips: ActiveVideoClip[] = [];
-    for (const vc of timed.scene.videoClips ?? []) {
-      const tFrom = resolveTimeAnchor(vc.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      const tTo = resolveTimeAnchor(vc.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      if (localSec < tFrom || localSec > tTo) continue;
-      const span = Math.max(0.1, tTo - tFrom);
-      const elapsed = localSec - tFrom;
-      const progress = Math.max(0, Math.min(1, elapsed / span));
-      const fadeSec = Math.min(0.25, span * 0.2);
-      const fadeIn = Math.min(1, elapsed / fadeSec);
-      const fadeOut = Math.min(1, (tTo - localSec) / fadeSec);
-      activeVideoClips.push({
-        clip: vc,
-        mediaTimeSec: vc.trimInSec + elapsed,
-        progress,
-        opacity: Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut))),
-      });
-    }
+    const activeVideoClips = this.computeActiveVideoClips(timed, localSec);
 
     const linkedId = this.project.map.inset.linkedRegionId ?? "zl";
     const insetColors = {
@@ -918,6 +913,55 @@ export class MapPieEngine {
     this.overlayCanvas.style.display = visible ? "block" : "none";
   }
 
+  private computeActiveVideoClips(timed: TimedScene, localSec: number): ActiveVideoClip[] {
+    const activeVideoClips: ActiveVideoClip[] = [];
+    for (const vc of timed.scene.videoClips ?? []) {
+      const tFrom = resolveTimeAnchor(vc.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tTo = resolveTimeAnchor(vc.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const atSceneEnd = tTo >= timed.durationSec - 0.001;
+      if (localSec < tFrom || (atSceneEnd ? localSec > tTo : localSec >= tTo)) continue;
+      const span = Math.max(0.1, tTo - tFrom);
+      const elapsed = localSec - tFrom;
+      const progress = Math.max(0, Math.min(1, elapsed / span));
+      const rate = vc.playbackRate ?? 1;
+      const defaultFade = vc.layout === "fullscreen" && !vc.rect ? 0 : Math.min(0.25, span * 0.2);
+      const fadeSec = vc.fadeSec !== undefined ? vc.fadeSec : defaultFade;
+      let opacity = 1;
+      if (fadeSec > 0.001) {
+        const fadeIn = Math.min(1, elapsed / fadeSec);
+        const fadeOut = Math.min(1, (tTo - localSec) / fadeSec);
+        opacity = Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut)));
+      }
+      activeVideoClips.push({
+        clip: vc,
+        mediaTimeSec: (vc.trimInSec ?? 0) + elapsed * rate,
+        progress,
+        opacity,
+      });
+    }
+    return activeVideoClips;
+  }
+
+  syncVideoPlayback(playing: boolean, speedMultiplier = 1): void {
+    if (!playing || !this.project || !this.timeline) {
+      this.videoLayer.syncPlayback([], false, speedMultiplier);
+      return;
+    }
+    const timed = findSceneAtTime(this.timeline, this.currentTimeSec);
+    const localSec = Math.max(0, this.currentTimeSec - timed.startSec);
+    const active = this.computeActiveVideoClips(timed, localSec);
+    this.videoLayer.syncPlayback(active, true, speedMultiplier);
+  }
+
+  async prepareVideosForTime(timeSec: number): Promise<void> {
+    if (!this.project || !this.timeline) return;
+    const clamped = Math.max(0, Math.min(this.timeline.totalDurationSec, timeSec));
+    const timed = findSceneAtTime(this.timeline, clamped);
+    const localSec = Math.max(0, clamped - timed.startSec);
+    const active = this.computeActiveVideoClips(timed, localSec);
+    await this.videoLayer.seekActiveVideos(active);
+  }
+
   /**
    * Capture a clean multi-aspect cover PNG without editor hints, safe-zone overlays, or collision red boxes.
    */
@@ -1010,6 +1054,20 @@ export class MapPieEngine {
       this.resize(prevW, prevH);
       this.renderAt(prevTime);
     }
+  }
+
+  async captureFrameForAgentAsync(
+    timeSec: number,
+    opts?: {
+      aspect?: "16:9" | "9:16";
+      width?: number;
+      highlightBox?: [number, number, number, number];
+      highlightLabel?: string;
+      showCollisions?: boolean;
+    },
+  ): Promise<{ base64: string; width: number; height: number; collisionCount: number }> {
+    await this.prepareVideosForTime(timeSec);
+    return this.captureFrameForAgent(timeSec, opts);
   }
 
   /**
@@ -1106,6 +1164,98 @@ export class MapPieEngine {
     }
   }
 
+  async captureStoryboardStripAsync(
+    startSec: number,
+    endSec: number,
+    count = 4,
+    aspect?: "16:9" | "9:16",
+  ): Promise<{ base64: string; width: number; height: number; timestamps: number[] }> {
+    const n = Math.max(2, Math.min(12, Math.round(count)));
+    const s0 = Math.max(0, startSec);
+    const s1 = Math.max(s0 + 0.1, endSec);
+    const timestamps = Array.from({ length: n }, (_, i) =>
+      Number((s0 + ((s1 - s0) * i) / Math.max(1, n - 1)).toFixed(2)),
+    );
+
+    const useAspect = aspect ?? this.activeAspect;
+    const cellW = useAspect === "9:16" ? 360 : 640;
+    const cellH = useAspect === "9:16" ? 640 : 360;
+    const cols = 2;
+    const rows = Math.ceil(n / cols);
+    const gap = 8;
+    const stripW = cols * cellW + (cols + 1) * gap;
+    const stripH = rows * cellH + (rows + 1) * gap;
+
+    const stripCanvas = document.createElement("canvas");
+    stripCanvas.width = stripW;
+    stripCanvas.height = stripH;
+    const stripCtx = stripCanvas.getContext("2d");
+    if (!stripCtx) {
+      throw new Error("2D context unavailable for storyboard strip");
+    }
+    stripCtx.fillStyle = "#0b1017";
+    stripCtx.fillRect(0, 0, stripW, stripH);
+
+    const prevTime = this.currentTimeSec;
+    const prevAspect = this.activeAspect;
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevManual = this.manualOverride;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+    const prevCols = this.showCollisions;
+
+    try {
+      this.manualOverride = null;
+      this.editorHints = {};
+      this.showSafeZone = false;
+      this.activeAspect = useAspect;
+      this.showCollisions = true;
+      this.resize(cellW, cellH);
+
+      for (let i = 0; i < timestamps.length; i++) {
+        const t = timestamps[i]!;
+        await this.prepareVideosForTime(t);
+        this.renderAt(t);
+        this.compositeCtx.clearRect(0, 0, cellW, cellH);
+        if (this.renderer) {
+          this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, cellW, cellH);
+        }
+        if (this.overlayVisible) {
+          this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, cellW, cellH);
+        }
+
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const dx = gap + col * (cellW + gap);
+        const dy = gap + row * (cellH + gap);
+        stripCtx.drawImage(this.compositeCanvas, dx, dy, cellW, cellH);
+
+        const mins = Math.floor(t / 60);
+        const rem = (t - mins * 60).toFixed(1).padStart(4, "0");
+        const tcLabel = `#${i + 1} · ${String(mins).padStart(2, "0")}:${rem}`;
+        stripCtx.fillStyle = "rgba(11, 16, 23, 0.85)";
+        stripCtx.fillRect(dx + 10, dy + 10, 122, 26);
+        stripCtx.fillStyle = "#e8c87a";
+        stripCtx.font = "bold 13px monospace";
+        stripCtx.textBaseline = "middle";
+        stripCtx.fillText(tcLabel, dx + 18, dy + 23);
+      }
+
+      const dataUrl = stripCanvas.toDataURL("image/png");
+      const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+      return { base64, width: stripW, height: stripH, timestamps };
+    } finally {
+      this.manualOverride = prevManual;
+      this.editorHints = prevHints;
+      this.showSafeZone = prevSafe;
+      this.showCollisions = prevCols;
+      this.activeAspect = prevAspect;
+      this.resize(prevW, prevH);
+      this.renderAt(prevTime);
+    }
+  }
+
   /**
    * L0 vision-free structured spatial layout inspection for pure-text LLMs and automated QC.
    */
@@ -1144,7 +1294,10 @@ export class MapPieEngine {
       const elementOverlaps: FrameElementOverlap[] = [];
 
       // Check overlaps among major overlay elements (motion-card, video-clip, pip-image, caption)
-      const major = elements.filter((e) => e.kind !== "place-label");
+      // Exclude fullscreen background video-clip layers from foreground overlap warnings & occupancy.
+      const isFullscreenVideoBg = (e: LayoutElementBox) =>
+        e.kind === "video-clip" && e.anchor === "fullscreen" && e.width >= tw * 0.95 && e.height >= th * 0.95;
+      const major = elements.filter((e) => e.kind !== "place-label" && !isFullscreenVideoBg(e));
       for (let i = 0; i < major.length; i++) {
         const a = major[i]!;
         if (a.x < 0 || a.y < 0 || a.x + a.width > tw || a.y + a.height > th) {
@@ -1264,6 +1417,81 @@ export class MapPieEngine {
       for (let i = 0; i < frameCount; i++) {
         const t = s0 + i / fps;
         timestamps.push(Number(t.toFixed(3)));
+        this.renderAt(t);
+        this.compositeCtx.clearRect(0, 0, tw, th);
+        if (this.renderer) {
+          this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
+        }
+        if (this.overlayVisible) {
+          this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, tw, th);
+        }
+        const img = this.compositeCtx.getImageData(0, 0, tw, th);
+        framesRgba.push(new Uint8Array(img.data.buffer.slice(0)));
+      }
+
+      return {
+        width: tw,
+        height: th,
+        fps,
+        startSec: Number(s0.toFixed(3)),
+        endSec: Number(s1.toFixed(3)),
+        durationSec,
+        timestamps,
+        framesRgba,
+      };
+    } finally {
+      this.manualOverride = prevManual;
+      this.editorHints = prevHints;
+      this.showSafeZone = prevSafe;
+      this.showCollisions = prevCols;
+      this.activeAspect = prevAspect;
+      this.resize(prevW, prevH);
+      this.renderAt(prevTime);
+    }
+  }
+
+  async capturePreviewFramesAsync(
+    startSec: number,
+    endSec: number,
+    opts?: { fps?: number; width?: number; aspect?: "16:9" | "9:16" },
+  ): Promise<CapturedPreviewClipFrames> {
+    const fps = Math.max(5, Math.min(30, Math.round(opts?.fps ?? 15)));
+    const aspect = opts?.aspect ?? this.activeAspect;
+    const rawW = Math.max(320, Math.min(1280, Math.round(opts?.width ?? 960)));
+    const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
+    const tw = makeEven(aspect === "9:16" ? Math.round((rawW * 9) / 16) : rawW);
+    const th = makeEven(aspect === "9:16" ? rawW : Math.round((rawW * 9) / 16));
+
+    const totalProjDur = this.timeline?.totalDurationSec ?? 10;
+    const s0 = Math.max(0, Math.min(totalProjDur, startSec));
+    const s1 = Math.max(s0 + 0.25, Math.min(totalProjDur, Math.min(s0 + 15, endSec)));
+    const durationSec = Number((s1 - s0).toFixed(3));
+    const frameCount = Math.max(2, Math.min(180, Math.round(durationSec * fps)));
+
+    const prevTime = this.currentTimeSec;
+    const prevAspect = this.activeAspect;
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevManual = this.manualOverride;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+    const prevCols = this.showCollisions;
+
+    const framesRgba: Uint8Array[] = [];
+    const timestamps: number[] = [];
+
+    try {
+      this.manualOverride = null;
+      this.editorHints = {};
+      this.showSafeZone = false;
+      this.showCollisions = false;
+      this.activeAspect = aspect;
+      this.resize(tw, th);
+
+      for (let i = 0; i < frameCount; i++) {
+        const t = s0 + i / fps;
+        timestamps.push(Number(t.toFixed(3)));
+        await this.prepareVideosForTime(t);
         this.renderAt(t);
         this.compositeCtx.clearRect(0, 0, tw, th);
         if (this.renderer) {

@@ -264,7 +264,13 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
           file: vc.file,
           caption: vc.caption,
           layout: vc.layout,
+          rect: vc.rect,
+          fit: vc.fit,
           trimInSec: vc.trimInSec,
+          playbackRate: vc.playbackRate,
+          volume: vc.volume,
+          muted: vc.muted,
+          fadeSec: vc.fadeSec,
           opacity: vc.opacity,
         },
       });
