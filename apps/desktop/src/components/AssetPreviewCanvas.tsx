@@ -1423,13 +1423,39 @@ export function AssetPreviewCanvas({
 }: AssetPreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [geoReady, setGeoReady] = useState<boolean>(() => Boolean(cachedAsiaWaterPack));
+  const [hasEnteredViewport, setHasEnteredViewport] = useState<boolean>(
+    () => typeof IntersectionObserver === "undefined" || playing || progressOverride !== null,
+  );
 
   const needsGeoPack =
     asset.kind === "geopack" ||
     (asset.kind === "template" && (asset.id.includes("map") || asset.id.includes("xinhai")));
 
   useEffect(() => {
-    if (!needsGeoPack || cachedAsiaWaterPack) return;
+    if (hasEnteredViewport || playing || progressOverride !== null) {
+      if (!hasEnteredViewport) setHasEnteredViewport(true);
+      return;
+    }
+    const el = canvasRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setHasEnteredViewport(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setHasEnteredViewport(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasEnteredViewport, playing, progressOverride]);
+
+  useEffect(() => {
+    if (!needsGeoPack || cachedAsiaWaterPack || !hasEnteredViewport) return;
     let alive = true;
     void ensureAsiaWaterPack().then((pack) => {
       if (alive && pack) setGeoReady(true);
@@ -1437,7 +1463,7 @@ export function AssetPreviewCanvas({
     return () => {
       alive = false;
     };
-  }, [needsGeoPack]);
+  }, [needsGeoPack, hasEnteredViewport]);
 
   const resolvedPreviewUrl =
     asset.previewUrl ||
@@ -1452,6 +1478,7 @@ export function AssetPreviewCanvas({
 
   useEffect(() => {
     if (isImageUrl || isVideoUrl) return;
+    if (!hasEnteredViewport && !playing && progressOverride === null) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -1489,7 +1516,7 @@ export function AssetPreviewCanvas({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [asset, params, playing, progressOverride, splitCompare, width, height, isImageUrl, isVideoUrl, geoReady]);
+  }, [asset, params, playing, progressOverride, splitCompare, width, height, isImageUrl, isVideoUrl, geoReady, hasEnteredViewport]);
 
   if (isVideoUrl && resolvedPreviewUrl) {
     return (

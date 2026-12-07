@@ -56,7 +56,7 @@ import {
   listInstalledAssets,
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
-import { resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
+import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
 import {
   collectEnvironmentIssues,
   formatEnvironmentResolvedSummary,
@@ -1520,7 +1520,7 @@ export default function App() {
         installAsset: async (input) => {
           const installed = await installAssetFromSource(input);
           if (installed.kind === "font") {
-            await syncInstalledFontFaces([installed]);
+            await ensureFontFaceLoaded(installed);
             engineRef.current?.renderCurrent();
           }
           return installed;

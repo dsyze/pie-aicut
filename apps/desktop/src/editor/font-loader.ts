@@ -35,6 +35,60 @@ export function resolveAssetStoreUrl(uriOrPath: string): string {
   return `/asset-store/${relPath}`;
 }
 
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+      window.setTimeout(resolve, 16);
+    } else {
+      resolve();
+    }
+  });
+}
+
+/**
+ * Load and register a single installed font asset without disturbing other loaded fonts.
+ * Use this after installing one font; use `syncInstalledFontFaces` only with the full asset list.
+ */
+export async function ensureFontFaceLoaded(asset: AssetRecord): Promise<string | null> {
+  if (typeof document === "undefined" || typeof FontFace === "undefined") {
+    return null;
+  }
+  if (asset.kind !== "font" || !asset.installed) {
+    return null;
+  }
+  const fb = FONT_FALLBACK_BY_ID[asset.id];
+  const family = asset.fontFamily || fb?.family;
+  if (!family) return null;
+  const weight = asset.weightRange || fb?.weight || "100 900";
+  const fileRef = asset.entry ? `${asset.uri}/${asset.entry}` : asset.uri;
+  const url = resolveAssetStoreUrl(fileRef);
+  const cacheKey = `${asset.uri}|${url}|${family}|${weight}`;
+
+  if (loadedFaces.has(cacheKey)) return null;
+
+  let job = pendingFaces.get(cacheKey);
+  if (!job) {
+    job = (async () => {
+      try {
+        const face = new FontFace(family, `url("${url}")`, {
+          weight,
+          display: "swap",
+        });
+        await face.load();
+        document.fonts.add(face);
+        loadedFaces.set(cacheKey, { uri: asset.uri, face });
+        return family;
+      } catch {
+        return null;
+      } finally {
+        pendingFaces.delete(cacheKey);
+      }
+    })();
+    pendingFaces.set(cacheKey, job);
+  }
+  return job;
+}
+
 export async function syncInstalledFontFaces(assets: readonly AssetRecord[]): Promise<string[]> {
   if (typeof document === "undefined" || typeof FontFace === "undefined") {
     return [];
@@ -50,43 +104,16 @@ export async function syncInstalledFontFaces(assets: readonly AssetRecord[]): Pr
     }
   }
 
+  // Load large CJK variable fonts sequentially with a frame yield between each font
+  // so WebView2 / DirectWrite never stalls decoding 20+ MB of WOFF2 tables at once.
   const newlyLoaded: string[] = [];
-  await Promise.all(
-    installedFonts.map(async (asset) => {
-      const fb = FONT_FALLBACK_BY_ID[asset.id];
-      const family = asset.fontFamily || fb?.family;
-      if (!family) return;
-      const weight = asset.weightRange || fb?.weight || "100 900";
-      const fileRef = asset.entry ? `${asset.uri}/${asset.entry}` : asset.uri;
-      const url = resolveAssetStoreUrl(fileRef);
-      const cacheKey = `${asset.uri}|${url}|${family}|${weight}`;
-
-      if (loadedFaces.has(cacheKey)) return;
-
-      let job = pendingFaces.get(cacheKey);
-      if (!job) {
-        job = (async () => {
-          try {
-            const face = new FontFace(family, `url("${url}")`, {
-              weight,
-              display: "swap",
-            });
-            await face.load();
-            document.fonts.add(face);
-            loadedFaces.set(cacheKey, { uri: asset.uri, face });
-            return family;
-          } catch {
-            return null;
-          } finally {
-            pendingFaces.delete(cacheKey);
-          }
-        })();
-        pendingFaces.set(cacheKey, job);
-      }
-      const res = await job;
-      if (res) newlyLoaded.push(res);
-    }),
-  );
+  for (const asset of installedFonts) {
+    const res = await ensureFontFaceLoaded(asset);
+    if (res) {
+      newlyLoaded.push(res);
+      await yieldToMainThread();
+    }
+  }
 
   return newlyLoaded;
 }

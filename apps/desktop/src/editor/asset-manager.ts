@@ -10,7 +10,7 @@ import {
   type AssetSource,
   type RegistrySourceConfig,
 } from "@mappie/schema";
-import { syncInstalledFontFaces } from "./font-loader";
+import { ensureFontFaceLoaded, syncInstalledFontFaces } from "./font-loader";
 import {
   isTauriRuntime,
   tauriCreateLocalAsset,
@@ -266,7 +266,7 @@ export async function installAssetFromSource(input: {
       localPath: installed.localPath,
     };
     if (record.kind === "font") {
-      await syncInstalledFontFaces([record]);
+      await ensureFontFaceLoaded(record);
     }
     return record;
   } catch (err) {
