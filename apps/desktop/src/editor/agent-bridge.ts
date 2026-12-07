@@ -1,9 +1,11 @@
 import {
   BUILTIN_OFFICIAL_ASSETS,
   computeProjectTimeline,
+  createProjectFromTemplate,
   evaluateTimelineV2,
   findSceneAtTime,
   MappieProjectSchema,
+  OFFICIAL_TEMPLATE_FACTORIES,
   upcastV1ToV2,
   type AssetKind,
   type AssetRecord,
@@ -17,6 +19,7 @@ import {
   type Place,
   type Scene,
   type StylePreset,
+  type ThemeOverrides,
 } from "@mappie/schema";
 import { scanProjectPolyphones } from "./polyphone-qc";
 import {
@@ -63,6 +66,8 @@ export type ProjectPatchOp =
   | { op: "upsert_motion_card"; sceneId: string; card: MotionCardItem }
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
   | { op: "set_project_effects"; effects: EffectItem[] }
+  | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
+  | { op: "load_template"; template: string }
   | { op: "replace_project"; project: MappieProject };
 
 export interface BridgeActivityEntry {
@@ -234,6 +239,22 @@ export function applyProjectPatchOps(
         ...cur,
         effects: op.effects,
       };
+    } else if (op.op === "set_project_theme") {
+      const next: MappieProject = { ...cur };
+      if (op.theme) next.theme = op.theme;
+      else delete next.theme;
+      if (op.overrides === null) delete next.themeOverrides;
+      else if (op.overrides) next.themeOverrides = op.overrides;
+      cur = next;
+    } else if (op.op === "load_template") {
+      const tpl = createProjectFromTemplate(op.template);
+      if (!tpl) {
+        return {
+          ok: false,
+          error: `未知模板: ${op.template}（可用: ${Object.keys(OFFICIAL_TEMPLATE_FACTORIES).join(", ")}）`,
+        };
+      }
+      cur = tpl;
     } else if (op.op === "replace_project") {
       cur = op.project;
     }
@@ -320,6 +341,9 @@ export function executeAgentBridgeCommand(
         projectTitle: project.meta.title,
         renderMode: project.meta.renderMode,
         stylePreset: project.map.stylePreset,
+        theme: project.theme ?? null,
+        themeOverrides: project.themeOverrides ?? null,
+        effects: project.effects ?? [],
         totalDurationSec: Number(tl.totalDurationSec.toFixed(2)),
         window: {
           startSec: Number(timed.startSec.toFixed(2)),

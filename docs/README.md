@@ -15,7 +15,8 @@
 9. **[09-agent-native-nle-architecture.md](09-agent-native-nle-architecture.md)** — **Agent-Native 演进架构**：极简导演审片台、批注驱动改片闭环、Schema v2 多轨 DAG 与 `MotionGraphicsLayer` / `VideoLayer`。
 10. **[10-asset-management-system.md](10-asset-management-system.md)** — **统一资产管理、转场/特效管线与零服务器静态社区生态**：7 类资产 URI 规范、内置 7 转场 + 5 特效、项目素材与资产库边界、GitHub PR 驱动的零服务器静态社区索引。
 11. **[11-multimodal-agent-inspection.md](11-multimodal-agent-inspection.md)** — **多模态 Agent 审片协议与工作目录边界**：L0 无视觉布局报告、L1 单帧、L2 多帧拼图、L3 4D 短片 MP4、音频切片与结构化音频质检、临时目录自动清理与纯路径书签设计。
-12. **[AGENT_API_CONTRACT.md](AGENT_API_CONTRACT.md)** — **运行时接口契约**（直接由运行中的 Pie AICut 通过 `GET /api/contract` 与 `GET /llms.txt` 实时下发，覆盖全部 17 项 MCP / REST 接口）。
+12. **[12-official-presets.md](12-official-presets.md)** — **官方预设 Wave 1**：Theme Token 契约、7 个编辑动效组件、6 套主题、4 个场景模板与新增转场/特效。
+13. **[AGENT_API_CONTRACT.md](AGENT_API_CONTRACT.md)** — **运行时接口契约**（直接由运行中的 Pie AICut 通过 `GET /api/contract` 与 `GET /llms.txt` 实时下发，覆盖全部 17 项 MCP / REST 接口）。
 
 ## 核心设计红线
 

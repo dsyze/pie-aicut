@@ -7,7 +7,14 @@ import {
   type ActiveMotionCard,
   type WaterGeoPack,
 } from "@mappie/engine";
-import type { AssetRecord, MotionCardItem } from "@mappie/schema";
+import {
+  createProjectFromTemplate,
+  resolveThemeTokens,
+  type AssetRecord,
+  type MappieProject,
+  type MotionCardItem,
+  type ThemeTokens,
+} from "@mappie/schema";
 
 let cachedAsiaWaterPack: WaterGeoPack | null = null;
 let asiaWaterPackPromise: Promise<WaterGeoPack | null> | null = null;
@@ -164,6 +171,8 @@ function buildSampleMotionCard(assetId: string): MotionCardItem {
     from: { pct: 0 },
     to: { pct: 1 },
   };
+  const editorial = buildEditorialSampleCard(assetId);
+  if (editorial) return editorial;
   if (assetId === "motion-title-hero") {
     return {
       ...base,
@@ -234,6 +243,184 @@ function buildSampleMotionCard(assetId: string): MotionCardItem {
     anchor: "center",
     accentColor: "#86d0c2",
   };
+}
+
+/** Representative sample content for wave-1 editorial motion components. */
+function buildEditorialSampleCard(assetId: string): MotionCardItem | null {
+  const base = { id: `preview-${assetId}`, title: "", backdropDim: 0, from: { pct: 0 }, to: { pct: 1 }, items: [] };
+  switch (assetId) {
+    case "motion-chapter-card":
+      return { ...base, template: "chapter-card", kicker: "第一章 · 01", title: "风起武昌", subtitle: "一声枪响改写两千年帝制的走向", anchor: "center" };
+    case "motion-lower-third":
+      return { ...base, template: "lower-third", kicker: "受访者", title: "张明远 · 历史学者", subtitle: "近代史研究所 研究员", anchor: "lower-third" };
+    case "motion-quote-highlight":
+      return {
+        ...base,
+        template: "quote-highlight",
+        body: "世界潮流，浩浩荡荡，顺之则昌，逆之则亡。",
+        kicker: "孙中山",
+        items: [{ label: "浩浩荡荡" }, { label: "顺之则昌" }],
+        anchor: "center",
+      };
+    case "motion-kpi-counter":
+      return {
+        ...base,
+        template: "kpi-counter",
+        title: "2024 年关键指标",
+        items: [
+          { label: "拿铁均价", value: 32.5, unit: "元", detail: "+18.4%" },
+          { label: "门店数", value: 21800, unit: "家", detail: "+6,200", highlight: true },
+          { label: "毛利率", value: 61.2, unit: "%", detail: "−3.1 pct" },
+        ],
+        anchor: "center",
+      };
+    case "motion-compare-split":
+      return {
+        ...base,
+        template: "compare-split",
+        title: "RNN vs Transformer",
+        columns: ["RNN", "Transformer"],
+        items: [
+          { label: "逐步递推", side: "left" },
+          { label: "最长路径 O(n)", side: "left" },
+          { label: "全序列并算", side: "right" },
+          { label: "最长路径 O(1)", side: "right", highlight: true },
+        ],
+        anchor: "center",
+      };
+    case "motion-timeline-axis":
+      return {
+        ...base,
+        template: "timeline-axis",
+        title: "辛亥百日",
+        items: [
+          { label: "10.10", detail: "武昌首义", highlight: true },
+          { label: "10.22", detail: "湘陕响应" },
+          { label: "1.1", detail: "民国成立", highlight: true },
+          { label: "2.12", detail: "清帝退位" },
+        ],
+        anchor: "center",
+      };
+    case "motion-line-chart":
+      return {
+        ...base,
+        template: "line-chart",
+        title: "拿铁均价走势",
+        unit: "元",
+        items: [
+          { label: "2018", value: 26 },
+          { label: "2019", value: 27.4 },
+          { label: "2020", value: 27.6 },
+          { label: "2021", value: 28.9 },
+          { label: "2022", value: 31.2, highlight: true, detail: "原料大涨" },
+          { label: "2023", value: 31.9 },
+          { label: "2024", value: 32.5 },
+        ],
+        anchor: "center",
+      };
+    default:
+      return null;
+  }
+}
+
+const templateProjectCache = new Map<string, MappieProject | null>();
+function getTemplateProject(assetId: string): MappieProject | null {
+  if (!templateProjectCache.has(assetId)) {
+    let project: MappieProject | null = null;
+    try {
+      project = createProjectFromTemplate(assetId);
+    } catch {
+      project = null;
+    }
+    templateProjectCache.set(assetId, project);
+  }
+  return templateProjectCache.get(assetId) ?? null;
+}
+
+/** Render one representative motion card of an official preset template using its real theme & effects. */
+function drawPresetTemplatePreview(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  project: MappieProject,
+  p: number,
+): void {
+  const theme = resolveThemeTokens(project.theme, project.themeOverrides);
+  const scene = project.scenes[Math.min(1, project.scenes.length - 1)]!;
+  const card = scene.motionCards?.[0];
+  const portrait = project.meta.aspect === "9:16";
+  ctx.fillStyle = portrait ? "#0b0b0c" : theme.canvas;
+  ctx.fillRect(0, 0, w, h);
+  const fw = portrait ? Math.round((h * 9) / 16) : w;
+  const ox = portrait ? Math.round((w - fw) / 2) : 0;
+  ctx.save();
+  ctx.translate(ox, 0);
+  ctx.beginPath();
+  ctx.rect(0, 0, fw, h);
+  ctx.clip();
+  ctx.fillStyle = theme.canvas;
+  ctx.fillRect(0, 0, fw, h);
+  const effects = [...(project.effects ?? []), ...(scene.effects ?? [])].filter(
+    (fx) => !fx.asset.includes("film-grain") && !fx.asset.includes("warm-vintage"),
+  );
+  renderBackgroundEffects(ctx, fw, h, effects, p * 4);
+  if (card) {
+    renderMotionGraphicsLayer(
+      ctx,
+      fw,
+      h,
+      [{ card: { ...card, backdropDim: 0 }, progress: Math.max(0.05, p), opacity: 1, elapsedSec: 0.6 + p * 4.4, durationSec: 6 }],
+      theme,
+    );
+  }
+  ctx.restore();
+}
+
+function drawThemeTokensPreview(ctx: CanvasRenderingContext2D, w: number, h: number, theme: ThemeTokens, p: number) {
+  const s = w / 640;
+  ctx.fillStyle = theme.canvas;
+  ctx.fillRect(0, 0, w, h);
+  if (theme.canvasGlow) {
+    const g = ctx.createRadialGradient(w * 0.8, h * 0.2, 0, w * 0.8, h * 0.2, w * 0.7);
+    g.addColorStop(0, `rgba(${theme.canvasGlow}, 0.16)`);
+    g.addColorStop(1, `rgba(${theme.canvasGlow}, 0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+  // Headline specimen
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = theme.accent;
+  ctx.fillRect(34 * s, 34 * s, 36 * s, 4 * s);
+  ctx.font = `${theme.displayWeight} ${Math.round(34 * s)}px ${theme.fontDisplay}`;
+  ctx.fillStyle = theme.text;
+  ctx.fillText(theme.name, 34 * s, 50 * s, w * 0.6);
+  ctx.font = `500 ${Math.round(13 * s)}px ${theme.fontSans}`;
+  ctx.fillStyle = theme.textMuted;
+  ctx.fillText("标题 · 正文 · 注释  Aa 0123", 34 * s, 98 * s, w * 0.6);
+  // Swatches
+  const sw = [theme.accent, theme.accent2, theme.positive, theme.negative, theme.text];
+  sw.forEach((c, i) => {
+    ctx.beginPath();
+    ctx.arc(46 * s + i * 30 * s, 140 * s, 10 * s, 0, Math.PI * 2);
+    ctx.fillStyle = c;
+    ctx.fill();
+    ctx.strokeStyle = theme.hairline;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+  // Live KPI card in the theme
+  const card: MotionCardItem = {
+    id: "theme-kpi",
+    template: "kpi-counter",
+    title: "",
+    items: [{ label: "关键指标", value: 86.4, unit: "%", detail: "+12.5%", highlight: true }],
+    anchor: "bottom-right",
+    backdropDim: 0,
+    from: { pct: 0 },
+    to: { pct: 1 },
+  };
+  renderMotionGraphicsLayer(ctx, w, h, [{ card, progress: p, opacity: 1, elapsedSec: 0.8 + p * 4, durationSec: 6 }], theme);
 }
 
 function drawGeoPackPreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord, p: number) {
@@ -374,7 +561,12 @@ function drawGeoPackPreview(ctx: CanvasRenderingContext2D, w: number, h: number,
   );
 }
 
-function drawThemePreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord) {
+function drawThemePreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord, p = 0.7) {
+  const tokens = resolveThemeTokens(asset.uri);
+  if (tokens.id !== "default" && asset.source === "official") {
+    drawThemeTokensPreview(ctx, w, h, tokens, p);
+    return;
+  }
   const s = w / 640;
   const isParchment = asset.id.includes("parchment");
   const bg = isParchment ? "#221c15" : "#131314";
@@ -415,6 +607,11 @@ function drawThemePreview(ctx: CanvasRenderingContext2D, w: number, h: number, a
 
 function drawTemplatePreview(ctx: CanvasRenderingContext2D, w: number, h: number, asset: AssetRecord, p: number) {
   const s = w / 640;
+  const preset = asset.source === "official" && asset.id.startsWith("template-") ? getTemplateProject(asset.id) : null;
+  if (preset && preset.theme) {
+    drawPresetTemplatePreview(ctx, w, h, preset, p);
+    return;
+  }
   if (asset.id.includes("map") || asset.id.includes("xinhai")) {
     drawGeoPackPreview(ctx, w, h, asset, p);
     return;
@@ -531,7 +728,8 @@ function renderAssetFrame(
   }
 
   if (asset.kind === "effect") {
-    const isBgEffect = asset.id === "effect-tech-grid";
+    const isBgEffect =
+      asset.id === "effect-tech-grid" || asset.id === "effect-paper-texture" || asset.id === "effect-aurora-gradient";
     const drawBase = () => {
       if (isBgEffect) {
         ctx.fillStyle = "#131314";
@@ -563,7 +761,11 @@ function renderAssetFrame(
         ctx.fillStyle = "#e3e3e3";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("极客科技网格背景层", w * 0.5, h * 0.5);
+        ctx.fillText(
+          asset.id === "effect-tech-grid" ? "极客科技网格背景层" : asset.id === "effect-paper-texture" ? "纸张纹理底" : "极光渐变底",
+          w * 0.5,
+          h * 0.5,
+        );
       } else {
         drawSampleScene(ctx, w, h, "A", timeSec);
         renderPostEffects(
@@ -643,7 +845,7 @@ function renderAssetFrame(
   }
 
   if (asset.kind === "theme") {
-    drawThemePreview(ctx, w, h, asset);
+    drawThemePreview(ctx, w, h, asset, progress);
     return;
   }
 
