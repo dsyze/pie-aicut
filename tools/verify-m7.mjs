@@ -215,9 +215,9 @@ async function main() {
     assert(readyStatus, "Engine did not become ready");
     console.log("Engine ready:", readyStatus);
 
-    // 1. Load AI Science sample via minimal UI button
-    await cdp.evalJS(`document.querySelector('[data-testid="sample-ai-science"]').click()`);
-    await new Promise((r) => setTimeout(r, 800));
+    // 1. Load AI Science sample via debug hook
+    await cdp.evalJS(`window.__mappieDebug.loadSample('ai-science')`);
+    await new Promise((r) => setTimeout(r, 300));
     // Wait until loaded again (408 tiles from local cache)
     for (let i = 0; i < 60; i++) {
       const st = await cdp.evalJS(`window.__mappieDebug.getProjectSummary()`);

@@ -1,18 +1,15 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { MappieProject } from "@mappie/schema";
 import {
   Check,
   CheckCircle2,
   ClipboardCopy,
-  Download,
   Flag,
   MessageSquarePlus,
   PanelRightClose,
-  RefreshCw,
   RotateCcw,
   SquareDashedMousePointer,
   Trash2,
-  Upload,
 } from "lucide-react";
 import {
   formatTimecode,
@@ -32,7 +29,6 @@ interface ReviewFeedPanelProps {
   draftComment: string;
   draftRegionBox: RegionBox | null;
   isDrawingBox: boolean;
-  hotReloadEnabled: boolean;
   hotReloadStatus: string | null;
   onToggleComposer: (open: boolean) => void;
   onChangeDraftComment: (val: string) => void;
@@ -43,16 +39,12 @@ interface ReviewFeedPanelProps {
   onUpdateStatus: (id: string, status: ReviewNoteStatus, agentReply?: string) => void;
   onDeleteNote: (id: string) => void;
   onCopyAiPacket: () => Promise<boolean> | boolean;
-  onExportNotesJson: () => void;
-  onImportNotesJson: (raw: string) => void;
-  onToggleHotReload: () => void;
   onCollapse: () => void;
 }
 
 export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
   const [filter, setFilter] = useState<"all" | ReviewNoteStatus>("all");
   const [copiedAi, setCopiedAi] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const counts = {
     open: props.notes.filter((n) => n.status === "open").length,
@@ -76,18 +68,6 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
       data-testid="review-feed-panel"
       className="flex h-full w-84 shrink-0 flex-col border-l border-white/10 bg-[#111720] text-[#e7e2d8]"
     >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json,.notes.json,application/json"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) f.text().then(props.onImportNotesJson);
-          e.target.value = "";
-        }}
-      />
-
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
@@ -112,34 +92,18 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
       </div>
 
       {/* Sync / AI Export Action Strip */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 bg-[#0d1219] px-3 py-2">
+      <div className="flex items-center border-b border-white/10 bg-[#0d1219] px-3 py-2">
         <button
           data-testid="btn-copy-ai-notes"
           onClick={() => void handleCopyAi()}
-          className="flex flex-1 items-center justify-center gap-1 rounded bg-[#3f9a8c] px-2.5 py-1.5 text-[11px] font-semibold text-[#0b1218] transition hover:bg-[#4eb3a3]"
+          className="flex w-full items-center justify-center gap-1.5 rounded bg-[#3f9a8c] px-2.5 py-1.5 text-[11px] font-semibold text-[#0b1218] transition hover:bg-[#4eb3a3]"
         >
           {copiedAi ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
           {copiedAi ? "已复制审阅包" : "复制给 AI 改片"}
         </button>
-
-        <button
-          onClick={props.onExportNotesJson}
-          title="导出 review.notes.json"
-          className="flex items-center gap-1 rounded border border-white/10 bg-[#17202b] px-2 py-1.5 text-[11px] text-[#cbd5e1] hover:bg-[#202c3b]"
-        >
-          <Download className="h-3 w-3" /> 导出
-        </button>
-
-        <button
-          onClick={() => fileInputRef.current?.click()}
-          title="导入 AI 更新后的 review.notes.json"
-          className="flex items-center gap-1 rounded border border-white/10 bg-[#17202b] px-2 py-1.5 text-[11px] text-[#cbd5e1] hover:bg-[#202c3b]"
-        >
-          <Upload className="h-3 w-3" /> 导入
-        </button>
       </div>
 
-      {/* Hot-reload indicator + Filter tabs */}
+      {/* Filter tabs */}
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-[11px]">
         <div className="flex items-center gap-1">
           {(
@@ -163,15 +127,6 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
             </button>
           ))}
         </div>
-
-        <button
-          onClick={props.onToggleHotReload}
-          title="开启后将自动监听桌面端 project.mappie.json 与 review.notes.json 外部改动"
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[#94a3b8] hover:bg-white/5 hover:text-white"
-        >
-          <RefreshCw className={`h-2.5 w-2.5 ${props.hotReloadEnabled ? "text-emerald-400" : ""}`} />
-          <span>{props.hotReloadEnabled ? "热重载" : "手动"}</span>
-        </button>
       </div>
 
       {props.hotReloadStatus && (

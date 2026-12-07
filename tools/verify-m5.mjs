@@ -216,9 +216,14 @@ async function main() {
     const reviewUiPresent = await cdp.evalJS(`Boolean(
       document.querySelector('[data-testid="minimal-review-timeline"]') &&
       document.querySelector('[data-testid="review-feed-panel"]') &&
+      document.querySelector('[data-testid="btn-bridge-modal"]') &&
+      !document.querySelector('[data-testid="mode-edit"]') &&
+      !document.querySelector('[data-testid="btn-ai-modal"]') &&
+      !document.querySelector('[data-testid="btn-qc-modal"]') &&
+      !document.querySelector('[data-testid="btn-wikimedia-modal"]') &&
       !document.body.innerText.includes('属性检查器')
     )`);
-    assert(reviewUiPresent, "Minimal review UI missing or heavy inspector leaked into default view");
+    assert(reviewUiPresent, "Minimal review UI missing or unwanted header/inspector clutter leaked into default view");
 
     // 2. Load Xinhai and scrub to S12 Wuchang Uprising
     await cdp.evalJS(`(async () => {
@@ -281,24 +286,29 @@ async function main() {
     const r1 = notesAfterApprove.find((n) => n.id === "r-001");
     assert(r1?.status === "approved", `Expected r-001 status 'approved', got ${r1?.status}`);
 
-    // 6. Verify smooth switch to Precision Edit Mode and back to Review Mode + canvas resize integrity
-    await cdp.evalJS(`document.querySelector('[data-testid="mode-edit"]').click()`);
+    // 6. Verify collapsing and reopening the review feed panel + canvas resize integrity
+    const widthWithPanel = await cdp.evalJS(`document.querySelector('canvas')?.clientWidth ?? 0`);
+    await cdp.evalJS(`document.querySelector('button[title="收起备注栏"]').click()`);
     await new Promise((r) => setTimeout(r, 350));
-    const editModeOk = await cdp.evalJS(`Boolean(
-      window.__mappieDebug.getWorkspaceMode() === 'edit' &&
-      !document.querySelector('[data-testid="minimal-review-timeline"]') &&
-      document.querySelector('canvas')?.clientWidth > 600
-    )`);
-    assert(editModeOk, "Failed to switch cleanly into Precision Edit mode");
+    const collapsedState = await cdp.evalJS(`({
+      feedGone: !document.querySelector('[data-testid="review-feed-panel"]'),
+      reopenVisible: Boolean(document.querySelector('[data-testid="btn-open-review-feed"]')),
+      canvasWidth: document.querySelector('canvas')?.clientWidth ?? 0,
+    })`);
+    assert(
+      collapsedState.feedGone && collapsedState.reopenVisible && collapsedState.canvasWidth > widthWithPanel,
+      `Failed to collapse review feed cleanly: ${JSON.stringify(collapsedState)} (prev=${widthWithPanel})`,
+    );
 
-    await cdp.evalJS(`document.querySelector('[data-testid="mode-review"]').click()`);
+    await cdp.evalJS(`document.querySelector('[data-testid="btn-open-review-feed"]').click()`);
     await new Promise((r) => setTimeout(r, 350));
     const backReviewOk = await cdp.evalJS(`Boolean(
       window.__mappieDebug.getWorkspaceMode() === 'review' &&
       document.querySelector('[data-testid="minimal-review-timeline"]') &&
+      document.querySelector('[data-testid="review-feed-panel"]') &&
       document.querySelector('canvas')?.clientWidth > 800
     )`);
-    assert(backReviewOk, "Failed to restore expanded canvas in Review mode");
+    assert(backReviewOk, "Failed to restore review panel and expanded canvas");
 
     assert(consoleErrors.length === 0, `Console errors detected: ${consoleErrors.join(" | ")}`);
     console.log("\n=== MILESTONE 5 VERIFICATION PASSED (Console errors: 0) ===");

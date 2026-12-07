@@ -22,29 +22,10 @@ import {
   type TimeAnchor,
 } from "@mappie/schema";
 import {
-  AlertTriangle,
-  Camera,
-  Download,
-  FilePlus2,
-  Flag,
-  FolderOpen,
-  Image as ImageIcon,
-  ImagePlus,
-  Monitor,
-  Mountain,
   PanelRightOpen,
   Radio,
-  RotateCcw,
-  Save,
-  ShieldCheck,
-  SlidersHorizontal,
-  Smartphone,
-  Sparkles,
-  Upload,
 } from "lucide-react";
 import { AgentBridgeModal } from "./components/AgentBridgeModal";
-import { AiCoCreateModal } from "./components/AiCoCreateModal";
-import { AudioPolyphoneQcModal } from "./components/AudioPolyphoneQcModal";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
@@ -52,7 +33,6 @@ import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
-import { WikimediaPickerModal } from "./components/WikimediaPickerModal";
 import {
   executeAgentBridgeCommand,
   type AgentBridgeHost,
@@ -69,10 +49,8 @@ import {
   updateReviewNoteStatus,
   type RegionBox,
   type ReviewNote,
-  type ReviewNoteStatus,
   type ReviewNotesDocument,
 } from "./editor/review-notes";
-import { attachPhotoAsScenePip } from "./editor/wikimedia-search";
 import {
   canRedo,
   canUndo,
@@ -116,7 +94,6 @@ import {
   type SelectionState,
 } from "./editor/types";
 import {
-  finishExportSession,
   getBridgeInfo,
   getFileMtime,
   isTauriRuntime,
@@ -126,7 +103,6 @@ import {
   readTextFile,
   resolveWorkspaceReviewPaths,
   respondToBridgeRequest,
-  startExportSession,
   writeTextFile,
   type BridgeInfo,
   type WorkspaceSyncPaths,
@@ -181,14 +157,12 @@ export default function App() {
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MapPieEngine | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<DragInteraction>(null);
 
   const [history, setHistory] = useState<HistoryState<MappieProject>>(() =>
     createHistory(createChinaStarterProject()),
   );
   const project = history.present;
-  const [sampleKey, setSampleKey] = useState<SampleKey>("starter");
   const [ready, setReady] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState("正在初始化 WebGPU 引擎与 Terrarium 卫星高程...");
   const [status, setStatus] = useState<EngineStatus | null>(null);
@@ -197,11 +171,8 @@ export default function App() {
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [aspectMode, setAspectMode] = useState<"16:9" | "9:16">("16:9");
-  const [showCollisions, setShowCollisions] = useState(true);
   const [qualityPreset, setQualityPreset] = useState<QualityPreset>("z7");
   const [encoderLabel, setEncoderLabel] = useState("探测中...");
-  const [exportProgress, setExportProgress] = useState<string | null>(null);
-  const [autosaveStatus, setAutosaveStatus] = useState<string>("就绪");
 
   // Milestone 5: Minimal Director Review Studio (default workspace mode)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
@@ -216,7 +187,6 @@ export default function App() {
   const [isDrawingRegionBox, setIsDrawingRegionBox] = useState(false);
   const [boxDragStart, setBoxDragStart] = useState<[number, number] | null>(null);
   const [boxDragCurrent, setBoxDragCurrent] = useState<[number, number] | null>(null);
-  const [hotReloadEnabled, setHotReloadEnabled] = useState(() => isTauriRuntime());
   const [hotReloadStatus, setHotReloadStatus] = useState<string | null>(null);
 
   // Milestone 3 Interactive Editor States (shown in "edit" mode)
@@ -230,7 +200,7 @@ export default function App() {
   const [snapToCaptions, setSnapToCaptions] = useState(true);
   const [showCameraPath, setShowCameraPath] = useState(true);
   const [covers, setCovers] = useState<CoverRenderItem[] | null>(null);
-  const [activeModal, setActiveModal] = useState<"none" | "ai" | "qc" | "wikimedia" | "bridge">("none");
+  const [bridgeModalOpen, setBridgeModalOpen] = useState(false);
   const [bridgeInfo, setBridgeInfo] = useState<BridgeInfo | null>(null);
   const [bridgeActivities, setBridgeActivities] = useState<BridgeActivityEntry[]>([]);
   const [agentToast, setAgentToast] = useState<string | null>(null);
@@ -320,7 +290,6 @@ export default function App() {
     const handle = window.setTimeout(() => {
       try {
         localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(project));
-        setAutosaveStatus("已自动保存");
       } catch {
         // Ignore quota errors for large custom imports
       }
@@ -683,7 +652,6 @@ export default function App() {
             const geo = bundle.territoriesGeojson ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection) : null;
             await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported");
           }
-          setSampleKey(key);
           return engine.getStatus();
         },
         resize: (w: number, h: number) => engine.resize(w, h),
@@ -862,7 +830,7 @@ export default function App() {
 
   // Hot-reload file watcher (Tauri runtime): reloads project.mappie.json & review.notes.json on external Agent edits
   useEffect(() => {
-    if (!ready || !hotReloadEnabled || !isTauriRuntime()) return;
+    if (!ready || !isTauriRuntime()) return;
     const timer = window.setInterval(async () => {
       const paths = syncPathsRef.current;
       if (!paths) return;
@@ -890,7 +858,7 @@ export default function App() {
       }
     }, 1200);
     return () => window.clearInterval(timer);
-  }, [commitProject, hotReloadEnabled, persistReviewDoc, ready]);
+  }, [commitProject, persistReviewDoc, ready]);
 
   // Milestone 6: Live Local Port Agent Bridge (Tauri native HTTP/MCP or Vite preview long-poll mirror)
   useEffect(() => {
@@ -909,6 +877,11 @@ export default function App() {
         commitProject: (next) => {
           commitProject(next);
           engineRef.current?.renderAt(currentTimeRef.current);
+          if (next.media.length > 0) {
+            void engineRef.current?.preloadProjectMedia(next, "").then(() => {
+              engineRef.current?.renderAt(currentTimeRef.current);
+            });
+          }
         },
         getAutoAvoidOffsets: () => engineRef.current?.computeAutoAvoidOffsets() ?? {},
         getCollisionCount: () => engineRef.current?.getStatus().collisionCount ?? 0,
@@ -1048,6 +1021,18 @@ export default function App() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
       if (workspaceModeRef.current === "review") {
         const k = e.key.toLowerCase();
         if (k === "m") {
@@ -1069,18 +1054,6 @@ export default function App() {
           if (isDrawingBoxRef.current) setIsDrawingRegionBox(false);
           else setComposerOpen(false);
         }
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        handleRedo();
         return;
       }
 
@@ -1145,44 +1118,6 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [playing, ready, timeline.totalDurationSec]);
 
-  const handleSwitchSample = async (key: SampleKey) => {
-    if (key === "starter") {
-      setSampleKey("starter");
-      await applyProjectToEngine(createChinaStarterProject(), geoJsonRef.current);
-      return;
-    }
-    if (key === "ai-science") {
-      setSampleKey("ai-science");
-      await applyProjectToEngine(createAiScienceDemoProject(), geoJsonRef.current);
-      return;
-    }
-    if (key === "blank") {
-      setSampleKey("blank");
-      await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current);
-      return;
-    }
-    try {
-      const bundle = await loadXinhaiFromHost();
-      const parsed = MappieProjectSchema.parse(JSON.parse(bundle.projectJson));
-      const geo = bundle.territoriesGeojson ? (JSON.parse(bundle.territoriesGeojson) as GeoJsonFeatureCollection) : null;
-      setSampleKey("xinhai");
-      await applyProjectToEngine(parsed, geo, undefined, "/examples/xinhai-imported");
-    } catch (err) {
-      alert(String(err));
-    }
-  };
-
-  const handleSaveJson = () => {
-    const json = JSON.stringify(project, null, 2) + "\n";
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${project.meta.id}.mappie.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleImportJsonText = async (text: string) => {
     try {
       const raw = JSON.parse(text) as { notes?: unknown; scenes?: unknown };
@@ -1197,62 +1132,9 @@ export default function App() {
         return;
       }
       const parsed = MappieProjectSchema.parse(raw);
-      setSampleKey("blank");
       await applyProjectToEngine(parsed, geoJsonRef.current);
     } catch (err) {
       alert(`JSON 工程格式校验失败: ${String(err)}`);
-    }
-  };
-
-  const handleSnapshot = () => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    const url = engine.capturePNGDataUrl();
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${project.meta.id}-${project.meta.renderMode}.png`;
-    a.click();
-  };
-
-  const handleExportMp4 = async () => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    if (!isTauriRuntime()) {
-      alert("当前运行在纯浏览器预览模式，请使用 `pnpm tauri:dev` 或运行 `pnpm benchmark:export` 进行 1080p FFmpeg 硬件编码导出。");
-      return;
-    }
-    try {
-      setPlaying(false);
-      const w = aspectMode === "16:9" ? 1920 : 1080;
-      const h = aspectMode === "16:9" ? 1080 : 1920;
-      const fps = project.meta.fps;
-      const totalFrames = Math.min(300, timeline.totalFrames);
-      const outPath = `E:/mappie-studio/out/${project.meta.id}-1080p.mp4`;
-      const session = await startExportSession({ width: w, height: h, fps, totalFrames, outPath });
-      engine.resize(w, h);
-      engine.setManualCamera(null);
-
-      for (let f = 0; f < totalFrames; f++) {
-        engine.renderAt(f / fps);
-        const rgba = engine.captureCompositeRGBA();
-        await fetch(`http://127.0.0.1:${session.port}/frame`, {
-          method: "POST",
-          headers: { "X-Mappie-Token": session.token },
-          body: rgba.buffer as ArrayBuffer,
-        });
-        if (f % 15 === 0) {
-          setExportProgress(`导出中 (${session.encoder}): ${f}/${totalFrames}`);
-        }
-      }
-      await fetch(`http://127.0.0.1:${session.port}/finish`, {
-        method: "POST",
-        headers: { "X-Mappie-Token": session.token },
-      });
-      const res = await finishExportSession();
-      setExportProgress(`导出完成 (${res.framesWritten} 帧) -> ${res.outPath}`);
-      setTimeout(() => setExportProgress(null), 6000);
-    } catch (err) {
-      setExportProgress(`导出失败: ${String(err)}`);
     }
   };
 
@@ -1311,17 +1193,6 @@ export default function App() {
     setDraftRegionBox(null);
     setIsDrawingRegionBox(false);
     setComposerOpen(false);
-  };
-
-  const handleExportNotesJson = () => {
-    const json = serializeReviewNotes(reviewDoc);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${project.meta.id}.review.notes.json`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const handleCopyAiReviewPacket = async (): Promise<boolean> => {
@@ -1397,240 +1268,21 @@ export default function App() {
       }}
       className="flex h-screen w-screen flex-col bg-[#0e131a] text-[#e7e2d8]"
     >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json,.mappie.json"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) f.text().then(handleImportJsonText);
-          e.target.value = "";
-        }}
-      />
-
-      {/* Top Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-[#131922] px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#3f9a8c]" />
-            <span className="font-mono text-sm font-bold tracking-tight text-[#f4efe6]">MapPie Studio</span>
-            <span className="rounded bg-[#3f9a8c]/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#86d0c2]">
-              v1.0
-            </span>
-          </div>
-
-          {/* Minimal Director Review Mode vs Precision Edit Mode Switch */}
-          <div className="ml-1 flex items-center rounded-md border border-white/15 bg-[#0b1017] p-0.5 text-xs">
-            <button
-              data-testid="mode-review"
-              onClick={() => {
-                workspaceModeRef.current = "review";
-                setWorkspaceMode("review");
-              }}
-              className={`flex items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
-                workspaceMode === "review"
-                  ? "bg-[#e8c87a] font-semibold text-[#0b1218]"
-                  : "text-[#9ca3af] hover:text-white"
-              }`}
-            >
-              <Flag className="h-3 w-3" /> 审片模式
-            </button>
-            <button
-              data-testid="mode-edit"
-              onClick={() => {
-                workspaceModeRef.current = "edit";
-                setWorkspaceMode("edit");
-                setIsDrawingRegionBox(false);
-              }}
-              className={`flex items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
-                workspaceMode === "edit"
-                  ? "bg-[#3f9a8c] font-semibold text-[#0b1218]"
-                  : "text-[#9ca3af] hover:text-white"
-              }`}
-            >
-              <SlidersHorizontal className="h-3 w-3" /> 精修模式
-            </button>
-          </div>
-
-          <div className="ml-1 flex items-center rounded-md border border-white/10 bg-[#0d1218] p-0.5 text-xs">
-            <button
-              onClick={() => handleSwitchSample("starter")}
-              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
-                sampleKey === "starter" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
-              }`}
-            >
-              <Mountain className="h-3.5 w-3.5" /> 演示
-            </button>
-            <button
-              onClick={() => handleSwitchSample("xinhai")}
-              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
-                sampleKey === "xinhai" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
-              }`}
-            >
-              <FolderOpen className="h-3.5 w-3.5" /> 辛亥 39 场
-            </button>
-            <button
-              data-testid="sample-ai-science"
-              onClick={() => handleSwitchSample("ai-science")}
-              className={`flex items-center gap-1 rounded px-2 py-1 transition ${
-                sampleKey === "ai-science" ? "bg-[#222d3b] text-[#e8c87a]" : "text-[#9ca3af] hover:text-white"
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" /> AI 科普
-            </button>
-            {workspaceMode === "edit" && (
-              <button
-                onClick={() => handleSwitchSample("blank")}
-                className={`flex items-center gap-1 rounded px-2 py-1 transition ${
-                  sampleKey === "blank" ? "bg-[#222d3b] text-[#f4efe6]" : "text-[#9ca3af] hover:text-white"
-                }`}
-              >
-                <FilePlus2 className="h-3.5 w-3.5" /> 新建空白
-              </button>
-            )}
-          </div>
-
-          {workspaceMode === "edit" && (
-            <>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                title="导入 project.mappie.json"
-                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
-              >
-                <Upload className="h-3 w-3" /> 导入
-              </button>
-              <button
-                onClick={handleSaveJson}
-                title="导出保存 project.mappie.json"
-                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[11px] text-[#cbd5e1] hover:bg-[#232e3d]"
-              >
-                <Save className="h-3 w-3" /> 保存
-              </button>
-              <span className="hidden font-mono text-[10px] text-[#64748b] xl:inline">{autosaveStatus}</span>
-            </>
-          )}
+      {/* Minimal Top Bar */}
+      <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/10 bg-[#131922] px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#3f9a8c]" />
+          <span className="shrink-0 font-mono text-sm font-bold tracking-tight text-[#f4efe6]">MapPie Studio</span>
+          <span className="shrink-0 text-xs text-[#64748b]">/</span>
+          <span className="truncate text-xs text-[#cbd5e1]" title={project.meta.title}>
+            {project.meta.title}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          {workspaceMode === "edit" && (
-            <div className="flex rounded-md border border-white/10 bg-[#0d1218] p-0.5">
-              <button
-                onClick={() => updateProjectLighting({ renderMode: "2d" })}
-                className={`rounded px-2 py-1 font-mono font-semibold ${
-                  project.meta.renderMode === "2d" ? "bg-[#3f9a8c] text-[#0b1218]" : "text-[#9ca3af]"
-                }`}
-              >
-                2D
-              </button>
-              <button
-                onClick={() => updateProjectLighting({ renderMode: "2.5d" })}
-                className={`rounded px-2 py-1 font-mono font-semibold ${
-                  project.meta.renderMode === "2.5d" ? "bg-[#e8c87a] text-[#0b1218]" : "text-[#9ca3af]"
-                }`}
-              >
-                2.5D
-              </button>
-            </div>
-          )}
-
-          {/* 16:9 / 9:16 Switch */}
-          <div className="flex rounded-md border border-white/10 bg-[#0d1218] p-0.5">
-            <button
-              onClick={() => setAspectMode("16:9")}
-              className={`flex items-center gap-1 rounded px-2 py-1 ${
-                aspectMode === "16:9" ? "bg-[#222d3b] text-white" : "text-[#9ca3af]"
-              }`}
-            >
-              <Monitor className="h-3.5 w-3.5" /> 16:9
-            </button>
-            <button
-              onClick={() => setAspectMode("9:16")}
-              className={`flex items-center gap-1 rounded px-2 py-1 ${
-                aspectMode === "9:16" ? "bg-[#222d3b] text-white" : "text-[#9ca3af]"
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" /> 9:16
-            </button>
-          </div>
-
-          {workspaceMode === "edit" && (
-            <>
-              <button
-                onClick={() => {
-                  const next = !showCollisions;
-                  setShowCollisions(next);
-                  engineRef.current?.setProjectParams({ showCollisions: next });
-                  setStatus(engineRef.current?.getStatus() ?? null);
-                }}
-                className={`flex items-center gap-1 rounded-md border px-2 py-1 ${
-                  showCollisions ? "border-[#e8c87a]/40 bg-[#e8c87a]/10 text-[#e8c87a]" : "border-white/10 text-[#9ca3af]"
-                }`}
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                防重叠 ({status?.collisionCount ?? 0})
-              </button>
-
-              <button
-                onClick={() => {
-                  engineRef.current?.setManualCamera(null);
-                  setStatus(engineRef.current?.renderAt(currentTime) ?? null);
-                }}
-                title="重置镜头到当前时间轴"
-                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> 归位
-              </button>
-            </>
-          )}
-
-          <button
-            data-testid="btn-ai-modal"
-            onClick={() => setActiveModal("ai")}
-            title="AI 提示词模板 & JSON 自动修复向导"
-            className="flex items-center gap-1 rounded-md border border-[#e8c87a]/35 bg-[#e8c87a]/10 px-2 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/20"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> AI 协创
-          </button>
-
-          <button
-            data-testid="btn-qc-modal"
-            onClick={() => setActiveModal("qc")}
-            title="旁白多音字预检 · Rust STFT 哨音质检 · 合规署名"
-            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-[#86d0c2]" /> 质检
-          </button>
-
-          <button
-            data-testid="btn-wikimedia-modal"
-            onClick={() => setActiveModal("wikimedia")}
-            title="Wikimedia Commons 公有领域老照片检索与画中画插入"
-            className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
-          >
-            <ImagePlus className="h-3.5 w-3.5 text-[#e8c87a]" /> 老照片
-          </button>
-
-          {workspaceMode === "edit" && (
-            <>
-              <button
-                onClick={generateAllCovers}
-                className="flex items-center gap-1 rounded-md border border-[#e8c87a]/40 bg-[#e8c87a]/12 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/22"
-              >
-                <ImageIcon className="h-3.5 w-3.5" /> 封面套装
-              </button>
-
-              <button
-                onClick={handleSnapshot}
-                className="flex items-center gap-1 rounded-md border border-white/10 bg-[#1a222d] px-2 py-1 text-[#d1d5db] hover:bg-[#232e3d]"
-              >
-                <Camera className="h-3.5 w-3.5" />
-              </button>
-            </>
-          )}
-
+        <div className="flex shrink-0 items-center gap-2 text-xs">
           {workspaceMode === "review" && !reviewFeedOpen && (
             <button
+              data-testid="btn-open-review-feed"
               onClick={() => setReviewFeedOpen(true)}
               className="flex items-center gap-1 rounded-md border border-[#e8c87a]/35 bg-[#e8c87a]/10 px-2.5 py-1 text-[#e8c87a] hover:bg-[#e8c87a]/20"
             >
@@ -1640,19 +1292,12 @@ export default function App() {
 
           <button
             data-testid="btn-bridge-modal"
-            onClick={() => setActiveModal("bridge")}
+            onClick={() => setBridgeModalOpen(true)}
             title="本地 AI 端口直连 & 内置 MCP Server 控制台"
             className="flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300 hover:bg-emerald-500/20"
           >
             <Radio className="h-3 w-3 text-emerald-400" />
             <span>Bridge :{bridgeInfo?.port ?? 17420}</span>
-          </button>
-
-          <button
-            onClick={handleExportMp4}
-            className="flex items-center gap-1.5 rounded-md bg-[#3f9a8c] px-3 py-1 font-semibold text-[#0b1218] hover:bg-[#4eb3a3]"
-          >
-            <Download className="h-3.5 w-3.5" /> 导出 MP4
           </button>
         </div>
       </header>
@@ -1944,20 +1589,10 @@ export default function App() {
 
           {/* Bottom-right Telemetry Pill */}
           {status && (
-            <div className="pointer-events-none absolute right-5 bottom-4 flex items-center gap-3 rounded-md border border-white/10 bg-[#0e141c]/85 px-3 py-1.5 font-mono text-[11px] text-[#cbd5e1] backdrop-blur">
+            <div className="pointer-events-none absolute right-5 bottom-4 flex items-center gap-2 rounded-md border border-white/10 bg-[#0e141c]/80 px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] opacity-70 backdrop-blur">
               <span className="text-[#86d0c2]">{status.backend.toUpperCase()}</span>
               <span>·</span>
-              <span>{status.elevationSource === "live-terrarium" ? `Terrarium DEM (${status.tileCount} 瓦片)` : "离线回退"}</span>
-              <span>·</span>
-              <span>视野 {Math.round(status.widthKm)} km</span>
-              <span>·</span>
-              <span>{status.renderMs} ms/帧</span>
-            </div>
-          )}
-
-          {exportProgress && (
-            <div className="absolute top-16 left-1/2 z-30 -translate-x-1/2 rounded-md border border-[#3f9a8c] bg-[#111923]/95 px-4 py-2 font-mono text-xs text-[#86d0c2] shadow-lg">
-              {exportProgress}
+              <span>{status.renderMs} ms</span>
             </div>
           )}
 
@@ -1983,7 +1618,6 @@ export default function App() {
             draftComment={draftComment}
             draftRegionBox={draftRegionBox}
             isDrawingBox={isDrawingRegionBox}
-            hotReloadEnabled={hotReloadEnabled}
             hotReloadStatus={hotReloadStatus}
             onToggleComposer={(open) => {
               if (open) setPlaying(false);
@@ -2005,16 +1639,6 @@ export default function App() {
               if (selectedNoteId === id) setSelectedNoteId(null);
             }}
             onCopyAiPacket={handleCopyAiReviewPacket}
-            onExportNotesJson={handleExportNotesJson}
-            onImportNotesJson={(raw) => {
-              try {
-                const imported = parseReviewNotesJson(raw, project);
-                persistReviewDoc(imported);
-              } catch (err) {
-                alert(`导入备注失败: ${String(err)}`);
-              }
-            }}
-            onToggleHotReload={() => setHotReloadEnabled((v) => !v)}
             onCollapse={() => setReviewFeedOpen(false)}
           />
         )}
@@ -2154,54 +1778,11 @@ export default function App() {
         />
       )}
 
-      {activeModal === "ai" && (
-        <AiCoCreateModal
-          onLoadProject={(nextProj) => {
-            setSampleKey("blank");
-            commitProject(nextProj);
-            const fKeys = Object.keys(nextProj.factions);
-            if (fKeys[0]) setActiveFactionId(fKeys[0]);
-            setSelection({ kind: "none" });
-            handleScrub(0);
-          }}
-          onClose={() => setActiveModal("none")}
-        />
-      )}
-
-      {activeModal === "qc" && (
-        <AudioPolyphoneQcModal
-          project={project}
-          onJumpToScene={(sceneId) => {
-            const target = timeline.scenes.find((s) => s.scene.id === sceneId);
-            if (target) handleScrub(target.startSec + target.scene.leadSec);
-          }}
-          onClose={() => setActiveModal("none")}
-        />
-      )}
-
-      {activeModal === "wikimedia" && (
-        <WikimediaPickerModal
-          activeSceneId={activeTimedScene.scene.id}
-          onAttachPhoto={(photo, pos) => {
-            const next = attachPhotoAsScenePip(project, activeTimedScene.scene.id, photo, pos);
-            commitProject(next);
-            const engine = engineRef.current;
-            if (engine) {
-              void engine.preloadProjectMedia(next, "").then(() => {
-                const mid = activeTimedScene.startSec + activeTimedScene.durationSec * 0.5;
-                handleScrub(mid);
-              });
-            }
-          }}
-          onClose={() => setActiveModal("none")}
-        />
-      )}
-
-      {activeModal === "bridge" && bridgeInfo && (
+      {bridgeModalOpen && bridgeInfo && (
         <AgentBridgeModal
           bridgeInfo={bridgeInfo}
           activities={bridgeActivities}
-          onClose={() => setActiveModal("none")}
+          onClose={() => setBridgeModalOpen(false)}
         />
       )}
     </div>
