@@ -9,8 +9,8 @@ import {
   type LayoutBox,
   type SampledPolyline,
 } from "@mappie/geo";
-import type { MappieProject, Place, Route, Scene } from "@mappie/schema";
-import { renderBackgroundEffects } from "./effects-pipeline.js";
+import type { MappieProject, Place, Route, Scene, ThemeTokens } from "@mappie/schema";
+import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipeline.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
 import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
 
@@ -68,6 +68,8 @@ export interface OverlayRenderState {
   showSafeZone: boolean;
   activeCameraKeyframes?: Array<{ center: [number, number] }>;
   editorHints?: EditorOverlayHints;
+  /** Resolved project theme (motion cards, captions). Defaults to the classic look. */
+  theme?: ThemeTokens;
 }
 
 export interface RouteHandleScreenPos {
@@ -734,7 +736,7 @@ export function renderOverlay2D(
     }
   }
   if (state.activeMotionCards && state.activeMotionCards.length > 0) {
-    const cardBounds = renderMotionGraphicsLayer(ctx, width, height, state.activeMotionCards);
+    const cardBounds = renderMotionGraphicsLayer(ctx, width, height, state.activeMotionCards, state.theme);
     for (const cb of cardBounds) {
       layoutElements.push({
         id: cb.id,
@@ -752,14 +754,21 @@ export function renderOverlay2D(
     }
   }
 
+  // 3b. Cinematic letterbox bars sit under captions
+  if (mergedEffects.length > 0) {
+    renderLetterboxEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);
+  }
+
   // 4. Bottom documentary subtitle caption
   if (state.activeCaption) {
     ctx.save();
-    const capFont = Math.round((state.showSafeZone && height > width ? 26 : 32) * scale);
-    ctx.font = `700 ${capFont}px ${SANS_FONT}`;
+    // Portrait frames always keep captions above the short-video UI danger zone (bottom ~19%).
+    const portraitCap = height > width;
+    const capFont = Math.round((portraitCap ? 26 : 32) * scale);
+    ctx.font = `700 ${capFont}px ${state.theme?.fontSans ?? SANS_FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    const capY = height - Math.round((state.showSafeZone && height > width ? height * 0.20 : 54 * scale));
+    const capY = height - Math.round(portraitCap ? height * 0.2 : 54 * scale);
     const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 18 * scale);
     const capH = capFont * 1.25;
     layoutElements.push({
@@ -776,9 +785,9 @@ export function renderOverlay2D(
     });
     ctx.lineJoin = "round";
     ctx.lineWidth = 6 * scale;
-    ctx.strokeStyle = "rgba(8, 10, 15, 0.92)";
+    ctx.strokeStyle = state.theme?.captionStroke ?? "rgba(8, 10, 15, 0.92)";
     ctx.strokeText(state.activeCaption, width / 2, capY);
-    ctx.fillStyle = "#faf6ee";
+    ctx.fillStyle = state.theme?.captionFill ?? "#faf6ee";
     ctx.fillText(state.activeCaption, width / 2, capY);
     ctx.restore();
   }

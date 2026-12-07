@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ThemeOverridesSchema } from "./themes.js";
 
 export const TimeAnchorSchema = z.union([
   z.object({ sec: z.number().min(0) }),
@@ -124,18 +125,59 @@ export const MotionCardItemSpecSchema = z.object({
   value: z.number().optional(),
   highlight: z.boolean().optional(),
   detail: z.string().optional(),
+  /** `compare-split` only: which column this row belongs to. */
+  side: z.enum(["left", "right"]).optional(),
+  /** Per-item unit, overrides the card-level `unit`. */
+  unit: z.string().optional(),
 });
 export type MotionCardItemSpec = z.infer<typeof MotionCardItemSpecSchema>;
 
+export const MotionTemplateSchema = z.enum([
+  // Science pack (v1.0)
+  "title-hero",
+  "formula-callout",
+  "code-card",
+  "flow-steps",
+  "metric-bars",
+  // Editorial pack (official presets wave 1)
+  "chapter-card",
+  "lower-third",
+  "quote-highlight",
+  "kpi-counter",
+  "compare-split",
+  "timeline-axis",
+  "line-chart",
+]);
+export type MotionTemplate = z.infer<typeof MotionTemplateSchema>;
+
+export const MotionAnchorSchema = z.enum([
+  "top-right",
+  "bottom-right",
+  "top-left",
+  "bottom-left",
+  "center",
+  "lower-third",
+]);
+export type MotionAnchor = z.infer<typeof MotionAnchorSchema>;
+
 export const MotionCardItemSchema = z.object({
   id: z.string().min(1),
-  template: z.enum(["title-hero", "formula-callout", "code-card", "flow-steps", "metric-bars"]),
+  template: MotionTemplateSchema,
   title: z.string().default(""),
   subtitle: z.string().optional(),
   body: z.string().optional(),
+  /** Small eyebrow line: chapter number, speaker tag, quote attribution. */
+  kicker: z.string().optional(),
+  /** Source / citation line rendered in the card footer. */
+  footnote: z.string().optional(),
+  /** Unit suffix for numbers (`kpi-counter`, `line-chart`). */
+  unit: z.string().optional(),
+  /** `compare-split` column headers `[left, right]`. */
+  columns: z.tuple([z.string(), z.string()]).optional(),
   items: z.array(MotionCardItemSpecSchema).default([]),
-  anchor: z.enum(["top-right", "bottom-right", "top-left", "center", "lower-third"]).default("center"),
-  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#e8c87a"),
+  anchor: MotionAnchorSchema.default("center"),
+  /** Optional: when omitted the active project theme accent is used. */
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   backdropDim: z.number().min(0).max(0.9).default(0),
   from: TimeAnchorSchema,
   to: TimeAnchorSchema,
@@ -274,6 +316,10 @@ export const MappieProjectSchema = z.object({
   places: z.array(PlaceSchema).default([]),
   routes: z.array(RouteSchema).default([]),
   media: z.array(MediaItemSchema).default([]),
+  /** Visual theme asset URI, e.g. `asset://official/theme-editorial-paper`. */
+  theme: z.string().min(1).optional(),
+  /** Partial theme token overrides (accent, fonts, radius...). */
+  themeOverrides: ThemeOverridesSchema.optional(),
   effects: z.array(EffectItemSchema).optional(),
   scenes: z.array(SceneSchema).min(1),
   audio: AudioConfigSchema.default({ targetLufs: -14.0, truePeakDb: -1.5 }),
@@ -282,6 +328,8 @@ export const MappieProjectSchema = z.object({
 export type MappieProject = z.infer<typeof MappieProjectSchema>;
 
 export * from "./assets.js";
+export * from "./themes.js";
 export * from "./timing.js";
 export * from "./starter.js";
+export * from "./presets.js";
 export * from "./v2.js";

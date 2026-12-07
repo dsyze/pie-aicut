@@ -1,0 +1,85 @@
+# 12 · 官方预设 Wave 1：主题令牌 × 编辑动效 × 模板
+
+> **目标**：用约 40 个**彼此语义正交**的官方资产，覆盖历史纪录片、财经数据、论文拆解、竖屏知识四类高频视频，同时让 AI Agent 仅凭 `assets_list` 的描述就能正确编排。
+> **原则**：主题与组件解耦，`6 套主题 × 12 个动效组件` 相乘得到 72 种组合，而不是堆 100 个换皮资产。
+
+---
+
+## 1. 资产清单（内置 39 个，本批新增 21 个）
+
+| 类型 | 数量 | 本批新增 |
+|---|---:|---|
+| `motion` 动效组件 | 8（共 12 个卡片模板） | `chapter-card` 章节过场 · `lower-third` 身份条 · `quote-highlight` 引文荧光笔 · `kpi-counter` 大数字 · `compare-split` 双栏对比 · `timeline-axis` 时间轴 · `line-chart` 折线趋势 |
+| `theme` 主题 | 6 | `theme-editorial-paper` 编辑室纸白 · `theme-documentary-noir` 纪录片暗金 · `theme-blackboard-math` 黑板学术蓝 · `theme-swiss-mono` 瑞士极简 |
+| `template` 工程模板 | 6 | 历史纪录片 · 财经数据解读 · 论文拆解 · 9:16 竖屏知识 |
+| `transition` 转场 | 10 | `transition-whip-pan` 甩镜 · `transition-slide-up` 上推（竖屏） · `transition-ink-wash` 水墨晕染 |
+| `effect` 特效 | 8 | `effect-paper-texture` 纸张纹理 · `effect-aurora-gradient` 极光渐变 · `effect-letterbox` 电影遮幅 |
+
+源码位置：资产目录 [assets.ts](../packages/schema/src/assets.ts)、主题令牌 [themes.ts](../packages/schema/src/themes.ts)、模板工厂 [presets.ts](../packages/schema/src/presets.ts)、编辑动效 [motion-templates-editorial.ts](../packages/engine/src/motion-templates-editorial.ts)、绘制工具 [motion-kit.ts](../packages/engine/src/motion-kit.ts)、转场与特效 [effects-pipeline.ts](../packages/engine/src/effects-pipeline.ts)。
+
+---
+
+## 2. Theme Token 契约
+
+工程新增两个可选字段（旧工程不受影响，未设置时使用与旧版像素一致的默认令牌）：
+
+```jsonc
+{
+  "theme": "asset://official/theme-editorial-paper",
+  "themeOverrides": { "accent": "#1f4e79", "radius": 8 }
+}
+```
+
+令牌统一驱动：动效卡片（底色、描边、文字层级、强调色、字体、圆角、阴影）、字幕颜色与字体、无地图画布底色、转场幕色（浅色主题会得到浅色转场）。卡片的 `accentColor` 现已改为可选，省略时跟随主题强调色。
+
+| 令牌组 | 字段 |
+|---|---|
+| 画布 | `canvas`、`canvasGlow` |
+| 表面 | `surface`、`surfaceRaised`、`surfaceChip`、`hairline`、`track` |
+| 文字 | `text`、`textMuted`、`textFaint`、`onAccent` |
+| 语义色 | `accent`、`accent2`、`positive`、`negative`、`highlight` |
+| 形体 | `radius`、`borderWidth`、`shadow`、`shadowBlur`、`scrim` |
+| 字体 | `fontSans`、`fontSerif`、`fontMono`、`fontDisplay`、`displayWeight`、`quoteFont` |
+| 字幕 | `captionFill`、`captionStroke` |
+
+---
+
+## 3. 编辑动效组件字段约定
+
+新增卡片字段（全部可选）：`kicker`（眉标/章节号/署名）、`footnote`（来源）、`unit`（单位）、`columns`（对比栏标题）；条目新增 `side`（`left|right`）与 `unit`。锚点新增 `bottom-left`。
+
+| 组件 | 关键字段 | 动效编排 |
+|---|---|---|
+| `chapter-card` | `kicker` `title` `subtitle` | 居中为全屏章节页：眉标 → 强调线生长 → 标题遮罩逐行上升 → 导语淡入；`kicker` 中的数字放大为背景水印并做视差漂移 |
+| `lower-third` | `title` `subtitle` `kicker` | 强调竖条生长 → 面板擦入 → 文字滑入 → 标签弹出 |
+| `quote-highlight` | `body` `items[].label` `kicker` | 逐行浮现，随后荧光笔按原文顺序扫过 `items` 片段（支持跨行） |
+| `kpi-counter` | `items[].value/unit/detail/highlight` | 指数缓动滚动计数，数字右对齐增长避免单位漂移；涨跌自动着色 |
+| `compare-split` | `columns` `items[].side` | 栏头下划线生长，左右交替从中线向外滑入，VS 徽章弹出 |
+| `timeline-axis` | `items[].label/detail/highlight` | 进度线推进逐个点亮节点，节奏随卡片时长自适应；竖屏切为垂直轴 |
+| `line-chart` | `items[].label/value` `unit` | 单调三次曲线绘制（不过冲）、整齐刻度、面积渐变、高亮标注气泡 |
+
+所有编辑组件都以秒为单位编排入场（引擎提供 `elapsedSec`），因此无论卡片持续 3 秒还是 12 秒，入场速度都一致；竖屏工程使用独立的纵向布局和 1.2 倍字号。
+
+---
+
+## 4. Agent 用法
+
+```jsonc
+// 1) 从模板起步
+{ "op": "load_template", "template": "template-data-explainer" }
+// 2) 换主题或微调令牌
+{ "op": "set_project_theme", "theme": "asset://official/theme-swiss-mono", "overrides": { "accent": "#0057ff" } }
+// 3) 替换数据
+{ "op": "upsert_motion_card", "sceneId": "S02", "card": { "id": "mc_kpi", "template": "kpi-counter", "items": [ ... ], "from": { "pct": 0 }, "to": { "pct": 1 } } }
+```
+
+---
+
+## 5. 验收
+
+- `pnpm test`：新增 [presets.test.ts](../packages/schema/src/presets.test.ts)（目录完整性、模板引用的资产全部存在、令牌覆盖、v2 升维）与 [motion-kit.test.ts](../packages/engine/src/motion-kit.test.ts)（中英文换行与避头标点、刻度、单调插值）。
+- `pnpm exec tsx tools/verify-presets.mjs`（需先 `pnpm --filter @mappie/desktop build`）：通过真实 Agent REST 接口在无头 WebGPU 中渲染 4 个模板的关键帧和转场中间帧，并生成 7 主题 × 7 组件的 16:9 对照表与 9:16 竖屏对照表，输出到 `out/verify/presets/`，要求控制台 0 报错。
+
+## 6. Wave 2 候选（放官方静态源，不进安装包）
+
+`callout-spotlight` 聚光灯标注、`map-legend` 图例、终端霓虹主题、亮度遮罩转场、柔光辉光、欧洲/全球地理包、CC0 提示音效包、社区主题通过 `asset.json` 携带 `tokens`。

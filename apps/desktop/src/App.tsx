@@ -11,6 +11,7 @@ import {
   createAiScienceDemoProject,
   createBlankStudioProject,
   createChinaStarterProject,
+  createProjectFromTemplate,
   findSceneAtTime,
   MappieProjectSchema,
   type Faction,
@@ -100,9 +101,11 @@ import {
   upsertCameraKeyframe,
 } from "./editor/project-ops";
 import {
+  PRESET_TEMPLATE_ASSET_IDS,
   QUALITY_CONFIG,
   type CoverRenderItem,
   type EditorTool,
+  type PresetTemplateKey,
   type QualityPreset,
   type SampleKey,
   type SelectionState,
@@ -519,6 +522,18 @@ export default function App() {
           recordRecent: true,
           sourceSample: "ai-science",
         });
+      } else if (key in PRESET_TEMPLATE_ASSET_IDS) {
+        const preset = createProjectFromTemplate(PRESET_TEMPLATE_ASSET_IDS[key as PresetTemplateKey]);
+        if (preset) {
+          const aspect = preset.meta.aspect === "9:16" ? "9:16" : "16:9";
+          aspectRef.current = aspect;
+          setAspectMode(aspect);
+          engineRef.current?.setActiveAspect(aspect);
+          await applyProjectToEngine(preset, null, undefined, "", {
+            recordRecent: true,
+            sourceSample: key,
+          });
+        }
       } else if (key === "blank") {
         await applyProjectToEngine(createBlankChinaProject(), geoJsonRef.current, undefined, "", {
           recordRecent: true,
@@ -1092,6 +1107,12 @@ export default function App() {
       const host: AgentBridgeHost = {
         getProject: () => historyRef.current.present,
         commitProject: (next) => {
+          const prevAspect = historyRef.current.present.meta.aspect;
+          if (next.meta.aspect !== prevAspect && (next.meta.aspect === "9:16" || next.meta.aspect === "16:9")) {
+            aspectRef.current = next.meta.aspect;
+            setAspectMode(next.meta.aspect);
+            engineRef.current?.setActiveAspect(next.meta.aspect);
+          }
           const prevMapEnabled = historyRef.current.present.map.enabled !== false;
           const nextMapEnabled = next.map.enabled !== false;
           const enteringFromHub = viewRef.current !== "studio";

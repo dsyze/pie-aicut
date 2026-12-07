@@ -75,8 +75,9 @@
 1. **内置基础变换（Core Transform，无需插件）**：
    - 每个场次原生支持 `transform: { x, y, scale, rotationDeg, opacity }`。
 2. **可插拔转场与特效（Asset-Driven）**：
-   - **场次转场**（`scene.transitionOut`）：内置 7 种确定性转场（`transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`）。
-   - **全局/场次特效栈**（`project.effects` / `scene.effects`）：内置 5 种确定性特效与背景（`effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`）。
+   - **场次转场**（`scene.transitionOut`）：内置 10 种确定性转场（`transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`，以及官方预设 Wave 1 新增的 `transition-whip-pan`、`transition-slide-up`、`transition-ink-wash`）。转场幕色跟随工程主题。
+   - **全局/场次特效栈**（`project.effects` / `scene.effects`）：内置 8 种确定性特效与背景（`effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`、`effect-paper-texture`、`effect-aurora-gradient`、`effect-letterbox`）。
+   - **视觉主题**（`project.theme` + `themeOverrides`）：Theme Token 统一驱动动效卡片、字幕、画布底色与转场，详见 [12-official-presets.md](12-official-presets.md)。
 - 实时 WebGPU 预览与离线 FFmpeg 导出共用同一套 [effects-pipeline.ts](../packages/engine/src/effects-pipeline.ts)，保证预览与成片像素级确定性一致。
 
 ---

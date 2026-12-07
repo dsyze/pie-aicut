@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import {
+  BookOpen,
   Check,
+  Clapperboard,
   Clock,
   Copy,
   Film,
@@ -9,8 +11,10 @@ import {
   Layers,
   Map,
   Radio,
+  Smartphone,
   Sparkles,
   Trash2,
+  TrendingUp,
 } from "lucide-react";
 import type { RecentProjectEntry } from "../editor/recent-projects";
 import type { SampleKey } from "../editor/types";
@@ -79,6 +83,46 @@ const TEMPLATES: Array<{
     iconBg: "bg-[#3a2a12]/90",
     iconColor: "text-[#fdd663]",
     Icon: Globe2,
+  },
+  {
+    key: "history-documentary",
+    testId: "hub-template-history-documentary",
+    title: "历史纪录片",
+    tag: "官方预设 · 暗金",
+    desc: "章节过场、地点身份条、事件时间轴与引文高亮，水墨转场 + 2.35:1 遮幅。",
+    iconBg: "bg-[#2b2214]/90",
+    iconColor: "text-[#c9a45c]",
+    Icon: Clapperboard,
+  },
+  {
+    key: "data-explainer",
+    testId: "hub-template-data-explainer",
+    title: "财经数据解读",
+    tag: "官方预设 · 纸白",
+    desc: "编辑室纸白主题：KPI 大数字、带标注折线趋势与双栏对比。",
+    iconBg: "bg-[#3b1d18]/90",
+    iconColor: "text-[#f28b82]",
+    Icon: TrendingUp,
+  },
+  {
+    key: "paper-breakdown",
+    testId: "hub-template-paper-breakdown",
+    title: "论文拆解",
+    tag: "官方预设 · 黑板",
+    desc: "黑板学术蓝：摘要荧光笔精读、公式拆解与方法对比，极光背景。",
+    iconBg: "bg-[#12303a]/90",
+    iconColor: "text-[#58c4dd]",
+    Icon: BookOpen,
+  },
+  {
+    key: "vertical-knowledge",
+    testId: "hub-template-vertical-knowledge",
+    title: "9:16 竖屏知识",
+    tag: "官方预设 · 竖屏",
+    desc: "瑞士极简：3 秒钩子、大数字与竖向对比，已避让短视频安全区。",
+    iconBg: "bg-[#3a1215]/90",
+    iconColor: "text-[#ff6b72]",
+    Icon: Smartphone,
   },
 ];
 

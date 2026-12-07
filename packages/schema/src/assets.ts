@@ -440,4 +440,238 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     installed: true,
     builtin: true,
   },
+
+  // ───────────────────────── Official Presets · Wave 1 ─────────────────────────
+  ...OFFICIAL_PRESETS_WAVE1(),
 ];
+
+function official(
+  kind: AssetKind,
+  id: string,
+  name: string,
+  description: string,
+  tags: string[],
+  paramsSchema: Record<string, AssetParamDef> = {},
+  entry?: string,
+): AssetRecord {
+  return {
+    schemaVersion: 1,
+    id,
+    kind,
+    name,
+    version: "1.0.0",
+    description,
+    author: "Pie AICut Official",
+    license: "GPL-3.0-or-later",
+    tags,
+    trustLevel: "builtin",
+    paramsSchema,
+    entry,
+    source: "official",
+    uri: `asset://official/${id}`,
+    installed: true,
+    builtin: true,
+  };
+}
+
+/**
+ * Wave 1 official presets: 7 editorial motion components, 4 themes, 4 project templates,
+ * 3 transitions and 3 effects. Descriptions spell out field mapping so AI agents can
+ * author cards directly from `assets_list` without reading source code.
+ */
+function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
+  const ACCENT_PARAM: Record<string, AssetParamDef> = {
+    accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" },
+  };
+  return [
+    // Motion · Editorial pack (card.template = entry)
+    official(
+      "motion",
+      "motion-chapter-card",
+      "章节过场卡 (Chapter Card)",
+      "全屏章节标题页：kicker=章节号（如「第一章 · 01」，数字会放大成背景水印），title=章节名（遮罩逐行上升），subtitle=导语。anchor=center 为全屏版；其他锚点为紧凑章节角标。",
+      ["chapter", "title", "slate", "editorial"],
+      ACCENT_PARAM,
+      "chapter-card",
+    ),
+    official(
+      "motion",
+      "motion-lower-third",
+      "人物/地点身份条 (Lower Third)",
+      "左下角身份条：title=姓名/地名，subtitle=头衔/坐标，kicker=顶部小标签（如「受访者」「地点」）。强调色竖条先生长，面板随后擦入。",
+      ["lower-third", "name", "speaker", "documentary"],
+      ACCENT_PARAM,
+      "lower-third",
+    ),
+    official(
+      "motion",
+      "motion-quote-highlight",
+      "引文荧光笔高亮 (Quote Highlight)",
+      "引用/文献/摘要卡：body=引文正文（自动中英文换行），items[].label=需要荧光笔划出的原文片段（按出现顺序依次扫过），kicker=出处署名，title=小标题（如 ABSTRACT），footnote=来源。",
+      ["quote", "highlight", "paper", "history"],
+      ACCENT_PARAM,
+      "quote-highlight",
+    ),
+    official(
+      "motion",
+      "motion-kpi-counter",
+      "大数字滚动 KPI (KPI Counter)",
+      "1–4 个关键数字滚动计数：items[].label=指标名，value=数值（小数位自动保持），unit=单位（可放在卡片或单项上），detail=涨跌说明（以 +/− 开头自动着色并加 ▲▼），highlight=主角数字。单项时为超大英雄数字；竖屏自动纵向堆叠。",
+      ["kpi", "number", "data", "finance"],
+      ACCENT_PARAM,
+      "kpi-counter",
+    ),
+    official(
+      "motion",
+      "motion-compare-split",
+      "双栏对比 VS (Compare Split)",
+      "A/B 双栏对比：columns=[左栏标题, 右栏标题]，items[].side=left|right 指定归属（不填则前一半左、后一半右），label=要点，detail=说明，value+unit=可选数值，highlight=重点行。竖屏自动上下排布。",
+      ["compare", "versus", "split", "explainer"],
+      ACCENT_PARAM,
+      "compare-split",
+    ),
+    official(
+      "motion",
+      "motion-timeline-axis",
+      "事件时间轴 (Timeline Axis)",
+      "按时间依次点亮的事件轴：items[].label=时间（年份/日期），detail=事件描述，highlight=关键节点（带呼吸光环）。横屏为水平轴，竖屏自动切换为垂直轴；点亮节奏随卡片时长自适应。",
+      ["timeline", "history", "events", "chronology"],
+      ACCENT_PARAM,
+      "timeline-axis",
+    ),
+    official(
+      "motion",
+      "motion-line-chart",
+      "动态折线趋势 (Line Chart)",
+      "单序列趋势图：items[].label=横轴刻度，value=数值，highlight+detail=标注气泡；unit=单位，footnote=数据来源。单调三次曲线绘制（不过冲），自动计算整齐刻度与面积渐变。",
+      ["chart", "line", "trend", "data"],
+      ACCENT_PARAM,
+      "line-chart",
+    ),
+
+    // Themes
+    official(
+      "theme",
+      "theme-editorial-paper",
+      "编辑室纸白主题",
+      "暖白纸张底 #f3efe6 + 墨黑衬线标题 + 编辑红强调 #d6402b，Vox / 经济学人式数据解读风格。建议搭配 effect-paper-texture。",
+      ["light", "editorial", "paper", "data"],
+    ),
+    official(
+      "theme",
+      "theme-documentary-noir",
+      "纪录片暗金主题",
+      "近黑底 + 古金 #c9a45c 细描边 + 衬线大标题，几乎直角卡片，适合历史与人文纪录片。建议搭配暖调、胶片颗粒、暗角与遮幅。",
+      ["dark", "documentary", "history", "gold"],
+    ),
+    official(
+      "theme",
+      "theme-blackboard-math",
+      "黑板学术蓝主题",
+      "黑板深灰底 + 数学蓝 #58c4dd / 粉笔黄 #f4d35e 双强调色 + 衬线标题，适合论文拆解、数学与理工科普。",
+      ["dark", "academic", "math", "science"],
+    ),
+    official(
+      "theme",
+      "theme-swiss-mono",
+      "瑞士极简主题",
+      "纯白底 + 黑色粗体无衬线 + 瑞士红 #e30613，零圆角零阴影的国际主义排版，适合竖屏知识与品牌短视频。",
+      ["light", "swiss", "minimal", "vertical"],
+    ),
+
+    // Templates
+    official(
+      "template",
+      "template-history-documentary",
+      "历史纪录片模板",
+      "东亚 DEM 地图 + 纪录片暗金主题：章节过场 → 地点身份条推镜 → 事件时间轴 → 引文高亮，含水墨晕染转场与 2.35:1 遮幅。",
+      ["history", "documentary", "map", "timeline"],
+    ),
+    official(
+      "template",
+      "template-data-explainer",
+      "财经数据解读模板",
+      "编辑室纸白主题 + 纸张纹理：章节开篇 → KPI 大数字 → 折线趋势（带标注）→ 双栏对比，所有数字均为可替换示例数据。",
+      ["data", "finance", "editorial", "chart"],
+    ),
+    official(
+      "template",
+      "template-paper-breakdown",
+      "论文拆解模板",
+      "黑板学术蓝主题 + 极光背景：论文封面 → 摘要荧光笔精读 → 核心公式拆解 → 方法对比。",
+      ["paper", "academic", "ai", "formula"],
+    ),
+    official(
+      "template",
+      "template-vertical-knowledge",
+      "9:16 竖屏知识模板",
+      "1080×1920 瑞士极简主题：3 秒钩子 → 大数字 → 英雄数字 → 竖向对比，全程上推转场，布局已避让抖音/快手安全区。",
+      ["vertical", "9:16", "short-video", "knowledge"],
+    ),
+
+    // Transitions
+    official(
+      "transition",
+      "transition-whip-pan",
+      "甩镜模糊 (Whip Pan)",
+      "高速甩镜的方向性运动拖影，在切点达到峰值，适合快节奏段落衔接。",
+      ["whip", "motion-blur", "fast", "energy"],
+      { direction: { type: "select", label: "甩动方向", default: "left", options: ["left", "right"] } },
+    ),
+    official(
+      "transition",
+      "transition-slide-up",
+      "向上推入 (Slide Up)",
+      "画面自下而上推入并带强调色切线，竖屏短视频的标准翻页节奏。",
+      ["slide", "vertical", "9:16", "push"],
+      { accentColor: { type: "color", label: "切线颜色", default: "#e30613" } },
+    ),
+    official(
+      "transition",
+      "transition-ink-wash",
+      "水墨晕染 (Ink Wash)",
+      "多点有机墨团晕开直至满屏，再从墨色中化出下一场，适合历史、国风与章节切换。",
+      ["ink", "organic", "history", "chinese"],
+      { inkColor: { type: "color", label: "墨色", default: "#0d0b09" } },
+    ),
+
+    // Effects
+    official(
+      "effect",
+      "effect-paper-texture",
+      "纸张纹理底 (Paper Texture)",
+      "确定性静态纸张底纹（细齿噪点 + 纤维 + 暖色边缘），为无地图画布提供印刷质感；地图工程可调低 opacity 作为罩纹。",
+      ["paper", "texture", "background", "editorial"],
+      {
+        tone: { type: "color", label: "纸色", default: "#f3efe6" },
+        grain: { type: "number", label: "纹理强度", default: 0.5, min: 0, max: 1, step: 0.05 },
+        opacity: { type: "number", label: "不透明度", default: 1, min: 0, max: 1, step: 0.05 },
+      },
+    ),
+    official(
+      "effect",
+      "effect-aurora-gradient",
+      "极光渐变底 (Aurora Gradient)",
+      "三团缓慢漂移的柔光色晕，替代单调纯色背景；按帧时间确定性计算，预览与导出一致。",
+      ["aurora", "gradient", "background", "ambient"],
+      {
+        colorA: { type: "color", label: "色晕 A", default: "#4285f4" },
+        colorB: { type: "color", label: "色晕 B", default: "#9b72cb" },
+        colorC: { type: "color", label: "色晕 C", default: "#d96570" },
+        intensity: { type: "number", label: "强度", default: 0.55, min: 0, max: 1, step: 0.05 },
+        speed: { type: "number", label: "漂移速度", default: 0.12, min: 0, max: 1, step: 0.02 },
+      },
+    ),
+    official(
+      "effect",
+      "effect-letterbox",
+      "电影遮幅 (Letterbox)",
+      "上下黑边遮幅至宽银幕比例；字幕绘制在遮幅之上，保证可读。竖屏工程自动忽略。",
+      ["letterbox", "cinematic", "widescreen", "documentary"],
+      {
+        ratio: { type: "select", label: "画幅比例", default: "2.35:1", options: ["2.35:1", "2.39:1", "2:1", "1.85:1"] },
+        color: { type: "color", label: "遮幅颜色", default: "#000000" },
+      },
+    ),
+  ];
+}

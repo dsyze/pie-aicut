@@ -78,15 +78,28 @@ type ProjectPatchOp =
   | { op: "update_camera_keyframe"; sceneId: string; index: number; aspect?: "16:9" | "9:16"; patch: { at?: TimeAnchor; center?: [number, number]; widthKm?: number; pitchDeg?: number; bearingDeg?: number; ease?: "linear" | "easeInOutCubic" } }
   | { op: "update_faction"; factionId: string; patch: { name?: string; fill?: string; stroke?: string; legend?: boolean } }
   | { op: "update_lighting"; patch: { renderMode?: "2d" | "2.5d"; stylePreset?: "mappie-classic-dark" | "parchment-antique" | "tactical-slate"; sunAzimuthDeg?: number; sunAltitudeDeg?: number; exaggeration?: number; reliefHeightKm?: number; shadowSoftness?: number; ambientOcclusion?: number } }
-  | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: string; title?: string; subtitle?: string; body?: string; items?: Array<{ label: string; value?: number; highlight?: boolean; detail?: string }>; anchor?: string; accentColor?: string; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
+  | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: MotionTemplate; title?: string; subtitle?: string; body?: string; kicker?: string; footnote?: string; unit?: string; columns?: [string, string]; items?: Array<{ label: string; value?: number; unit?: string; highlight?: boolean; detail?: string; side?: "left" | "right" }>; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; accentColor?: string /* 省略则跟随主题 */; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown> }> }
+  | { op: "set_project_theme"; theme: string | null; overrides?: Record<string, string | number | null> | null }
+  | { op: "load_template"; template: string /* 如 "template-data-explainer" */ }
   | { op: "replace_project"; project: Record<string, unknown> };
+
+type MotionTemplate =
+  // AI 科普包
+  | "title-hero" | "formula-callout" | "code-card" | "flow-steps" | "metric-bars"
+  // 编辑包（官方预设 Wave 1）
+  | "chapter-card" | "lower-third" | "quote-highlight" | "kpi-counter" | "compare-split" | "timeline-axis" | "line-chart";
 ```
 
+### 官方预设速查（完整字段语义见 `assets_list` 中各资产 `description`）
+- **主题 (`project.theme`)**：`asset://official/theme-gemini-obsidian`、`theme-parchment-antique`、`theme-editorial-paper`（浅色）、`theme-documentary-noir`、`theme-blackboard-math`、`theme-swiss-mono`（浅色）。主题统一驱动动效卡、字幕、无地图画布底色与转场幕色；`themeOverrides` 可局部覆盖 `accent`、`radius`、`fontDisplay` 等令牌。
+- **工程模板 (`load_template`)**：`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-blank-studio`。推荐先 `load_template` 再用 `upsert_motion_card` / `update_scene` 替换文案与数据。
+- **卡片编排约定**：同一时刻一张主卡；`chapter-card` 居中为全屏章节页；`lower-third` 自动落在左下并避让字幕；竖屏工程的编辑包组件会自动切换为纵向布局。
+
 ### 常用内置转场 & 特效资产 URI（可通过 `assets_list` 动态查最新参数）
-- **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`
-- **特效 (`project.effects` / `scene.effects`)**：`asset://official/effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`
+- **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`、`transition-whip-pan`、`transition-slide-up`、`transition-ink-wash`
+- **特效 (`project.effects` / `scene.effects`)**：`asset://official/effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`、`effect-paper-texture`、`effect-aurora-gradient`、`effect-letterbox`
 
 ---
 

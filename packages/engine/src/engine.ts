@@ -1,11 +1,13 @@
 import {
   computeProjectTimeline,
   findSceneAtTime,
+  resolveThemeTokens,
   resolveTimeAnchor,
   type LabelOffset,
   type MappieProject,
   type ProjectTimeline,
   type StylePreset,
+  type ThemeTokens,
 } from "@mappie/schema";
 import {
   interpolateCameraKeyframes,
@@ -139,6 +141,20 @@ export class MapPieEngine {
   private project: MappieProject | null = null;
   private timeline: ProjectTimeline | null = null;
   private elevGrid: ElevationGrid | null = null;
+  private themeCache: { project: MappieProject; tokens: ThemeTokens } | null = null;
+
+  /** Resolved theme tokens for a project (memoized per immutable project object). */
+  private themeOf(project: MappieProject | null): ThemeTokens {
+    if (!project) return resolveThemeTokens(null);
+    if (this.themeCache?.project === project) return this.themeCache.tokens;
+    const tokens = resolveThemeTokens(project.theme, project.themeOverrides);
+    this.themeCache = { project, tokens };
+    return tokens;
+  }
+
+  getThemeTokens(): ThemeTokens {
+    return this.themeOf(this.project);
+  }
 
   private width = 1280;
   private height = 720;
@@ -253,7 +269,7 @@ export class MapPieEngine {
       this.terrainShader?.dispose();
       this.terrainShader = null;
       this.elevGrid = null;
-      this.threeScene.background = new Color("#131314");
+      this.threeScene.background = new Color(this.themeOf(project).canvas);
       this.territoryLayer.loadGeoJson(
         null,
         project.map.projection.lon0,
@@ -340,7 +356,7 @@ export class MapPieEngine {
     this.project = project;
     this.timeline = computeProjectTimeline(project);
     const mapEnabled = project.map.enabled !== false;
-    this.threeScene.background = new Color(mapEnabled ? "#0b121c" : "#131314");
+    this.threeScene.background = new Color(mapEnabled ? "#0b121c" : this.themeOf(project).canvas);
     if (this.terrainMesh) {
       this.terrainMesh.visible = mapEnabled;
     }
@@ -744,6 +760,8 @@ export class MapPieEngine {
         card: mc,
         progress,
         opacity: Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut))),
+        elapsedSec: Math.max(0, localSec - tFrom),
+        durationSec: span,
       });
     }
 
@@ -794,6 +812,7 @@ export class MapPieEngine {
         showSafeZone: this.showSafeZone,
         activeCameraKeyframes: this.getActiveCameraTrack(timed.scene),
         editorHints: this.editorHints,
+        theme: this.themeOf(this.project),
       },
       laeaToScreen,
       (lon, lat) => this.sampleElevKm(lon, lat),
@@ -821,6 +840,7 @@ export class MapPieEngine {
           "in",
           progress,
           this.currentTimeSec,
+          this.themeOf(this.project),
         );
       }
     }
@@ -840,6 +860,7 @@ export class MapPieEngine {
           "out",
           progress,
           this.currentTimeSec,
+          this.themeOf(this.project),
         );
       }
     }
