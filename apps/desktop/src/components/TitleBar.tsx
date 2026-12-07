@@ -295,20 +295,20 @@ export function TitleBar(props: TitleBarProps) {
             data-testid="btn-copy-agent-prompt"
             onClick={props.onCopyConnectPrompt}
             title={t(
-              "把包含当前运行端点与接口契约的固定提示词复制给本地 AI Agent，即可直接协作",
-              "Copy the ready-to-use prompt with live port & API contract for your local AI Agent",
+              "点击这里即可复制提示词到系统剪贴板，然后直接粘贴给 AI Agent 即可开始协作",
+              "Click here to copy the prompt to your system clipboard, then paste it directly to your AI Agent to start collaborating",
             )}
             className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] px-3 py-1 text-[11px] font-semibold text-white shadow-[0_0_16px_rgba(142,107,255,0.28)] transition hover:brightness-110"
           >
             {props.copiedConnectPrompt ? (
               <>
                 <Check className="h-3 w-3" />
-                <span>{t("已复制，发给本地 AI", "Copied for AI Agent")}</span>
+                <span>{t("已复制到剪贴板，粘贴给 AI Agent", "Copied — paste to AI Agent")}</span>
               </>
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                <span>{t("复制提示词给本地 AI 协作", "Copy AI Agent Prompt")}</span>
+                <span>{t("复制提示词 · 粘贴给 AI Agent", "Copy Prompt · Paste to AI Agent")}</span>
               </>
             )}
           </button>

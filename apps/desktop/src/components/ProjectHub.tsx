@@ -21,10 +21,12 @@ import {
   Trash2,
   TrendingUp,
 } from "lucide-react";
+import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import type { RecentProjectEntry } from "../editor/recent-projects";
 import type { SampleKey } from "../editor/types";
 import { useI18n } from "../i18n";
 import { revealInExplorer } from "../tauri-bridge";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 import { GeminiSparkle } from "./GeminiSparkle";
 
 interface ProjectHubProps {
@@ -40,6 +42,10 @@ interface ProjectHubProps {
   onImportJsonFile: (rawText: string) => void;
   onOpenBridgeModal: () => void;
   getOpenNoteCount: (projectId: string) => number;
+  envIssues?: EnvironmentIssue[];
+  recheckingEnv?: boolean;
+  onRecheckEnv?: () => Promise<void> | void;
+  onOpenEnvModal?: (issueId?: EnvironmentIssueId) => void;
 }
 
 const TEMPLATES: Array<{
@@ -325,10 +331,15 @@ export function ProjectHub(props: ProjectHubProps) {
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-[#f1f3f4]">
-                  {t("复制提示词给本地 AI 即可开始协作", "Copy the connect prompt for your local AI Agent")}
+                  {t("1 步连接你的本地 AI Agent 开始剪片", "Connect your local AI Agent in 1 step")}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#9aa0a6]">
-                  <span>{t("自动携带当前运行端口与实时接口契约", "Includes live local port & self-describing API contract")}</span>
+                  <span>
+                    {t(
+                      "点击右侧按钮即可复制提示词到系统剪贴板，然后直接粘贴给 AI Agent 即可开始协作",
+                      "Click the button on the right to copy the prompt to your clipboard, then paste it directly to your AI Agent to start collaborating",
+                    )}
+                  </span>
                   <span className="text-[#5f6368]">·</span>
                   <button
                     type="button"
@@ -345,21 +356,42 @@ export function ProjectHub(props: ProjectHubProps) {
               type="button"
               data-testid="hub-copy-agent-prompt"
               onClick={props.onCopyConnectPrompt}
+              title={t(
+                "点击这里即可复制提示词到系统剪贴板，然后直接粘贴给 AI Agent 即可开始协作",
+                "Click here to copy the prompt to your system clipboard, then paste it directly to your AI Agent to start collaborating",
+              )}
               className="flex shrink-0 items-center gap-2 rounded-full bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] px-5 py-2.5 text-xs font-semibold text-white shadow-[0_0_20px_rgba(142,107,255,0.34)] transition hover:brightness-110"
             >
               {props.copiedConnectPrompt ? (
                 <>
                   <Check className="h-4 w-4" />
-                  <span>{t("已复制，发给本地 AI 即可", "Copied — paste to your AI Agent")}</span>
+                  <span>{t("已复制到剪贴板，直接粘贴给 AI Agent 即可协作", "Copied to clipboard — paste to your AI Agent")}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4" />
-                  <span>{t("复制提示词给本地 AI 协作", "Copy AI Agent Prompt")}</span>
+                  <span>{t("点击复制提示词到剪贴板 · 粘贴给 AI Agent", "Copy Prompt to Clipboard · Paste to AI Agent")}</span>
                 </>
               )}
             </button>
           </div>
+
+          {/* Blocking environment issues (e.g., missing FFmpeg) surfaced cleanly on first launch */}
+          {(() => {
+            const blocking = (props.envIssues ?? []).filter((item) => item.severity === "error");
+            if (blocking.length === 0) return null;
+            return (
+              <EnvironmentNotice
+                variant="inline"
+                compact
+                issues={blocking}
+                rechecking={props.recheckingEnv}
+                onRecheck={props.onRecheckEnv}
+                onOpenModal={props.onOpenEnvModal}
+                testId="hub-blocking-env-notice"
+              />
+            );
+          })()}
         </section>
 
         {/* Templates Section */}

@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Activity, Check, Copy, Sparkles, X } from "lucide-react";
 import type { BridgeActivityEntry } from "../editor/agent-bridge";
+import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import { useI18n, type Locale } from "../i18n";
 import { isMacOS, type BridgeInfo } from "../tauri-bridge";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 
 export function buildAgentConnectPrompt(
   info: Pick<BridgeInfo, "url" | "mcpUrl" | "contractUrl">,
@@ -23,6 +25,10 @@ export function buildAgentConnectPrompt(
 interface AgentBridgeModalProps {
   bridgeInfo: BridgeInfo;
   activities: BridgeActivityEntry[];
+  envIssues?: EnvironmentIssue[];
+  recheckingEnv?: boolean;
+  onRecheckEnv?: () => Promise<void> | void;
+  onOpenEnvModal?: (issueId?: EnvironmentIssueId) => void;
   onClose: () => void;
 }
 
@@ -70,6 +76,27 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
           </button>
         </div>
 
+        {props.envIssues && props.envIssues.length > 0 && (
+          <div className="border-b border-white/[0.06] bg-[#161718] px-6 py-3">
+            <EnvironmentNotice
+              variant="inline"
+              compact
+              issues={props.envIssues}
+              rechecking={props.recheckingEnv}
+              onRecheck={props.onRecheckEnv}
+              onOpenModal={
+                props.onOpenEnvModal
+                  ? (id) => {
+                      props.onClose();
+                      props.onOpenEnvModal?.(id);
+                    }
+                  : undefined
+              }
+              testId="bridge-modal-env-notice"
+            />
+          </div>
+        )}
+
         <div className="grid flex-1 grid-cols-12 gap-4 overflow-y-auto p-6">
           {/* Left Column */}
           <div className="col-span-6 flex flex-col gap-3.5">
@@ -97,11 +124,11 @@ export function AgentBridgeModal(props: AgentBridgeModalProps) {
               >
                 {copiedId === "prompt" ? (
                   <>
-                    <Check className="h-3.5 w-3.5" /> {t("已复制，直接发给本地 AI Agent", "Copied — paste to your AI Agent")}
+                    <Check className="h-3.5 w-3.5" /> {t("已复制到系统剪贴板，直接粘贴给 AI Agent 即可开始协作", "Copied to clipboard — paste directly to your AI Agent")}
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" /> {t("一键复制接入提示词", "Copy Connect Prompt")}
+                    <Copy className="h-3.5 w-3.5" /> {t("点击这里复制提示词到系统剪贴板，粘贴给 AI Agent 即可协作", "Click to copy prompt to clipboard, then paste to your AI Agent")}
                   </>
                 )}
               </button>
