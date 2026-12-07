@@ -95,11 +95,11 @@ pnpm verify:m7
 | [05 · 高速导出与音频质检](docs/05-video-export-and-audio.md) | 双缓冲 GPU Readback → Rust 管道 → FFmpeg NVENC/VideoToolbox、自动 Ducking 与 Rust FFT 哨音检测 |
 | [06 · 工作台 UI / UX 设计](docs/06-workbench-ui-ux.md) | 四区界面布局、地图画笔、多轨时间轴、16:9↔9:16 竖屏安全区与实时防重叠 |
 | [07 · 路线图与里程碑 (M1–M4)](docs/07-roadmap-and-milestones.md) | 四阶段开发计划、量化验收标准（DoD）与核心技术风险预案 |
-| [08 · 开源许可与合规边界](docs/08-licensing-and-compliance.md) | Apache 2.0 许可优势（零 Remotion/Blender 依赖）、自动署名生成与审图合规提示 |
+| [08 · 开源许可与合规边界](docs/08-licensing-and-compliance.md) | GPLv3+ 许可与生态兼容性、自动署名生成与审图合规提示 |
 | [09 · 极简导演审片台与 Agent 协作架构](docs/09-agent-native-nle-architecture.md) | v0.5 → v1.0 极简预览时间轴 + 批注驱动 AI 改片、8 原语 MCP 视觉闭环与通用多图层内核 |
 
 ---
 
 ## 许可协议
 
-源代码采用 [Apache License 2.0](LICENSE) 开源。
+源代码采用 [GNU GPL v3.0 or later (GPLv3+)](LICENSE) 开源，与 Blender 保持一致。
