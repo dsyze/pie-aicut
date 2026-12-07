@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Pie AICut — Exploded Slice">
+  <title>Pie AICut — Exploded Slice</title>
+  <defs>
+    <linearGradient id="gA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset=".1" stop-color="#4C8DFF"/>
+      <stop offset=".6" stop-color="#9A6BFF"/>
+      <stop offset="1" stop-color="#F06B9B"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(-6 8)">
+    <path d="M128 128L211.14 80A96 96 0 1 1 128 32Z" fill="#E9A04B"/>
+    <path d="M128 128L199.01 87A82 82 0 0 1 169 199.01Z" fill="#FFD45E"/>
+    <path d="M128 128L169 199.01A82 82 0 0 1 50.95 156.05Z" fill="#FFC23A"/>
+    <path d="M128 128L50.95 156.05A82 82 0 0 1 128 46Z" fill="#FFB01F"/>
+    <g stroke="#C9782E" stroke-width="3" stroke-linecap="round" opacity=".55">
+      <line x1="128" y1="128" x2="169" y2="199.01"/>
+      <line x1="128" y1="128" x2="50.95" y2="156.05"/>
+    </g>
+    <circle cx="178.23" cy="141.46" r="10" fill="#E2483D"/>
+    <circle cx="109.53" cy="178.74" r="11" fill="#E2483D"/>
+    <circle cx="85.6" cy="101.5" r="10" fill="#E2483D"/>
+    <circle cx="130.09" cy="151.91" r="6" fill="#E2483D"/>
+    <path d="M139 108.95L139 12.95A96 96 0 0 1 222.14 60.95Z" fill="#E9A04B"/>
+    <path d="M139 108.95L139 26.95A82 82 0 0 1 210.01 67.95Z" fill="#FFE28E"/>
+    <path d="M164 41.65C164 60.37 169.28 65.65 188 65.65C169.28 65.65 164 70.93 164 89.65C164 70.93 158.72 65.65 140 65.65C158.72 65.65 164 60.37 164 41.65Z" fill="url(#gA)"/>
+    <path d="M230 19C230 27.58 232.42 30 241 30C232.42 30 230 32.42 230 41C230 32.42 227.58 30 219 30C227.58 30 230 27.58 230 19Z" fill="url(#gA)"/>
+  </g>
+</svg>

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Pie AICut — Play Slice">
+  <title>Pie AICut — Play Slice</title>
+  <defs>
+    <linearGradient id="gE" x1="0" y1="0" x2="1" y2="1">
+      <stop offset=".1" stop-color="#4C8DFF"/>
+      <stop offset=".6" stop-color="#9A6BFF"/>
+      <stop offset="1" stop-color="#F06B9B"/>
+    </linearGradient>
+    <mask id="mE" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="#fff"/>
+      <path d="M200 10C200 42.76 209.24 52 242 52C209.24 52 200 61.24 200 94C200 61.24 190.76 52 158 52C190.76 52 200 42.76 200 10Z" fill="#000"/>
+    </mask>
+  </defs>
+
+  <g mask="url(#mE)">
+    <path d="M131.63 24.06A104 104 0 0 1 229.73 149.62L212.12 145.88A86 86 0 0 0 131 42.05Z" fill="#E9A04B"/>
+    <path d="M227.97 156.67A104 104 0 0 1 131.63 231.94L131 213.95A86 86 0 0 0 210.67 151.7Z" fill="#E9A04B"/>
+    <path d="M124.37 231.94A104 104 0 0 1 25.01 113.53L42.84 116.03A86 86 0 0 0 125 213.95Z" fill="#E9A04B"/>
+    <path d="M26.27 106.38A104 104 0 0 1 124.37 24.06L125 42.05A86 86 0 0 0 43.88 110.12Z" fill="#E9A04B"/>
+    <path d="M131.14 38.05A90 90 0 0 1 216.03 146.71L192.56 141.72A66 66 0 0 0 130.3 62.04Z" fill="#FFD45E"/>
+    <path d="M214.51 152.81A90 90 0 0 1 131.14 217.95L130.3 193.96A66 66 0 0 0 191.44 146.19Z" fill="#FFB01F"/>
+    <path d="M124.86 217.95A90 90 0 0 1 38.88 115.47L62.64 118.81A66 66 0 0 0 125.7 193.96Z" fill="#FFC23A"/>
+    <path d="M39.97 109.29A90 90 0 0 1 124.86 38.05L125.7 62.04A66 66 0 0 0 63.44 114.28Z" fill="#FFE28E"/>
+    <circle cx="178.14" cy="187.75" r="6" fill="#E2483D"/>
+    <circle cx="72.85" cy="183.15" r="7" fill="#E2483D"/>
+    <circle cx="77.86" cy="68.25" r="6" fill="#E2483D"/>
+  </g>
+  <path d="M104 96L104 160L170 128Z" fill="#FFC23A" stroke="#FFC23A" stroke-width="10" stroke-linejoin="round"/>
+  <line x1="98" y1="92" x2="98" y2="164" stroke="#E9A04B" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="122" cy="114" r="6" fill="#E2483D"/>
+  <circle cx="124" cy="143" r="5" fill="#E2483D"/>
+  <circle cx="146" cy="128" r="4" fill="#E2483D"/>
+  <path d="M200 20C200 44.96 207.04 52 232 52C207.04 52 200 59.04 200 84C200 59.04 192.96 52 168 52C192.96 52 200 44.96 200 20Z" fill="url(#gE)"/>
+</svg>

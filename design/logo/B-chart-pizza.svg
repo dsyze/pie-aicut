@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Pie AICut — Chart Pizza">
+  <title>Pie AICut — Chart Pizza</title>
+  <defs>
+    <linearGradient id="gB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset=".1" stop-color="#4C8DFF"/>
+      <stop offset=".6" stop-color="#9A6BFF"/>
+      <stop offset="1" stop-color="#F06B9B"/>
+    </linearGradient>
+    <mask id="mB" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="#fff"/>
+      <line x1="128" y1="128" x2="128" y2="8" stroke="#000" stroke-width="7" stroke-linecap="round"/>
+      <line x1="128" y1="128" x2="246.18" y2="148.84" stroke="#000" stroke-width="7" stroke-linecap="round"/>
+      <line x1="128" y1="128" x2="148.84" y2="246.18" stroke="#000" stroke-width="7" stroke-linecap="round"/>
+      <line x1="128" y1="128" x2="15.24" y2="169.04" stroke="#000" stroke-width="7" stroke-linecap="round"/>
+      <line x1="128" y1="128" x2="24.08" y2="68" stroke="#000" stroke-width="7" stroke-linecap="round"/>
+      <path d="M128 78C128 111 145 128 178 128C145 128 128 145 128 178C128 145 111 128 78 128C111 128 128 111 128 78Z" fill="#000"/>
+    </mask>
+  </defs>
+
+  <g mask="url(#mB)">
+    <circle cx="128" cy="128" r="102" fill="#E9A04B"/>
+    <path d="M128 128L128 40A88 88 0 0 1 214.66 143.28Z" fill="#FFD45E"/>
+    <path d="M128 128L214.66 143.28A88 88 0 0 1 143.28 214.66Z" fill="#FFB01F"/>
+    <path d="M128 128L143.28 214.66A88 88 0 0 1 45.31 158.1Z" fill="#FFC23A"/>
+    <path d="M128 128L45.31 158.1A88 88 0 0 1 51.79 84Z" fill="#FFE28E"/>
+    <path d="M128 128L51.79 84A88 88 0 0 1 128 40Z" fill="#FFB01F"/>
+    <circle cx="173.96" cy="89.43" r="10" fill="#E2483D"/>
+    <circle cx="170.43" cy="170.43" r="9" fill="#E2483D"/>
+    <circle cx="97" cy="181.69" r="10" fill="#E2483D"/>
+    <circle cx="68.23" cy="122.77" r="8" fill="#E2483D"/>
+    <circle cx="97" cy="74.31" r="9" fill="#E2483D"/>
+    <circle cx="167.61" cy="122.43" r="5" fill="#E2483D"/>
+    <circle cx="98.27" cy="154.77" r="5" fill="#E2483D"/>
+  </g>
+  <path d="M128 90C128 119.64 136.36 128 166 128C136.36 128 128 136.36 128 166C128 136.36 119.64 128 90 128C119.64 128 128 119.64 128 90Z" fill="url(#gB)"/>
+</svg>

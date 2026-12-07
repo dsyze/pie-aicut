@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Pie AICut — Star Cut">
+  <title>Pie AICut — Star Cut</title>
+  <defs>
+    <linearGradient id="gF" x1="0" y1="0" x2="1" y2="1">
+      <stop offset=".1" stop-color="#4C8DFF"/>
+      <stop offset=".6" stop-color="#9A6BFF"/>
+      <stop offset="1" stop-color="#F06B9B"/>
+    </linearGradient>
+    <mask id="mF" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="#fff"/>
+      <path d="M128 -4C128 112.16 143.84 128 260 128C143.84 128 128 143.84 128 260C128 143.84 112.16 128 -4 128C112.16 128 128 112.16 128 -4Z" fill="#000"/>
+    </mask>
+  </defs>
+
+  <g mask="url(#mF)">
+    <circle cx="128" cy="128" r="104" fill="#E9A04B"/>
+    <path d="M128 128L128 38A90 90 0 0 1 218 128Z" fill="#FFD45E"/>
+    <path d="M128 128L218 128A90 90 0 0 1 128 218Z" fill="#FFB01F"/>
+    <path d="M128 128L128 218A90 90 0 0 1 38 128Z" fill="#FFE28E"/>
+    <path d="M128 128L38 128A90 90 0 0 1 128 38Z" fill="#FFC23A"/>
+    <circle cx="170.43" cy="85.57" r="10" fill="#E2483D"/>
+    <circle cx="170.43" cy="170.43" r="10" fill="#E2483D"/>
+    <circle cx="85.57" cy="170.43" r="10" fill="#E2483D"/>
+    <circle cx="85.57" cy="85.57" r="10" fill="#E2483D"/>
+    <circle cx="154.68" cy="54.7" r="5" fill="#E2483D"/>
+    <circle cx="201.3" cy="154.68" r="5" fill="#E2483D"/>
+    <circle cx="101.32" cy="201.3" r="5" fill="#E2483D"/>
+    <circle cx="54.7" cy="101.32" r="5" fill="#E2483D"/>
+  </g>
+  <path d="M128 76C128 121.24 134.76 128 180 128C134.76 128 128 134.76 128 180C128 134.76 121.24 128 76 128C121.24 128 128 121.24 128 76Z" fill="url(#gF)"/>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Pie AICut — P Monogram">
+  <title>Pie AICut — P Monogram</title>
+  <defs>
+    <linearGradient id="gD" x1="0" y1="0" x2="1" y2="1">
+      <stop offset=".1" stop-color="#4C8DFF"/>
+      <stop offset=".6" stop-color="#9A6BFF"/>
+      <stop offset="1" stop-color="#F06B9B"/>
+    </linearGradient>
+    <linearGradient id="gDs" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".1" stop-color="#4C8DFF"/>
+      <stop offset=".6" stop-color="#9A6BFF"/>
+      <stop offset="1" stop-color="#F06B9B"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(-6 0)">
+    <rect x="58" y="24" width="42" height="200" rx="21" fill="url(#gDs)"/>
+    <path d="M100 100L100 24A76 76 0 0 1 165.82 62Z" fill="#E9A04B"/>
+    <path d="M100 100L100 38A62 62 0 0 1 153.69 69Z" fill="#FFD45E"/>
+    <path d="M110 100L175.82 62A76 76 0 0 1 175.82 138Z" fill="#E9A04B"/>
+    <path d="M110 100L163.69 69A62 62 0 0 1 163.69 131Z" fill="#FFE28E"/>
+    <path d="M100 100L165.82 138A76 76 0 0 1 100 176Z" fill="#E9A04B"/>
+    <path d="M100 100L153.69 131A62 62 0 0 1 100 162Z" fill="#FFB01F"/>
+    <circle cx="121.2" cy="66.08" r="8" fill="#E2483D"/>
+    <circle cx="150" cy="100" r="8" fill="#E2483D"/>
+    <circle cx="120" cy="134.64" r="8" fill="#E2483D"/>
+    <path d="M180 160C180 183.4 186.6 190 210 190C186.6 190 180 196.6 180 220C180 196.6 173.4 190 150 190C173.4 190 180 183.4 180 160Z" fill="url(#gD)"/>
+    <path d="M214 141C214 148.02 215.98 150 223 150C215.98 150 214 151.98 214 159C214 151.98 212.02 150 205 150C212.02 150 214 148.02 214 141Z" fill="url(#gD)" opacity=".85"/>
+  </g>
+</svg>

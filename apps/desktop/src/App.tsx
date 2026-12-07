@@ -34,7 +34,7 @@ import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBri
 import { AssetsHub } from "./components/AssetsHub";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { FloatingToolbar } from "./components/FloatingToolbar";
-import { GeminiSparkle } from "./components/GeminiSparkle";
+import { PieLogo } from "./components/PieLogo";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
@@ -1618,7 +1618,7 @@ export default function App() {
             className="flex shrink-0 items-center gap-2 rounded-full py-1 pr-2 text-left transition hover:opacity-90"
             title="返回项目大厅"
           >
-            <GeminiSparkle className="h-5 w-5 shrink-0" />
+            <PieLogo className="h-6 w-6 shrink-0" />
             <span className="text-[15px] font-semibold tracking-tight text-[#e3e3e3]">Pie AICut</span>
           </button>
 

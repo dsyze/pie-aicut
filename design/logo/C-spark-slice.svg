@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Pie AICut — Spark Slice">
+  <title>Pie AICut — Spark Slice</title>
+  <defs>
+    <linearGradient id="gC" x1="0" y1="0" x2="1" y2="1">
+      <stop offset=".1" stop-color="#4C8DFF"/>
+      <stop offset=".6" stop-color="#9A6BFF"/>
+      <stop offset="1" stop-color="#F06B9B"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="256" height="256" rx="58" fill="#1B1530"/>
+  <path d="M128 214L56.41 53.22A176 176 0 0 1 199.59 53.22Z" fill="#E9A04B" stroke="#E9A04B" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M128 214L66.99 76.97A150 150 0 0 1 189.01 76.97Z" fill="#FFC23A" stroke="#FFC23A" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M67.8 78.8A150 150 0 0 1 188.2 78.8" fill="none" stroke="#FFE28E" stroke-width="8" stroke-linecap="round" opacity=".7"/>
+  <circle cx="103" cy="88" r="9" fill="#E2483D"/>
+  <circle cx="155" cy="84" r="8" fill="#E2483D"/>
+  <circle cx="128" cy="182" r="7" fill="#E2483D"/>
+  <path d="M128 100C128 123.4 134.6 130 158 130C134.6 130 128 136.6 128 160C128 136.6 121.4 130 98 130C121.4 130 128 123.4 128 100Z" fill="url(#gC)"/>
+  <path d="M198 170C198 182.48 201.52 186 214 186C201.52 186 198 189.52 198 202C198 189.52 194.48 186 182 186C194.48 186 198 182.48 198 170Z" fill="url(#gC)"/>
+  <path d="M222 145C222 150.46 223.54 152 229 152C223.54 152 222 153.54 222 159C222 153.54 220.46 152 215 152C220.46 152 222 150.46 222 145Z" fill="url(#gC)" opacity=".8"/>
+</svg>

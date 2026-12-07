@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Pie AICut Favicon">
+  <title>Pie AICut Favicon</title>
+  <defs>
+    <linearGradient id="fvStar" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4285F4"/>
+      <stop offset=".52" stop-color="#8E6BFF"/>
+      <stop offset="1" stop-color="#EB6A9A"/>
+    </linearGradient>
+    <linearGradient id="fvStem" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4285F4"/>
+      <stop offset=".55" stop-color="#8E6BFF"/>
+      <stop offset="1" stop-color="#EB6A9A"/>
+    </linearGradient>
+  </defs>
+<g transform="translate(-4 0) scale(1.04)">
+    <!-- AI Stem -->
+    <rect x="54" y="28" width="42" height="200" rx="21" fill="url(#fvStem)"/>
+    <!-- Top Slice (0°..60°) -->
+    <path d="M96 104L96 28A76 76 0 0 1 161.82 66Z" fill="#E9A04B"/>
+    <path d="M96 104L96 42A62 62 0 0 1 149.69 73Z" fill="#FFD45E"/>
+    <!-- Middle Exploded Slice (60°..120°) -->
+    <path d="M108 104L173.82 66A76 76 0 0 1 173.82 142Z" fill="#E9A04B"/>
+    <path d="M108 104L161.69 73A62 62 0 0 1 161.69 135Z" fill="#FFE494"/>
+    <!-- Bottom Slice (120°..180°) -->
+    <path d="M96 104L161.82 142A76 76 0 0 1 96 180Z" fill="#E9A04B"/>
+    <path d="M96 104L149.69 135A62 62 0 0 1 96 166Z" fill="#FFB326"/>
+    <!-- Toppings -->
+    <circle cx="117.2" cy="70.08" r="9.5" fill="#E2483D"/>
+    <circle cx="148" cy="104" r="9.5" fill="#E2483D"/>
+    <circle cx="117.2" cy="137.92" r="9.5" fill="#E2483D"/>
+    <!-- Gemini Sparkles -->
+    <path d="M178 160C178 186.52 185.48 194 212 194C185.48 194 178 201.48 178 228C178 201.48 170.52 194 144 194C170.52 194 178 186.52 178 160Z" fill="url(#fvStar)"/>
+    
+  </g>
+</svg>

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 180" width="640" height="180" role="img" aria-label="Pie AICut Wordmark (Dark)">
+  <title>Pie AICut Wordmark (Dark)</title>
+  <defs>
+    <linearGradient id="wdStar" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4285F4"/>
+      <stop offset=".52" stop-color="#8E6BFF"/>
+      <stop offset="1" stop-color="#EB6A9A"/>
+    </linearGradient>
+    <linearGradient id="wdStem" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4285F4"/>
+      <stop offset=".55" stop-color="#8E6BFF"/>
+      <stop offset="1" stop-color="#EB6A9A"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(16 16) scale(0.58)">
+    <!-- AI Stem -->
+    <rect x="54" y="28" width="42" height="200" rx="21" fill="url(#wdStem)"/>
+    <!-- Top Slice (0°..60°) -->
+    <path d="M96 104L96 28A76 76 0 0 1 161.82 66Z" fill="#E9A04B"/>
+    <path d="M96 104L96 42A62 62 0 0 1 149.69 73Z" fill="#FFD45E"/>
+    <!-- Middle Exploded Slice (60°..120°) -->
+    <path d="M107 104L172.82 66A76 76 0 0 1 172.82 142Z" fill="#E9A04B"/>
+    <path d="M107 104L160.69 73A62 62 0 0 1 160.69 135Z" fill="#FFE494"/>
+    <!-- Bottom Slice (120°..180°) -->
+    <path d="M96 104L161.82 142A76 76 0 0 1 96 180Z" fill="#E9A04B"/>
+    <path d="M96 104L149.69 135A62 62 0 0 1 96 166Z" fill="#FFB326"/>
+    <!-- Toppings -->
+    <circle cx="117.2" cy="70.08" r="8" fill="#E2483D"/>
+    <circle cx="147" cy="104" r="8" fill="#E2483D"/>
+    <circle cx="117.2" cy="137.92" r="8" fill="#E2483D"/>
+    <!-- Gemini Sparkles -->
+    <path d="M178 163C178 187.18 184.82 194 209 194C184.82 194 178 200.82 178 225C178 200.82 171.18 194 147 194C171.18 194 178 187.18 178 163Z" fill="url(#wdStar)"/>
+    <path d="M212 142C212 149.8 214.2 152 222 152C214.2 152 212 154.2 212 162C212 154.2 209.8 152 202 152C209.8 152 212 149.8 212 142Z" fill="url(#wdStar)" opacity=".88"/>
+  </g>
+  <text x="176" y="106" font-family="'Segoe UI','Inter','PingFang SC',system-ui,sans-serif" font-size="68" font-weight="800" letter-spacing="-1.5" fill="#FFFFFF">Pie <tspan fill="url(#wdStar)">AI</tspan>Cut</text>
+  <text x="179" y="140" font-family="'Segoe UI','Inter',system-ui,sans-serif" font-size="18" font-weight="500" letter-spacing="3.2" fill="#A49BC2">WEBGPU VIDEO REVIEW &amp; CUT</text>
+</svg>
