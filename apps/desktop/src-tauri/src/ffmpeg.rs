@@ -1,16 +1,20 @@
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FfmpegCapabilities {
     pub available: bool,
+    pub ffprobe_available: bool,
     pub preferred_encoder: String,
     pub available_encoders: Vec<String>,
     pub binary_path: Option<String>,
+    pub ffprobe_path: Option<String>,
     pub install_hint: Option<String>,
+    pub platform: String,
+    pub candidate_dirs: Vec<String>,
 }
 
 const ENCODER_PRIORITY: &[&str] = &[
@@ -156,16 +160,116 @@ pub fn install_hint_message() -> String {
     }
 }
 
+pub fn recommended_install_dirs() -> Vec<String> {
+    let mut dirs: Vec<String> = Vec::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
+            let la = PathBuf::from(&local_app);
+            dirs.push(
+                la.join("pie-aicut")
+                    .join("bin")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+            dirs.push(
+                la.join("Microsoft")
+                    .join("WinGet")
+                    .join("Links")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        } else {
+            dirs.push(r"%LOCALAPPDATA%\pie-aicut\bin".to_string());
+        }
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            dirs.push(
+                PathBuf::from(home)
+                    .join("scoop")
+                    .join("shims")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+        dirs.push(r"C:\ffmpeg\bin".to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push("/opt/homebrew/bin".to_string());
+        dirs.push("/usr/local/bin".to_string());
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("bin")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        dirs.push("/usr/local/bin".to_string());
+        dirs.push("/usr/bin".to_string());
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("bin")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+    }
+
+    dirs
+}
+
+fn ffmpeg_path_cache() -> &'static RwLock<Option<PathBuf>> {
+    static CACHE: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn ffprobe_path_cache() -> &'static RwLock<Option<PathBuf>> {
+    static CACHE: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn ffmpeg_caps_cache() -> &'static RwLock<Option<FfmpegCapabilities>> {
+    static CACHE: OnceLock<RwLock<Option<FfmpegCapabilities>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+/// Clear all cached FFmpeg/FFprobe binary paths and capability snapshots so a
+/// newly installed or upgraded binary can be discovered without restarting the app.
+pub fn clear_ffmpeg_cache() {
+    if let Ok(mut g) = ffmpeg_path_cache().write() {
+        *g = None;
+    }
+    if let Ok(mut g) = ffprobe_path_cache().write() {
+        *g = None;
+    }
+    if let Ok(mut g) = ffmpeg_caps_cache().write() {
+        *g = None;
+    }
+}
+
 /// Resolve an executable FFmpeg binary path, caching successful lookups.
 pub fn resolve_ffmpeg_path() -> Option<PathBuf> {
-    static CACHED: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(path) = CACHED.get() {
-        return Some(path.clone());
+    if let Ok(guard) = ffmpeg_path_cache().read() {
+        if let Some(path) = guard.as_ref() {
+            return Some(path.clone());
+        }
     }
 
     for candidate in candidate_ffmpeg_paths() {
         if is_executable_ffmpeg(&candidate) {
-            let _ = CACHED.set(candidate.clone());
+            if let Ok(mut guard) = ffmpeg_path_cache().write() {
+                *guard = Some(candidate.clone());
+            }
             return Some(candidate);
         }
     }
@@ -192,9 +296,10 @@ fn ffprobe_binary_name() -> &'static str {
 
 /// Resolve an executable FFprobe binary path, caching successful lookups.
 pub fn resolve_ffprobe_path() -> Option<PathBuf> {
-    static CACHED: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(path) = CACHED.get() {
-        return Some(path.clone());
+    if let Ok(guard) = ffprobe_path_cache().read() {
+        if let Some(path) = guard.as_ref() {
+            return Some(path.clone());
+        }
     }
 
     let mut candidates = Vec::new();
@@ -224,7 +329,9 @@ pub fn resolve_ffprobe_path() -> Option<PathBuf> {
 
     for candidate in candidates {
         if is_executable_ffmpeg(&candidate) {
-            let _ = CACHED.set(candidate.clone());
+            if let Ok(mut guard) = ffprobe_path_cache().write() {
+                *guard = Some(candidate.clone());
+            }
             return Some(candidate);
         }
     }
@@ -282,31 +389,51 @@ fn verify_encoder_runtime(bin: &PathBuf, encoder: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn probe_ffmpeg() -> FfmpegCapabilities {
-    static CACHED_CAPS: OnceLock<FfmpegCapabilities> = OnceLock::new();
-    if let Some(caps) = CACHED_CAPS.get() {
-        return caps.clone();
+pub fn probe_ffmpeg(refresh: Option<bool>) -> FfmpegCapabilities {
+    let force_refresh = refresh.unwrap_or(false);
+    if force_refresh {
+        clear_ffmpeg_cache();
+    } else if let Ok(guard) = ffmpeg_caps_cache().read() {
+        if let Some(caps) = guard.as_ref() {
+            return caps.clone();
+        }
     }
 
+    let platform = std::env::consts::OS.to_string();
+    let candidate_dirs = recommended_install_dirs();
+
     let Some(bin) = resolve_ffmpeg_path() else {
+        let ffprobe_bin = resolve_ffprobe_path();
         return FfmpegCapabilities {
             available: false,
+            ffprobe_available: ffprobe_bin.is_some(),
             preferred_encoder: "unavailable".into(),
             available_encoders: vec![],
             binary_path: None,
+            ffprobe_path: ffprobe_bin.map(|p| p.to_string_lossy().to_string()),
             install_hint: Some(install_hint_message()),
+            platform,
+            candidate_dirs,
         };
     };
+
+    let ffprobe_bin = resolve_ffprobe_path();
+    let ffprobe_available = ffprobe_bin.is_some();
+    let ffprobe_path = ffprobe_bin.map(|p| p.to_string_lossy().to_string());
 
     let out = match build_command(&bin).args(["-hide_banner", "-encoders"]).output() {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
         _ => {
             return FfmpegCapabilities {
                 available: false,
+                ffprobe_available,
                 preferred_encoder: "unavailable".into(),
                 available_encoders: vec![],
                 binary_path: Some(bin.to_string_lossy().to_string()),
+                ffprobe_path,
                 install_hint: Some(install_hint_message()),
+                platform,
+                candidate_dirs,
             };
         }
     };
@@ -322,14 +449,31 @@ pub fn probe_ffmpeg() -> FfmpegCapabilities {
         .cloned()
         .unwrap_or_else(|| "libx264".to_string());
 
+    let install_hint = if ffprobe_available {
+        None
+    } else {
+        Some(format!(
+            "已检测到 FFmpeg，但未检测到 FFprobe（实拍媒体探测与代理转码依赖 ffprobe）。{}",
+            install_hint_message()
+        ))
+    };
+
     let caps = FfmpegCapabilities {
         available: true,
+        ffprobe_available,
         preferred_encoder: preferred,
         available_encoders: found,
         binary_path: Some(bin.to_string_lossy().to_string()),
-        install_hint: None,
+        ffprobe_path,
+        install_hint,
+        platform,
+        candidate_dirs,
     };
-    let _ = CACHED_CAPS.set(caps.clone());
+    if caps.available && caps.ffprobe_available {
+        if let Ok(mut guard) = ffmpeg_caps_cache().write() {
+            *guard = Some(caps.clone());
+        }
+    }
     caps
 }
 
@@ -356,11 +500,13 @@ mod tests {
 
     #[test]
     fn probe_ffmpeg_returns_valid_preferred_encoder_when_installed() {
-        let caps = probe_ffmpeg();
+        let caps = probe_ffmpeg(Some(true));
+        assert!(!caps.platform.is_empty());
+        assert!(!caps.candidate_dirs.is_empty());
         if caps.available {
             assert!(ENCODER_PRIORITY.contains(&caps.preferred_encoder.as_str()));
             assert!(caps.binary_path.is_some());
-            assert!(resolve_ffprobe_path().is_some());
+            assert_eq!(caps.ffprobe_available, resolve_ffprobe_path().is_some());
         } else {
             assert!(caps.install_hint.is_some());
         }

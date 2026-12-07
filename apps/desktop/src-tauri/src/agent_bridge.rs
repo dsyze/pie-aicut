@@ -122,6 +122,9 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "GET /api/icons?q=&category=&style=&limit=15",
             "GET /api/sfx?q=&category=&limit=15",
             "GET /api/media/probe?path=",
+            "GET /api/media/silences?path=",
+            "POST /api/media/transcribe",
+            "POST /api/media/proxy",
             "GET /api/media/file?path=",
             "POST /mcp"
         ],
@@ -186,7 +189,10 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
     }
 
     let timeout_secs = match command {
+        "media_transcribe" => 300,
+        "media_ensure_proxy" => 180,
         "render_preview_clip" => 90,
+        "media_detect_silences" => 60,
         "render_strip"
         | "render_frame_at"
         | "project_apply_patch"
@@ -561,8 +567,16 @@ pub fn mcp_tools_schema() -> Value {
     json!([
         {
             "name": "studio_health",
-            "description": "Inspect Pie AICut live state, active project, aspect ratio, open review note count, and label collision count.",
-            "inputSchema": { "type": "object", "properties": {} }
+            "description": "Inspect Pie AICut live state, active project, aspect ratio, open review note count, label collision count, and runtime environment diagnostics (FFmpeg/FFprobe paths, encoders, render backend). Pass refresh=true after installing FFmpeg to re-probe without restarting Pie AICut.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "refresh": {
+                        "type": "boolean",
+                        "description": "Force a fresh environment re-probe (clears cached FFmpeg/FFprobe paths and refreshes UI encoder status)."
+                    }
+                }
+            }
         },
         {
             "name": "review_list_notes",
@@ -729,6 +743,46 @@ pub fn mcp_tools_schema() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Absolute path or path relative to the active project directory" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "media_detect_silences",
+            "description": "Fast silence/breath-gap scanner for long talking-head MP4/MOV/audio recordings. Returns both `silences` and ready-to-keep `speechSegments` plus trimRatio.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Local MP4/MOV/audio path" },
+                    "thresholdDb": { "type": "number", "default": -38.0 },
+                    "minSilenceSec": { "type": "number", "default": 0.45 },
+                    "keepPaddingSec": { "type": "number", "default": 0.10 }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "media_transcribe",
+            "description": "Transcribe a long talking-head MP4/audio (or parse a sibling/explicit .srt/.vtt/.whisper.json) with disk caching, returning timestamped segments, word timestamps, and an LLM-ready `compactScript` for fast NG/retake rough cutting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Local MP4/MOV/audio path" },
+                    "subtitlePath": { "type": "string", "description": "Optional explicit .srt/.vtt/.json transcript path" },
+                    "language": { "type": "string", "description": "Language code e.g. 'zh', 'en', or 'auto'" },
+                    "model": { "type": "string", "description": "Local Whisper model size e.g. 'base', 'small', 'medium', 'large-v3'", "default": "base" },
+                    "forceTranscribe": { "type": "boolean", "default": false }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "media_ensure_proxy",
+            "description": "Generate or reuse a cached 720p short-GOP (-g 15) preview proxy MP4 with audio so long 30-min footage scrubs smoothly across dozens of jump cuts while export still uses the master file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Local master MP4/MOV path" }
                 },
                 "required": ["path"]
             }
@@ -952,14 +1006,31 @@ where
 
     // 2. Concise REST endpoints for direct curl / script Agents
     if method.eq_ignore_ascii_case("GET") && path == "/api/health" {
-        let reply = dispatch("studio_health", json!({}));
+        let refresh = q
+            .get("refresh")
+            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"))
+            .unwrap_or(false);
+        let params = if refresh {
+            json!({ "refresh": true })
+        } else {
+            json!({})
+        };
+        let reply = dispatch("studio_health", params);
         if reply.ok {
             return json_out(200, "OK", reply.data);
         }
         return json_out(
             200,
             "OK",
-            json!({ "ok": true, "bridgeReady": true, "frontendReady": false, "note": reply.error }),
+            json!({
+                "ok": true,
+                "bridgeReady": true,
+                "frontendReady": false,
+                "note": reply.error,
+                "environment": {
+                    "ffmpeg": crate::ffmpeg::probe_ffmpeg(Some(refresh))
+                }
+            }),
         );
     }
 
@@ -1152,6 +1223,65 @@ where
         return rest_reply(dispatch("media_probe", params));
     }
 
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/silences"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            if let Some(p) = q.get("path").filter(|s| !s.is_empty()) {
+                m.insert("path".to_string(), json!(p));
+            }
+            if let Some(v) = q.get("thresholdDb").and_then(|s| s.parse::<f64>().ok()) {
+                m.insert("thresholdDb".to_string(), json!(v));
+            }
+            if let Some(v) = q.get("minSilenceSec").and_then(|s| s.parse::<f64>().ok()) {
+                m.insert("minSilenceSec".to_string(), json!(v));
+            }
+            if let Some(v) = q.get("keepPaddingSec").and_then(|s| s.parse::<f64>().ok()) {
+                m.insert("keepPaddingSec".to_string(), json!(v));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_detect_silences", params));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/transcribe"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            for key in ["path", "subtitlePath", "language", "model"] {
+                if let Some(v) = q.get(key).filter(|s| !s.is_empty()) {
+                    m.insert(key.to_string(), json!(v));
+                }
+            }
+            if q.get("forceTranscribe").map(|s| s == "true").unwrap_or(false) {
+                m.insert("forceTranscribe".to_string(), json!(true));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_transcribe", params));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/proxy"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            if let Some(p) = q.get("path").filter(|s| !s.is_empty()) {
+                m.insert("path".to_string(), json!(p));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_ensure_proxy", params));
+    }
+
     if method.eq_ignore_ascii_case("GET") && path == "/api/layout" {
         let mut p = serde_json::Map::new();
         if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
@@ -1319,9 +1449,12 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 23);
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
         assert!(tools.iter().any(|t| t["name"] == "media_probe"));
+        assert!(tools.iter().any(|t| t["name"] == "media_detect_silences"));
+        assert!(tools.iter().any(|t| t["name"] == "media_transcribe"));
+        assert!(tools.iter().any(|t| t["name"] == "media_ensure_proxy"));
     }
 
     #[test]
@@ -1386,6 +1519,27 @@ mod tests {
 
         srv.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatches_health_refresh_query_param() {
+        let out = handle_http_request("GET", "/api/health?refresh=1", b"", &|cmd, params| {
+            assert_eq!(cmd, "studio_health");
+            assert_eq!(params["refresh"], true);
+            BridgeReply {
+                ok: true,
+                data: json!({
+                    "ok": true,
+                    "environment": {
+                        "ffmpeg": { "available": true, "preferredEncoder": "h264_nvenc" }
+                    }
+                }),
+                error: None,
+            }
+        });
+        assert_eq!(out.status_code, 200);
+        let body: Value = serde_json::from_slice(&out.body).unwrap();
+        assert_eq!(body["environment"]["ffmpeg"]["available"], true);
     }
 
     #[test]

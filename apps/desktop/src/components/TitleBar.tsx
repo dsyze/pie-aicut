@@ -11,8 +11,10 @@ import {
   Square,
   X,
 } from "lucide-react";
+import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import { useI18n } from "../i18n";
 import { isMacOS, isTauriRuntime, type BridgeInfo } from "../tauri-bridge";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 import { PieLogo } from "./PieLogo";
 
 interface TitleBarProps {
@@ -37,6 +39,9 @@ interface TitleBarProps {
   copiedConnectPrompt: boolean;
   onOpenBridgeModal: () => void;
   onCopyConnectPrompt: () => void;
+  // Unified environment notices
+  envIssues: EnvironmentIssue[];
+  onOpenEnvModal: (issueId?: EnvironmentIssueId) => void;
 }
 
 function formatCompactDuration(sec: number): string {
@@ -242,6 +247,13 @@ export function TitleBar(props: TitleBarProps) {
             <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> {t("备注", "Notes")} ({props.openNoteCount + props.resolvedNoteCount})
           </button>
         )}
+
+        <EnvironmentNotice
+          variant="pill"
+          issues={props.envIssues}
+          onOpenModal={props.onOpenEnvModal}
+          testId="titlebar-env-notice-pill"
+        />
 
         <button
           type="button"

@@ -336,4 +336,159 @@ describe("Milestone 6 Agent Bridge command executor", () => {
       expect(delImg.project.scenes[0]!.imageClips).toHaveLength(0);
     }
   });
+
+  it("assembles a multi-cut talking-head rough cut in one atomic op with alternating zoom, proxyFile, and auto-relativized captions", () => {
+    const project = createChinaStarterProject();
+    const res = applyProjectPatchOps(project, [
+      {
+        op: "assemble_talking_head_cut",
+        sourceFile: "D:/footage/raw_30min.mp4",
+        proxyFile: "C:/tmp/raw_30min_720p_av.mp4",
+        title: "3分钟口播精剪",
+        aspect: "16:9",
+        autoJumpCutZoom: 1.14,
+        audioCrossfadeSec: 0.035,
+        cuts: [
+          {
+            id: "hook",
+            title: "开场钩子",
+            inSec: 12.5,
+            outSec: 16.5,
+            captions: [
+              { start: 12.6, end: 14.5, text: "30分钟废片怎么三分钟剪完？" },
+              { start: 14.6, end: 16.4, text: "只需要文字稿驱动粗剪。" },
+            ],
+            callout: {
+              kicker: "核心结论",
+              title: "30分钟 → 3分钟",
+              subtitle: "先看字，再跳剪",
+              sfx: "pop-bright",
+            },
+          },
+          {
+            id: "point1",
+            title: "第一步：去气口",
+            inSec: 84.0,
+            outSec: 90.0,
+            playbackRate: 1.2,
+            captions: [{ start: 84.0, end: 88.8, text: "自动扫描静音与重复NG" }],
+          },
+          {
+            id: "point2",
+            inSec: 120.0,
+            outSec: 123.0,
+            zoomScale: 1.22,
+            narration: "最后一步一键生成跳剪工程。",
+          },
+        ],
+      },
+    ]);
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.project.meta.title).toBe("3分钟口播精剪");
+    expect(res.project.map.enabled).toBe(false);
+    expect(res.project.scenes).toHaveLength(3);
+
+    const [s0, s1, s2] = res.project.scenes;
+    // Cut 0: even index -> 1.0x (no zoom keyframe), source-absolute captions shifted by -12.5
+    expect(s0!.id).toBe("hook");
+    expect(s0!.leadSec).toBe(0);
+    expect(s0!.tailSec).toBe(0);
+    expect(s0!.voice.durationSec).toBeCloseTo(4.0, 2);
+    expect(s0!.voice.captions[0]!.start).toBeCloseTo(0.1, 2);
+    expect(s0!.voice.captions[0]!.end).toBeCloseTo(2.0, 2);
+    expect(s0!.videoClips![0]!.file).toBe("D:/footage/raw_30min.mp4");
+    expect(s0!.videoClips![0]!.proxyFile).toBe("C:/tmp/raw_30min_720p_av.mp4");
+    expect(s0!.videoClips![0]!.trimInSec).toBe(12.5);
+    expect(s0!.videoClips![0]!.fadeSec).toBe(0);
+    expect(s0!.videoClips![0]!.audioFadeSec).toBe(0.035);
+    expect(s0!.videoClips![0]!.keyframes).toBeUndefined();
+    expect(s0!.motionCards).toHaveLength(1);
+    expect(s0!.motionCards![0]!.template).toBe("kinetic-callout");
+
+    // Cut 1: odd index -> autoJumpCutZoom 1.14x, playbackRate 1.2 -> 6s / 1.2 = 5.0s, caption end 4.8 / 1.2 = 4.0s
+    expect(s1!.voice.durationSec).toBeCloseTo(5.0, 2);
+    expect(s1!.voice.captions[0]!.start).toBeCloseTo(0, 2);
+    expect(s1!.voice.captions[0]!.end).toBeCloseTo(4.0, 2);
+    expect(s1!.videoClips![0]!.keyframes?.[0]?.scale).toBeCloseTo(1.14, 2);
+
+    // Cut 2: explicit zoomScale 1.22 overrides even index, narration auto-generates 1 caption cue
+    expect(s2!.videoClips![0]!.keyframes?.[0]?.scale).toBeCloseTo(1.22, 2);
+    expect(s2!.voice.captions).toHaveLength(1);
+    expect(s2!.voice.captions[0]!.text).toContain("一键生成跳剪工程");
+  });
+
+  it("dispatches media_detect_silences, media_transcribe, and media_ensure_proxy via async bridge", async () => {
+    const project = createChinaStarterProject();
+    const doc = createEmptyReviewDoc(project);
+    const calls: string[] = [];
+
+    const host: AgentBridgeHost = {
+      getProject: () => project,
+      getReviewDoc: () => doc,
+      getAutoAvoidOffsets: () => ({}),
+      getCollisionCount: () => 0,
+      commitProject: () => {},
+      updateReviewStatus: () => null,
+      captureFrameForAgent: () => ({ base64: "", width: 1280, height: 720, collisionCount: 0 }),
+      captureStoryboardStrip: () => ({ base64: "", width: 1280, height: 720, timestamps: [] }),
+      getCurrentTimeSec: () => 0,
+      renderAt: () => 0,
+      getAspectMode: () => "16:9",
+      getWorkspaceMode: () => "review",
+      detectSilences: async (opts) => {
+        calls.push(`silences:${opts.path}:${opts.keepPaddingSec ?? "def"}`);
+        return {
+          durationSec: 120,
+          sampleRate: 16000,
+          silences: [{ startSec: 10, endSec: 20, durationSec: 10 }],
+          speechSegments: [
+            { startSec: 0, endSec: 10, durationSec: 10 },
+            { startSec: 20, endSec: 120, durationSec: 100 },
+          ],
+          keptSpeechSec: 110,
+          trimRatio: 0.083,
+        };
+      },
+      transcribeMedia: async (opts) => {
+        calls.push(`transcribe:${opts.path}:${opts.language ?? "auto"}`);
+        return {
+          ok: true,
+          path: opts.path,
+          engine: "sidecar-srt",
+          cached: true,
+          language: opts.language ?? "zh",
+          durationSec: 120,
+          segmentCount: 2,
+          segments: [{ id: 1, startSec: 0, endSec: 3.5, text: "大家好" }],
+          compactScript: "[00:00.0-00:03.5] 大家好",
+        };
+      },
+      ensureVideoProxy: async (p) => {
+        calls.push(`proxy:${p}`);
+        return { sourcePath: p, proxyPath: `${p}_proxy.mp4`, cached: false };
+      },
+    };
+
+    const sRes = await executeAgentBridgeCommandAsync(
+      "media_detect_silences",
+      { path: "raw.mp4", keepPaddingSec: 0.12 },
+      host,
+    );
+    expect(sRes.ok).toBe(true);
+    const tRes = await executeAgentBridgeCommandAsync(
+      "media_transcribe",
+      { path: "raw.mp4", language: "zh" },
+      host,
+    );
+    expect(tRes.ok).toBe(true);
+    const pRes = await executeAgentBridgeCommandAsync(
+      "media_ensure_proxy",
+      { path: "raw.mp4" },
+      host,
+    );
+    expect(pRes.ok).toBe(true);
+    expect(calls).toEqual(["silences:raw.mp4:0.12", "transcribe:raw.mp4:zh", "proxy:raw.mp4"]);
+  });
 });

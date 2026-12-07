@@ -68,43 +68,60 @@ function teardownVideoElement(video: HTMLVideoElement): void {
 }
 
 export class VideoLayerManager {
-  private videos = new Map<string, { video: HTMLVideoElement; url: string }>();
+  private mediaPool = new Map<string, { video: HTMLVideoElement; url: string; lastClipId?: string }>();
+  private clipPoolKey = new Map<string, string>();
   private onFrameReady: (() => void) | null = null;
 
   setOnFrameReady(cb: (() => void) | null): void {
     this.onFrameReady = cb;
   }
 
+  private getEntryForClip(clipId: string) {
+    const key = this.clipPoolKey.get(clipId);
+    return key ? this.mediaPool.get(key) : undefined;
+  }
+
   async preload(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
     if (typeof document === "undefined") return;
-    const clips: VideoClipOverlay[] = [];
+    const nextClipMap = new Map<string, string>();
+    const requiredPool = new Map<string, string>();
     for (const s of project.scenes) {
+      // Pool HTMLVideoElements per unique URL slot within a scene so 60 sequential
+      // talking-head jump cuts referencing the same 30-min MP4/proxy share ONE decoder!
+      const urlCountInScene = new Map<string, number>();
       for (const vc of s.videoClips ?? []) {
-        clips.push(vc);
+        const url = resolveMediaUrl(vc.proxyFile || vc.file, urlResolver);
+        const slot = urlCountInScene.get(url) ?? 0;
+        urlCountInScene.set(url, slot + 1);
+        const poolKey = `${url}#${slot}`;
+        nextClipMap.set(vc.id, poolKey);
+        if (!requiredPool.has(poolKey)) {
+          requiredPool.set(poolKey, url);
+        }
       }
     }
-    const activeIds = new Set(clips.map((c) => c.id));
-    for (const [id, entry] of this.videos.entries()) {
-      if (!activeIds.has(id)) {
+    this.clipPoolKey = nextClipMap;
+
+    for (const [poolKey, entry] of this.mediaPool.entries()) {
+      if (!requiredPool.has(poolKey)) {
         teardownVideoElement(entry.video);
-        this.videos.delete(id);
+        this.mediaPool.delete(poolKey);
       }
     }
-    if (clips.length === 0) return;
+    if (requiredPool.size === 0) return;
 
     await Promise.all(
-      clips.map(
-        (vc) =>
+      Array.from(requiredPool.entries()).map(
+        ([poolKey, url]) =>
           new Promise<void>((resolve) => {
-            const url = resolveMediaUrl(vc.file, urlResolver);
-            const existing = this.videos.get(vc.id);
+            const existing = this.mediaPool.get(poolKey);
             if (existing && existing.url === url && existing.video.error == null && existing.video.readyState >= 2) {
               resolve();
               return;
             }
             if (existing) {
               teardownVideoElement(existing.video);
-              this.videos.delete(vc.id);
+              this.mediaPool.delete(poolKey);
             }
 
             const video = document.createElement("video");
@@ -124,7 +141,7 @@ export class VideoLayerManager {
               if (settled) return;
               settled = true;
               cleanup();
-              this.videos.set(vc.id, { video, url });
+              this.mediaPool.set(poolKey, { video, url });
               resolve();
             };
             const onError = () => {
@@ -139,7 +156,7 @@ export class VideoLayerManager {
               settled = true;
               cleanup();
               if (video.readyState >= 2 && video.videoWidth > 0) {
-                this.videos.set(vc.id, { video, url });
+                this.mediaPool.set(poolKey, { video, url });
               } else {
                 teardownVideoElement(video);
               }
@@ -161,7 +178,7 @@ export class VideoLayerManager {
       clips.map(
         (active) =>
           new Promise<void>((resolve) => {
-            const entry = this.videos.get(active.clip.id);
+            const entry = this.getEntryForClip(active.clip.id);
             if (!entry) {
               resolve();
               return;
@@ -223,7 +240,7 @@ export class VideoLayerManager {
 
   syncPlayback(clips: readonly ActiveVideoClip[], playing: boolean, speedMultiplier = 1): void {
     if (!playing) {
-      for (const entry of this.videos.values()) {
+      for (const entry of this.mediaPool.values()) {
         if (!entry.video.paused) {
           try {
             entry.video.pause();
@@ -235,13 +252,14 @@ export class VideoLayerManager {
       return;
     }
 
-    const activeMap = new Map<string, ActiveVideoClip>();
+    const activeByPool = new Map<string, ActiveVideoClip>();
     for (const c of clips) {
-      activeMap.set(c.clip.id, c);
+      const poolKey = this.clipPoolKey.get(c.clip.id);
+      if (poolKey) activeByPool.set(poolKey, c);
     }
 
-    for (const [id, entry] of this.videos.entries()) {
-      const active = activeMap.get(id);
+    for (const [poolKey, entry] of this.mediaPool.entries()) {
+      const active = activeByPool.get(poolKey);
       const { video } = entry;
       if (!active) {
         if (!video.paused) {
@@ -272,7 +290,10 @@ export class VideoLayerManager {
 
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const targetSec = clampVideoTargetSec(video, active.mediaTimeSec);
-      if (Math.abs(video.currentTime - targetSec) > 0.25 && !video.seeking) {
+      const switchedClip = entry.lastClipId !== active.clip.id;
+      const driftLimit = switchedClip ? 0.08 : 0.25;
+      entry.lastClipId = active.clip.id;
+      if (Math.abs(video.currentTime - targetSec) > driftLimit && (!video.seeking || switchedClip)) {
         try {
           video.currentTime = targetSec;
         } catch {
@@ -328,7 +349,7 @@ export class VideoLayerManager {
 
     if (pose.opacity <= 0.01) return null;
 
-    const entry = this.videos.get(clip.id);
+    const entry = this.getEntryForClip(clip.id);
     const video = entry?.video;
     const ready = Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
     if (ready && video) {
@@ -427,9 +448,10 @@ export class VideoLayerManager {
   }
 
   dispose(): void {
-    for (const entry of this.videos.values()) {
+    for (const entry of this.mediaPool.values()) {
       teardownVideoElement(entry.video);
     }
-    this.videos.clear();
+    this.mediaPool.clear();
+    this.clipPoolKey.clear();
   }
 }

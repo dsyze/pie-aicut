@@ -14,7 +14,7 @@
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
-- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 20 个工具）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 23 个工具）
 - **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
@@ -30,12 +30,12 @@
 
 ---
 
-## 3. 接口总览（20 项 MCP 工具 ↔ REST 路由）
+## 3. 接口总览（23 项 MCP 工具 ↔ REST 路由）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
 | — | `GET /api/contract`<br>`GET /llms.txt`<br>`GET /`（桌面端） | 无 | 本文档（`text/markdown; charset=utf-8`） |
-| `studio_health` | `GET /api/health` | 无 | 工程 ID/标题、场次数、总时长、播放头、画幅、待改备注数、碰撞数 |
+| `studio_health` | `GET /api/health`（支持 `?refresh=1`） | `refresh`（可选布尔值，装完 FFmpeg 后传 `true` / `?refresh=1` 可免重启强制重探） | 工程 ID/标题、场次数、总时长、播放头、画幅、待改备注数、碰撞数，以及 `environment` 运行环境诊断（FFmpeg/FFprobe 路径、编码器、渲染后端） |
 | `project_open_file` | `POST /api/project/open` | `{ "path": "D:/videos/ep01/project.mappie.json" }` | 按路径直读外部工作目录工程并建立热重载关联（零媒体拷贝） |
 | `review_list_notes` | `GET /api/review/notes?status=open` | `status`: `"open" \| "resolved" \| "approved" \| "all"`（默认 `"open"`） | 审片备注数组（含时间码、场次、字幕摘要、`regionBox`、状态） |
 | `project_get_context` | `GET /api/project/context?t=10&sceneId=S01` | `timeSec`（REST `t`）或 `sceneId` | 场次配置、镜头关键帧、可见地名、路线、阵营与时间窗 |
@@ -55,10 +55,13 @@
 | `icons_search` | `GET /api/icons?q=&category=&style=&limit=15` | `q`（中英文关键词，如 `"芯片"` / `"cpu"` / `"战争"`）、`category`、`style`（`all\|stroke\|fill`）、`limit`（1–50） | **内置 1,641 枚 SVG 矢量图标检索**（Lucide 线性 ISC + CC0 实心徽章），仅返回精简 `{ id, category, style, pack, license }`，不占上下文 |
 | `sfx_search` | `GET /api/sfx?q=&category=&limit=15` | `q`（中英文关键词，如 `"转场"` / `"弹出"` / `"盖章"` / `"whoosh"`）、`category`（`transition\|ui\|accent\|documentary\|data`）、`limit` | **内置 42 组确定性 DSP 音效检索**（CC0-1.0），返回 `{ id, name, category, durationSec, defaultVolume, description }`，支持挂在卡片/贴纸/转场或字幕关键词打点 |
 | `media_probe` | `GET/POST /api/media/probe?path=` | `path`（本地绝对路径或相对当前工程目录的路径） | **输入素材探测（`ffprobe`）**：返回 `{ exists, bytes, formatName, durationSec, bitrateKbps, hasVideo, width, height, fps, videoCodec, pixelFormat, rotationDeg, hasAudio, audioCodec, audioSampleRate, audioChannels }` |
+| `media_detect_silences` | `GET/POST /api/media/silences?path=` | `path`、`thresholdDb`（默认 `-38`）、`minSilenceSec`（默认 `0.45`）、`keepPaddingSec`（默认 `0.10`） | **长口播气口/静音快扫**：支持直接对 30 分钟+ MP4/MOV/音频 1–2 秒扫描，返回 `{ durationSec, silences, speechSegments, keptSpeechSec, trimRatio }` |
+| `media_transcribe` | `GET/POST /api/media/transcribe?path=` | `path`、`subtitlePath`（可选外挂 `.srt/.vtt/.json`）、`language`、`model`（默认 `"base"`）、`forceTranscribe` | **带时间戳文字稿引擎（带磁盘缓存）**：优先秒读同目录 `.srt/.vtt/.whisper.json`，无外挂则自动调用本机 `faster-whisper` / `whisper`，返回 `{ engine, cached, language, segmentCount, segments, compactScript }`，用于 1 轮读完 30 分钟废片去 NG |
+| `media_ensure_proxy` | `GET/POST /api/media/proxy?path=` | `path`（长原始相机 MP4/MOV） | **短 GOP 代理转码（720p H.264+AAC, `-g 15`, 带缓存）**：返回 `{ sourcePath, proxyPath, cached }`，填入 `videoClips[].proxyFile` 让预览/跳剪拖动丝滑不卡顿，最终导出与音频混音仍严格使用原片 `file` |
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 20 个工具的 JSON Schema
+- `tools/list` → 返回以上全部 23 个工具的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -87,9 +90,10 @@ type ProjectPatchOp =
   | { op: "delete_icon_sticker"; sceneId: string; stickerId: string }
   | { op: "upsert_sfx_event"; sceneId: string; event: { id: string; sfx: string /* 来自 sfx_search 的 ID 或外部音频路径 */; at: TimeAnchor /* 支持 sec / pct / 字幕 keyword 精准对齐 */; volume?: number; pitch?: number /* 0.5..2.0 */; durationSec?: number } }
   | { op: "delete_sfx_event"; sceneId: string; eventId: string }
-  | { op: "upsert_video_clip"; sceneId: string; clip: { id: string; file: string /* 本地 MP4/MOV 路径或 URL */; caption?: string; layout?: "fullscreen" | "pip-right" | "pip-left" | "split-right" | "split-left"; rect?: [number, number, number, number] /* 归一化 [x,y,w,h] */; fit?: "cover" | "contain" | "fill"; trimInSec?: number; playbackRate?: number /* 0.25..4 */; volume?: number /* 0..2 */; muted?: boolean; fadeSec?: number /* 0 为硬切 */; opacity?: number; zIndex?: number /* 默认 0 */; enter?: MediaTransitionSpec; exit?: MediaTransitionSpec; motion?: MediaMotionSpec; keyframes?: MediaKeyframe[]; mask?: "rect" | "rounded" | "circle"; radius?: number; shadow?: boolean; borderColor?: string /* hex / "theme-accent" / "theme-hairline" / "none" */; borderWidth?: number; blurPx?: number; brightness?: number; contrast?: number; saturate?: number; sfx?: string; sfxVolume?: number; from: TimeAnchor; to: TimeAnchor } }
+  | { op: "upsert_video_clip"; sceneId: string; clip: { id: string; file: string /* 本地 MP4/MOV 路径或 URL */; proxyFile?: string /* 可选短 GOP 预览代理路径，导出仍用 file */; caption?: string; layout?: "fullscreen" | "pip-right" | "pip-left" | "split-right" | "split-left"; rect?: [number, number, number, number] /* 归一化 [x,y,w,h] */; fit?: "cover" | "contain" | "fill"; trimInSec?: number; playbackRate?: number /* 0.25..4 */; volume?: number /* 0..2 */; muted?: boolean; fadeSec?: number /* 0 为硬切 */; audioFadeSec?: number /* 跳剪边界音频防爆音淡入淡出秒数，默认 0.03 */; opacity?: number; zIndex?: number /* 默认 0 */; enter?: MediaTransitionSpec; exit?: MediaTransitionSpec; motion?: MediaMotionSpec; keyframes?: MediaKeyframe[]; mask?: "rect" | "rounded" | "circle"; radius?: number; shadow?: boolean; borderColor?: string /* hex / "theme-accent" / "theme-hairline" / "none" */; borderWidth?: number; blurPx?: number; brightness?: number; contrast?: number; saturate?: number; sfx?: string; sfxVolume?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_video_clip"; sceneId: string; clipId: string }
   | { op: "split_video_clip"; sceneId: string; clipId: string; atSec: number /* 场景局部时间（秒） */; newClipId?: string }
+  | { op: "assemble_talking_head_cut"; sourceFile: string /* 原始长口播 MP4 */; proxyFile?: string /* 来自 media_ensure_proxy 的预览代理 */; title?: string; aspect?: "16:9" | "9:16"; theme?: string; autoJumpCutZoom?: number /* >1 时自动在相邻跳剪间交替 1.0x ↔ scale 景别跳切，推荐 1.12–1.15 */; audioCrossfadeSec?: number /* 默认 0.035s 防跳剪爆音 */; cuts: Array<{ id?: string; title?: string; inSec: number /* 原片入点秒 */; outSec: number /* 原片出点秒 */; playbackRate?: number; zoomScale?: number /* 显式覆盖单段景别 */; narration?: string; captions?: Array<{ start: number; end: number; text: string }> /* 自动识别原片绝对时间并换算为本段相对时间 */; callout?: { kicker?: string; title: string; subtitle?: string; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; sfx?: string } }> }
   | { op: "upsert_image_clip"; sceneId: string; clip: { id: string; file: string /* 本地 PNG/JPG/WebP/GIF/SVG/AVIF 路径或 URL/data URI */; caption?: string; layout?: "fullscreen" | "center" | "pip-right" | "pip-left" | "top-right" | "top-left" | "split-right" | "split-left"; rect?: [number, number, number, number]; fit?: "contain" | "cover" | "fill" | "scroll-y" /* scroll-y 自动滚屏展示长截图 */; fadeSec?: number; opacity?: number; zIndex?: number /* 默认 10，自然叠在全屏视频之上 */; enter?: MediaTransitionSpec; exit?: MediaTransitionSpec; motion?: MediaMotionSpec; keyframes?: MediaKeyframe[]; mask?: "rect" | "rounded" | "circle"; radius?: number; shadow?: boolean /* PNG 透明抠图自动沿轮廓投射阴影 */; borderColor?: string; borderWidth?: number; blurPx?: number; brightness?: number; contrast?: number; saturate?: number; sfx?: string; sfxVolume?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_image_clip"; sceneId: string; clipId: string }
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown> }> }
@@ -120,6 +124,13 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 - **SVG 图标使用约定**：需要图标时**先调 `icons_search`**（支持中英文如 `q="芯片"`、`q="上涨"`、`style="fill"`），再将返回的 `id` 填入动效卡片 `card.icon` / `items[].icon`，或用 `upsert_icon_sticker` 自由摆放到画布任意坐标 `(x, y)`，避免手写复杂 SVG 路径。
 - **SFX 音效使用约定**：需要配音效时**先调 `sfx_search`**（如 `q="转场"`、`q="弹出"`、`q="盖章"`），优先将 `sfx` 直接挂在卡片 `card.sfx`、贴纸 `sticker.sfx` 或转场 `scene.transitionOut.sfx` 上（改时间轴自动跟随）；独立打点用 `upsert_sfx_event` 并支持 `{ keyword: "关键词" }` 字幕自动对齐。SFX 独立成轨，不触发 BGM 闪避，并自动混入 `render_preview_clip` / `render_audio_clip` 与离线导出。
 - **实拍 MP4 剪辑与素材动态约定**：挂载或裁剪本地实拍 MP4 前，先调 `media_probe(path)` 探测总时长、显示宽高（已含旋转校正）、帧率及是否包含音轨；再用 `upsert_video_clip` 设定 `trimInSec`、`from`/`to`、`layout`（全屏硬切推荐 `layout="fullscreen"` 与 `fadeSec=0`）、`fit`、`playbackRate`、`volume`/`muted`，需要切分时调用 `split_video_clip`（自动按 `playbackRate` 换算后半段 `trimInSec`）或 `delete_video_clip` 删除废片。**视频 (`videoClips`) 与独立图片/PNG 抠图/截图 (`imageClips`, `upsert_image_clip`) 共用统一动态内核**：可用 `enter` / `exit`（如 `"pop"`、`"slide-up"`、`"wipe-left"`）、`motion`（如 `"ken-burns-in"`、`"float"`、`"handheld"`、`"pan-left"`）与 `keyframes`（支持 `{ keyword: "重点词" }` 在口播关键词处 0.25s 急推 `scale: 1.18` 缩放，或将截图平滑缩放到角落），并支持 `fit="scroll-y"` 长图滚屏、`mask`/`radius`/`shadow`/`blurPx`/`brightness` 局部画框滤镜、`zIndex` 混排与入场 `sfx`。完成后可用 `render_frame_at`、`render_strip`、`render_preview_clip`（含实拍原声与 SFX 混音）与 `render_audio_clip` 核验。
+- **长口播素材极速粗剪 SOP（10–60 分钟废片 → 3 分钟精剪，必读！）**：
+  - **严禁**对 10 分钟以上原始口播素材循环调用 `render_audio_clip`（每次最多 30s）或 `render_preview_clip` 盲听废片！
+  - **标准 4 步文字驱动粗剪流**：
+    1. **三路预处理**：调用 `media_probe(path)` 确认画幅与帧率；并行调用 `media_detect_silences(path)`（秒扫全片气口与 `speechSegments`）、`media_transcribe(path)`（读同目录 `.srt/.vtt/.json` 或跑本机 `faster-whisper` 拿带时间戳 `compactScript`）、`media_ensure_proxy(path)`（生成 720p 短 GOP 预览代理 `proxyPath`）。
+    2. **单轮纯文本去废片 & 留最佳 Take**：直接阅读 `compactScript`（30 分钟口播仅约 4–6k Token），识别重复 NG 段落（通常保留同句**最后一遍最顺畅的 Take**）、口误、停顿与跑题内容，结合 `speechSegments` 精确掐齐每段 `[inSec, outSec]` 起止点（建议前后留 `0.08–0.12s` 自然气口）。
+    3. **1 次原子粗剪成片**：调用 `project_apply_patch` 执行单条 `assemble_talking_head_cut`（传入 `sourceFile`、`proxyFile`、`autoJumpCutZoom: 1.12`、`audioCrossfadeSec: 0.035` 和筛选后的 `cuts[]`）；每段 `cut.captions` 可直接粘贴 `media_transcribe` 的原片绝对时间戳，引擎会自动换算为各段相对字幕时间，同时自动关闭底图并按需挂载 `kinetic-callout` 重点金句花字。
+    4. **局部精修与抽检**：粗剪落地后，再按需用 `upsert_motion_card` / `upsert_image_clip` / `upsert_sfx_event` 叠加 B-roll 截图与数据卡，只对关键跳剪点调用 `render_strip` / `render_preview_clip` 抽检确认即可交付人类审片。
 
 ### 常用内置转场 & 特效资产 URI（可通过 `assets_list` 动态查最新参数）
 - **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`、`transition-whip-pan`、`transition-slide-up`、`transition-ink-wash`

@@ -39,6 +39,7 @@ pub struct SilenceReport {
     pub duration_sec: f64,
     pub sample_rate: u32,
     pub silences: Vec<SilenceSegment>,
+    pub speech_segments: Vec<SilenceSegment>,
     pub kept_speech_sec: f64,
     pub trim_ratio: f64,
 }
@@ -179,16 +180,92 @@ pub fn detect_silences_in_pcm(
     cuts
 }
 
+pub fn compute_speech_segments(duration_sec: f64, silences: &[SilenceSegment]) -> Vec<SilenceSegment> {
+    if duration_sec <= 0.01 {
+        return vec![];
+    }
+    let mut speech = Vec::new();
+    let mut cursor = 0.0f64;
+    for s in silences {
+        if s.start_sec > cursor + 0.05 {
+            let dur = s.start_sec - cursor;
+            speech.push(SilenceSegment {
+                start_sec: (cursor * 100.0).round() / 100.0,
+                end_sec: (s.start_sec * 100.0).round() / 100.0,
+                duration_sec: (dur * 100.0).round() / 100.0,
+            });
+        }
+        cursor = cursor.max(s.end_sec);
+    }
+    if duration_sec > cursor + 0.05 {
+        let dur = duration_sec - cursor;
+        speech.push(SilenceSegment {
+            start_sec: (cursor * 100.0).round() / 100.0,
+            end_sec: (duration_sec * 100.0).round() / 100.0,
+            duration_sec: (dur * 100.0).round() / 100.0,
+        });
+    }
+    speech
+}
+
+fn decode_via_ffmpeg_mono_16k(path: &str) -> Result<(Vec<f32>, u32), String> {
+    let out = crate::ffmpeg::ffmpeg_command()?
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|e| format!("FFmpeg audio decode failed: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("FFmpeg failed to extract audio from {path}: {}", stderr.trim()));
+    }
+    let bytes = &out.stdout;
+    let mut mono = Vec::with_capacity(bytes.len() / 2);
+    for chunk in bytes.chunks_exact(2) {
+        let s = i16::from_le_bytes([chunk[0], chunk[1]]);
+        mono.push(s as f32 / 32768.0);
+    }
+    if mono.is_empty() {
+        return Err(format!("No audio samples extracted from {path}"));
+    }
+    Ok((mono, 16000))
+}
+
 pub(crate) fn decode_audio_to_mono_pcm(path: &str) -> Result<(Vec<f32>, u32), String> {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    // Video containers & AAC/M4A decode fastest and most reliably via FFmpeg 16kHz mono pipe
+    if matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "m4a" | "aac") {
+        return decode_via_ffmpeg_mono_16k(path);
+    }
+
     let file = File::open(path).map_err(|e| format!("Failed to open audio {path}: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
+    if !ext.is_empty() {
+        hint.with_extension(&ext);
     }
-    let probed = symphonia::default::get_probe()
+    let probed = match symphonia::default::get_probe()
         .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
-        .map_err(|e| format!("Audio probe failed: {e}"))?;
+    {
+        Ok(p) => p,
+        Err(_) => return decode_via_ffmpeg_mono_16k(path),
+    };
 
     let mut format = probed.format;
     let track = format
@@ -252,6 +329,7 @@ pub fn detect_audio_silences(
         min_silence_sec.unwrap_or(0.45),
         keep_padding_sec.unwrap_or(0.10),
     );
+    let speech_segments = compute_speech_segments(duration_sec, &silences);
     let cut_sum: f64 = silences.iter().map(|s| s.duration_sec).sum();
     let kept_speech_sec = (duration_sec - cut_sum).max(0.0);
     let trim_ratio = if duration_sec > 0.0 {
@@ -263,6 +341,7 @@ pub fn detect_audio_silences(
         duration_sec: (duration_sec * 100.0).round() / 100.0,
         sample_rate,
         silences,
+        speech_segments,
         kept_speech_sec: (kept_speech_sec * 100.0).round() / 100.0,
         trim_ratio: (trim_ratio * 1000.0).round() / 1000.0,
     })
@@ -316,5 +395,9 @@ mod tests {
         assert_eq!(cuts.len(), 1);
         assert!(cuts[0].start_sec >= 0.85 && cuts[0].start_sec <= 0.95);
         assert!(cuts[0].end_sec >= 1.85 && cuts[0].end_sec <= 1.95);
+        let speech = compute_speech_segments(3.0, &cuts);
+        assert_eq!(speech.len(), 2);
+        assert!(speech[0].start_sec == 0.0 && speech[0].end_sec >= 0.85);
+        assert!(speech[1].start_sec >= 1.85 && speech[1].end_sec == 3.0);
     }
 }

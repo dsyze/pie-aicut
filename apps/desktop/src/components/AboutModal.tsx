@@ -1,12 +1,18 @@
 import { useEffect } from "react";
 import { Cpu, ExternalLink, Globe, Radio, Scale, ShieldCheck, X } from "lucide-react";
+import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import { useI18n } from "../i18n";
 import { isMacOS, isTauriRuntime, openExternalUrl, type BridgeInfo } from "../tauri-bridge";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 import { PieLogo } from "./PieLogo";
 
 interface AboutModalProps {
   bridgeInfo: BridgeInfo;
   encoderLabel: string;
+  envIssues: EnvironmentIssue[];
+  recheckingEnv?: boolean;
+  onRecheckEnv?: (issueId?: EnvironmentIssueId) => Promise<void> | void;
+  onOpenEnvModal: (issueId?: EnvironmentIssueId) => void;
   onOpenBridgeModal: () => void;
   onClose: () => void;
 }
@@ -30,6 +36,10 @@ export function AboutModal(props: AboutModalProps) {
       ? "macOS Desktop (Tauri v2)"
       : "Windows / Linux Desktop (Tauri v2)"
     : t("Web 预览模式 (Vite)", "Web Preview Mode (Vite)");
+
+  const ffmpegIssue = props.envIssues.find(
+    (item) => item.id === "ffmpeg-missing" || item.id === "ffprobe-missing",
+  );
 
   return (
     <div
@@ -86,9 +96,22 @@ export function AboutModal(props: AboutModalProps) {
                 <Cpu className="h-3.5 w-3.5 text-[#a8c7fa]" />
                 <span>{t("视频编码器", "Video Encoder")}</span>
               </div>
-              <div className="mt-1 truncate font-mono text-[12px] font-medium text-[#e3e3e3]">
-                {props.encoderLabel}
-              </div>
+              {ffmpegIssue ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.onClose();
+                    props.onOpenEnvModal(ffmpegIssue.id);
+                  }}
+                  className="mt-1 truncate font-mono text-[12px] font-medium text-[#f28b82] underline decoration-[#f28b82]/40 underline-offset-2 hover:text-[#f6aea9]"
+                >
+                  {ffmpegIssue.badgeLabel}
+                </button>
+              ) : (
+                <div className="mt-1 truncate font-mono text-[12px] font-medium text-[#e3e3e3]">
+                  {props.encoderLabel}
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl border border-white/[0.06] bg-[#131314] p-3">
@@ -126,6 +149,22 @@ export function AboutModal(props: AboutModalProps) {
               </div>
             </div>
           </div>
+
+          {props.envIssues.length > 0 && (
+            <EnvironmentNotice
+              variant="inline"
+              compact
+              issues={props.envIssues}
+              rechecking={props.recheckingEnv}
+              onRecheck={props.onRecheckEnv}
+              onOpenModal={(id) => {
+                props.onClose();
+                props.onOpenEnvModal(id);
+              }}
+              className="mt-3"
+              testId="about-env-notice-inline"
+            />
+          )}
 
           {/* Language Selector */}
           <div className="mt-4 flex items-center justify-between rounded-2xl border border-white/[0.06] bg-[#131314] px-3.5 py-2.5">

@@ -1,12 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+export type HostPlatform = "windows" | "macos" | "linux";
+
 export interface FfmpegCapabilities {
   available: boolean;
+  ffprobeAvailable?: boolean;
   preferredEncoder: string;
   availableEncoders: string[];
   binaryPath?: string | null;
+  ffprobePath?: string | null;
   installHint?: string | null;
+  platform?: HostPlatform | string;
+  candidateDirs?: string[];
 }
 
 export interface ExportSessionInfo {
@@ -29,18 +35,34 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
 }
 
-export function isMacOS(): boolean {
-  if (typeof navigator === "undefined") return false;
+export function detectHostPlatform(): HostPlatform {
+  if (typeof navigator === "undefined") return "windows";
   const ua = navigator.userAgent || "";
-  const plat = (navigator as unknown as { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "";
-  return /mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua);
+  const plat =
+    (navigator as unknown as { userAgentData?: { platform?: string } }).userAgentData?.platform ||
+    navigator.platform ||
+    "";
+  if (/mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)) return "macos";
+  if (/win/i.test(plat) || /Windows/i.test(ua)) return "windows";
+  return "linux";
 }
 
-export async function probeFfmpeg(): Promise<FfmpegCapabilities> {
+export function isMacOS(): boolean {
+  return detectHostPlatform() === "macos";
+}
+
+export async function probeFfmpeg(refresh = false): Promise<FfmpegCapabilities> {
   if (!isTauriRuntime()) {
-    return { available: false, preferredEncoder: "browser-preview", availableEncoders: [] };
+    return {
+      available: false,
+      ffprobeAvailable: false,
+      preferredEncoder: "browser-preview",
+      availableEncoders: [],
+      platform: detectHostPlatform(),
+      candidateDirs: [],
+    };
   }
-  return invoke<FfmpegCapabilities>("probe_ffmpeg");
+  return invoke<FfmpegCapabilities>("probe_ffmpeg", refresh ? { refresh: true } : {});
 }
 
 export async function loadXinhaiFromHost(): Promise<LoadedProjectBundle> {
@@ -103,6 +125,7 @@ export interface VideoAudioClipSpec {
   sourceOffsetSec?: number;
   playbackRate?: number;
   gain?: number;
+  audioFadeSec?: number;
 }
 
 export interface AudioMixConfig {
@@ -227,6 +250,7 @@ export interface SilenceReport {
   durationSec: number;
   sampleRate: number;
   silences: SilenceSegment[];
+  speechSegments?: SilenceSegment[];
   keptSpeechSec: number;
   trimRatio: number;
 }
@@ -235,6 +259,33 @@ export interface ProxyResult {
   sourcePath: string;
   proxyPath: string;
   cached: boolean;
+}
+
+export interface TranscriptWordDto {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface TranscriptSegmentDto {
+  id: number;
+  startSec: number;
+  endSec: number;
+  text: string;
+  words?: TranscriptWordDto[];
+}
+
+export interface TranscribeResultDto {
+  ok: boolean;
+  path: string;
+  engine: string;
+  cached: boolean;
+  language: string;
+  durationSec: number;
+  segmentCount: number;
+  segments: TranscriptSegmentDto[];
+  compactScript: string;
+  cachePath?: string;
 }
 
 export async function analyzeAudioQc(path: string): Promise<AudioQcReport> {
@@ -248,15 +299,21 @@ export async function detectAudioSilences(
   path: string,
   opts?: { thresholdDb?: number; minSilenceSec?: number; keepPaddingSec?: number },
 ): Promise<SilenceReport> {
-  if (!isTauriRuntime()) {
-    throw new Error("Rust 音频静音气口检测需在 Tauri 桌面端运行");
+  if (isTauriRuntime()) {
+    return invoke<SilenceReport>("detect_audio_silences", {
+      path,
+      thresholdDb: opts?.thresholdDb ?? null,
+      minSilenceSec: opts?.minSilenceSec ?? null,
+      keepPaddingSec: opts?.keepPaddingSec ?? null,
+    });
   }
-  return invoke<SilenceReport>("detect_audio_silences", {
-    path,
-    thresholdDb: opts?.thresholdDb ?? null,
-    minSilenceSec: opts?.minSilenceSec ?? null,
-    keepPaddingSec: opts?.keepPaddingSec ?? null,
+  const resp = await fetch("/__bridge/detect-silences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, ...opts }),
   });
+  if (!resp.ok) throw new Error(`detect-silences failed: ${await resp.text()}`);
+  return resp.json();
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
@@ -276,10 +333,41 @@ export async function revealInExplorer(path: string): Promise<boolean> {
 }
 
 export async function ensureVideoProxy(sourcePath: string): Promise<ProxyResult> {
-  if (!isTauriRuntime()) {
-    throw new Error("FFmpeg 代理转码需在 Tauri 桌面端运行");
+  if (isTauriRuntime()) {
+    return invoke<ProxyResult>("ensure_video_proxy", { sourcePath });
   }
-  return invoke<ProxyResult>("ensure_video_proxy", { sourcePath });
+  const resp = await fetch("/__bridge/ensure-proxy", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: sourcePath }),
+  });
+  if (!resp.ok) throw new Error(`ensure-proxy failed: ${await resp.text()}`);
+  return resp.json();
+}
+
+export async function transcribeMedia(opts: {
+  path: string;
+  subtitlePath?: string;
+  language?: string;
+  model?: string;
+  forceTranscribe?: boolean;
+}): Promise<TranscribeResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<TranscribeResultDto>("transcribe_media", {
+      path: opts.path,
+      subtitlePath: opts.subtitlePath ?? null,
+      language: opts.language ?? null,
+      model: opts.model ?? null,
+      forceTranscribe: opts.forceTranscribe ?? null,
+    });
+  }
+  const resp = await fetch("/__bridge/transcribe-media", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts),
+  });
+  if (!resp.ok) throw new Error(`transcribe-media failed: ${await resp.text()}`);
+  return resp.json();
 }
 
 export interface InstalledDiskAssetDto {
@@ -372,6 +460,7 @@ export interface AudioSliceTrackDto {
   gain?: number;
   sourceOffsetSec?: number;
   playbackRate?: number;
+  audioFadeSec?: number;
 }
 
 export interface MediaProbeResultDto {

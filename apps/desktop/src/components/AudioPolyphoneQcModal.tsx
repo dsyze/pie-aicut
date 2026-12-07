@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import type { MappieProject } from "@mappie/schema";
 import { Activity, AlertTriangle, CheckCircle2, Copy, FileAudio, ShieldCheck, X } from "lucide-react";
+import { buildDesktopRuntimeIssue } from "../editor/environment-issues";
 import { buildAttributionSummary, scanProjectPolyphones } from "../editor/polyphone-qc";
 import { useI18n } from "../i18n";
 import { analyzeAudioQc, isTauriRuntime, type AudioQcReport } from "../tauri-bridge";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 
 interface AudioPolyphoneQcModalProps {
   project: MappieProject;
@@ -12,9 +14,20 @@ interface AudioPolyphoneQcModalProps {
 }
 
 export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const polyphoneHits = useMemo(() => scanProjectPolyphones(props.project), [props.project]);
   const attributionText = useMemo(() => buildAttributionSummary(props.project), [props.project]);
+  const desktopRuntimeIssue = useMemo(
+    () =>
+      buildDesktopRuntimeIssue({
+        featureNameZh: "本地音频 STFT 频谱扫描",
+        featureNameEn: "Local audio STFT spectrum scanning",
+        detailZh: "当前为浏览器预览模式；本地音频文件 STFT 频谱扫描在 Tauri 桌面端自动启用。",
+        detailEn: "Web preview mode: local audio STFT scanning is enabled automatically in the Tauri desktop app.",
+        locale,
+      }),
+    [locale],
+  );
   const [audioPath, setAudioPath] = useState("");
   const [qcReport, setQcReport] = useState<AudioQcReport | null>(null);
   const [qcError, setQcError] = useState<string | null>(null);
@@ -152,12 +165,12 @@ export function AudioPolyphoneQcModal(props: AudioPolyphoneQcModalProps) {
                 </button>
               </div>
               {!isTauriRuntime() && (
-                <div className="text-[10px] text-[#e8c87a]/80">
-                  {t(
-                    "当前为浏览器预览模式；本地音频文件 STFT 频谱扫描在 Tauri 桌面端自动启用。",
-                    "Web preview mode: local audio STFT scanning is enabled automatically in the Tauri desktop app.",
-                  )}
-                </div>
+                <EnvironmentNotice
+                  variant="inline"
+                  compact
+                  issues={[desktopRuntimeIssue]}
+                  testId="audio-qc-desktop-env-notice"
+                />
               )}
               {qcError && (
                 <div className="flex items-center gap-1.5 rounded bg-red-500/15 p-2 text-[11px] text-red-300">

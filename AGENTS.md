@@ -6,7 +6,7 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认本地地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **双协议入口**：
-  - MCP JSON-RPC 2.0：`POST <url>/mcp`（20 项工具）
+  - MCP JSON-RPC 2.0：`POST <url>/mcp`（23 项工具）
   - REST API：`<url>/api/*`
 
 ## 2. 接口契约（操作前请先读）

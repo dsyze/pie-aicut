@@ -15,7 +15,9 @@ import {
   type QualityPreset,
   type SelectionState,
 } from "../editor/types";
+import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import { useI18n } from "../i18n";
+import { EnvironmentNotice } from "./EnvironmentNotice";
 
 const STYLE_PRESETS: Array<{ id: StylePreset; name: [string, string]; desc: [string, string]; swatch: string }> = [
   { id: "mappie-classic-dark", name: ["经典历史暗调", "Classic Dark"], desc: ["深海蓝 + 暖棕高程，地图饼主频道质感", "Deep ocean blue + warm brown terrain"], swatch: "from-[#1d3147] via-[#756a54] to-[#d6cfc2]" },
@@ -83,6 +85,8 @@ interface RightInspectorProps {
   reliefHeightKm: number;
   onChangeReliefHeightKm: (v: number) => void;
   encoderLabel: string;
+  envIssues?: EnvironmentIssue[];
+  onOpenEnvModal?: (issueId?: EnvironmentIssueId) => void;
 }
 
 export function RightInspector(props: RightInspectorProps) {
@@ -418,12 +422,22 @@ export function RightInspector(props: RightInspectorProps) {
         )}
       </div>
 
-      <div className="mt-3.5 space-y-1 rounded-lg border border-white/10 bg-[#151d28] p-2.5 text-[11px] text-[#94a3b8]">
-        <div className="flex items-center justify-between">
+      <div className="mt-3.5 space-y-1.5 rounded-lg border border-white/10 bg-[#151d28] p-2.5 text-[11px] text-[#94a3b8]">
+        <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1 font-semibold text-[#cbd5e1]">
             <Sliders className="h-3 w-3" /> {t("编码器状态", "Encoder")}
           </span>
-          <span className="font-mono text-[#86d0c2]">{props.encoderLabel}</span>
+          {props.envIssues && props.envIssues.length > 0 && props.onOpenEnvModal ? (
+            <EnvironmentNotice
+              variant="pill"
+              compact
+              issues={props.envIssues}
+              onOpenModal={props.onOpenEnvModal}
+              testId="inspector-env-notice-pill"
+            />
+          ) : (
+            <span className="font-mono text-[#86d0c2]">{props.encoderLabel}</span>
+          )}
         </div>
         <div>{t("按住滚轮/右键或切换到 H 平移 · 滚轮无极推拉", "Middle/Right drag or H to pan · Scroll to zoom")}</div>
       </div>

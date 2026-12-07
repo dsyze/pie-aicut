@@ -81,7 +81,7 @@ fn encoder_args(encoder: &str, width: u32, height: u32) -> Vec<&'static str> {
 
 #[tauri::command]
 pub fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, String> {
-    let caps = probe_ffmpeg();
+    let caps = probe_ffmpeg(None);
     if !caps.available {
         return Err(caps
             .install_hint

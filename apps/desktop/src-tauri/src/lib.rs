@@ -8,6 +8,7 @@ mod inspect_media;
 mod media_proxy;
 mod project_io;
 mod tiles;
+mod transcribe;
 
 #[cfg(target_os = "macos")]
 fn setup_macos_menu(app: &tauri::App) -> tauri::Result<()> {
@@ -156,6 +157,7 @@ pub fn run() {
             audio_qc::analyze_audio_qc,
             audio_qc::detect_audio_silences,
             media_proxy::ensure_video_proxy,
+            transcribe::transcribe_media,
             project_io::read_text_file,
             project_io::write_text_file,
             project_io::get_file_mtime,

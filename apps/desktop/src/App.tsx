@@ -33,6 +33,7 @@ import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBri
 import { useI18n } from "./i18n";
 import { AssetsHub } from "./components/AssetsHub";
 import { CoverExportModal } from "./components/CoverExportModal";
+import { EnvironmentNotice } from "./components/EnvironmentNotice";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
@@ -54,6 +55,11 @@ import {
   listInstalledAssets,
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
+import {
+  collectEnvironmentIssues,
+  formatEnvironmentResolvedSummary,
+  type EnvironmentIssueId,
+} from "./editor/environment-issues";
 import {
   getSessionProject,
   loadRecentProjects,
@@ -120,6 +126,9 @@ import {
   type SelectionState,
 } from "./editor/types";
 import {
+  detectAudioSilences,
+  detectHostPlatform,
+  ensureVideoProxy,
   getBridgeInfo,
   getFileMtime,
   inspectAudioTracksQc,
@@ -135,9 +144,11 @@ import {
   readTextFile,
   resolveWorkspaceReviewPaths,
   respondToBridgeRequest,
+  transcribeMedia,
   writeTextFile,
   type AudioSliceTrackDto,
   type BridgeInfo,
+  type FfmpegCapabilities,
   type WorkspaceSyncPaths,
 } from "./tauri-bridge";
 
@@ -221,6 +232,7 @@ function resolveProjectAudioTracks(
         sourceOffsetSec: vc.trimInSec ?? 0,
         playbackRate: vc.playbackRate ?? 1,
         gain: vc.volume ?? 1,
+        audioFadeSec: vc.audioFadeSec,
       });
     }
   }
@@ -368,6 +380,13 @@ export default function App() {
   const [aspectMode, setAspectMode] = useState<"16:9" | "9:16">("16:9");
   const [qualityPreset, setQualityPreset] = useState<QualityPreset>("z7");
   const [encoderLabel, setEncoderLabel] = useState("探测中...");
+  const [ffmpegCaps, setFfmpegCaps] = useState<FfmpegCapabilities | null>(null);
+  const ffmpegCapsRef = useRef<FfmpegCapabilities | null>(null);
+  ffmpegCapsRef.current = ffmpegCaps;
+  const [renderBackend, setRenderBackend] = useState<"webgpu" | "webgl2">("webgpu");
+  const [envModalOpen, setEnvModalOpen] = useState(false);
+  const [envModalFocusId, setEnvModalFocusId] = useState<EnvironmentIssueId | null>(null);
+  const [envRechecking, setEnvRechecking] = useState(false);
 
   // Milestone 5: Minimal Director Review Studio (default workspace mode)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
@@ -422,6 +441,8 @@ export default function App() {
   isDrawingBoxRef.current = isDrawingRegionBox;
   const syncPathsRef = useRef<WorkspaceSyncPaths | null>(null);
   const lastMtimeRef = useRef<{ proj: number; notes: number }>({ proj: 0, notes: 0 });
+  const engineInitPromiseRef = useRef<Promise<void> | null>(null);
+  const projectLoadSeqRef = useRef(0);
   const toolRef = useRef(tool);
   toolRef.current = tool;
   const selectionRef = useRef(selection);
@@ -528,6 +549,11 @@ export default function App() {
       mediaBaseUrl = "",
       opts?: { recordRecent?: boolean; sourceSample?: SampleKey; filePath?: string },
     ) => {
+      const loadSeq = ++projectLoadSeqRef.current;
+      if (engineInitPromiseRef.current) {
+        await engineInitPromiseRef.current;
+      }
+      if (loadSeq !== projectLoadSeqRef.current) return;
       const engine = engineRef.current;
       if (!engine) return;
       const q = qOverride ?? qualityRef.current;
@@ -545,6 +571,7 @@ export default function App() {
       let waterGeo: WaterGeoPack | null = null;
       if (mapEnabled) {
         const [wg, insetData] = await Promise.all([loadAsiaWaterPack(), loadSouthChinaSeaInset()]);
+        if (loadSeq !== projectLoadSeqRef.current) return;
         waterGeo = wg;
         engine.setInsetData(insetData);
       } else {
@@ -560,10 +587,13 @@ export default function App() {
           setLoadingMsg(`正在加载 Terrarium 高程瓦片 (${loaded}/${total})...`);
         },
       });
+      if (loadSeq !== projectLoadSeqRef.current) return;
       const mediaResolver = buildProjectMediaResolver(opts?.filePath, mediaBaseUrl);
       await engine.preloadProjectMedia(nextProject, mediaResolver);
+      if (loadSeq !== projectLoadSeqRef.current) return;
       audioPreviewRef.current?.prepareProject(nextProject, mediaResolver);
       await engine.prepareVideosForTime(0);
+      if (loadSeq !== projectLoadSeqRef.current) return;
       engine.renderAt(0);
       const freshHist = createHistory(nextProject);
       historyRef.current = freshHist;
@@ -1005,20 +1035,39 @@ export default function App() {
 
     (async () => {
       const rect = container.getBoundingClientRect();
-      await engine.init(container, Math.max(640, rect.width || 1280), Math.max(360, rect.height || 720));
+      const initPromise = engine.init(
+        container,
+        Math.max(640, rect.width || 1280),
+        Math.max(360, rect.height || 720),
+      );
+      engineInitPromiseRef.current = initPromise;
+      await initPromise;
       if (disposed) {
         engine.dispose();
         return;
       }
-      const blankStarter = createBlankStudioProject();
-      await applyProjectToEngine(blankStarter, null, undefined, "", { recordRecent: false });
+      if (projectLoadSeqRef.current === 0) {
+        const blankStarter = createBlankStudioProject();
+        await applyProjectToEngine(blankStarter, null, undefined, "", { recordRecent: false });
+      }
+
+      if (!disposed) {
+        setRenderBackend(engine.getStatus().backend);
+      }
 
       const ff = await probeFfmpeg();
       if (!disposed) {
-        setEncoderLabel(ff.available ? ff.preferredEncoder : isTauriRuntime() ? "未找到 FFmpeg" : "浏览器预览模式");
-        if (isTauriRuntime() && !ff.available && ff.installHint) {
-          setAgentToast(ff.installHint);
-        }
+        ffmpegCapsRef.current = ff;
+        setFfmpegCaps(ff);
+        setEncoderLabel(
+          ff.available
+            ? ff.ffprobeAvailable === false
+              ? `${ff.preferredEncoder} (缺 ffprobe)`
+              : ff.preferredEncoder
+            : isTauriRuntime()
+              ? "未找到 FFmpeg"
+              : "浏览器预览模式",
+        );
       }
 
       // Automation / headless benchmark & verification debug bridge
@@ -1241,6 +1290,47 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [commitProject, persistReviewDoc, ready]);
 
+  const openEnvModal = useCallback((issueId?: EnvironmentIssueId) => {
+    setEnvModalFocusId(issueId ?? null);
+    setEnvModalOpen(true);
+  }, []);
+
+  const refreshEnvironment = useCallback(async (forceRefresh = true) => {
+    setEnvRechecking(true);
+    try {
+      const ff = await probeFfmpeg(forceRefresh);
+      ffmpegCapsRef.current = ff;
+      setFfmpegCaps(ff);
+      setEncoderLabel(
+        ff.available
+          ? ff.ffprobeAvailable === false
+            ? `${ff.preferredEncoder} (缺 ffprobe)`
+            : ff.preferredEncoder
+          : isTauriRuntime()
+            ? "未找到 FFmpeg"
+            : "浏览器预览模式",
+      );
+      const backend = engineRef.current?.getStatus().backend ?? "webgpu";
+      setRenderBackend(backend);
+      if (isTauriRuntime()) {
+        const nextBridge = await getBridgeInfo();
+        if (nextBridge) {
+          bridgeInfoRef.current = nextBridge;
+          setBridgeInfo(nextBridge);
+        }
+      }
+      return {
+        runtime: isTauriRuntime() ? "tauri-desktop" : "web-preview",
+        platform: ff.platform ?? detectHostPlatform(),
+        renderBackend: backend,
+        ffmpeg: ff,
+        bridgeRunning: bridgeInfoRef.current?.running ?? true,
+      };
+    } finally {
+      setEnvRechecking(false);
+    }
+  }, []);
+
   // Milestone 6: Live Local Port Agent Bridge (Tauri native HTTP/MCP or Vite preview long-poll mirror)
   useEffect(() => {
     let disposed = false;
@@ -1321,6 +1411,27 @@ export default function App() {
         },
         probeMedia: (rawPath) =>
           inspectProbeMedia(resolveProjectLocalPath(rawPath, syncPathsRef.current?.projectPath)),
+        detectSilences: (opts) =>
+          detectAudioSilences(
+            resolveProjectLocalPath(opts.path, syncPathsRef.current?.projectPath),
+            {
+              thresholdDb: opts.thresholdDb,
+              minSilenceSec: opts.minSilenceSec,
+              keepPaddingSec: opts.keepPaddingSec,
+            },
+          ),
+        transcribeMedia: (opts) =>
+          transcribeMedia({
+            path: resolveProjectLocalPath(opts.path, syncPathsRef.current?.projectPath),
+            subtitlePath: opts.subtitlePath
+              ? resolveProjectLocalPath(opts.subtitlePath, syncPathsRef.current?.projectPath)
+              : undefined,
+            language: opts.language,
+            model: opts.model,
+            forceTranscribe: opts.forceTranscribe,
+          }),
+        ensureVideoProxy: (rawPath) =>
+          ensureVideoProxy(resolveProjectLocalPath(rawPath, syncPathsRef.current?.projectPath)),
         getCurrentTimeSec: () => currentTimeRef.current,
         renderAt: (tSec) => {
           const st = engineRef.current?.renderAt(tSec);
@@ -1416,6 +1527,20 @@ export default function App() {
           return {
             ...base,
             trackMetrics,
+          };
+        },
+        getEnvironmentStatus: async (opts) => {
+          const force = Boolean(opts?.refresh);
+          if (force || !ffmpegCapsRef.current) {
+            return refreshEnvironment(force);
+          }
+          const backend = engineRef.current?.getStatus().backend ?? "webgpu";
+          return {
+            runtime: isTauriRuntime() ? "tauri-desktop" : "web-preview",
+            platform: ffmpegCapsRef.current.platform ?? detectHostPlatform(),
+            renderBackend: backend,
+            ffmpeg: ffmpegCapsRef.current,
+            bridgeRunning: bridgeInfoRef.current?.running ?? true,
           };
         },
       };
@@ -1516,7 +1641,14 @@ export default function App() {
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       ctrl.abort();
     };
-  }, [applyProjectToEngine, buildProjectMediaResolver, commitProject, openExternalProjectFile, persistReviewDoc]);
+  }, [
+    applyProjectToEngine,
+    buildProjectMediaResolver,
+    commitProject,
+    openExternalProjectFile,
+    persistReviewDoc,
+    refreshEnvironment,
+  ]);
 
   // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {
@@ -1836,6 +1968,26 @@ export default function App() {
     contractUrl: "http://127.0.0.1:17420/api/contract",
   };
 
+  const hostPlatform = useMemo(() => detectHostPlatform(), []);
+  const envIssues = useMemo(
+    () =>
+      collectEnvironmentIssues(
+        {
+          isDesktop: isTauriRuntime(),
+          platform: hostPlatform,
+          renderBackend,
+          ffmpeg: ffmpegCaps,
+          bridgeInfo: activeBridgeInfo,
+        },
+        locale,
+      ),
+    [activeBridgeInfo, ffmpegCaps, hostPlatform, locale, renderBackend],
+  );
+  const envResolvedSummary = useMemo(
+    () => formatEnvironmentResolvedSummary({ ffmpeg: ffmpegCaps, renderBackend }, locale),
+    [ffmpegCaps, locale, renderBackend],
+  );
+
   const handleCopyAgentConnectPrompt = async () => {
     try {
       await navigator.clipboard.writeText(buildAgentConnectPrompt(activeBridgeInfo, locale));
@@ -1883,6 +2035,8 @@ export default function App() {
         copiedConnectPrompt={copiedConnectPrompt}
         onOpenBridgeModal={() => setBridgeModalOpen(true)}
         onCopyConnectPrompt={() => void handleCopyAgentConnectPrompt()}
+        envIssues={envIssues}
+        onOpenEnvModal={openEnvModal}
       />
 
       {/* Project Hub / Assets Hub (Default Start Screen) */}
@@ -2293,6 +2447,8 @@ export default function App() {
             reliefHeightKm={project.map.elevation.reliefHeightKm}
             onChangeReliefHeightKm={(reliefHeightKm) => updateProjectLighting({ reliefHeightKm })}
             encoderLabel={encoderLabel}
+            envIssues={envIssues}
+            onOpenEnvModal={openEnvModal}
           />
         )}
       </div>
@@ -2394,8 +2550,24 @@ export default function App() {
         <AboutModal
           bridgeInfo={activeBridgeInfo}
           encoderLabel={encoderLabel}
+          envIssues={envIssues}
+          recheckingEnv={envRechecking}
+          onRecheckEnv={() => void refreshEnvironment(true)}
+          onOpenEnvModal={openEnvModal}
           onOpenBridgeModal={() => setBridgeModalOpen(true)}
           onClose={() => setAboutModalOpen(false)}
+        />
+      )}
+
+      {envModalOpen && (
+        <EnvironmentNotice
+          variant="modal"
+          issues={envIssues}
+          activeIssueId={envModalFocusId}
+          rechecking={envRechecking}
+          resolvedSummary={envResolvedSummary}
+          onRecheck={() => void refreshEnvironment(true)}
+          onClose={() => setEnvModalOpen(false)}
         />
       )}
     </div>

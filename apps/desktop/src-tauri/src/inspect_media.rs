@@ -30,6 +30,8 @@ pub struct AudioSliceTrack {
     pub source_offset_sec: f64,
     #[serde(default = "default_playback_rate")]
     pub playback_rate: f64,
+    #[serde(default)]
+    pub audio_fade_sec: Option<f64>,
 }
 
 fn default_gain() -> f64 {
@@ -650,6 +652,15 @@ pub fn inspect_render_audio_clip(
         chain.extend(build_atempo_filters(rate));
         chain.push(format!("atrim=duration={out_len:.3}"));
         chain.push("asetpts=PTS-STARTPTS".to_string());
+        if tr.kind == "video" && out_len > 0.08 {
+            let requested = tr.audio_fade_sec.unwrap_or(0.03).clamp(0.0, 0.5);
+            let fade = requested.min(out_len * 0.45);
+            if fade >= 0.005 {
+                let out_st = (out_len - fade).max(0.0);
+                chain.push(format!("afade=t=in:st=0:d={fade:.3}"));
+                chain.push(format!("afade=t=out:st={out_st:.3}:d={fade:.3}"));
+            }
+        }
         chain.push(format!("volume={gain:.3}"));
         chain.push(format!("adelay={delay_ms}|{delay_ms}"));
         filter_parts.push(format!("{}[{label}]", chain.join(",")));
@@ -1043,6 +1054,7 @@ mod tests {
                     gain: 1.0,
                     source_offset_sec: 0.0,
                     playback_rate: 1.0,
+                    audio_fade_sec: None,
                 },
                 AudioSliceTrack {
                     id: "video:S01:vc_av".into(),
@@ -1053,6 +1065,7 @@ mod tests {
                     gain: 0.8,
                     source_offset_sec: 0.5,
                     playback_rate: 1.5,
+                    audio_fade_sec: Some(0.03),
                 },
             ],
             0.0,

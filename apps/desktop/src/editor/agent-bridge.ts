@@ -44,6 +44,29 @@ import {
   type ReviewNoteStatus,
 } from "./review-notes";
 
+export interface TalkingHeadCutSpec {
+  id?: string;
+  inSec: number;
+  outSec: number;
+  title?: string;
+  playbackRate?: number;
+  zoom?: number;
+  zoomScale?: number;
+  narration?: string;
+  captions?: Array<{ text: string; start: number; end: number }>;
+  callout?:
+    | string
+    | {
+        title: string;
+        kicker?: string;
+        subtitle?: string;
+        anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third";
+        sfx?: string;
+      };
+  calloutKicker?: string;
+  sfx?: string;
+}
+
 export type ProjectPatchOp =
   | { op: "auto_avoid_labels" }
   | { op: "update_place"; placeId: string; patch: Partial<Place> }
@@ -81,6 +104,19 @@ export type ProjectPatchOp =
   | { op: "split_video_clip"; sceneId: string; clipId: string; atSec: number; newClipId?: string }
   | { op: "upsert_image_clip"; sceneId: string; clip: ImageClipOverlay }
   | { op: "delete_image_clip"; sceneId: string; clipId: string }
+  | {
+      op: "assemble_talking_head_cut";
+      sourceFile: string;
+      proxyFile?: string;
+      title?: string;
+      aspect?: "16:9" | "9:16";
+      fps?: number;
+      theme?: string;
+      autoJumpCutZoom?: number;
+      audioCrossfadeSec?: number;
+      cuts: TalkingHeadCutSpec[];
+      bgm?: { file: string; loop?: boolean; duckGain?: number; openGain?: number; fadeSec?: number };
+    }
   | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
   | { op: "load_template"; template: string }
@@ -138,6 +174,20 @@ export interface AgentBridgeHost {
     aspect?: "16:9" | "9:16",
   ) => Promise<{ base64: string; width: number; height: number; timestamps: number[] }>;
   probeMedia?: (path: string) => Promise<unknown>;
+  detectSilences?: (opts: {
+    path: string;
+    thresholdDb?: number;
+    minSilenceSec?: number;
+    keepPaddingSec?: number;
+  }) => Promise<unknown>;
+  transcribeMedia?: (opts: {
+    path: string;
+    subtitlePath?: string;
+    language?: string;
+    model?: string;
+    forceTranscribe?: boolean;
+  }) => Promise<unknown>;
+  ensureVideoProxy?: (path: string) => Promise<unknown>;
   getCurrentTimeSec: () => number;
   renderAt: (timeSec: number) => number;
   getAspectMode: () => "16:9" | "9:16";
@@ -184,6 +234,7 @@ export interface AgentBridgeHost {
     sampleRate?: number;
   }) => Promise<unknown>;
   runAudioQc?: (opts: { startSec?: number; endSec?: number }) => Promise<unknown>;
+  getEnvironmentStatus?: (opts?: { refresh?: boolean }) => Promise<unknown> | unknown;
 }
 
 export function applyProjectPatchOps(
@@ -415,6 +466,175 @@ export function applyProjectPatchOps(
             ? { ...sc, imageClips: (sc.imageClips ?? []).filter((ic) => ic.id !== op.clipId) }
             : sc,
         ),
+      };
+    } else if (op.op === "assemble_talking_head_cut") {
+      const src = op.sourceFile?.trim();
+      if (!src) {
+        return { ok: false, error: "assemble_talking_head_cut 缺少 sourceFile" };
+      }
+      if (!Array.isArray(op.cuts) || op.cuts.length === 0) {
+        return { ok: false, error: "assemble_talking_head_cut 需要至少 1 段 cuts" };
+      }
+      const useAspect = op.aspect ?? cur.meta.aspect;
+      const useResolution: [number, number] = useAspect === "9:16" ? [1080, 1920] : [1920, 1080];
+      const useFps = op.fps && op.fps >= 12 && op.fps <= 60 ? Math.round(op.fps) : cur.meta.fps;
+      const jumpZoom =
+        typeof op.autoJumpCutZoom === "number" && op.autoJumpCutZoom > 1.01
+          ? Math.min(1.5, op.autoJumpCutZoom)
+          : 1.0;
+      const audioFade =
+        typeof op.audioCrossfadeSec === "number"
+          ? Math.max(0, Math.min(0.5, op.audioCrossfadeSec))
+          : 0.035;
+
+      const assembledScenes: Scene[] = [];
+      for (let i = 0; i < op.cuts.length; i++) {
+        const cut = op.cuts[i]!;
+        const inSec = Math.max(0, Number(cut.inSec) || 0);
+        const outSec = Math.max(inSec + 0.08, Number(cut.outSec) || inSec + 0.5);
+        const rate =
+          typeof cut.playbackRate === "number" && Number.isFinite(cut.playbackRate)
+            ? Math.max(0.25, Math.min(4, cut.playbackRate))
+            : 1;
+        const dur = Number(((outSec - inSec) / rate).toFixed(3));
+        const sceneId = cut.id?.trim() || `C${String(i + 1).padStart(2, "0")}`;
+
+        // Auto-convert source-absolute caption timestamps into cut-relative [0..dur]
+        const rawCaps = Array.isArray(cut.captions) ? cut.captions : [];
+        const looksSourceAbs =
+          inSec > 0.5 && rawCaps.length > 0 && rawCaps.every((c) => c.start >= inSec - 0.5);
+        let captions = rawCaps
+          .map((c) => {
+            const s = looksSourceAbs ? (c.start - inSec) / rate : c.start;
+            const e = looksSourceAbs ? (c.end - inSec) / rate : c.end;
+            const cs = Math.max(0, Math.min(dur - 0.04, Number(s.toFixed(3))));
+            const ce = Math.max(cs + 0.04, Math.min(dur, Number(e.toFixed(3))));
+            return { text: c.text.trim(), start: cs, end: ce };
+          })
+          .filter((c) => c.text.length > 0);
+        if (captions.length === 0 && cut.narration?.trim()) {
+          captions = [{ text: cut.narration.trim(), start: 0, end: dur }];
+        }
+        const narration = cut.narration?.trim() || captions.map((c) => c.text).join(" ");
+
+        const explicitZoom =
+          typeof cut.zoomScale === "number" && Number.isFinite(cut.zoomScale)
+            ? cut.zoomScale
+            : typeof cut.zoom === "number" && Number.isFinite(cut.zoom)
+              ? cut.zoom
+              : null;
+        const zoom =
+          explicitZoom !== null
+            ? Math.max(0.5, Math.min(3, explicitZoom))
+            : jumpZoom > 1.01 && i % 2 === 1
+              ? jumpZoom
+              : 1.0;
+
+        const videoClip: VideoClipOverlay = {
+          id: `v_${sceneId}`,
+          file: src,
+          ...(op.proxyFile?.trim() ? { proxyFile: op.proxyFile.trim() } : {}),
+          layout: "fullscreen",
+          fit: "cover",
+          trimInSec: Number(inSec.toFixed(3)),
+          playbackRate: rate,
+          volume: 1,
+          muted: false,
+          fadeSec: 0,
+          audioFadeSec: audioFade,
+          opacity: 1,
+          ...(zoom > 1.005 ? { keyframes: [{ at: { sec: 0 }, scale: zoom }] } : {}),
+          from: { sec: 0 },
+          to: { sec: dur },
+        };
+
+        const motionCards: MotionCardItem[] = [];
+        if (typeof cut.callout === "string" && cut.callout.trim()) {
+          motionCards.push({
+            id: `mc_${sceneId}`,
+            template: "kinetic-callout",
+            title: cut.callout.trim(),
+            ...(cut.calloutKicker?.trim() ? { kicker: cut.calloutKicker.trim() } : {}),
+            anchor: useAspect === "9:16" ? "center" : "lower-third",
+            backdropDim: 0,
+            items: [],
+            ...(cut.sfx?.trim() ? { sfx: cut.sfx.trim() } : {}),
+            from: { pct: 0.08 },
+            to: { pct: 0.9 },
+          });
+        } else if (cut.callout && typeof cut.callout === "object" && cut.callout.title?.trim()) {
+          const co = cut.callout;
+          const sfxId = co.sfx?.trim() || cut.sfx?.trim();
+          motionCards.push({
+            id: `mc_${sceneId}`,
+            template: "kinetic-callout",
+            title: co.title.trim(),
+            ...(co.kicker?.trim() || cut.calloutKicker?.trim()
+              ? { kicker: (co.kicker ?? cut.calloutKicker)!.trim() }
+              : {}),
+            ...(co.subtitle?.trim() ? { subtitle: co.subtitle.trim() } : {}),
+            anchor: co.anchor ?? (useAspect === "9:16" ? "center" : "lower-third"),
+            backdropDim: 0,
+            items: [],
+            ...(sfxId ? { sfx: sfxId } : {}),
+            from: { pct: 0.08 },
+            to: { pct: 0.9 },
+          });
+        }
+
+        assembledScenes.push({
+          id: sceneId,
+          title: cut.title?.trim() || captions[0]?.text.slice(0, 18) || `片段 ${i + 1}`,
+          yearLabel: "",
+          dateLabel: "",
+          leadSec: 0,
+          tailSec: 0,
+          voice: {
+            durationSec: dur,
+            narration,
+            captions,
+          },
+          camera: [{ at: { pct: 0 }, center: [104.5, 35], widthKm: 2000, pitchDeg: 0, bearingDeg: 0, ease: "linear" }],
+          territoryChanges: [],
+          routeEvents: [],
+          visiblePlaces: [],
+          pip: [],
+          videoClips: [videoClip],
+          ...(motionCards.length > 0 ? { motionCards } : {}),
+        });
+      }
+
+      cur = {
+        ...cur,
+        meta: {
+          ...cur.meta,
+          title: op.title?.trim() || cur.meta.title,
+          aspect: useAspect,
+          resolution: useResolution,
+          fps: useFps,
+          renderMode: "2d",
+        },
+        map: {
+          ...cur.map,
+          enabled: false,
+        },
+        ...(op.theme ? { theme: op.theme } : {}),
+        ...(op.bgm?.file
+          ? {
+              audio: {
+                targetLufs: cur.audio?.targetLufs ?? -14,
+                truePeakDb: cur.audio?.truePeakDb ?? -1.5,
+                bgm: {
+                  file: op.bgm.file,
+                  loop: op.bgm.loop ?? true,
+                  duckGain: op.bgm.duckGain ?? 0.22,
+                  openGain: op.bgm.openGain ?? 0.55,
+                  fadeSec: op.bgm.fadeSec ?? 0.6,
+                },
+              },
+            }
+          : {}),
+        scenes: assembledScenes,
       };
     } else if (op.op === "set_project_effects") {
       cur = {
@@ -795,6 +1015,91 @@ export async function executeAgentBridgeCommandAsync(
     }
   }
 
+  if (command === "media_detect_silences") {
+    if (!host.detectSilences) {
+      return { ok: false, error: "当前宿主未启用静音气口探测能力" };
+    }
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
+    try {
+      const keepPaddingSec =
+        typeof params.keepPaddingSec === "number"
+          ? params.keepPaddingSec
+          : typeof params.padSec === "number"
+            ? params.padSec
+            : undefined;
+      const report = (await host.detectSilences({
+        path: filePath,
+        thresholdDb: typeof params.thresholdDb === "number" ? params.thresholdDb : undefined,
+        minSilenceSec: typeof params.minSilenceSec === "number" ? params.minSilenceSec : undefined,
+        keepPaddingSec,
+      })) as {
+        durationSec?: number;
+        silences?: Array<{ durationSec?: number }>;
+        speechSegments?: unknown[];
+        trimRatio?: number;
+      };
+      const speechCount = Array.isArray(report?.speechSegments) ? report.speechSegments.length : 0;
+      const silenceCount = Array.isArray(report?.silences) ? report.silences.length : 0;
+      const trimPct = typeof report?.trimRatio === "number" ? Math.round(report.trimRatio * 100) : 0;
+      return {
+        ok: true,
+        data: report,
+        summary: `气口静音检测完成：${speechCount} 段人声 / ${silenceCount} 处静音 (可砍 ${trimPct}%)`,
+      };
+    } catch (err) {
+      return { ok: false, error: `静音气口检测失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "media_transcribe") {
+    if (!host.transcribeMedia) {
+      return { ok: false, error: "当前宿主未启用语音转写 / 字幕解析能力" };
+    }
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
+    try {
+      const subtitlePath =
+        typeof params.subtitlePath === "string" && params.subtitlePath.trim()
+          ? params.subtitlePath.trim()
+          : typeof params.transcriptPath === "string" && params.transcriptPath.trim()
+            ? params.transcriptPath.trim()
+            : undefined;
+      const result = (await host.transcribeMedia({
+        path: filePath,
+        subtitlePath,
+        language: typeof params.language === "string" ? params.language.trim() : undefined,
+        model: typeof params.model === "string" ? params.model.trim() : undefined,
+        forceTranscribe: params.forceTranscribe === true || params.force === true,
+      })) as { engine?: string; segmentCount?: number; cached?: boolean };
+      return {
+        ok: true,
+        data: result,
+        summary: `已生成带时间戳文字稿（引擎: ${result?.engine ?? "unknown"}，共 ${result?.segmentCount ?? 0} 句${result?.cached ? "，命中缓存" : ""}）`,
+      };
+    } catch (err) {
+      return { ok: false, error: `语音转写失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "media_ensure_proxy") {
+    if (!host.ensureVideoProxy) {
+      return { ok: false, error: "当前宿主未启用代理视频转码能力" };
+    }
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
+    try {
+      const result = (await host.ensureVideoProxy(filePath)) as { proxyPath?: string; cached?: boolean };
+      return {
+        ok: true,
+        data: result,
+        summary: `预览代理已就绪 (${result?.cached ? "缓存命中" : "新转码"}): ${result?.proxyPath ?? ""}`,
+      };
+    } catch (err) {
+      return { ok: false, error: `生成代理视频失败: ${String(err)}` };
+    }
+  }
+
   if (command === "project_apply_patch") {
     const project = host.getProject();
     const ops = Array.isArray(params.ops) ? (params.ops as ProjectPatchOp[]) : [];
@@ -1073,6 +1378,33 @@ export async function executeAgentBridgeCommandAsync(
       };
     } catch (err) {
       return { ok: false, error: `创建本地资产失败: ${String(err)}` };
+    }
+  }
+
+  if ((command === "studio_health" || command === "health") && host.getEnvironmentStatus) {
+    const base = executeAgentBridgeCommand(command, params, host);
+    if (!base.ok) return base;
+    const refresh =
+      params.refresh === true || params.refresh === "1" || params.refresh === "true";
+    try {
+      const environment = await host.getEnvironmentStatus({ refresh });
+      return {
+        ok: true,
+        data: {
+          ...(base.data as Record<string, unknown>),
+          environment,
+        },
+        summary: refresh ? "刷新环境探测与健康状态" : base.summary,
+      };
+    } catch (err) {
+      return {
+        ok: true,
+        data: {
+          ...(base.data as Record<string, unknown>),
+          environmentError: String(err),
+        },
+        summary: base.summary,
+      };
     }
   }
 

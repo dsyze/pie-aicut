@@ -63,6 +63,12 @@ pub struct VideoAudioClipSpec {
     pub playback_rate: f64,
     #[serde(default = "default_video_gain")]
     pub gain: f64,
+    #[serde(default = "default_video_audio_fade")]
+    pub audio_fade_sec: f64,
+}
+
+fn default_video_audio_fade() -> f64 {
+    0.03
 }
 
 fn default_video_playback_rate() -> f64 {
@@ -255,6 +261,13 @@ pub fn build_mix_filter_complex(
             chain.extend(crate::inspect_media::build_atempo_filters(rate));
             chain.push(format!("atrim=duration={out_len:.3}"));
             chain.push("asetpts=PTS-STARTPTS".to_string());
+            // Anti-click micro-fade on jump-cut edges
+            let edge_fade = vc.audio_fade_sec.clamp(0.0, (out_len * 0.4).min(0.5));
+            if edge_fade > 0.002 {
+                let out_st = (out_len - edge_fade).max(0.0);
+                chain.push(format!("afade=t=in:st=0:d={edge_fade:.3}"));
+                chain.push(format!("afade=t=out:st={out_st:.3}:d={edge_fade:.3}"));
+            }
             chain.push(format!("volume={gain:.4}"));
             chain.push(format!("adelay={delay_ms}|{delay_ms}"));
             chain.push(format!("apad=whole_dur={dur:.3}"));
@@ -675,6 +688,7 @@ mod tests {
             source_offset_sec: 12.0,
             playback_rate: 1.5,
             gain: 0.9,
+            audio_fade_sec: 0.03,
         }];
         let graph4 = build_mix_filter_complex(
             &clips,

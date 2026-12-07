@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   createReadStream,
   existsSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
 function serveExamplesPlugin(): Plugin {
@@ -108,8 +109,16 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "studio_health",
     description:
-      "Inspect Pie AICut live state, active project, aspect ratio, open review note count, and label collision count.",
-    inputSchema: { type: "object", properties: {} },
+      "Inspect Pie AICut live state, active project, aspect ratio, open review note count, label collision count, and runtime environment diagnostics (FFmpeg/FFprobe, encoders, render backend). Pass refresh=true after installing FFmpeg to re-probe without restarting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        refresh: {
+          type: "boolean",
+          description: "Force a fresh environment re-probe (FFmpeg/FFprobe & encoder status).",
+        },
+      },
+    },
   },
   {
     name: "review_list_notes",
@@ -293,6 +302,49 @@ const MCP_TOOLS_SCHEMA = [
       type: "object",
       properties: {
         path: { type: "string", description: "Absolute path or path relative to the active project directory" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "media_detect_silences",
+    description:
+      "Fast silence/breath-gap scanner for long talking-head MP4/MOV/audio recordings. Returns both `silences` and ready-to-keep `speechSegments` plus `trimRatio`.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Local MP4/MOV/audio path" },
+        thresholdDb: { type: "number", default: -38.0 },
+        minSilenceSec: { type: "number", default: 0.45 },
+        keepPaddingSec: { type: "number", default: 0.1 },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "media_transcribe",
+    description:
+      "Transcribe a long talking-head MP4/audio (or parse a sibling/explicit .srt/.vtt/.whisper.json) with disk caching, returning timestamped segments, word timestamps, and an LLM-ready `compactScript` for fast NG/retake rough cutting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Local MP4/MOV/audio path" },
+        subtitlePath: { type: "string", description: "Optional explicit .srt/.vtt/.json transcript path" },
+        language: { type: "string", description: "Language code e.g. 'zh', 'en', or 'auto'" },
+        model: { type: "string", description: "Local Whisper model size e.g. 'base', 'small', 'medium', 'large-v3'", default: "base" },
+        forceTranscribe: { type: "boolean", default: false },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "media_ensure_proxy",
+    description:
+      "Ensure a cached 720p short-GOP (-g 15) H.264+AAC preview proxy MP4 exists for a long raw camera MP4 so scrubbing and jump-cut preview stay instant while offline export still uses the original master.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Local MP4/MOV path" },
       },
       required: ["path"],
     },
@@ -690,6 +742,173 @@ async function probeMediaFile(filePath: string) {
   };
 }
 
+interface ViteTranscriptWord {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+interface ViteTranscriptSegment {
+  id: number;
+  startSec: number;
+  endSec: number;
+  text: string;
+  words?: ViteTranscriptWord[];
+}
+
+function runProcess(
+  bin: string,
+  args: string[],
+  timeoutMs = 180000,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolveRun) => {
+    const child = spawn(bin, args, { windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      resolveRun({ code: -1, stdout, stderr: `${stderr}\nProcess timed out` });
+    }, timeoutMs);
+    child.stdout.on("data", (c) => {
+      stdout += c.toString("utf-8");
+    });
+    child.stderr.on("data", (c) => {
+      stderr += c.toString("utf-8");
+    });
+    child.on("error", (err) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolveRun({ code: -1, stdout, stderr: String(err) });
+    });
+    child.on("close", (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolveRun({ code: code ?? -1, stdout, stderr });
+    });
+  });
+}
+
+function parseTimestampSec(raw: string): number | null {
+  const clean = raw.trim().replace(",", ".").split(/\s+/)[0] ?? "";
+  const parts = clean.split(":");
+  if (parts.length === 3) {
+    const h = Number(parts[0]);
+    const m = Number(parts[1]);
+    const s = Number(parts[2]);
+    return Number.isFinite(h) && Number.isFinite(m) && Number.isFinite(s) ? h * 3600 + m * 60 + s : null;
+  }
+  if (parts.length === 2) {
+    const m = Number(parts[0]);
+    const s = Number(parts[1]);
+    return Number.isFinite(m) && Number.isFinite(s) ? m * 60 + s : null;
+  }
+  return null;
+}
+
+function parseSrtOrVtt(content: string): ViteTranscriptSegment[] {
+  const normalized = content.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const lines = normalized.split("\n");
+  const segments: ViteTranscriptSegment[] = [];
+  let i = 0;
+  let nextId = 1;
+  while (i < lines.length) {
+    const line = lines[i]!.trim();
+    if (line.includes("-->")) {
+      const [lhs, rhs] = line.split("-->");
+      const start = parseTimestampSec(lhs ?? "");
+      const end = parseTimestampSec(rhs ?? "");
+      i += 1;
+      const textLines: string[] = [];
+      while (i < lines.length && lines[i]!.trim() !== "") {
+        const cleaned = lines[i]!.trim().replace(/<[^>]+>/g, "").trim();
+        if (cleaned) textLines.push(cleaned);
+        i += 1;
+      }
+      const text = textLines.join(" ").trim();
+      if (start !== null && end !== null && end > start && text) {
+        segments.push({
+          id: nextId++,
+          startSec: Number(start.toFixed(3)),
+          endSec: Number(end.toFixed(3)),
+          text,
+        });
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return segments;
+}
+
+function parseWhisperJson(content: string): { language: string; segments: ViteTranscriptSegment[] } | null {
+  try {
+    const raw = JSON.parse(content) as any;
+    const language = typeof raw?.language === "string" && raw.language ? raw.language : "auto";
+    const arr = Array.isArray(raw?.segments)
+      ? raw.segments
+      : Array.isArray(raw?.transcription)
+        ? raw.transcription
+        : null;
+    if (!arr) return null;
+    const segments: ViteTranscriptSegment[] = [];
+    let nextId = 1;
+    for (const item of arr) {
+      let startSec = Number(item?.startSec ?? item?.start);
+      let endSec = Number(item?.endSec ?? item?.end);
+      if (!Number.isFinite(startSec) && item?.offsets) {
+        startSec = Number(item.offsets.from) / 1000;
+        endSec = Number(item.offsets.to) / 1000;
+      }
+      const text = String(item?.text ?? "").trim();
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec || !text) continue;
+      const words: ViteTranscriptWord[] = [];
+      if (Array.isArray(item?.words)) {
+        for (const w of item.words) {
+          const ws = Number(w?.startSec ?? w?.start);
+          const we = Number(w?.endSec ?? w?.end);
+          const wt = String(w?.text ?? w?.word ?? "").trim();
+          if (Number.isFinite(ws) && Number.isFinite(we) && wt) {
+            words.push({
+              startSec: Number(ws.toFixed(3)),
+              endSec: Number(we.toFixed(3)),
+              text: wt,
+            });
+          }
+        }
+      }
+      segments.push({
+        id: nextId++,
+        startSec: Number(startSec.toFixed(3)),
+        endSec: Number(endSec.toFixed(3)),
+        text,
+        ...(words.length > 0 ? { words } : {}),
+      });
+    }
+    return { language, segments };
+  } catch {
+    return null;
+  }
+}
+
+function formatCompactScript(segments: ViteTranscriptSegment[]): string {
+  const fmt = (sec: number) => {
+    const clamped = Math.max(0, sec);
+    const m = Math.floor(clamped / 60);
+    const s = clamped - m * 60;
+    return `${String(m).padStart(2, "0")}:${s.toFixed(1).padStart(4, "0")}`;
+  };
+  return segments.map((seg) => `[${fmt(seg.startSec)}-${fmt(seg.endSec)}] ${seg.text}`).join("\n");
+}
+
 function readBodyText(req: any): Promise<string> {
   return new Promise((resolveBody, rejectBody) => {
     const chunks: Buffer[] = [];
@@ -721,15 +940,21 @@ function agentBridgePreviewPlugin(): Plugin {
   const dispatchToBrowser = (command: string, params: Record<string, unknown>): Promise<BridgeRes> => {
     const requestId = `vite-bridge-${seq++}`;
     const timeoutMs =
-      command === "render_preview_clip"
-        ? 90000
-        : command === "render_strip" ||
-            command === "render_frame_at" ||
-            command === "project_apply_patch" ||
-            command === "project_open_file" ||
-            command === "render_audio_clip"
-          ? 30000
-          : 15000;
+      command === "media_transcribe"
+        ? 300000
+        : command === "media_ensure_proxy"
+          ? 180000
+          : command === "render_preview_clip"
+            ? 90000
+            : command === "media_detect_silences"
+              ? 60000
+              : command === "render_strip" ||
+                  command === "render_frame_at" ||
+                  command === "project_apply_patch" ||
+                  command === "project_open_file" ||
+                  command === "render_audio_clip"
+                ? 30000
+                : 15000;
     return new Promise((resolveReply) => {
       const timer = setTimeout(() => {
         waiters.delete(requestId);
@@ -941,6 +1166,7 @@ function agentBridgePreviewPlugin(): Plugin {
             gain?: number;
             sourceOffsetSec?: number;
             playbackRate?: number;
+            audioFadeSec?: number;
           }>;
           startSec?: number;
           endSec?: number;
@@ -1010,9 +1236,16 @@ function agentBridgePreviewPlugin(): Plugin {
             ...buildAtempoFilters(rate),
             `atrim=duration=${outLen.toFixed(3)}`,
             "asetpts=PTS-STARTPTS",
-            `volume=${gain.toFixed(3)}`,
-            `adelay=${delayMs}|${delayMs}`,
           ];
+          if (tr.kind === "video") {
+            const fadeSec = Math.min(Math.max(0, Number(tr.audioFadeSec ?? 0.03)), outLen * 0.45);
+            if (fadeSec >= 0.005) {
+              const fadeOutStart = Math.max(0, outLen - fadeSec);
+              chain.push(`afade=t=in:st=0:d=${fadeSec.toFixed(3)}`);
+              chain.push(`afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeSec.toFixed(3)}`);
+            }
+          }
+          chain.push(`volume=${gain.toFixed(3)}`, `adelay=${delayMs}|${delayMs}`);
           filters.push(`${chain.join(",")}[t${inIdx}]`);
           mixInputs.push(`[t${inIdx}]`);
           activeTracks.push(tr.id);
@@ -1200,6 +1433,316 @@ function agentBridgePreviewPlugin(): Plugin {
       }
     }
 
+    if (req.method === "POST" && path === "/__bridge/detect-silences") {
+      try {
+        const body = JSON.parse((await readBodyText(req)) || "{}") as {
+          path?: string;
+          thresholdDb?: number;
+          minSilenceSec?: number;
+          keepPaddingSec?: number;
+        };
+        const fp = String(body.path ?? "").trim();
+        if (!fp || !existsSync(fp) || !statSync(fp).isFile()) {
+          return sendJson(res, 400, { ok: false, error: `Media file not found: ${fp}` });
+        }
+        const thresholdDb = Math.max(-70, Math.min(-5, Number(body.thresholdDb ?? -38)));
+        const minSilenceSec = Math.max(0.15, Math.min(10, Number(body.minSilenceSec ?? 0.45)));
+        const keepPaddingSec = Math.max(0, Math.min(0.4, Number(body.keepPaddingSec ?? 0.1)));
+        const probed = await probeMediaFile(fp);
+        const durationSec = Number((probed.durationSec ?? 0).toFixed(3));
+        const run = await runFfmpeg([
+          "-i",
+          fp,
+          "-vn",
+          "-af",
+          `silencedetect=noise=${thresholdDb.toFixed(1)}dB:d=${minSilenceSec.toFixed(3)}`,
+          "-f",
+          "null",
+          "-",
+        ]);
+        const rawSilences: Array<{ startSec: number; endSec: number }> = [];
+        let pendingStart: number | null = null;
+        for (const line of run.stderr.split(/\r?\n/)) {
+          const mStart = line.match(/silence_start:\s*([\d.]+)/);
+          if (mStart) {
+            pendingStart = Number(mStart[1]);
+          }
+          const mEnd = line.match(/silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/);
+          if (mEnd) {
+            const endSec = Number(mEnd[1]);
+            const durSec = Number(mEnd[2]);
+            const startSec = pendingStart !== null ? pendingStart : Math.max(0, endSec - durSec);
+            pendingStart = null;
+            if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) {
+              rawSilences.push({ startSec, endSec });
+            }
+          }
+        }
+        if (pendingStart !== null && durationSec > pendingStart + minSilenceSec) {
+          rawSilences.push({ startSec: pendingStart, endSec: durationSec });
+        }
+
+        const silences = rawSilences
+          .map((s) => {
+            const trimStart = s.startSec + keepPaddingSec;
+            const trimEnd = s.endSec - keepPaddingSec;
+            if (trimEnd <= trimStart + 0.02) return null;
+            return {
+              startSec: Number(trimStart.toFixed(3)),
+              endSec: Number(trimEnd.toFixed(3)),
+              durationSec: Number((trimEnd - trimStart).toFixed(3)),
+            };
+          })
+          .filter((x): x is { startSec: number; endSec: number; durationSec: number } => x !== null);
+
+        const speechSegments: Array<{ startSec: number; endSec: number; durationSec: number }> = [];
+        let cursor = 0;
+        for (const sil of silences) {
+          if (sil.startSec > cursor + 0.05) {
+            speechSegments.push({
+              startSec: Number(cursor.toFixed(3)),
+              endSec: Number(sil.startSec.toFixed(3)),
+              durationSec: Number((sil.startSec - cursor).toFixed(3)),
+            });
+          }
+          cursor = Math.max(cursor, sil.endSec);
+        }
+        if (durationSec > cursor + 0.05) {
+          speechSegments.push({
+            startSec: Number(cursor.toFixed(3)),
+            endSec: Number(durationSec.toFixed(3)),
+            durationSec: Number((durationSec - cursor).toFixed(3)),
+          });
+        }
+
+        const totalSilence = silences.reduce((acc, s) => acc + s.durationSec, 0);
+        const keptSpeechSec = Number(Math.max(0, durationSec - totalSilence).toFixed(3));
+        const trimRatio = durationSec > 0.01 ? Number((totalSilence / durationSec).toFixed(3)) : 0;
+        return sendJson(res, 200, {
+          durationSec,
+          sampleRate: 16000,
+          silences,
+          speechSegments,
+          keptSpeechSec,
+          trimRatio,
+        });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/ensure-proxy") {
+      try {
+        const body = JSON.parse((await readBodyText(req)) || "{}") as { path?: string };
+        const fp = String(body.path ?? "").trim();
+        if (!fp || !existsSync(fp) || !statSync(fp).isFile()) {
+          return sendJson(res, 400, { ok: false, error: `Video file not found: ${fp}` });
+        }
+        const st = statSync(fp);
+        const hash = createHash("sha1")
+          .update(`${fp}|${st.size}|${Math.floor(st.mtimeMs)}`)
+          .digest("hex")
+          .slice(0, 12);
+        const stem = basename(fp, extname(fp)).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "video";
+        const proxyDir = join(tmpdir(), "pie-aicut-proxies");
+        mkdirSync(proxyDir, { recursive: true });
+        const proxyPath = join(proxyDir, `${stem}_${hash}_720p_av.mp4`);
+        if (existsSync(proxyPath) && statSync(proxyPath).size > 4096) {
+          return sendJson(res, 200, { sourcePath: fp, proxyPath, cached: true });
+        }
+        const run = await runFfmpeg([
+          "-y",
+          "-i",
+          fp,
+          "-map",
+          "0:v:0",
+          "-map",
+          "0:a:0?",
+          "-vf",
+          "scale=-2:min(720\\,ih)",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-crf",
+          "26",
+          "-g",
+          "15",
+          "-keyint_min",
+          "15",
+          "-sc_threshold",
+          "0",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-ac",
+          "2",
+          "-movflags",
+          "+faststart",
+          proxyPath,
+        ]);
+        if (run.code !== 0 || !existsSync(proxyPath)) {
+          return sendJson(res, 500, { ok: false, error: `Proxy encode failed: ${run.stderr.slice(-400)}` });
+        }
+        return sendJson(res, 200, { sourcePath: fp, proxyPath, cached: false });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/transcribe-media") {
+      try {
+        const body = JSON.parse((await readBodyText(req)) || "{}") as {
+          path?: string;
+          subtitlePath?: string;
+          language?: string;
+          model?: string;
+          forceTranscribe?: boolean;
+        };
+        const fp = String(body.path ?? "").trim();
+        if (!fp || !existsSync(fp) || !statSync(fp).isFile()) {
+          return sendJson(res, 400, { ok: false, error: `Media file not found: ${fp}` });
+        }
+        const force = body.forceTranscribe === true;
+        const modelName = (body.model ?? "base").trim() || "base";
+        const languageHint = (body.language ?? "").trim();
+
+        const buildResponse = (
+          engine: string,
+          cached: boolean,
+          language: string,
+          segments: ViteTranscriptSegment[],
+          cachePath?: string,
+        ) => {
+          const durationSec = segments.length > 0 ? segments[segments.length - 1]!.endSec : 0;
+          return {
+            ok: true,
+            path: fp,
+            engine,
+            cached,
+            language,
+            durationSec,
+            segmentCount: segments.length,
+            segments,
+            compactScript: formatCompactScript(segments),
+            ...(cachePath ? { cachePath } : {}),
+          };
+        };
+
+        // 1. Explicit subtitlePath or sibling sidecar (.srt / .vtt / .whisper.json / .transcript.json)
+        if (!force) {
+          const candidates: string[] = [];
+          if (body.subtitlePath && existsSync(body.subtitlePath)) {
+            candidates.push(body.subtitlePath);
+          } else {
+            const dir = dirname(fp);
+            const stem = basename(fp, extname(fp));
+            for (const suffix of [".srt", ".vtt", ".whisper.json", ".transcript.json", ".json"]) {
+              const p = join(dir, `${stem}${suffix}`);
+              if (existsSync(p) && statSync(p).isFile()) candidates.push(p);
+            }
+          }
+          for (const cand of candidates) {
+            const rawText = readFileSync(cand, "utf-8");
+            const low = cand.toLowerCase();
+            if (low.endsWith(".srt") || low.endsWith(".vtt")) {
+              const segs = parseSrtOrVtt(rawText);
+              if (segs.length > 0) {
+                return sendJson(
+                  res,
+                  200,
+                  buildResponse(low.endsWith(".vtt") ? "sidecar-vtt" : "sidecar-srt", true, languageHint || "auto", segs, cand),
+                );
+              }
+            } else if (low.endsWith(".json")) {
+              const parsed = parseWhisperJson(rawText);
+              if (parsed && parsed.segments.length > 0) {
+                return sendJson(
+                  res,
+                  200,
+                  buildResponse("sidecar-whisper-json", true, languageHint || parsed.language, parsed.segments, cand),
+                );
+              }
+            }
+          }
+        }
+
+        // 2. Deterministic disk cache
+        const st = statSync(fp);
+        const cacheKey = createHash("sha1")
+          .update(`${fp}|${st.size}|${Math.floor(st.mtimeMs)}|${modelName}|${languageHint}`)
+          .digest("hex")
+          .slice(0, 16);
+        const cacheDir = join(tmpdir(), "pie-aicut-transcripts");
+        mkdirSync(cacheDir, { recursive: true });
+        const cachePath = join(cacheDir, `${cacheKey}.json`);
+        if (!force && existsSync(cachePath)) {
+          const cachedObj = JSON.parse(readFileSync(cachePath, "utf-8")) as any;
+          if (Array.isArray(cachedObj?.segments)) {
+            return sendJson(res, 200, { ...cachedObj, cached: true, cachePath });
+          }
+        }
+
+        // 3. Local faster-whisper Python fallback
+        const pyScript = `
+import json, sys
+media_path, model_name, lang = sys.argv[1], sys.argv[2], sys.argv[3]
+from faster_whisper import WhisperModel
+model = WhisperModel(model_name, device="auto", compute_type="int8")
+segs_iter, info = model.transcribe(media_path, language=(lang or None), word_timestamps=True, vad_filter=True)
+out = []
+for idx, s in enumerate(segs_iter, 1):
+    words = [{"startSec": round(w.start, 3), "endSec": round(w.end, 3), "text": (w.word or "").strip()} for w in (s.words or []) if (w.word or "").strip()]
+    out.append({"id": idx, "startSec": round(s.start, 3), "endSec": round(s.end, 3), "text": (s.text or "").strip(), "words": words})
+print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segments": out}, ensure_ascii=False))
+`.trim();
+        for (const [bin, prefixArgs] of [
+          ["python", []],
+          ["python3", []],
+          ["py", ["-3"]],
+        ] as Array<[string, string[]]>) {
+          const pyRun = await runProcess(bin, [...prefixArgs, "-c", pyScript, fp, modelName, languageHint], 280000);
+          if (pyRun.code === 0 && pyRun.stdout.trim()) {
+            const parsed = parseWhisperJson(pyRun.stdout.trim());
+            if (parsed && parsed.segments.length > 0) {
+              const payload = buildResponse(`faster-whisper:${modelName}`, false, parsed.language, parsed.segments, cachePath);
+              writeFileSync(cachePath, JSON.stringify(payload, null, 2), "utf-8");
+              return sendJson(res, 200, payload);
+            }
+          }
+        }
+
+        // 4. Local whisper CLI fallback
+        const cliDir = join(cacheDir, `cli_${cacheKey}`);
+        mkdirSync(cliDir, { recursive: true });
+        const cliArgs = [fp, "--model", modelName, "--output_format", "json", "--output_dir", cliDir];
+        if (languageHint && languageHint !== "auto") cliArgs.push("--language", languageHint);
+        const cliRun = await runProcess("whisper", cliArgs, 280000);
+        if (cliRun.code === 0) {
+          const jsonFile = join(cliDir, `${basename(fp, extname(fp))}.json`);
+          if (existsSync(jsonFile)) {
+            const parsed = parseWhisperJson(readFileSync(jsonFile, "utf-8"));
+            if (parsed && parsed.segments.length > 0) {
+              const payload = buildResponse(`whisper-cli:${modelName}`, false, parsed.language, parsed.segments, cachePath);
+              writeFileSync(cachePath, JSON.stringify(payload, null, 2), "utf-8");
+              return sendJson(res, 200, payload);
+            }
+          }
+        }
+
+        return sendJson(res, 400, {
+          ok: false,
+          error:
+            "未检测到同目录 .srt/.vtt/.whisper.json 字幕文件，且本机未安装 faster-whisper 或 whisper CLI。请先在素材同目录放置同名 .srt 字幕，或运行 `pip install faster-whisper` 后重试。",
+        });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
     // Standard MCP JSON-RPC 2.0 endpoint
     if (req.method === "POST" && path === "/mcp") {
       let rpc: any;
@@ -1296,7 +1839,9 @@ function agentBridgePreviewPlugin(): Plugin {
       return;
     }
     if (req.method === "GET" && path === "/api/health") {
-      const reply = await dispatchToBrowser("studio_health", {});
+      const rawRefresh = u.searchParams.get("refresh") ?? "";
+      const refresh = rawRefresh === "1" || rawRefresh.toLowerCase() === "true" || rawRefresh.toLowerCase() === "yes";
+      const reply = await dispatchToBrowser("studio_health", refresh ? { refresh: true } : {});
       return sendJson(
         res,
         200,
@@ -1421,6 +1966,41 @@ function agentBridgePreviewPlugin(): Plugin {
           ? JSON.parse((await readBodyText(req)) || "{}")
           : { ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}) };
       const reply = await dispatchToBrowser("media_probe", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/media/silences") {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : {
+              ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
+              ...(u.searchParams.has("thresholdDb") ? { thresholdDb: Number(u.searchParams.get("thresholdDb")) } : {}),
+              ...(u.searchParams.has("minSilenceSec") ? { minSilenceSec: Number(u.searchParams.get("minSilenceSec")) } : {}),
+              ...(u.searchParams.has("keepPaddingSec") ? { keepPaddingSec: Number(u.searchParams.get("keepPaddingSec")) } : {}),
+            };
+      const reply = await dispatchToBrowser("media_detect_silences", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/media/transcribe") {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : {
+              ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
+              ...(u.searchParams.get("subtitlePath") ? { subtitlePath: u.searchParams.get("subtitlePath") } : {}),
+              ...(u.searchParams.get("language") ? { language: u.searchParams.get("language") } : {}),
+              ...(u.searchParams.get("model") ? { model: u.searchParams.get("model") } : {}),
+              ...(u.searchParams.get("forceTranscribe") === "true" ? { forceTranscribe: true } : {}),
+            };
+      const reply = await dispatchToBrowser("media_transcribe", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/media/proxy") {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : { ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}) };
+      const reply = await dispatchToBrowser("media_ensure_proxy", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if (req.method === "GET" && path === "/api/layout") {

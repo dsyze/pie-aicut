@@ -20,10 +20,10 @@ fn fnv1a_hex(input: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// Deterministic cached 720p short-GOP proxy filename keyed by source path + file mtime.
+/// Deterministic cached 720p short-GOP AV proxy filename keyed by source path + file mtime.
 pub fn proxy_filename_for(source_path: &str, mtime_ms: u64) -> String {
     let key = format!("{source_path}|{mtime_ms}");
-    format!("{}_720p.mp4", fnv1a_hex(&key))
+    format!("{}_720p_av.mp4", fnv1a_hex(&key))
 }
 
 fn proxy_cache_dir() -> PathBuf {
@@ -77,6 +77,10 @@ pub fn ensure_video_proxy(source_path: String) -> Result<ProxyResult, String> {
             "error",
             "-i",
             &source_path,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
             "-vf",
             "scale=1280:-2",
             "-c:v",
@@ -87,7 +91,12 @@ pub fn ensure_video_proxy(source_path: String) -> Result<ProxyResult, String> {
             "15",
             "-crf",
             "24",
-            "-an",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ac",
+            "2",
             "-movflags",
             "+faststart",
             &proxy_str,
@@ -117,6 +126,6 @@ mod tests {
         let c = proxy_filename_for("E:/clips/gpu.mp4", 1700001);
         assert_eq!(a, b);
         assert_ne!(a, c);
-        assert!(a.ends_with("_720p.mp4"));
+        assert!(a.ends_with("_720p_av.mp4"));
     }
 }

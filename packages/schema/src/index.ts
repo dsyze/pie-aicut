@@ -373,6 +373,8 @@ const MEDIA_MOTION_AND_STYLE_FIELDS = {
 export const VideoClipOverlaySchema = z.object({
   id: z.string().min(1),
   file: z.string().min(1),
+  /** Optional 720p short-GOP proxy path (from media_ensure_proxy) used for smooth preview scrubbing; export always uses `file`. */
+  proxyFile: z.string().min(1).optional(),
   caption: z.string().optional(),
   layout: z.enum(["fullscreen", "pip-right", "pip-left", "split-right", "split-left"]).default("pip-right"),
   rect: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().positive().max(1), z.number().positive().max(1)]).optional(),
@@ -382,6 +384,8 @@ export const VideoClipOverlaySchema = z.object({
   volume: z.number().min(0).max(2).default(1),
   muted: z.boolean().default(false),
   fadeSec: z.number().min(0).max(2).optional(),
+  /** Anti-click audio edge micro-fade in seconds on jump cuts (0..0.5, default 0.03). */
+  audioFadeSec: z.number().min(0).max(0.5).optional(),
   opacity: z.number().min(0).max(1).default(1),
   ...MEDIA_MOTION_AND_STYLE_FIELDS,
   from: TimeAnchorSchema,
