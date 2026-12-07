@@ -24,10 +24,11 @@ import {
 } from "@mappie/schema";
 import {
   ArrowLeft,
+  Check,
+  Copy,
   PanelRightOpen,
-  Radio,
 } from "lucide-react";
-import { AgentBridgeModal } from "./components/AgentBridgeModal";
+import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBridgeModal";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { GeminiSparkle } from "./components/GeminiSparkle";
@@ -231,6 +232,7 @@ export default function App() {
   const [bridgeInfo, setBridgeInfo] = useState<BridgeInfo | null>(null);
   const [bridgeActivities, setBridgeActivities] = useState<BridgeActivityEntry[]>([]);
   const [agentToast, setAgentToast] = useState<string | null>(null);
+  const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
 
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
@@ -1070,7 +1072,6 @@ export default function App() {
       url: origin,
       mcpUrl: `${origin}/mcp`,
       discoveryPath: "~/.pie-aicut/bridge.json（开发态镜像）",
-      contractPath: "docs/AGENT_API_CONTRACT.md",
       contractUrl: `${origin}/api/contract`,
     });
 
@@ -1361,6 +1362,25 @@ export default function App() {
   const openNoteCount = reviewDoc.notes.filter((n) => n.status === "open").length;
   const resolvedNoteCount = reviewDoc.notes.filter((n) => n.status === "resolved").length;
 
+  const activeBridgeInfo: BridgeInfo = bridgeInfo ?? {
+    running: true,
+    port: 17420,
+    url: "http://127.0.0.1:17420",
+    mcpUrl: "http://127.0.0.1:17420/mcp",
+    discoveryPath: "~/.pie-aicut/bridge.json",
+    contractUrl: "http://127.0.0.1:17420/api/contract",
+  };
+
+  const handleCopyAgentConnectPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(buildAgentConnectPrompt(activeBridgeInfo));
+      setCopiedConnectPrompt(true);
+      window.setTimeout(() => setCopiedConnectPrompt(false), 2200);
+    } catch {
+      setBridgeModalOpen(true);
+    }
+  };
+
   return (
     <div
       onDragOver={(e) => e.preventDefault()}
@@ -1410,26 +1430,61 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 text-xs">
+        <div className="flex shrink-0 items-center gap-2.5 text-xs">
           {view === "studio" && workspaceMode === "review" && !reviewFeedOpen && (
             <button
               data-testid="btn-open-review-feed"
               onClick={() => setReviewFeedOpen(true)}
-              className="flex items-center gap-1.5 rounded-full bg-[#004a77] px-3.5 py-1.5 font-medium text-[#c2e7ff] transition hover:bg-[#005c94]"
+              className="flex items-center gap-1.5 rounded-full bg-[#282a2c] px-3.5 py-1.5 font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
             >
-              <PanelRightOpen className="h-3.5 w-3.5" /> 备注 ({openNoteCount + resolvedNoteCount})
+              <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> 备注 ({openNoteCount + resolvedNoteCount})
             </button>
           )}
 
-          <button
-            data-testid="btn-bridge-modal"
-            onClick={() => setBridgeModalOpen(true)}
-            title="本地 AI 端口直连 & 接口契约"
-            className="flex items-center gap-1.5 rounded-full border border-[#81c995]/25 bg-[#0f291e] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[#81c995] transition hover:bg-[#163a2a]"
+          {/* Global Top-Level Persistent AI Status + Vibrant Connect Prompt Copy Pill */}
+          <div
+            data-testid="global-ai-connect-bar"
+            className="flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#1e1f20] p-1 pl-3"
           >
-            <Radio className="h-3 w-3 text-[#81c995]" />
-            <span>Bridge :{bridgeInfo?.port ?? 17420}</span>
-          </button>
+            <button
+              data-testid="btn-bridge-modal"
+              onClick={() => setBridgeModalOpen(true)}
+              title="查看本地 AI 端点详情与实时通信日志"
+              className="flex items-center gap-2 rounded-full px-1.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+            >
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#81c995] opacity-60" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#81c995]" />
+              </span>
+              <span className="font-mono">
+                运行中 :{activeBridgeInfo.port}
+              </span>
+              {bridgeActivities.length > 0 && (
+                <span className="rounded-full bg-[#282a2c] px-1.5 py-0.5 font-mono text-[10px] text-[#9aa0a6]">
+                  {bridgeActivities.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              data-testid="btn-copy-agent-prompt"
+              onClick={() => void handleCopyAgentConnectPrompt()}
+              title="把包含当前运行端点与接口契约的固定提示词复制给本地 AI Agent，即可直接协作"
+              className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285f4] via-[#7c6ef6] to-[#9b72cb] px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-[0_0_16px_rgba(66,133,244,0.32)] transition hover:brightness-110"
+            >
+              {copiedConnectPrompt ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>已复制，发给本地 AI 即可</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>复制提示词给本地 AI 协作</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 

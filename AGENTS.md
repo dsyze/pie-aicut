@@ -9,10 +9,9 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
   - MCP JSON-RPC 2.0：`POST <url>/mcp`
   - REST API：`<url>/api/*`
 
-## 2. 固定接口契约文档（操作前请先读）
-- 仓库固定路径：`docs/AGENT_API_CONTRACT.md`
-- 本机跨项目固定路径（桌面端启动时自动同步）：`~/.pie-aicut/API_CONTRACT.md`
-- 端口自描述端点：`GET <url>/api/contract`（或 `GET <url>/llms.txt`）
+## 2. 接口契约（操作前请先读）
+- 运行时自描述端点（永远与当前运行版本严格一致）：`GET <url>/api/contract`（或 `GET <url>/llms.txt`）
+- 仓库源码文档：`docs/AGENT_API_CONTRACT.md`
 
 ## 3. 标准处理流程
 1. 读取 `review_list_notes(status="open")` / `GET /api/review/notes?status=open` 获取全部待改意见。

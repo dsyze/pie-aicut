@@ -115,16 +115,16 @@ export function ProjectHub(props: ProjectHubProps) {
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center gap-10 py-4">
         {/* Gemini-style Greeting Hero */}
         <section className="space-y-4">
-          <div className="inline-flex items-center gap-2 rounded-full bg-[#1e1f20] px-3.5 py-1.5 text-xs text-[#c4c7c5]">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#1e1f20] px-3.5 py-1.5 text-xs text-[#9aa0a6]">
             <GeminiSparkle className="h-4 w-4" />
             <span>AI 驱动视频审片台</span>
             <span className="text-[#5f6368]">·</span>
             <button
               onClick={props.onOpenBridgeModal}
-              className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#81c995] hover:underline"
+              className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#c4c7c5] hover:text-[#e3e3e3]"
             >
-              <Radio className="h-3 w-3" />
-              本地端口 :{props.bridgePort} 已就绪
+              <Radio className="h-3 w-3 text-[#8e918f]" />
+              本地端口 :{props.bridgePort}
             </button>
           </div>
 

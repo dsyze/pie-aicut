@@ -1,7 +1,7 @@
 # Pie AICut Agent API Contract
 
-> 本文件是 Pie AICut 本地 AI 直连端口的**唯一接口契约**。
-> 桌面端启动时自动同步至 `~/.pie-aicut/API_CONTRACT.md`，并通过 `GET http://127.0.0.1:<port>/api/contract`（以及 `GET /`、`GET /llms.txt`）实时提供。
+> 本文件是 Pie AICut 本地 AI 直连端口的**唯一接口契约**（编译期内嵌于客户端进程，随版本严格同步）。
+> 运行时统一通过 **`GET http://127.0.0.1:<port>/api/contract`**（以及 `GET /`、`GET /llms.txt`）实时获取，不落盘本地副本，避免版本漂移。
 
 ---
 
@@ -14,7 +14,6 @@
      "port": 17420,
      "url": "http://127.0.0.1:17420",
      "mcpUrl": "http://127.0.0.1:17420/mcp",
-     "contractPath": ".../.pie-aicut/API_CONTRACT.md",
      "contractUrl": "http://127.0.0.1:17420/api/contract",
      "pid": 12345
    }

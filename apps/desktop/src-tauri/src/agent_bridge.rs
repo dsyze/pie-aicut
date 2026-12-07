@@ -21,7 +21,6 @@ pub struct BridgeInfo {
     pub url: String,
     pub mcp_url: String,
     pub discovery_path: String,
-    pub contract_path: String,
     pub contract_url: String,
 }
 
@@ -67,10 +66,6 @@ fn discovery_file_path() -> PathBuf {
     bridge_home_dir().join("bridge.json")
 }
 
-fn contract_file_path() -> PathBuf {
-    bridge_home_dir().join("API_CONTRACT.md")
-}
-
 /// Start the embedded local HTTP + MCP bridge on 127.0.0.1:17420 (or fallback free port).
 pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
     if let Ok(guard) = BRIDGE_INFO.lock() {
@@ -91,7 +86,6 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
     let mcp_url = format!("{url}/mcp");
     let contract_url = format!("{url}/api/contract");
     let disc_path = discovery_file_path();
-    let contract_path = contract_file_path();
 
     let info = BridgeInfo {
         running: true,
@@ -99,20 +93,17 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
         url: url.clone(),
         mcp_url: mcp_url.clone(),
         discovery_path: disc_path.to_string_lossy().to_string(),
-        contract_path: contract_path.to_string_lossy().to_string(),
         contract_url: contract_url.clone(),
     };
 
     if let Some(parent) = disc_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = fs::write(&contract_path, API_CONTRACT_MD);
     let disc_payload = json!({
         "running": true,
         "port": port,
         "url": url,
         "mcpUrl": mcp_url,
-        "contractPath": contract_path.to_string_lossy(),
         "contractUrl": contract_url,
         "restEndpoints": [
             "GET /api/contract",
