@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronRight } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  PanelRightOpen,
+  Pause,
+  Play,
+  RotateCcw,
+} from "lucide-react";
 import {
   encodePcmToWavBase64,
   MapPieEngine,
@@ -48,6 +57,7 @@ import { ProjectHub } from "./components/ProjectHub";
 import { PluginsHub } from "./components/PluginsHub";
 import { RecorderDock } from "./components/RecorderDock";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
+import { ReviewRegionOverlay, type RegionDisplayOverlay } from "./components/ReviewRegionOverlay";
 import { RightInspector } from "./components/RightInspector";
 import { TitleBar } from "./components/TitleBar";
 import {
@@ -63,7 +73,7 @@ import {
   listInstalledAssets,
   listLocalSfxRecords,
 } from "./editor/asset-manager";
-import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
+import { AudioTrackPreviewPlayer, toggleSoloAudioTrack, type AudioTrackMutes } from "./editor/audio-preview";
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
 import { notifyLocalAiChanged, summarizeLocalAiForHealth } from "./editor/local-ai";
 import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
@@ -100,11 +110,14 @@ import {
 import {
   addReviewNote,
   buildAiReviewPromptPacket,
-  clampRegionBox,
   createEmptyReviewDoc,
   deleteReviewNote,
+  formatTimecode,
   parseReviewNotesJson,
+  reopenReviewNoteWithReason,
+  restoreReviewNote,
   serializeReviewNotes,
+  updateReviewNote,
   updateReviewNoteStatus,
   type RegionBox,
   type ReviewNote,
@@ -233,7 +246,29 @@ import {
 
 const AUTOSAVE_KEY = "pie-aicut:autosave:v1";
 const REVIEW_STORAGE_PREFIX = "pie-aicut:review-notes:v1:";
+const REVIEW_PANEL_WIDTH_KEY = "pie-aicut:review-panel-width:v1";
+const MASTER_VOLUME_KEY = "pie-aicut:master-volume:v1";
 const ROUTE_KINDS: Array<Route["kind"]> = ["attack", "retreat", "dashed", "railway"];
+
+function loadReviewPanelWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(REVIEW_PANEL_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= 280 && raw <= 480) return Math.round(raw);
+  } catch {
+    // ignore
+  }
+  return 352;
+}
+
+function loadMasterVolume(): number {
+  try {
+    const raw = Number(localStorage.getItem(MASTER_VOLUME_KEY));
+    if (Number.isFinite(raw) && raw >= 0 && raw <= 1) return raw;
+  } catch {
+    // ignore
+  }
+  return 1;
+}
 
 type WorkspaceMode = "review" | "edit";
 type AppView = "hub" | "studio";
@@ -620,7 +655,7 @@ type DragInteraction =
   | null;
 
 export default function App() {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const stageOuterRef = useRef<HTMLElement | null>(null);
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
@@ -687,13 +722,19 @@ export default function App() {
     createEmptyReviewDoc(createBlankStudioProject()),
   );
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [draftComment, setDraftComment] = useState("");
   const [draftRegionBox, setDraftRegionBox] = useState<RegionBox | null>(null);
   const [isDrawingRegionBox, setIsDrawingRegionBox] = useState(false);
-  const [boxDragStart, setBoxDragStart] = useState<[number, number] | null>(null);
-  const [boxDragCurrent, setBoxDragCurrent] = useState<[number, number] | null>(null);
   const [hotReloadStatus, setHotReloadStatus] = useState<string | null>(null);
+  const [reviewPanelCollapsed, setReviewPanelCollapsed] = useState(false);
+  const [reviewPanelWidth, setReviewPanelWidth] = useState<number>(() => loadReviewPanelWidth());
+  const [immersivePreview, setImmersivePreview] = useState(false);
+  const [loopPlayback, setLoopPlayback] = useState(false);
+  const [masterVolume, setMasterVolume] = useState<number>(() => loadMasterVolume());
+  const [masterMuted, setMasterMuted] = useState(false);
+  const [hasManualCamera, setHasManualCamera] = useState(false);
 
   // Milestone 3 Interactive Editor States (shown in "edit" mode)
   const [tool, setTool] = useState<EditorTool>("select");
@@ -776,6 +817,17 @@ export default function App() {
   reviewDocRef.current = reviewDoc;
   const isDrawingBoxRef = useRef(isDrawingRegionBox);
   isDrawingBoxRef.current = isDrawingRegionBox;
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const immersivePreviewRef = useRef(immersivePreview);
+  immersivePreviewRef.current = immersivePreview;
+  const composerOpenRef = useRef(composerOpen);
+  composerOpenRef.current = composerOpen;
+  const loopPlaybackRef = useRef(loopPlayback);
+  loopPlaybackRef.current = loopPlayback;
+  const effectiveMasterVol = masterMuted ? 0 : masterVolume;
+  const effectiveMasterVolRef = useRef(effectiveMasterVol);
+  effectiveMasterVolRef.current = effectiveMasterVol;
   const syncPathsRef = useRef<WorkspaceSyncPaths | null>(null);
   const lastMtimeRef = useRef<{ proj: number; notes: number }>({ proj: 0, notes: 0 });
   const pendingNotesWritesRef = useRef(0);
@@ -1100,10 +1152,12 @@ export default function App() {
       reviewDocRef.current = loadedDoc;
       setReviewDoc(loadedDoc);
       setSelectedNoteId(null);
+      setHoveredNoteId(null);
       setComposerOpen(false);
       setDraftComment("");
       setDraftRegionBox(null);
       setIsDrawingRegionBox(false);
+      setHasManualCamera(false);
 
       setSelection({ kind: "none" });
       draftRouteRef.current = [];
@@ -1432,6 +1486,7 @@ export default function App() {
 
   const handleScrub = useCallback((tSec: number) => {
     setPlaying(false);
+    setHasManualCamera(false);
     const curProj = historyRef.current.present;
     const tl = computeProjectTimeline(curProj);
     const totalDur = tl.totalDurationSec;
@@ -1447,6 +1502,67 @@ export default function App() {
       publishEngineStatus(engine.renderAt(clamped));
     }
   }, []);
+
+  const handleResetManualCamera = useCallback(() => {
+    setHasManualCamera(false);
+    const engine = engineRef.current;
+    if (engine) {
+      engine.setManualCamera(null);
+      publishEngineStatus(engine.renderAt(currentTimeRef.current));
+    }
+  }, [publishEngineStatus]);
+
+  const handleTogglePlay = useCallback(() => {
+    sharedSfxPlayer.unlock();
+    if (!playingRef.current) {
+      const totalDur = Math.max(0.1, timelineRef.current.totalDurationSec);
+      if (currentTimeRef.current >= totalDur - 0.05) {
+        currentTimeRef.current = 0;
+        setCurrentTime(0);
+        engineRef.current?.renderAt(0);
+      }
+      setHasManualCamera(false);
+      setPlaying(true);
+    } else {
+      setPlaying(false);
+    }
+  }, []);
+
+  const handleResizeReviewPanel = useCallback((nextWidth: number) => {
+    const clamped = Math.max(280, Math.min(480, Math.round(nextWidth)));
+    setReviewPanelWidth(clamped);
+    try {
+      localStorage.setItem(REVIEW_PANEL_WIDTH_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleChangeMasterVolume = useCallback((nextVol: number) => {
+    const clamped = Math.max(0, Math.min(1, Number(nextVol.toFixed(2))));
+    setMasterVolume(clamped);
+    setMasterMuted(clamped <= 0.001);
+    try {
+      localStorage.setItem(MASTER_VOLUME_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleToggleMasterMute = useCallback(() => {
+    setMasterMuted((prev) => {
+      if (prev && masterVolume <= 0.001) {
+        setMasterVolume(0.8);
+        try {
+          localStorage.setItem(MASTER_VOLUME_KEY, "0.8");
+        } catch {
+          // ignore
+        }
+        return false;
+      }
+      return !prev;
+    });
+  }, [masterVolume]);
 
   // Action handlers wrapped cleanly for both UI buttons, keyboard shortcuts & debug hooks
   const handleUndo = useCallback(() => {
@@ -1902,7 +2018,7 @@ export default function App() {
       ro.disconnect();
       window.removeEventListener("resize", updateSize);
     };
-  }, [aspectMode, ready, workspaceMode, view]);
+  }, [aspectMode, ready, workspaceMode, view, reviewPanelCollapsed, immersivePreview]);
 
   // Hot-reload file watcher (Tauri runtime): reloads project.mappie.json & review.notes.json on external Agent edits
   useEffect(() => {
@@ -2801,8 +2917,7 @@ export default function App() {
 
       if (e.key === " ") {
         e.preventDefault();
-        sharedSfxPlayer.unlock();
-        setPlaying((p) => !p);
+        handleTogglePlay();
         return;
       }
 
@@ -2820,11 +2935,18 @@ export default function App() {
 
       if (workspaceModeRef.current === "review") {
         const k = e.key.toLowerCase();
-        if (k === "m") {
+        if ((e.ctrlKey || e.metaKey) && k === "b") {
+          e.preventDefault();
+          setReviewPanelCollapsed((v) => !v);
+        } else if (k === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          setImmersivePreview((v) => !v);
+        } else if (k === "m" && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           setPlaying(false);
+          setReviewPanelCollapsed(false);
           setComposerOpen(true);
-        } else if (k === "b") {
+        } else if (k === "b" && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           setPlaying(false);
           setIsDrawingRegionBox((v) => !v);
@@ -2835,7 +2957,8 @@ export default function App() {
           handleScrub(currentTimeRef.current + stepSec);
         } else if (e.key === "Escape") {
           if (isDrawingBoxRef.current) setIsDrawingRegionBox(false);
-          else setComposerOpen(false);
+          else if (immersivePreviewRef.current) setImmersivePreview(false);
+          else if (composerOpenRef.current) setComposerOpen(false);
         }
         return;
       }
@@ -2875,7 +2998,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleScrub, handleUndo]);
+  }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleScrub, handleTogglePlay, handleUndo]);
 
   // Subscribe to background audio waveform decode updates & clean up on unmount
   useEffect(() => {
@@ -2896,15 +3019,44 @@ export default function App() {
     });
   }, []);
 
+  const handleSoloAudioTrack = useCallback((track: keyof AudioTrackMutes) => {
+    const cur = historyRef.current.present;
+    const available = {
+      voice: cur.scenes.some((s) => Boolean(s.voice.file)),
+      bgm: Boolean(cur.audio?.bgm?.file),
+      sfx: collectProjectSfxCues(cur).length > 0,
+    };
+    setAudioMutes((prev) => {
+      const next = toggleSoloAudioTrack(prev, track, available);
+      audioMutesRef.current = next;
+      return next;
+    });
+  }, []);
+
   const getDecodedWaveform = useCallback(
     (file: string | undefined) => audioPreviewRef.current?.getWaveform(file) ?? null,
     [],
   );
 
-  // Playback loop (supports review speed multiplier + live voice/BGM/SFX + VideoLayer sync)
+  // Immediately propagate master volume/mute updates while playing
+  useEffect(() => {
+    if (!playing || !ready) return;
+    audioPreviewRef.current?.sync(
+      historyRef.current.present,
+      timelineRef.current,
+      currentTimeRef.current,
+      true,
+      playbackSpeedRef.current,
+      audioMutesRef.current,
+      effectiveMasterVol,
+    );
+    engineRef.current?.syncVideoPlayback(true, playbackSpeedRef.current, effectiveMasterVol);
+  }, [effectiveMasterVol, playing, ready]);
+
+  // Playback loop (supports review speed multiplier + live voice/BGM/SFX + VideoLayer sync + optional loop)
   useEffect(() => {
     if (!playing || !ready) {
-      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
+      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current, effectiveMasterVolRef.current);
       audioPreviewRef.current?.pauseAll();
       setAudioLevel(0);
       return;
@@ -2918,6 +3070,7 @@ export default function App() {
       true,
       playbackSpeedRef.current,
       audioMutesRef.current,
+      effectiveMasterVolRef.current,
     );
     let rafId = 0;
     let lastTs = performance.now();
@@ -2929,11 +3082,31 @@ export default function App() {
       const curTl = timelineRef.current;
       const totalDur = Math.max(0.1, curTl.totalDurationSec);
       const next = prev + dt;
+      const masterVol = effectiveMasterVolRef.current;
+
+      if (next >= totalDur && !loopPlaybackRef.current) {
+        if (!audioMutesRef.current.sfx && totalDur > prev) {
+          sharedSfxPlayer.triggerWindow(prev, totalDur, projectSfxCuesRef.current, masterVol);
+        }
+        currentTimeRef.current = totalDur;
+        const engine = engineRef.current;
+        if (engine) {
+          engine.setManualCamera(null);
+          publishEngineStatus(engine.renderAt(totalDur));
+          engine.syncVideoPlayback(false, playbackSpeedRef.current, masterVol);
+        }
+        audioPreviewRef.current?.pauseAll();
+        setAudioLevel(0);
+        setCurrentTime(totalDur);
+        setPlaying(false);
+        return;
+      }
+
       const wrapped = next >= totalDur ? 0 : next;
       currentTimeRef.current = wrapped;
 
       if (wrapped > prev && !audioMutesRef.current.sfx) {
-        sharedSfxPlayer.triggerWindow(prev, wrapped, projectSfxCuesRef.current);
+        sharedSfxPlayer.triggerWindow(prev, wrapped, projectSfxCuesRef.current, masterVol);
       }
       const snap = audioPreviewRef.current?.sync(
         curProj,
@@ -2942,6 +3115,7 @@ export default function App() {
         true,
         playbackSpeedRef.current,
         audioMutesRef.current,
+        masterVol,
       );
       if (snap) {
         setAudioLevel((old) => (Math.abs(old - snap.level) > 0.04 ? snap.level : old));
@@ -2950,7 +3124,7 @@ export default function App() {
       if (engine) {
         engine.setManualCamera(null);
         publishEngineStatus(engine.renderAt(wrapped));
-        engine.syncVideoPlayback(true, playbackSpeedRef.current);
+        engine.syncVideoPlayback(true, playbackSpeedRef.current, masterVol);
       }
       setCurrentTime(wrapped);
       rafId = requestAnimationFrame(tick);
@@ -2958,7 +3132,7 @@ export default function App() {
     rafId = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafId);
-      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
+      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current, effectiveMasterVolRef.current);
       audioPreviewRef.current?.pauseAll();
       setAudioLevel(0);
     };
@@ -3047,43 +3221,45 @@ export default function App() {
     [reviewDoc.notes, selectedNoteId],
   );
 
-  const liveDragBox: RegionBox | null =
-    isDrawingRegionBox && boxDragStart && boxDragCurrent
-      ? clampRegionBox([
-          Math.min(boxDragStart[0], boxDragCurrent[0]),
-          Math.min(boxDragStart[1], boxDragCurrent[1]),
-          Math.max(0.01, Math.abs(boxDragCurrent[0] - boxDragStart[0])),
-          Math.max(0.01, Math.abs(boxDragCurrent[1] - boxDragStart[1])),
-        ])
-      : null;
+  const hoveredNote = useMemo(
+    () => (hoveredNoteId ? reviewDoc.notes.find((n) => n.id === hoveredNoteId) ?? null : null),
+    [reviewDoc.notes, hoveredNoteId],
+  );
 
-  const visibleRegionOverlay = liveDragBox
-    ? { box: liveDragBox, stroke: "#f28b82", fill: "rgba(242, 139, 130, 0.16)", label: "松开完成画布圈选" }
-    : composerOpen && draftRegionBox
-      ? { box: draftRegionBox, stroke: "#fdd663", fill: "rgba(253, 214, 99, 0.14)", label: "待保存问题区域" }
-      : selectedNote?.regionBox && Math.abs(currentTime - selectedNote.timeSec) <= 2.5
-        ? {
-            box: selectedNote.regionBox,
-            stroke: selectedNote.status === "resolved" ? "#81c995" : "#f28b82",
-            fill:
-              selectedNote.status === "resolved"
-                ? "rgba(129, 201, 149, 0.14)"
-                : "rgba(242, 139, 130, 0.15)",
-            label: `${selectedNote.id} · ${
-              selectedNote.status === "resolved"
-                ? "AI 已改待验"
-                : selectedNote.status === "approved"
-                  ? "已通过"
-                  : "待 AI 改"
-            }`,
-          }
-        : null;
+  const editableDraftBox: RegionBox | null =
+    workspaceMode === "review" && composerOpen && draftRegionBox ? draftRegionBox : null;
+
+  const displayRegionOverlay: RegionDisplayOverlay | null = useMemo(() => {
+    if (workspaceMode !== "review") return null;
+    const target =
+      hoveredNote?.regionBox
+        ? hoveredNote
+        : selectedNote?.regionBox && Math.abs(currentTime - selectedNote.timeSec) <= 2.5
+          ? selectedNote
+          : null;
+    if (!target?.regionBox) return null;
+    const statusText =
+      target.status === "resolved"
+        ? t("AI 已改待验", "Resolved")
+        : target.status === "approved"
+          ? t("已通过", "Approved")
+          : t("待 AI 改", "Open");
+    return {
+      box: target.regionBox,
+      stroke: target.status === "resolved" ? "#81c995" : "#f28b82",
+      fill:
+        target.status === "resolved"
+          ? "rgba(129, 201, 149, 0.14)"
+          : "rgba(242, 139, 130, 0.15)",
+      label: `${target.id} · ${statusText}`,
+    };
+  }, [currentTime, hoveredNote, selectedNote, t, workspaceMode]);
 
   const cursorClass =
     workspaceMode === "review"
       ? isDrawingRegionBox
         ? "cursor-crosshair"
-        : "cursor-grab active:cursor-grabbing"
+        : "cursor-pointer"
       : tool === "pan"
         ? "cursor-grab active:cursor-grabbing"
         : tool === "place" || tool === "route" || tool === "paint"
@@ -3440,35 +3616,37 @@ export default function App() {
       className="flex h-screen w-screen flex-col bg-[#131314] text-[#e3e3e3]"
     >
       {/* Frameless Integrated Three-Zone Title Bar */}
-      <TitleBar
-        view={view}
-        hubTab={hubTab}
-        onOpenAbout={() => setAboutModalOpen(true)}
-        onSelectHubTab={setHubTab}
-        onBackToHub={() => {
-          setPlaying(false);
-          viewRef.current = "hub";
-          setView("hub");
-        }}
-        projectTitle={project.meta.title}
-        projectFilePath={syncPathsRef.current?.projectPath}
-        mapEnabled={project.map.enabled !== false}
-        totalDurationSec={timeline.totalDurationSec}
-        workspaceMode={workspaceMode}
-        openNoteCount={openNoteCount}
-        resolvedNoteCount={resolvedNoteCount}
-        bridgeInfo={activeBridgeInfo}
-        bridgeActivityCount={bridgeActivities.length}
-        copiedConnectPrompt={copiedConnectPrompt}
-        onOpenBridgeModal={() => setBridgeModalOpen(true)}
-        onCopyConnectPrompt={() => void handleCopyAgentConnectPrompt()}
-        envIssues={envIssues}
-        onOpenEnvModal={openEnvModal}
-        hubUpdateVersion={hubUpdateVersion}
-        hubUpdateLevel={hubBootstrap?.update_level}
-        pluginUpdateCount={pluginUpdateCount}
-        runningPluginCount={runningPluginCount}
-      />
+      {!(view === "studio" && workspaceMode === "review" && immersivePreview) && (
+        <TitleBar
+          view={view}
+          hubTab={hubTab}
+          onOpenAbout={() => setAboutModalOpen(true)}
+          onSelectHubTab={setHubTab}
+          onBackToHub={() => {
+            setPlaying(false);
+            viewRef.current = "hub";
+            setView("hub");
+          }}
+          projectTitle={project.meta.title}
+          projectFilePath={syncPathsRef.current?.projectPath}
+          mapEnabled={project.map.enabled !== false}
+          totalDurationSec={timeline.totalDurationSec}
+          workspaceMode={workspaceMode}
+          openNoteCount={openNoteCount}
+          resolvedNoteCount={resolvedNoteCount}
+          bridgeInfo={activeBridgeInfo}
+          bridgeActivityCount={bridgeActivities.length}
+          copiedConnectPrompt={copiedConnectPrompt}
+          onOpenBridgeModal={() => setBridgeModalOpen(true)}
+          onCopyConnectPrompt={() => void handleCopyAgentConnectPrompt()}
+          envIssues={envIssues}
+          onOpenEnvModal={openEnvModal}
+          hubUpdateVersion={hubUpdateVersion}
+          hubUpdateLevel={hubBootstrap?.update_level}
+          pluginUpdateCount={pluginUpdateCount}
+          runningPluginCount={runningPluginCount}
+        />
+      )}
 
       {visibleHubNotices.length > 0 && (
         <HubNoticeBanner notices={visibleHubNotices} onDismiss={handleDismissHubNotice} />
@@ -3570,7 +3748,7 @@ export default function App() {
         )}
 
         {/* Center Stage: Interactive WebGPU Canvas */}
-        <main ref={stageOuterRef} className="relative flex min-w-0 flex-1 items-center justify-center bg-[#131314]">
+        <main ref={stageOuterRef} className="group/stage relative flex min-w-0 flex-1 items-center justify-center bg-[#131314]">
           {workspaceMode === "edit" && (
             <FloatingToolbar
               tool={tool}
@@ -3610,12 +3788,20 @@ export default function App() {
                 if (workspaceMode === "edit" && tool === "route") cycleDraftRouteKind();
               }}
               onMouseDown={(e) => {
+                if (workspaceMode === "review") {
+                  const mapEnabled = project.map.enabled !== false;
+                  if (mapEnabled && (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey))) {
+                    dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
+                  }
+                  return;
+                }
+
                 const rect = e.currentTarget.getBoundingClientRect();
                 const sx = e.clientX - rect.left;
                 const sy = e.clientY - rect.top;
 
                 // Middle click or right click or pan tool -> pan
-                if (e.button === 1 || e.button === 2 || tool === "pan" || workspaceMode === "review") {
+                if (e.button === 1 || e.button === 2 || tool === "pan") {
                   dragRef.current = { kind: "pan", lastX: e.clientX, lastY: e.clientY, moved: false };
                   return;
                 }
@@ -3658,7 +3844,10 @@ export default function App() {
                   if (drag.kind === "pan") {
                     const dx = e.clientX - drag.lastX;
                     const dy = e.clientY - drag.lastY;
-                    if (Math.hypot(dx, dy) > 2) drag.moved = true;
+                    if (Math.hypot(dx, dy) > 2) {
+                      drag.moved = true;
+                      if (workspaceMode === "review") setHasManualCamera(true);
+                    }
                     drag.lastX = e.clientX;
                     drag.lastY = e.clientY;
                     engine.panByPixels(dx, dy);
@@ -3708,6 +3897,13 @@ export default function App() {
                 dragRef.current = null;
                 if (drag && drag.moved) return;
 
+                if (workspaceMode === "review") {
+                  if (e.button === 0 && !isDrawingRegionBox && !e.shiftKey) {
+                    handleTogglePlay();
+                  }
+                  return;
+                }
+
                 if (
                   workspaceMode === "edit" &&
                   e.button === 0 &&
@@ -3718,6 +3914,10 @@ export default function App() {
                 }
               }}
               onDoubleClick={(e) => {
+                if (workspaceMode === "review" && !isDrawingRegionBox) {
+                  setImmersivePreview((v) => !v);
+                  return;
+                }
                 if (workspaceMode === "edit" && tool === "route") {
                   const rect = e.currentTarget.getBoundingClientRect();
                   handleCanvasClickPoint(e.clientX - rect.left, e.clientY - rect.top, true);
@@ -3729,6 +3929,15 @@ export default function App() {
                 setHoveredRegionName(null);
               }}
               onWheel={(e) => {
+                if (workspaceMode === "review") {
+                  if (project.map.enabled !== false && (e.altKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    engineRef.current?.zoomByFactor(e.deltaY > 0 ? 1.12 : 0.89);
+                    publishEngineStatus(engineRef.current?.getStatus() ?? null);
+                    setHasManualCamera(true);
+                  }
+                  return;
+                }
                 e.preventDefault();
                 engineRef.current?.zoomByFactor(e.deltaY > 0 ? 1.12 : 0.89);
                 publishEngineStatus(engineRef.current?.getStatus() ?? null);
@@ -3736,71 +3945,22 @@ export default function App() {
               className="h-full w-full"
             />
 
-            {/* Director Review Region-Box Overlay (SVG sibling outside WebGPU canvas container) */}
-            {(isDrawingRegionBox || visibleRegionOverlay) && (
-              <svg
-                viewBox="0 0 100 100"
-                preserveAspectRatio="none"
-                onMouseDown={(e) => {
-                  if (!isDrawingRegionBox || e.button !== 0) return;
-                  e.stopPropagation();
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                  const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-                  setPlaying(false);
-                  setBoxDragStart([nx, ny]);
-                  setBoxDragCurrent([nx, ny]);
-                }}
-                onMouseMove={(e) => {
-                  if (!isDrawingRegionBox || !boxDragStart) return;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                  const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-                  setBoxDragCurrent([nx, ny]);
-                }}
-                onMouseUp={() => {
-                  if (!isDrawingRegionBox || !boxDragStart || !boxDragCurrent) return;
-                  const finalized = clampRegionBox([
-                    Math.min(boxDragStart[0], boxDragCurrent[0]),
-                    Math.min(boxDragStart[1], boxDragCurrent[1]),
-                    Math.max(0.02, Math.abs(boxDragCurrent[0] - boxDragStart[0])),
-                    Math.max(0.02, Math.abs(boxDragCurrent[1] - boxDragStart[1])),
-                  ]);
+            {/* Crisp HTML Director Review Region-Box Overlay (non-distorted & editable) */}
+            {workspaceMode === "review" && (
+              <ReviewRegionOverlay
+                isDrawing={isDrawingRegionBox}
+                editableBox={editableDraftBox}
+                editableLabel={t("待保存问题区域（可拖拽调整）", "Draft region (drag to adjust)")}
+                displayOverlay={displayRegionOverlay}
+                onFinishDraw={(finalized) => {
                   setDraftRegionBox(finalized);
-                  setBoxDragStart(null);
-                  setBoxDragCurrent(null);
                   setIsDrawingRegionBox(false);
+                  setReviewPanelCollapsed(false);
                   setComposerOpen(true);
                 }}
-                className={`absolute inset-0 z-20 h-full w-full ${
-                  isDrawingRegionBox ? "pointer-events-auto cursor-crosshair bg-black/15" : "pointer-events-none"
-                }`}
-              >
-                {visibleRegionOverlay && (
-                  <>
-                    <rect
-                      x={visibleRegionOverlay.box[0] * 100}
-                      y={visibleRegionOverlay.box[1] * 100}
-                      width={visibleRegionOverlay.box[2] * 100}
-                      height={visibleRegionOverlay.box[3] * 100}
-                      fill={visibleRegionOverlay.fill}
-                      stroke={visibleRegionOverlay.stroke}
-                      strokeWidth="0.45"
-                      strokeDasharray="1.4 0.9"
-                    />
-                    <text
-                      x={visibleRegionOverlay.box[0] * 100 + 0.8}
-                      y={Math.max(3, visibleRegionOverlay.box[1] * 100 - 1.0)}
-                      fill={visibleRegionOverlay.stroke}
-                      fontSize="2.2"
-                      fontFamily="monospace"
-                      fontWeight="bold"
-                    >
-                      {visibleRegionOverlay.label}
-                    </text>
-                  </>
-                )}
-              </svg>
+                onCancelDraw={() => setIsDrawingRegionBox(false)}
+                onChangeEditableBox={(nextBox) => setDraftRegionBox(nextBox)}
+              />
             )}
           </div>
 
@@ -3862,45 +4022,145 @@ export default function App() {
             </div>
           )}
 
-          {ready && missingAssets.length > 0 && (
+          {/* Top-right Stage Floating Pills (Missing Assets + Reopen Collapsed Review Feed / Exit Immersive) */}
+          <div className="absolute top-3.5 right-4 z-30 flex items-center gap-2">
+            {ready && missingAssets.length > 0 && !immersivePreview && (
+              <div
+                data-testid="preview-missing-assets-pill"
+                className="flex items-center gap-1 rounded-full border border-[#fdd663]/40 bg-[#2b220d]/95 text-xs text-[#fdd663] shadow-lg backdrop-blur"
+              >
+                <button
+                  type="button"
+                  onClick={() => setMissingAssetsModalOpen(true)}
+                  title={
+                    missingAssetsCollapsed
+                      ? t(`缺失 ${missingAssets.length} 个工程资产，点击查看并定位`, `${missingAssets.length} missing assets — click to locate`)
+                      : t("点击查看缺失资产列表并重新定位", "View and relink missing assets")
+                  }
+                  className="inline-flex items-center gap-1.5 py-1.5 pl-3 pr-2 font-medium transition hover:text-[#ffe699]"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  {missingAssetsCollapsed ? (
+                    <span className="font-mono font-semibold">{missingAssets.length}</span>
+                  ) : (
+                    <span>{t(`缺失 ${missingAssets.length} 个资产`, `${missingAssets.length} Missing`)}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMissingAssetsCollapsed((v) => !v)}
+                  aria-label={missingAssetsCollapsed ? t("展开缺失资产提示", "Expand missing assets") : t("收起缺失资产提示", "Collapse missing assets")}
+                  className="rounded-full p-1 pr-2 text-[#fdd663]/75 transition hover:text-[#ffe699]"
+                >
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      missingAssetsCollapsed ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
+            {workspaceMode === "review" && reviewPanelCollapsed && !immersivePreview && (
+              <button
+                type="button"
+                data-testid="btn-open-review-feed"
+                onClick={() => setReviewPanelCollapsed(false)}
+                title={t("展开审片备注栏 (Ctrl+B)", "Open review notes panel (Ctrl+B)")}
+                className="flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#1e1f20]/92 px-3 py-1.5 text-xs font-medium text-[#e3e3e3] shadow-lg backdrop-blur transition hover:border-[#a8c7fa]/50 hover:bg-[#282a2c]"
+              >
+                <PanelRightOpen className="h-3.5 w-3.5 text-[#a8c7fa]" />
+                <span>{t("审片备注", "Notes")}</span>
+                {openNoteCount > 0 && (
+                  <span className="rounded-full bg-[#2b220d] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#fdd663]">
+                    {openNoteCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {workspaceMode === "review" && immersivePreview && (
+              <button
+                type="button"
+                data-testid="btn-exit-immersive"
+                onClick={() => setImmersivePreview(false)}
+                title={t("退出沉浸预览 (F / Esc)", "Exit immersive preview (F / Esc)")}
+                className="flex items-center gap-1.5 rounded-full border border-white/[0.15] bg-[#131314]/85 px-3 py-1.5 text-xs text-[#e3e3e3] shadow-lg backdrop-blur transition hover:bg-[#282a2c]"
+              >
+                <Minimize2 className="h-3.5 w-3.5 text-[#a8c7fa]" />
+                <span>{t("退出沉浸 (Esc)", "Exit Immersive (Esc)")}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Bottom-right Stage Controls: Reset Map Camera + Enter Immersive */}
+          {workspaceMode === "review" && !immersivePreview && (
+            <div className="absolute right-4 bottom-3.5 z-30 flex items-center gap-2">
+              {project.map.enabled !== false && hasManualCamera && (
+                <button
+                  type="button"
+                  data-testid="btn-reset-camera"
+                  onClick={handleResetManualCamera}
+                  title={t("重置镜头回到当前时间轴视角", "Reset camera to timeline view")}
+                  className="flex items-center gap-1.5 rounded-full border border-[#a8c7fa]/40 bg-[#1e1f20]/92 px-3 py-1.5 text-xs font-medium text-[#a8c7fa] shadow-lg backdrop-blur transition hover:bg-[#282a2c]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{t("重置视角", "Reset View")}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="btn-enter-immersive"
+                onClick={() => setImmersivePreview(true)}
+                title={t("沉浸全屏预览 (快捷键 F 或双击画面)", "Immersive preview (F or double-click canvas)")}
+                className="flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#1e1f20]/80 p-2 text-[#c4c7c5] opacity-0 shadow-lg backdrop-blur transition group-hover/stage:opacity-100 hover:bg-[#282a2c] hover:text-white"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Hover-revealed Mini Playback Bar in Immersive Mode */}
+          {workspaceMode === "review" && immersivePreview && (
             <div
-              data-testid="preview-missing-assets-pill"
-              className="absolute top-3.5 right-4 z-30 flex items-center gap-1 rounded-full border border-[#fdd663]/40 bg-[#2b220d]/95 text-xs text-[#fdd663] shadow-lg backdrop-blur"
+              data-testid="immersive-mini-bar"
+              className="absolute bottom-4 left-1/2 z-30 flex w-[min(560px,86%)] -translate-x-1/2 items-center gap-3 rounded-full border border-white/[0.12] bg-[#131314]/88 px-4 py-2 text-xs text-[#e3e3e3] opacity-25 shadow-2xl backdrop-blur transition-opacity hover:opacity-100 group-hover/stage:opacity-95"
             >
               <button
                 type="button"
-                onClick={() => setMissingAssetsModalOpen(true)}
-                title={
-                  missingAssetsCollapsed
-                    ? `缺失 ${missingAssets.length} 个工程资产，点击查看并定位`
-                    : "点击查看缺失资产列表并重新定位"
-                }
-                className="inline-flex items-center gap-1.5 py-1.5 pl-3 pr-2 font-medium transition hover:text-[#ffe699]"
+                onClick={handleTogglePlay}
+                title={t("播放 / 暂停 (Space)", "Play / Pause (Space)")}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#a8c7fa] text-[#062e6f] transition hover:bg-[#c2d9fc]"
               >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                {missingAssetsCollapsed ? (
-                  <span className="font-mono font-semibold">{missingAssets.length}</span>
-                ) : (
-                  <span>缺失 {missingAssets.length} 个资产</span>
-                )}
+                {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="ml-0.5 h-3.5 w-3.5" />}
               </button>
+              <span className="shrink-0 font-mono text-[11px] text-[#e3e3e3]">
+                {formatTimecode(currentTime)}{" "}
+                <span className="text-[#8e918f]">/ {formatTimecode(timeline.totalDurationSec)}</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0.1, timeline.totalDurationSec)}
+                step={0.05}
+                value={currentTime}
+                onChange={(e) => handleScrub(Number(e.target.value))}
+                className="h-1.5 flex-1 cursor-pointer accent-[#a8c7fa]"
+              />
               <button
                 type="button"
-                onClick={() => setMissingAssetsCollapsed((v) => !v)}
-                aria-label={missingAssetsCollapsed ? "展开缺失资产提示" : "收起缺失资产提示"}
-                className="rounded-full p-1 pr-2 text-[#fdd663]/75 transition hover:text-[#ffe699]"
+                onClick={() => setImmersivePreview(false)}
+                title={t("退出沉浸预览", "Exit immersive preview")}
+                className="shrink-0 rounded-full p-1 text-[#9aa0a6] transition hover:bg-[#282a2c] hover:text-white"
               >
-                <ChevronRight
-                  className={`h-3.5 w-3.5 transition-transform ${
-                    missingAssetsCollapsed ? "rotate-180" : ""
-                  }`}
-                />
+                <Minimize2 className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
         </main>
 
-        {workspaceMode === "review" && (
+        {workspaceMode === "review" && !reviewPanelCollapsed && !immersivePreview && (
           <ReviewFeedPanel
             project={project}
             notes={reviewDoc.notes}
@@ -3913,9 +4173,18 @@ export default function App() {
             draftRegionBox={draftRegionBox}
             isDrawingBox={isDrawingRegionBox}
             hotReloadStatus={hotReloadStatus}
+            widthPx={reviewPanelWidth}
+            onResizeWidth={handleResizeReviewPanel}
+            onCollapse={() => setReviewPanelCollapsed(true)}
             onToggleComposer={(open) => {
               if (open) setPlaying(false);
               setComposerOpen(open);
+            }}
+            onClearComposerDraft={() => {
+              setDraftComment("");
+              setDraftRegionBox(null);
+              setIsDrawingRegionBox(false);
+              setComposerOpen(false);
             }}
             onChangeDraftComment={setDraftComment}
             onToggleDrawBox={() => {
@@ -3928,10 +4197,28 @@ export default function App() {
             onUpdateStatus={(id, nextStatus, reply) =>
               persistReviewDoc(updateReviewNoteStatus(reviewDoc, id, nextStatus, reply))
             }
+            onEditNote={(id, patch) =>
+              persistReviewDoc(updateReviewNote(reviewDoc, id, patch))
+            }
+            onReopenNote={(id, reason) =>
+              persistReviewDoc(
+                reopenReviewNoteWithReason(
+                  reviewDoc,
+                  id,
+                  reason,
+                  t("[打回补充]", "[Reopen note]"),
+                ),
+              )
+            }
             onDeleteNote={(id) => {
               persistReviewDoc(deleteReviewNote(reviewDoc, id));
               if (selectedNoteId === id) setSelectedNoteId(null);
             }}
+            onRestoreNote={(note) => {
+              persistReviewDoc(restoreReviewNote(reviewDoc, note));
+              setSelectedNoteId(note.id);
+            }}
+            onHoverNote={setHoveredNoteId}
           />
         )}
 
@@ -3999,41 +4286,51 @@ export default function App() {
 
       {/* Bottom Timeline: Minimal Review Timeline (default) vs Precision Multi-Track Timeline (edit) */}
       {workspaceMode === "review" ? (
-        <MinimalReviewTimeline
-          project={project}
-          timeline={timeline}
-          activeTimedScene={activeTimedScene}
-          currentTime={currentTime}
-          playing={playing}
-          playbackSpeed={playbackSpeed}
-          notes={reviewDoc.notes}
-          selectedNoteId={selectedNoteId}
-          isDrawingBox={isDrawingRegionBox}
-          audioMutes={audioMutes}
-          audioLevel={audioLevel}
-          waveformRev={waveformRev}
-          getWaveform={getDecodedWaveform}
-          onToggleAudioMute={handleToggleAudioMute}
-          onTogglePlay={() => {
-            sharedSfxPlayer.unlock();
-            setPlaying((p) => !p);
-          }}
-          onChangeSpeed={setPlaybackSpeed}
-          onScrub={handleScrub}
-          onStepFrame={(deltaFrames) => {
-            const fps = project.meta.fps || 30;
-            handleScrub(currentTime + deltaFrames / fps);
-          }}
-          onOpenComposer={() => {
-            setPlaying(false);
-            setComposerOpen(true);
-          }}
-          onToggleDrawBox={() => {
-            setPlaying(false);
-            setIsDrawingRegionBox((v) => !v);
-          }}
-          onSelectNote={handleSelectReviewNote}
-        />
+        !immersivePreview && (
+          <MinimalReviewTimeline
+            project={project}
+            timeline={timeline}
+            activeTimedScene={activeTimedScene}
+            currentTime={currentTime}
+            playing={playing}
+            playbackSpeed={playbackSpeed}
+            loopPlayback={loopPlayback}
+            notes={reviewDoc.notes}
+            selectedNoteId={selectedNoteId}
+            isDrawingBox={isDrawingRegionBox}
+            audioMutes={audioMutes}
+            audioLevel={audioLevel}
+            masterVolume={masterVolume}
+            masterMuted={masterMuted}
+            waveformRev={waveformRev}
+            reviewPanelCollapsed={reviewPanelCollapsed}
+            openNoteCount={openNoteCount}
+            getWaveform={getDecodedWaveform}
+            onToggleAudioMute={handleToggleAudioMute}
+            onSoloAudioTrack={handleSoloAudioTrack}
+            onChangeMasterVolume={handleChangeMasterVolume}
+            onToggleMasterMute={handleToggleMasterMute}
+            onTogglePlay={handleTogglePlay}
+            onToggleLoop={() => setLoopPlayback((v) => !v)}
+            onChangeSpeed={setPlaybackSpeed}
+            onScrub={handleScrub}
+            onStepFrame={(deltaFrames) => {
+              const fps = project.meta.fps || 30;
+              handleScrub(currentTime + deltaFrames / fps);
+            }}
+            onOpenComposer={() => {
+              setPlaying(false);
+              setReviewPanelCollapsed(false);
+              setComposerOpen(true);
+            }}
+            onToggleDrawBox={() => {
+              setPlaying(false);
+              setIsDrawingRegionBox((v) => !v);
+            }}
+            onSelectNote={handleSelectReviewNote}
+            onOpenReviewPanel={() => setReviewPanelCollapsed(false)}
+          />
+        )
       ) : (
         <MultiTrackTimeline
           project={project}
@@ -4048,10 +4345,7 @@ export default function App() {
           waveformRev={waveformRev}
           getWaveform={getDecodedWaveform}
           onToggleAudioMute={handleToggleAudioMute}
-          onTogglePlay={() => {
-            sharedSfxPlayer.unlock();
-            setPlaying((p) => !p);
-          }}
+          onTogglePlay={handleTogglePlay}
           onScrub={handleScrub}
           onToggleSnap={() => setSnapToCaptions((v) => !v)}
           onAddKeyframe={handleAddKeyframe}

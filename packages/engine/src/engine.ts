@@ -1206,15 +1206,15 @@ export class MapPieEngine {
     return activeImageClips;
   }
 
-  syncVideoPlayback(playing: boolean, speedMultiplier = 1): void {
+  syncVideoPlayback(playing: boolean, speedMultiplier = 1, masterVolume = 1): void {
     if (!playing || !this.project || !this.timeline) {
-      this.videoLayer.syncPlayback([], false, speedMultiplier);
+      this.videoLayer.syncPlayback([], false, speedMultiplier, masterVolume);
       return;
     }
     const timed = findSceneAtTime(this.timeline, this.currentTimeSec);
     const localSec = Math.max(0, this.currentTimeSec - timed.startSec);
     const active = this.computeActiveVideoClips(timed, localSec);
-    this.videoLayer.syncPlayback(active, true, speedMultiplier);
+    this.videoLayer.syncPlayback(active, true, speedMultiplier, masterVolume);
   }
 
   async prepareVideosForTime(timeSec: number): Promise<void> {

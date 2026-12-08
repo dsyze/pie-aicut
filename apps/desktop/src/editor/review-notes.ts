@@ -145,6 +145,72 @@ export function updateReviewNoteStatus(
   };
 }
 
+export function updateReviewNote(
+  doc: ReviewNotesDocument,
+  noteId: string,
+  patch: { comment?: string; regionBox?: RegionBox | null },
+): ReviewNotesDocument {
+  return {
+    ...doc,
+    notes: doc.notes.map((n) => {
+      if (n.id !== noteId) return n;
+      const nextComment =
+        patch.comment !== undefined && patch.comment.trim() ? patch.comment.trim() : n.comment;
+      const next: ReviewNote = { ...n, comment: nextComment };
+      if (patch.regionBox === null) {
+        delete next.regionBox;
+      } else if (patch.regionBox !== undefined) {
+        next.regionBox = clampRegionBox(patch.regionBox);
+      }
+      return next;
+    }),
+  };
+}
+
+export function restoreReviewNote(
+  doc: ReviewNotesDocument,
+  note: ReviewNote,
+): ReviewNotesDocument {
+  const deduped = doc.notes.filter((n) => n.id !== note.id);
+  const nextNotes = [...deduped, note].sort((a, b) => a.timeSec - b.timeSec);
+  return {
+    ...doc,
+    notes: nextNotes,
+  };
+}
+
+export function reopenReviewNoteWithReason(
+  doc: ReviewNotesDocument,
+  noteId: string,
+  reason?: string,
+  reasonPrefix = "[打回补充]",
+): ReviewNotesDocument {
+  const trimmedReason = reason?.trim();
+  return {
+    ...doc,
+    notes: doc.notes.map((n) => {
+      if (n.id !== noteId) return n;
+      const next: ReviewNote = {
+        ...n,
+        status: "open",
+        ...(trimmedReason ? { comment: `${n.comment}\n${reasonPrefix} ${trimmedReason}` } : {}),
+      };
+      delete next.agentReply;
+      return next;
+    }),
+  };
+}
+
+export function formatRegionPixels(box: RegionBox, aspect: "16:9" | "9:16"): string {
+  const rw = aspect === "9:16" ? 1080 : 1920;
+  const rh = aspect === "9:16" ? 1920 : 1080;
+  const x = Math.round(box[0] * rw);
+  const y = Math.round(box[1] * rh);
+  const w = Math.round(box[2] * rw);
+  const h = Math.round(box[3] * rh);
+  return `x=${x}, y=${y}, ${w}×${h}px`;
+}
+
 export function deleteReviewNote(doc: ReviewNotesDocument, noteId: string): ReviewNotesDocument {
   return {
     ...doc,

@@ -1,6 +1,11 @@
 import { computeProjectTimeline, createBlankStudioProject } from "@mappie/schema";
 import { describe, expect, it } from "vitest";
-import { computeBgmGainAtTime, extractWaveformPeaksFromPcm } from "./audio-preview";
+import {
+  computeBgmGainAtTime,
+  extractWaveformPeaksFromPcm,
+  getSoloedAudioTrack,
+  toggleSoloAudioTrack,
+} from "./audio-preview";
 
 describe("audio preview & waveform helpers", () => {
   it("computes BGM ducking during voiceover windows and opens up during lead/tail pauses", () => {
@@ -49,5 +54,28 @@ describe("audio preview & waveform helpers", () => {
     expect(peaks[2]).toBeCloseTo(1, 3);
     expect(peaks[1]!).toBeGreaterThan(peaks[3]!);
     expect(peaks[2]!).toBeGreaterThan(peaks[1]!);
+  });
+
+  it("toggles solo audio track and restores all tracks cleanly", () => {
+    const available = { voice: true, bgm: true, sfx: true };
+    const initial = { voice: false, bgm: false, sfx: false };
+    expect(getSoloedAudioTrack(initial, available)).toBeNull();
+
+    const soloVoice = toggleSoloAudioTrack(initial, "voice", available);
+    expect(soloVoice).toEqual({ voice: false, bgm: true, sfx: true });
+    expect(getSoloedAudioTrack(soloVoice, available)).toBe("voice");
+
+    // Switching solo directly to bgm
+    const soloBgm = toggleSoloAudioTrack(soloVoice, "bgm", available);
+    expect(soloBgm).toEqual({ voice: true, bgm: false, sfx: true });
+    expect(getSoloedAudioTrack(soloBgm, available)).toBe("bgm");
+
+    // Toggling solo on already soloed track unmutes all
+    const restored = toggleSoloAudioTrack(soloBgm, "bgm", available);
+    expect(restored).toEqual({ voice: false, bgm: false, sfx: false });
+    expect(getSoloedAudioTrack(restored, available)).toBeNull();
+
+    // When only one track is present, solo reports null
+    expect(getSoloedAudioTrack({ voice: false, bgm: true, sfx: true }, { voice: true, bgm: false, sfx: false })).toBeNull();
   });
 });

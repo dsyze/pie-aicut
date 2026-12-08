@@ -6,8 +6,12 @@ import {
   clampRegionBox,
   createEmptyReviewDoc,
   deleteReviewNote,
+  formatRegionPixels,
   parseReviewNotesJson,
+  reopenReviewNoteWithReason,
+  restoreReviewNote,
   serializeReviewNotes,
+  updateReviewNote,
   updateReviewNoteStatus,
 } from "./review-notes";
 
@@ -75,5 +79,43 @@ describe("Milestone 5 director review notes", () => {
     expect(packet).toContain("x=960, y=270, w=384, h=216");
     expect(packet).toContain("这个区域的文字略挤，往右挪开");
     expect(packet).not.toContain("[r-002]");
+  });
+
+  it("supports inline note edits, restore after delete, reopen with reason, and pixel formatting", () => {
+    const project = createChinaStarterProject();
+    let doc = createEmptyReviewDoc(project);
+    const added = addReviewNote(doc, project, {
+      timeSec: 8.4,
+      aspect: "16:9",
+      regionBox: [0.1, 0.2, 0.3, 0.4],
+      comment: "原始意见",
+    });
+    doc = added.doc;
+
+    doc = updateReviewNote(doc, "r-001", { comment: "  更新后的意见  ", regionBox: [0.2, 0.2, 0.5, 0.5] });
+    expect(doc.notes[0]!.comment).toBe("更新后的意见");
+    expect(doc.notes[0]!.regionBox).toEqual([0.2, 0.2, 0.5, 0.5]);
+    expect(formatRegionPixels(doc.notes[0]!.regionBox!, "16:9")).toBe("x=384, y=216, 960×540px");
+
+    // Clear box via null
+    doc = updateReviewNote(doc, "r-001", { regionBox: null });
+    expect(doc.notes[0]!.regionBox).toBeUndefined();
+
+    // Resolve -> reopen with reason strips stale agentReply and appends follow-up
+    doc = updateReviewNoteStatus(doc, "r-001", "resolved", "已修改");
+    doc = reopenReviewNoteWithReason(doc, "r-001", "节奏还是偏快", "[打回补充]");
+    expect(doc.notes[0]!.status).toBe("open");
+    expect(doc.notes[0]!.agentReply).toBeUndefined();
+    expect(doc.notes[0]!.comment).toContain("更新后的意见");
+    expect(doc.notes[0]!.comment).toContain("[打回补充] 节奏还是偏快");
+
+    // Delete & restore keeps sort order and prevents duplicates
+    const snapshot = doc.notes[0]!;
+    doc = deleteReviewNote(doc, "r-001");
+    expect(doc.notes).toHaveLength(0);
+    doc = restoreReviewNote(doc, snapshot);
+    doc = restoreReviewNote(doc, snapshot);
+    expect(doc.notes).toHaveLength(1);
+    expect(doc.notes[0]!.id).toBe("r-001");
   });
 });

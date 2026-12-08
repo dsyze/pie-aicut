@@ -367,17 +367,29 @@ export function TitleBar(props: TitleBarProps) {
               "点击这里即可复制提示词到系统剪贴板，然后直接粘贴给 AI Agent 即可开始协作",
               "Click here to copy the prompt to your system clipboard, then paste it directly to your AI Agent to start collaborating",
             )}
-            className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] px-3 py-1 text-[11px] font-semibold text-white shadow-[0_0_16px_rgba(142,107,255,0.28)] transition hover:brightness-110"
+            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+              props.bridgeActivityCount > 0
+                ? "bg-[#282a2c] text-[#c4c7c5] hover:bg-[#333537] hover:text-white"
+                : "bg-gradient-to-r from-[#4285F4] via-[#8E6BFF] to-[#EB6A9A] font-semibold text-white shadow-[0_0_14px_rgba(142,107,255,0.22)] hover:brightness-110"
+            }`}
           >
             {props.copiedConnectPrompt ? (
               <>
-                <Check className="h-3 w-3" />
-                <span>{t("已复制到剪贴板，粘贴给 AI Agent", "Copied — paste to AI Agent")}</span>
+                <Check className="h-3 w-3 text-[#81c995]" />
+                <span>
+                  {props.bridgeActivityCount > 0
+                    ? t("已复制", "Copied")
+                    : t("已复制连接指令", "Guide Copied")}
+                </span>
               </>
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                <span>{t("复制连接说明文本 · 粘贴给 AI Agent", "Copy Connection Guide · Paste to AI Agent")}</span>
+                <span>
+                  {props.bridgeActivityCount > 0
+                    ? t("AI 已连接", "AI Connected")
+                    : t("复制 AI 连接指令", "Copy AI Guide")}
+                </span>
               </>
             )}
           </button>

@@ -2183,8 +2183,14 @@ export class SfxLivePlayer {
   /**
    * Fire any built-in or local/external SFX cues whose `timeSec` falls in `(prevSec, nextSec]` during playback.
    */
-  triggerWindow(prevSec: number, nextSec: number, cues: readonly ResolvedSfxCue[]): void {
-    if (nextSec <= prevSec || cues.length === 0) return;
+  triggerWindow(
+    prevSec: number,
+    nextSec: number,
+    cues: readonly ResolvedSfxCue[],
+    masterVolume = 1,
+  ): void {
+    const mv = Math.max(0, Math.min(1, Number.isFinite(masterVolume) ? masterVolume : 1));
+    if (mv <= 0.001 || nextSec <= prevSec || cues.length === 0) return;
     // Ignore huge jumps (e.g. scrubbing or wraparound)
     if (nextSec - prevSec > 0.35) return;
     for (const cue of cues) {
@@ -2193,9 +2199,10 @@ export class SfxLivePlayer {
           ? cue.timeSec >= 0 && cue.timeSec <= nextSec
           : cue.timeSec > prevSec && cue.timeSec <= nextSec;
       if (!hit) continue;
+      const effectiveVol = cue.volume * mv;
       if (cue.builtin) {
         this.play(cue.sfx, {
-          volume: cue.volume,
+          volume: effectiveVol,
           pitch: cue.pitch,
           durationSec: cue.durationSec,
           variant: cue.variant,
@@ -2203,7 +2210,7 @@ export class SfxLivePlayer {
       } else {
         const url = this.externalUrlResolver(cue.sfx);
         if (url) {
-          this.playUrl(url, { volume: cue.volume, pitch: cue.pitch });
+          this.playUrl(url, { volume: effectiveVol, pitch: cue.pitch });
         }
       }
     }

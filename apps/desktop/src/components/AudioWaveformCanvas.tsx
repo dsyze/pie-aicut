@@ -81,10 +81,12 @@ interface GlobalVoiceWaveformCanvasProps {
   getWaveform: (file: string | undefined) => DecodedWaveform | null;
   waveformRev: number;
   muted: boolean;
+  viewStartSec?: number;
+  viewEndSec?: number;
 }
 
 /**
- * Draws every scene's voiceover block + real decoded waveform across [0..totalDur]
+ * Draws every scene's voiceover block + real decoded waveform across `[viewStartSec..viewEndSec]`
  * in a single 60fps high-DPI canvas, showing intro/tail silence gaps cleanly.
  */
 export function GlobalVoiceWaveformCanvas({
@@ -92,6 +94,8 @@ export function GlobalVoiceWaveformCanvas({
   getWaveform,
   waveformRev,
   muted,
+  viewStartSec,
+  viewEndSec,
 }: GlobalVoiceWaveformCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -113,6 +117,9 @@ export function GlobalVoiceWaveformCanvas({
       ctx.clearRect(0, 0, w, h);
 
       const totalDur = Math.max(0.1, timeline.totalDurationSec);
+      const vStart = Math.max(0, Math.min(totalDur, viewStartSec ?? 0));
+      const vEnd = Math.max(vStart + 0.05, Math.min(totalDur, viewEndSec ?? totalDur));
+      const span = Math.max(0.05, vEnd - vStart);
       const midY = h / 2;
 
       for (const ts of timeline.scenes) {
@@ -120,8 +127,15 @@ export function GlobalVoiceWaveformCanvas({
         const hasCaptions = ts.scene.voice.captions.length > 0;
         if (!hasFile && !hasCaptions) continue;
 
-        const x0 = (ts.voiceStartSec / totalDur) * w;
-        const bw = Math.max(2, (ts.scene.voice.durationSec / totalDur) * w);
+        const clipStart = ts.voiceStartSec;
+        const clipDur = ts.scene.voice.durationSec;
+        const clipEnd = clipStart + clipDur;
+        if (clipEnd <= vStart || clipStart >= vEnd) continue;
+
+        const visStart = Math.max(clipStart, vStart);
+        const visEnd = Math.min(clipEnd, vEnd);
+        const x0 = ((visStart - vStart) / span) * w;
+        const bw = Math.max(2, ((visEnd - visStart) / span) * w);
 
         // Clip pill backdrop
         ctx.fillStyle = muted
@@ -131,13 +145,15 @@ export function GlobalVoiceWaveformCanvas({
             : "rgba(168, 199, 250, 0.12)";
         ctx.fillRect(x0, 1, bw, h - 2);
 
-        // Subtle left edge marker
-        ctx.fillStyle = muted
-          ? "rgba(142, 145, 143, 0.35)"
-          : hasFile
-            ? "rgba(129, 201, 149, 0.55)"
-            : "rgba(168, 199, 250, 0.4)";
-        ctx.fillRect(x0, 1, 1, h - 2);
+        // Subtle left edge marker (only if clip start is visible)
+        if (clipStart >= vStart - 0.01) {
+          ctx.fillStyle = muted
+            ? "rgba(142, 145, 143, 0.35)"
+            : hasFile
+              ? "rgba(129, 201, 149, 0.55)"
+              : "rgba(168, 199, 250, 0.4)";
+          ctx.fillRect(x0, 1, 1, h - 2);
+        }
 
         const wf = getWaveform(ts.scene.voice.file);
         const step = 3;
@@ -149,14 +165,15 @@ export function GlobalVoiceWaveformCanvas({
             : "rgba(168, 199, 250, 0.5)";
 
         for (let i = 0; i < bars; i++) {
-          const u = (i + 0.5) / bars;
+          const tGlobal = visStart + ((i + 0.5) / bars) * (visEnd - visStart);
+          const tInVoice = Math.max(0, tGlobal - clipStart);
+          const u = clipDur > 0.001 ? Math.max(0, Math.min(1, tInVoice / clipDur)) : 0;
           let amp: number;
           if (wf && wf.peaks.length > 0) {
             const idx = Math.max(0, Math.min(wf.peaks.length - 1, Math.floor(u * wf.peaks.length)));
             amp = wf.peaks[idx] ?? 0;
           } else if (hasCaptions) {
             // Caption timing envelope fallback while audio decodes
-            const tInVoice = u * ts.scene.voice.durationSec;
             const speaking = ts.scene.voice.captions.some((c) => tInVoice >= c.start && tInVoice <= c.end);
             amp = speaking ? 0.38 + 0.35 * Math.abs(Math.sin(i * 1.13 + ts.index)) : 0.08;
           } else {
@@ -172,7 +189,7 @@ export function GlobalVoiceWaveformCanvas({
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(render) : null;
     ro?.observe(canvas);
     return () => ro?.disconnect();
-  }, [timeline, getWaveform, waveformRev, muted]);
+  }, [timeline, getWaveform, waveformRev, muted, viewStartSec, viewEndSec]);
 
   return <canvas ref={canvasRef} className="block h-full w-full" />;
 }
@@ -183,11 +200,13 @@ interface GlobalBgmWaveformCanvasProps {
   getWaveform: (file: string | undefined) => DecodedWaveform | null;
   waveformRev: number;
   muted: boolean;
+  viewStartSec?: number;
+  viewEndSec?: number;
 }
 
 /**
  * Draws the project's BGM waveform modulated by the automatic ducking envelope
- * (`duckGain` during narration vs `openGain` in pauses).
+ * (`duckGain` during narration vs `openGain` in pauses) within `[viewStartSec..viewEndSec]`.
  */
 export function GlobalBgmWaveformCanvas({
   project,
@@ -195,6 +214,8 @@ export function GlobalBgmWaveformCanvas({
   getWaveform,
   waveformRev,
   muted,
+  viewStartSec,
+  viewEndSec,
 }: GlobalBgmWaveformCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -219,6 +240,9 @@ export function GlobalBgmWaveformCanvas({
       if (!bgm?.file) return;
 
       const totalDur = Math.max(0.1, timeline.totalDurationSec);
+      const vStart = Math.max(0, Math.min(totalDur, viewStartSec ?? 0));
+      const vEnd = Math.max(vStart + 0.05, Math.min(totalDur, viewEndSec ?? totalDur));
+      const span = Math.max(0.05, vEnd - vStart);
       const wf = getWaveform(bgm.file);
       const bgmDur = wf?.durationSec && wf.durationSec > 0 ? wf.durationSec : totalDur;
       const midY = h / 2;
@@ -227,12 +251,15 @@ export function GlobalBgmWaveformCanvas({
 
       // Subtle continuous rail
       ctx.fillStyle = muted ? "rgba(142, 145, 143, 0.1)" : "rgba(197, 138, 249, 0.12)";
-      const visibleFrac = bgm.loop ? 1 : Math.min(1, bgmDur / totalDur);
-      ctx.fillRect(0, 1, w * visibleFrac, h - 2);
+      const bgmEnd = bgm.loop ? totalDur : Math.min(totalDur, bgmDur);
+      if (bgmEnd > vStart) {
+        const railW = Math.max(0, ((Math.min(bgmEnd, vEnd) - vStart) / span) * w);
+        ctx.fillRect(0, 1, railW, h - 2);
+      }
 
       ctx.fillStyle = muted ? "rgba(142, 145, 143, 0.35)" : "rgba(197, 138, 249, 0.82)";
       for (let i = 0; i < bars; i++) {
-        const tSec = ((i + 0.5) / bars) * totalDur;
+        const tSec = vStart + ((i + 0.5) / bars) * span;
         if (!bgm.loop && tSec > bgmDur) break;
         const gain = computeBgmGainAtTime(project, timeline, tSec);
         let amp: number;
@@ -253,7 +280,7 @@ export function GlobalBgmWaveformCanvas({
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(render) : null;
     ro?.observe(canvas);
     return () => ro?.disconnect();
-  }, [project, timeline, getWaveform, waveformRev, muted]);
+  }, [project, timeline, getWaveform, waveformRev, muted, viewStartSec, viewEndSec]);
 
   return <canvas ref={canvasRef} className="block h-full w-full" />;
 }

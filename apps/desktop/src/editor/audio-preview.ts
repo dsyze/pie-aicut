@@ -10,6 +10,48 @@ export interface AudioTrackMutes {
   sfx: boolean;
 }
 
+export interface AvailableAudioTracks {
+  voice: boolean;
+  bgm: boolean;
+  sfx: boolean;
+}
+
+const TRACK_KEYS: ReadonlyArray<keyof AudioTrackMutes> = ["voice", "bgm", "sfx"];
+
+/**
+ * Return which track is currently soloed (only that track unmuted among available tracks),
+ * or `null` if multiple tracks are active (or fewer than 2 tracks exist).
+ */
+export function getSoloedAudioTrack(
+  current: AudioTrackMutes,
+  available: AvailableAudioTracks,
+): keyof AudioTrackMutes | null {
+  const present = TRACK_KEYS.filter((k) => available[k]);
+  if (present.length < 2) return null;
+  const active = present.filter((k) => !current[k]);
+  return active.length === 1 ? active[0]! : null;
+}
+
+/**
+ * Toggle Solo on `track`: if `track` is already the only unmuted available track,
+ * unmute all tracks; otherwise unmute `track` and mute all others.
+ */
+export function toggleSoloAudioTrack(
+  current: AudioTrackMutes,
+  track: keyof AudioTrackMutes,
+  available: AvailableAudioTracks,
+): AudioTrackMutes {
+  const alreadySolo = getSoloedAudioTrack(current, available) === track;
+  if (alreadySolo) {
+    return { voice: false, bgm: false, sfx: false };
+  }
+  return {
+    voice: track !== "voice",
+    bgm: track !== "bgm",
+    sfx: track !== "sfx",
+  };
+}
+
 export interface AudioPlaybackSnapshot {
   /** Whether a voice file is actively sounding at this timestamp. */
   voiceActive: boolean;
@@ -298,7 +340,9 @@ export class AudioTrackPreviewPlayer {
     playing: boolean,
     speedMultiplier: number,
     mutes: AudioTrackMutes,
+    masterVolume = 1,
   ): AudioPlaybackSnapshot {
+    const mv = Math.max(0, Math.min(1, Number.isFinite(masterVolume) ? masterVolume : 1));
     const rate = Math.max(0.25, Math.min(4, speedMultiplier || 1));
     const ts = findSceneAtTime(timeline, timeSec);
     const voiceOffset = timeSec - ts.voiceStartSec;
@@ -339,7 +383,8 @@ export class AudioTrackPreviewPlayer {
           // ignore
         }
       }
-      el.volume = 1;
+      el.muted = mv <= 0.001;
+      el.volume = mv;
       const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : voiceDur;
       const target = Math.max(0, Math.min(voiceOffset, Math.max(0, dur - 0.02)));
       if (Math.abs(el.currentTime - target) > 0.22) {
@@ -378,7 +423,8 @@ export class AudioTrackPreviewPlayer {
             // ignore
           }
         }
-        el.volume = bgmGain;
+        el.muted = mv <= 0.001;
+        el.volume = Math.max(0, Math.min(1, bgmGain * mv));
         const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Infinity;
         if (bgmCfg.loop || !Number.isFinite(dur) || timeSec < dur - 0.04) {
           const target = Number.isFinite(dur) && bgmCfg.loop ? timeSec % dur : Math.max(0, timeSec);
@@ -430,7 +476,7 @@ export class AudioTrackPreviewPlayer {
     return {
       voiceActive,
       bgmActive,
-      level: Math.max(0, Math.min(1, level)),
+      level: Math.max(0, Math.min(1, level * mv)),
       activeVoiceSceneId: voiceActive ? ts.scene.id : null,
       bgmGain,
     };

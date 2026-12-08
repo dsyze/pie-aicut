@@ -271,7 +271,13 @@ export class VideoLayerManager {
     );
   }
 
-  syncPlayback(clips: readonly ActiveVideoClip[], playing: boolean, speedMultiplier = 1): void {
+  syncPlayback(
+    clips: readonly ActiveVideoClip[],
+    playing: boolean,
+    speedMultiplier = 1,
+    masterVolume = 1,
+  ): void {
+    const mv = Math.max(0, Math.min(1, Number.isFinite(masterVolume) ? masterVolume : 1));
     if (!playing) {
       for (const entry of this.mediaPool.values()) {
         if (!entry.video.paused) {
@@ -316,10 +322,11 @@ export class VideoLayerManager {
         }
       }
 
-      const wantMuted = Boolean(active.clip.muted) || (active.clip.volume ?? 1) <= 0.001;
+      const wantMuted =
+        Boolean(active.clip.muted) || (active.clip.volume ?? 1) <= 0.001 || mv <= 0.001;
       video.muted = wantMuted;
       if (!wantMuted) {
-        video.volume = Math.max(0, Math.min(1, active.clip.volume ?? 1));
+        video.volume = Math.max(0, Math.min(1, (active.clip.volume ?? 1) * mv));
       }
 
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
