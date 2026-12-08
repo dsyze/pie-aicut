@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -173,6 +173,9 @@ export function PluginsHub({
     }, 3600);
   }, []);
 
+  const onCatalogSyncedRef = useRef(onCatalogSynced);
+  onCatalogSyncedRef.current = onCatalogSynced;
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -194,13 +197,13 @@ export function PluginsHub({
       setOffline(res.offline);
       setHubReachable(res.hubReachable);
       setRegistries(regs);
-      onCatalogSynced?.(res.items);
+      onCatalogSyncedRef.current?.(res.items);
     } catch (err) {
       showToast("err", err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [hubPrefs, hubRuntime, locale, onCatalogSynced, showToast]);
+  }, [hubPrefs, hubRuntime, locale, showToast]);
 
   useEffect(() => {
     void refresh();

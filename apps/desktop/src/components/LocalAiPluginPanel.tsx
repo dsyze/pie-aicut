@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -132,21 +132,25 @@ export function useLocalAiPluginState(
     });
   }, [refreshStatus]);
 
+  const onEnvChangedRef = useRef(onEnvironmentChanged);
+  onEnvChangedRef.current = onEnvironmentChanged;
+  const handledCompletedTasksRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
-    if (
-      llamaTask?.status === "completed" ||
-      whisperTask?.status === "completed" ||
-      sherpaTask?.status === "completed"
-    ) {
+    const completedIds = [llamaTask, whisperTask, sherpaTask]
+      .filter((task): task is NonNullable<typeof task> => Boolean(task && task.status === "completed"))
+      .map((task) => `${task.id}:${task.updatedAtMs ?? ""}`);
+    const hasNewCompletion = completedIds.some((sig) => !handledCompletedTasksRef.current.has(sig));
+    if (hasNewCompletion) {
+      for (const sig of completedIds) handledCompletedTasksRef.current.add(sig);
       void refreshStatus();
-      onEnvironmentChanged?.();
+      onEnvChangedRef.current?.();
     }
   }, [
-    llamaTask?.status,
-    onEnvironmentChanged,
+    llamaTask,
     refreshStatus,
-    sherpaTask?.status,
-    whisperTask?.status,
+    sherpaTask,
+    whisperTask,
   ]);
 
   const runMutation = useCallback(
@@ -156,14 +160,14 @@ export function useLocalAiPluginState(
       try {
         const next = await fn();
         setStatus(next);
-        if (notifyEnv) onEnvironmentChanged?.();
+        if (notifyEnv) onEnvChangedRef.current?.();
       } catch (err) {
         setBannerError(String(err));
       } finally {
         setBusyKey(null);
       }
     },
-    [onEnvironmentChanged],
+    [],
   );
 
   const hardwareEnv = {
@@ -277,11 +281,19 @@ function LocalModelPresetRow({
   const taskFailedOrCancelled =
     task?.status === "failed" || task?.status === "cancelled";
 
+  const onDownloadedRef = useRef(onDownloaded);
+  onDownloadedRef.current = onDownloaded;
+  const handledCompletedIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (task?.status === "completed") {
-      onDownloaded?.();
+      const sig = `${task.id}:${task.updatedAtMs ?? ""}`;
+      if (handledCompletedIdRef.current !== sig) {
+        handledCompletedIdRef.current = sig;
+        onDownloadedRef.current?.();
+      }
     }
-  }, [onDownloaded, task?.status]);
+  }, [task?.id, task?.status, task?.updatedAtMs]);
 
   const showDownloadAction = !preset.installed || taskActive || taskFailedOrCancelled;
   const isHardwareSweetSpot = preset.id === recommendedId;

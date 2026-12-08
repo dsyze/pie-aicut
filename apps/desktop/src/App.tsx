@@ -1826,6 +1826,22 @@ export default function App() {
     };
   }, [refreshEnvironment]);
 
+  const handleEnvironmentChanged = useCallback(() => {
+    void refreshEnvironment(true);
+  }, [refreshEnvironment]);
+
+  const handlePluginCatalogSynced = useCallback((list: PluginCatalogItem[]) => {
+    setPluginUpdateCount(list.filter((i) => i.installed && i.hasUpdate).length);
+    setRunningPluginCount(list.filter((i) => i.runtime?.running).length);
+    setInstalledOfficialPluginIds((prev) => {
+      const next = list.filter((i) => i.installed && i.trustLevel === "official").map((i) => i.pluginId);
+      if (prev.length === next.length && prev.every((id, idx) => id === next[idx])) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
   // Ensure `sharedSfxPlayer` always has a default asset:// resolver before any project loads
   useEffect(() => {
     sharedSfxPlayer.setExternalUrlResolver(resolveAssetStoreUrl);
@@ -3201,14 +3217,8 @@ export default function App() {
               setRecorderOpen(true);
             }
           }}
-          onEnvironmentChanged={() => void refreshEnvironment(true)}
-          onCatalogSynced={(list: PluginCatalogItem[]) => {
-            setPluginUpdateCount(list.filter((i) => i.installed && i.hasUpdate).length);
-            setRunningPluginCount(list.filter((i) => i.runtime?.running).length);
-            setInstalledOfficialPluginIds(
-              list.filter((i) => i.installed && i.trustLevel === "official").map((i) => i.pluginId),
-            );
-          }}
+          onEnvironmentChanged={handleEnvironmentChanged}
+          onCatalogSynced={handlePluginCatalogSynced}
         />
       )}
 
