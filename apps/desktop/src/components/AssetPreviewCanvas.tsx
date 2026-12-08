@@ -45,6 +45,8 @@ interface AssetPreviewCanvasProps {
   asset: AssetRecord;
   params?: Record<string, unknown>;
   playing?: boolean;
+  /** Render immediately on mount instead of waiting for IntersectionObserver (for above-the-fold cards). */
+  eager?: boolean;
   /** Manual progress override in [0, 1] (used when scrubbing inside the preview modal). */
   progressOverride?: number | null;
   /** Optional Before/After split position in [0, 1] for effect assets. */
@@ -1415,6 +1417,7 @@ export function AssetPreviewCanvas({
   asset,
   params,
   playing = false,
+  eager = false,
   progressOverride = null,
   splitCompare = null,
   width = 384,
@@ -1424,7 +1427,7 @@ export function AssetPreviewCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [geoReady, setGeoReady] = useState<boolean>(() => Boolean(cachedAsiaWaterPack));
   const [hasEnteredViewport, setHasEnteredViewport] = useState<boolean>(
-    () => typeof IntersectionObserver === "undefined" || playing || progressOverride !== null,
+    () => eager || typeof IntersectionObserver === "undefined" || playing || progressOverride !== null,
   );
 
   const needsGeoPack =

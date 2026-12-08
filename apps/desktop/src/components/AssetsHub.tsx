@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AssetKind, AssetRecord, AssetSource, RegistrySourceConfig } from "@mappie/schema";
+import {
+  BUILTIN_OFFICIAL_ASSETS,
+  DOWNLOADABLE_OFFICIAL_ASSETS,
+  type AssetKind,
+  type AssetRecord,
+  type AssetSource,
+  type RegistrySourceConfig,
+} from "@mappie/schema";
 import {
   Check,
   Copy,
@@ -84,12 +91,23 @@ const SOURCE_LABELS: Record<AssetSource, [string, string]> = {
   community: ["社区", "Community"],
 };
 
+const DEFAULT_INITIAL_ASSETS: AssetRecord[] = [
+  ...BUILTIN_OFFICIAL_ASSETS,
+  ...DOWNLOADABLE_OFFICIAL_ASSETS,
+];
+
+let cachedInstalledAssets: AssetRecord[] = DEFAULT_INITIAL_ASSETS;
+let cachedRemoteAssets: AssetRecord[] = [];
+let cachedRegistries: RegistrySourceConfig[] = [];
+let cachedRootDir = "~/.pie-aicut/assets";
+let hasAutoSyncedOfficial = false;
+
 export function AssetsHub() {
   const { t } = useI18n();
-  const [installedAssets, setInstalledAssets] = useState<AssetRecord[]>([]);
-  const [remoteAssets, setRemoteAssets] = useState<AssetRecord[]>([]);
-  const [registries, setRegistries] = useState<RegistrySourceConfig[]>([]);
-  const [rootDir, setRootDir] = useState("~/.pie-aicut/assets");
+  const [installedAssets, setInstalledAssets] = useState<AssetRecord[]>(() => cachedInstalledAssets);
+  const [remoteAssets, setRemoteAssets] = useState<AssetRecord[]>(() => cachedRemoteAssets);
+  const [registries, setRegistries] = useState<RegistrySourceConfig[]>(() => cachedRegistries);
+  const [rootDir, setRootDir] = useState(() => cachedRootDir);
 
   const [kindFilter, setKindFilter] = useState<"all" | "icons" | "sfx" | AssetKind>("all");
   const [sourceFilter, setSourceFilter] = useState<"all" | AssetSource>("all");
@@ -100,7 +118,7 @@ export function AssetsHub() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
   const [installingUris, setInstallingUris] = useState<string[]>([]);
-  const autoSyncedRef = useRef(false);
+  const autoSyncedRef = useRef(hasAutoSyncedOfficial);
 
   const [panelMode, setPanelMode] = useState<"none" | "registry" | "create">("none");
   const [hoveredUri, setHoveredUri] = useState<string | null>(null);
@@ -124,6 +142,9 @@ export function AssetsHub() {
       loadRegistries(),
       getAssetsRootDir(),
     ]);
+    cachedInstalledAssets = inst;
+    cachedRegistries = regs;
+    cachedRootDir = dir;
     setInstalledAssets(inst);
     setRegistries(regs);
     setRootDir(dir);
@@ -133,6 +154,7 @@ export function AssetsHub() {
     void refreshAll().then(async () => {
       if (autoSyncedRef.current) return;
       autoSyncedRef.current = true;
+      hasAutoSyncedOfficial = true;
       try {
         const regs = await loadRegistries();
         const enabledOfficial = regs.filter((r) => r.enabled && r.kind === "official");
@@ -144,7 +166,9 @@ export function AssetsHub() {
             const byUri = new Map<string, AssetRecord>();
             for (const p of prev) byUri.set(p.uri, p);
             for (const f of fetchedAll) byUri.set(f.uri, f);
-            return Array.from(byUri.values());
+            const next = Array.from(byUri.values());
+            cachedRemoteAssets = next;
+            return next;
           });
         }
       } catch {
@@ -154,12 +178,20 @@ export function AssetsHub() {
   }, [refreshAll]);
 
   const mergedAssets = useMemo(() => {
+    // Preserve stable built-in/installed insertion order so async remote registry sync
+    // never jumps downloadable cards from bottom to top and causes a visual flash.
     const map = new Map<string, AssetRecord>();
-    for (const r of remoteAssets) {
-      map.set(r.uri, r);
-    }
     for (const inst of installedAssets) {
       map.set(inst.uri, inst);
+    }
+    for (const r of remoteAssets) {
+      const existing = map.get(r.uri);
+      if (!existing) {
+        map.set(r.uri, r);
+      } else if (!existing.installed && !existing.builtin) {
+        // Update downloadable catalog metadata in-place without changing Map order
+        map.set(r.uri, { ...existing, ...r, installed: false, builtin: false });
+      }
     }
     return filterAssets(Array.from(map.values()), {
       kind: kindFilter === "all" || kindFilter === "icons" || kindFilter === "sfx" ? undefined : kindFilter,
@@ -187,6 +219,7 @@ export function AssetsHub() {
     if (!regId.trim() || !regName.trim() || !regUrl.trim()) return;
     try {
       const next = await addCommunityRegistry({ id: regId, name: regName, url: regUrl });
+      cachedRegistries = next;
       setRegistries(next);
       setRegId("");
       setRegName("");
@@ -203,7 +236,9 @@ export function AssetsHub() {
       const fetched = await fetchRemoteRegistryAssets(reg);
       setRemoteAssets((prev) => {
         const others = prev.filter((item) => item.registryId !== reg.id);
-        return [...fetched, ...others];
+        const next = [...fetched, ...others];
+        cachedRemoteAssets = next;
+        return next;
       });
       flashStatus(`已从「${reg.name}」同步 ${fetched.length} 项资产`);
     } catch (err) {
@@ -358,8 +393,14 @@ export function AssetsHub() {
                     {reg.kind !== "official" && (
                       <button
                         onClick={async () => {
-                          setRegistries(await removeCommunityRegistry(reg.id));
-                          setRemoteAssets((prev) => prev.filter((a) => a.registryId !== reg.id));
+                          const nextRegs = await removeCommunityRegistry(reg.id);
+                          cachedRegistries = nextRegs;
+                          setRegistries(nextRegs);
+                          setRemoteAssets((prev) => {
+                            const next = prev.filter((a) => a.registryId !== reg.id);
+                            cachedRemoteAssets = next;
+                            return next;
+                          });
                         }}
                         className="rounded-full p-1.5 text-[#8e918f] hover:bg-[#311817] hover:text-[#f28b82]"
                         title="移除此社区源"
@@ -528,7 +569,7 @@ export function AssetsHub() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {mergedAssets.map((item) => {
+            {mergedAssets.map((item, idx) => {
               const isHovered = hoveredUri === item.uri;
               return (
                 <div
@@ -561,6 +602,7 @@ export function AssetsHub() {
                     <AssetPreviewCanvas
                       asset={item}
                       playing={isHovered}
+                      eager={idx < 9}
                       width={384}
                       height={216}
                     />
