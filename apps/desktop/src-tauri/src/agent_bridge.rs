@@ -621,7 +621,7 @@ pub fn mcp_tools_schema() -> Value {
     json!([
         {
             "name": "studio_health",
-            "description": "Inspect Pie AICut live state, active project, aspect ratio, open review note count, label collision count, and runtime environment diagnostics (FFmpeg/FFprobe paths, encoders, render backend). Pass refresh=true after installing FFmpeg to re-probe without restarting Pie AICut.",
+            "description": "Inspect Pie AICut live state, active project, aspect ratio, open review note count, label collision count, and runtime environment diagnostics (FFmpeg/FFprobe paths, encoders, render backend, and built-in localAi readiness for Qwen2.5-VL visual indexing, whisper.cpp ASR, and Kokoro TTS with recommended MCP tools). Pass refresh=true after installing FFmpeg to re-probe without restarting Pie AICut.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1291,7 +1291,8 @@ where
                 "frontendReady": false,
                 "note": reply.error,
                 "environment": {
-                    "ffmpeg": crate::ffmpeg::probe_ffmpeg_sync(Some(refresh))
+                    "ffmpeg": crate::ffmpeg::probe_ffmpeg_sync(Some(refresh)),
+                    "localAi": summarize_local_ai_for_health(&crate::local_ai::build_status_in(&crate::assets::pie_home_dir()))
                 }
             }),
         );
@@ -1835,6 +1836,55 @@ fn rest_reply(reply: BridgeReply) -> HttpOut {
             json!({ "ok": false, "error": reply.error.unwrap_or_else(|| "Bridge error".into()) }),
         )
     }
+}
+
+fn summarize_local_ai_for_health(status: &crate::local_ai::LocalAiStatusDto) -> Value {
+    let vlm_installed: Vec<&str> = status
+        .vlm_models
+        .iter()
+        .filter(|m| m.installed)
+        .map(|m| m.id.as_str())
+        .collect();
+    let whisper_installed: Vec<&str> = status
+        .whisper_models
+        .iter()
+        .filter(|m| m.installed)
+        .map(|m| m.id.as_str())
+        .collect();
+    let tts_installed: Vec<&str> = status
+        .tts_models
+        .iter()
+        .filter(|m| m.installed)
+        .map(|m| m.id.as_str())
+        .collect();
+    json!({
+        "vlm": {
+            "ready": status.vlm_ready_for_scan,
+            "running": status.vlm_running,
+            "port": status.vlm_port,
+            "backendMode": status.config.backend_mode,
+            "activeModelId": status.config.active_vlm_model_id,
+            "runningModelId": status.vlm_running_model_id,
+            "installedModels": vlm_installed,
+            "recommendedTools": ["media_index_visual", "media_analyze_talking_head"]
+        },
+        "whisper": {
+            "ready": status.whisper_ready,
+            "runtimeAvailable": status.whisper_runtime_available,
+            "activeModelId": status.config.active_whisper_model_id,
+            "installedModels": whisper_installed,
+            "recommendedTools": ["media_transcribe", "media_analyze_talking_head"]
+        },
+        "tts": {
+            "ready": status.tts_ready,
+            "runtimeAvailable": status.tts_runtime_available,
+            "backendMode": status.config.tts_backend_mode,
+            "activeModelId": status.config.active_tts_model_id,
+            "activeVoiceId": status.config.active_tts_voice_id,
+            "installedModels": tts_installed,
+            "recommendedTools": ["tts_list_voices", "media_synthesize_voice"]
+        }
+    })
 }
 
 #[cfg(test)]

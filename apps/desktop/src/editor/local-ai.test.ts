@@ -10,6 +10,7 @@ import {
   notifyLocalAiChanged,
   recommendLocalAiPresetId,
   subscribeLocalAiChanged,
+  summarizeLocalAiForHealth,
   summarizeVisualWindows,
 } from "./local-ai";
 import { createEmptyReviewDoc } from "./review-notes";
@@ -279,6 +280,99 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
       speed: 1.1,
       modelId: "kokoro-v1.1-zh-int8",
       returnBase64: false,
+    });
+  });
+
+  it("summarizes localAi status cleanly for studio_health", () => {
+    expect(summarizeLocalAiForHealth(null)).toBeNull();
+    const summary = summarizeLocalAiForHealth({
+      config: {
+        backendMode: "builtin",
+        activeVlmModelId: "qwen2.5-vl-7b-q4",
+        activeWhisperModelId: "whisper-large-v3-turbo-q5",
+        mirrorMode: "hf-mirror",
+        idleUnloadSecs: 180,
+        gpuLayers: -1,
+        ttsBackendMode: "builtin",
+        activeTtsModelId: "kokoro-v1.1-zh-int8",
+        activeTtsVoiceId: "zf_001",
+        ttsSpeed: 1,
+      },
+      llamaServerAvailable: true,
+      vlmRunning: true,
+      vlmPort: 61016,
+      vlmRunningModelId: "qwen2.5-vl-7b-q4",
+      vlmReadyForScan: true,
+      vlmModels: [
+        {
+          id: "qwen2.5-vl-7b-q4",
+          category: "vlm",
+          name: "Qwen2.5-VL-7B Q4",
+          description: "",
+          repo: "",
+          license: "Apache-2.0",
+          quantization: "Q4_K_M",
+          approxBytes: 0,
+          recommended: true,
+          installed: true,
+          active: true,
+          localDir: "",
+          actualBytes: 0,
+        },
+      ],
+      whisperRuntimeAvailable: true,
+      whisperReady: false,
+      whisperModels: [],
+      ttsRuntimeAvailable: true,
+      ttsReady: true,
+      ttsModels: [
+        {
+          id: "kokoro-v1.1-zh-int8",
+          category: "tts",
+          name: "Kokoro",
+          description: "",
+          repo: "",
+          license: "Apache-2.0",
+          quantization: "int8",
+          approxBytes: 0,
+          recommended: true,
+          installed: true,
+          active: true,
+          localDir: "",
+          actualBytes: 0,
+        },
+      ],
+      ttsVoices: [],
+      storageDir: "",
+      diskUsageBytes: 0,
+    });
+    expect(summary).toEqual({
+      vlm: {
+        ready: true,
+        running: true,
+        port: 61016,
+        backendMode: "builtin",
+        activeModelId: "qwen2.5-vl-7b-q4",
+        runningModelId: "qwen2.5-vl-7b-q4",
+        installedModels: ["qwen2.5-vl-7b-q4"],
+        recommendedTools: ["media_index_visual", "media_analyze_talking_head"],
+      },
+      whisper: {
+        ready: false,
+        runtimeAvailable: true,
+        activeModelId: "whisper-large-v3-turbo-q5",
+        installedModels: [],
+        recommendedTools: ["media_transcribe", "media_analyze_talking_head"],
+      },
+      tts: {
+        ready: true,
+        runtimeAvailable: true,
+        backendMode: "builtin",
+        activeModelId: "kokoro-v1.1-zh-int8",
+        activeVoiceId: "zf_001",
+        installedModels: ["kokoro-v1.1-zh-int8"],
+        recommendedTools: ["tts_list_voices", "media_synthesize_voice"],
+      },
     });
   });
 });

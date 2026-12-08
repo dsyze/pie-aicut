@@ -15,12 +15,16 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 - 仓库源码文档：[docs/AGENT_API_CONTRACT.md](docs/AGENT_API_CONTRACT.md)、[docs/11-multimodal-agent-inspection.md](docs/11-multimodal-agent-inspection.md) 与 [docs/14-community-plugin-sdk.md](docs/14-community-plugin-sdk.md)
 
 ## 3. 工作目录归属与多模态处理流程
-1. **素材与工程留在你的工作目录**：直接用 `project_open_file(path)` 打开外部 `.mappie.json`，Pie AICut 绝不拷贝囤积项目媒体；剪辑实拍 MP4 前可先调 `media_probe(path)` 探测时长、宽高与音轨。
-2. **优先参考官方示例模板**：在编排视频结构、设计节奏或处理实拍/口播去 NG 流程时，如果你没有非常清晰的更好做法，优先调用 `assets_list(kind="template")` 或 `load_template` 参考官方预设示例模板（如实拍/口播去 NG 用 `template-talking-head`、数据解读用 `template-data-explainer`、课程录屏用 `template-course-tutorial` 等），再替换素材与文案。
-3. **读取待改意见**：调用 `review_list_notes(status="open")` / `GET /api/review/notes?status=open`。
-4. **按自身模态能力选择检视工具**：
+1. **先探环境再动手**：调用 `studio_health` / `GET /api/health` 查看当前工程、FFmpeg 编码器与内置本地 AI 状态（`environment.localAi`，含 **Qwen2.5-VL 视觉索引**、**whisper.cpp 语音转写**、**Kokoro 配音** 的就绪状态与推荐工具名）。
+2. **素材与工程留在你的工作目录**：直接用 `project_open_file(path)` 打开外部 `.mappie.json`，Pie AICut 绝不拷贝囤积项目媒体；剪辑实拍 MP4 前可先调 `media_probe(path)` 探测时长、宽高与音轨。
+3. **长原始素材 / 口播去 NG 优先用内置本地 AI 插件**：
+   - 若 `environment.localAi.vlm.ready` 为 `true`，**优先调用 `media_index_visual(path)`（`POST /api/media/visual-index`）或一站式 `media_analyze_talking_head(path)`（`POST /api/media/analyze-talking-head`）**，由本机内置 `Qwen2.5-VL (llama.cpp)` 完成 2×2 关键帧抽帧与结构化视觉打标（带磁盘缓存、极省 token），无需手动调 ffmpeg 抽帧硬看；
+   - 语音转写调 `media_transcribe(path)`，旁白配音调 `tts_list_voices` + `media_synthesize_voice`。
+4. **优先参考官方示例模板**：在编排视频结构、设计节奏或处理实拍/口播去 NG 流程时，如果你没有非常清晰的更好做法，优先调用 `assets_list(kind="template")` 或 `load_template` 参考官方预设示例模板（如实拍/口播去 NG 用 `template-talking-head`、数据解读用 `template-data-explainer`、课程录屏用 `template-course-tutorial` 等），再替换素材与文案。
+5. **读取待改意见**：调用 `review_list_notes(status="open")` / `GET /api/review/notes?status=open`。
+6. **按自身模态能力选择审片检视工具**：
    - 原生视频+音频模态：`render_preview_clip(startSec, endSec)` 审看轻量 H.264+AAC 短片；
    - 音频模态：`render_audio_clip(startSec, endSec)` 直接听混音 WAV；无音频模态调 `audio_qc_check` 获取响度/削波/哨音/静音结构化报告；
    - 图像模态：`render_frame_at(timeSec, noteId)`（自动叠红框）或 `render_strip(startSec, endSec, count)`（2–12 帧拼图）；
    - 无视觉 / 外挂工具：`layout_dump(timeSec)` 获取全量元素边界框与重叠 IoU，或传 `output="path"` 落盘到自动清理临时目录。
-5. **原子改片、待验回写与成片交付**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收；定稿后可直接调用 `project_export_video` + `export_status` 异步渲染带 EBU R128 混音的 H.264+AAC 成片 MP4 交付。
+7. **原子改片、待验回写与成片交付**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收；定稿后可直接调用 `project_export_video` + `export_status` 异步渲染带 EBU R128 混音的 H.264+AAC 成片 MP4 交付。

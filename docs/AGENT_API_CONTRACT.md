@@ -24,6 +24,7 @@
 
 | 你的能力模态 | 优先调用 | 说明 |
 |---|---|---|
+| **长原始素材 / 口播扫片（优先本地 Qwen2.5-VL）** | `media_index_visual`<br>`media_analyze_talking_head` | 先查 `studio_health` 中的 `environment.localAi.vlm.ready`；就绪时优先调用内置本地 `Qwen2.5-VL (llama.cpp)` 完成 2×2 关键帧抽帧与结构化视觉打标（带磁盘缓存、极省 token），无需手动 ffmpeg 抽帧硬看 |
 | **L3 原生视频+音频（如 Gemini）** | `render_preview_clip` | 导出 3–10s 轻量 H.264+AAC MP4（落盘自动清理临时目录），直接看运镜节奏、转场、音画同步 |
 | **音频原生听觉模态** | `render_audio_clip` | 切片混音 `[startSec, endSec]` 输出 WAV，直接听语速、停顿、BGM 平衡 |
 | **L1/L2 仅图像模态** | `render_frame_at`（单帧）<br>`render_strip`（2–12 帧拼图） | 单帧精确看布局与红框；多帧拼图看转场与运镜轨迹 |
@@ -36,7 +37,7 @@
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
 | — | `GET /api/contract`<br>`GET /llms.txt`<br>`GET /`（桌面端） | 无 | 本文档（`text/markdown; charset=utf-8`） |
-| `studio_health` | `GET /api/health`（支持 `?refresh=1`） | `refresh`（可选布尔值，装完 FFmpeg 后传 `true` / `?refresh=1` 可免重启强制重探） | 工程 ID/标题、场次数、总时长、播放头、画幅、待改备注数、碰撞数，以及 `environment` 运行环境诊断（FFmpeg/FFprobe 路径、编码器、渲染后端） |
+| `studio_health` | `GET /api/health`（支持 `?refresh=1`） | `refresh`（可选布尔值，装完 FFmpeg 后传 `true` / `?refresh=1` 可免重启强制重探） | 工程 ID/标题、场次数、总时长、播放头、画幅、待改备注数、碰撞数，以及 `environment` 运行环境诊断（FFmpeg/FFprobe 路径、编码器、渲染后端，以及 `localAi` 内置 Qwen2.5-VL / whisper.cpp / Kokoro 就绪状态与推荐工具） |
 | `project_open_file` | `POST /api/project/open` | `{ "path": "D:/videos/ep01/project.mappie.json" }` | 按路径直读外部工作目录工程并建立热重载关联（零媒体拷贝） |
 | `review_list_notes` | `GET /api/review/notes?status=open` | `status`: `"open" \| "resolved" \| "approved" \| "all"`（默认 `"open"`） | 审片备注数组（含时间码、场次、字幕摘要、`regionBox`、状态） |
 | `project_get_context` | `GET /api/project/context?t=10&sceneId=S01` | `timeSec`（REST `t`）或 `sceneId` | 场次配置、镜头关键帧、可见地名、路线、阵营与时间窗 |

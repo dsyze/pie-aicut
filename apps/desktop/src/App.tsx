@@ -65,7 +65,7 @@ import {
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
-import { notifyLocalAiChanged } from "./editor/local-ai";
+import { notifyLocalAiChanged, summarizeLocalAiForHealth } from "./editor/local-ai";
 import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
 import {
   buildMissingAssetsAiPrompt,
@@ -197,6 +197,7 @@ import {
   listenRecorderOpenPlugins,
   listenRecordingHandoff,
   loadXinhaiFromHost,
+  localAiGetStatus,
   localAiTtsListVoices,
   mediaAnalyzeTalkingHead,
   mediaIndexVisual,
@@ -1959,7 +1960,11 @@ export default function App() {
   const probeEnvironmentNow = useCallback(async (forceRefresh: boolean) => {
     setEnvRechecking(true);
     try {
-      const [ff, asr] = await Promise.all([probeFfmpeg(forceRefresh), probeAsr()]);
+      const [ff, asr, localAiStatus] = await Promise.all([
+        probeFfmpeg(forceRefresh),
+        probeAsr(),
+        localAiGetStatus().catch(() => null),
+      ]);
       ffmpegCapsRef.current = ff;
       setFfmpegCaps(ff);
       asrCapsRef.current = asr;
@@ -1988,6 +1993,7 @@ export default function App() {
         renderBackend: backend,
         ffmpeg: ff,
         asr,
+        localAi: summarizeLocalAiForHealth(localAiStatus),
         bridgeRunning: bridgeInfoRef.current?.running ?? true,
       };
     } finally {
@@ -2621,12 +2627,14 @@ export default function App() {
             return refreshEnvironment(force);
           }
           const backend = engineRef.current?.getStatus().backend ?? "webgpu";
+          const localAiStatus = await localAiGetStatus().catch(() => null);
           return {
             runtime: isTauriRuntime() ? "tauri-desktop" : "web-preview",
             platform: ffmpegCapsRef.current.platform ?? detectHostPlatform(),
             renderBackend: backend,
             ffmpeg: ffmpegCapsRef.current,
             asr: asrCapsRef.current,
+            localAi: summarizeLocalAiForHealth(localAiStatus),
             bridgeRunning: bridgeInfoRef.current?.running ?? true,
           };
         },

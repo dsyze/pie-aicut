@@ -1,4 +1,4 @@
-import type { VisualWindowTagDto } from "../tauri-bridge";
+import type { LocalAiStatusDto, VisualWindowTagDto } from "../tauri-bridge";
 
 /**
  * Download task key helpers matching `apps/desktop/src-tauri/src/downloads.rs`
@@ -230,6 +230,76 @@ export function formatHostHardwareBadge(hw?: HardwareRecommendInput | null): str
     if (ramGb > 0) parts.push(`${ramGb} GB RAM`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+export interface LocalAiHealthSummary {
+  vlm: {
+    ready: boolean;
+    running: boolean;
+    port: number | null;
+    backendMode: string;
+    activeModelId: string;
+    runningModelId: string | null;
+    installedModels: string[];
+    recommendedTools: string[];
+  };
+  whisper: {
+    ready: boolean;
+    runtimeAvailable: boolean;
+    activeModelId: string;
+    installedModels: string[];
+    recommendedTools: string[];
+  };
+  tts: {
+    ready: boolean;
+    runtimeAvailable: boolean;
+    backendMode: string;
+    activeModelId: string;
+    activeVoiceId: string;
+    installedModels: string[];
+    recommendedTools: string[];
+  };
+}
+
+/**
+ * Compact, Agent-friendly summary of built-in local AI readiness (Qwen2.5-VL,
+ * whisper.cpp, Kokoro TTS) included in `studio_health` / `GET /api/health` so
+ * external AI Agents immediately discover installed local models and their
+ * corresponding MCP/REST tools.
+ */
+export function summarizeLocalAiForHealth(
+  status: LocalAiStatusDto | null | undefined,
+): LocalAiHealthSummary | null {
+  if (!status) return null;
+  const cfg = status.config;
+  return {
+    vlm: {
+      ready: Boolean(status.vlmReadyForScan),
+      running: Boolean(status.vlmRunning),
+      port: status.vlmPort ?? null,
+      backendMode: cfg.backendMode || "builtin",
+      activeModelId: cfg.activeVlmModelId || "",
+      runningModelId: status.vlmRunningModelId ?? null,
+      installedModels: (status.vlmModels ?? []).filter((m) => m.installed).map((m) => m.id),
+      recommendedTools: ["media_index_visual", "media_analyze_talking_head"],
+    },
+    whisper: {
+      ready: Boolean(status.whisperReady),
+      runtimeAvailable: Boolean(status.whisperRuntimeAvailable),
+      activeModelId: cfg.activeWhisperModelId || "",
+      installedModels: (status.whisperModels ?? []).filter((m) => m.installed).map((m) => m.id),
+      recommendedTools: ["media_transcribe", "media_analyze_talking_head"],
+    },
+    tts: {
+      ready: Boolean(status.ttsReady),
+      runtimeAvailable: Boolean(status.ttsRuntimeAvailable),
+      backendMode: cfg.ttsBackendMode || "builtin",
+      activeModelId: cfg.activeTtsModelId || "",
+      activeVoiceId: cfg.activeTtsVoiceId || "",
+      installedModels: (status.ttsModels ?? []).filter((m) => m.installed).map((m) => m.id),
+      recommendedTools: ["tts_list_voices", "media_synthesize_voice"],
+    },
+  };
 }
 
 type LocalAiChangeListener = () => void;
