@@ -12,9 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Version comes from package.json "packageManager"; specifying it here too makes v4 fail
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -40,4 +39,7 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
       - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Install FFmpeg (media probe tests need it)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
       - run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
