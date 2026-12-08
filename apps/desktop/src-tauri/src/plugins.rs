@@ -1896,6 +1896,62 @@ fn probe_plugin_live_tools(plugin_id: &str, port: u16, token: &str) -> Vec<Plugi
     parse_agent_tools_from_value(plugin_id, &val, "live", true)
 }
 
+fn resolve_plugin_runtime_root(plugin_local_path: &Path, entry_path: &Path) -> PathBuf {
+    // On macOS, `.app` bundles place `Contents/Frameworks`, `Contents/PlugIns`, and
+    // `Contents/Resources/data` relative to `Contents/MacOS/<bin>` rather than the outer
+    // plugin install directory.
+    if let Some(macos_dir) = entry_path.parent() {
+        if macos_dir.file_name().and_then(|n| n.to_str()) == Some("MacOS") {
+            if let Some(contents_dir) = macos_dir.parent() {
+                if contents_dir.file_name().and_then(|n| n.to_str()) == Some("Contents") {
+                    return macos_dir.to_path_buf();
+                }
+            }
+        }
+    }
+    plugin_local_path.to_path_buf()
+}
+
+#[cfg(target_os = "macos")]
+fn prepare_macos_plugin_bundle(entry_path: &Path) {
+    let Some(macos_dir) = entry_path.parent() else {
+        return;
+    };
+    if macos_dir.file_name().and_then(|n| n.to_str()) != Some("MacOS") {
+        return;
+    }
+    let Some(contents_dir) = macos_dir.parent() else {
+        return;
+    };
+    if contents_dir.file_name().and_then(|n| n.to_str()) != Some("Contents") {
+        return;
+    }
+    if let Some(app_bundle_dir) = contents_dir.parent() {
+        let _ = Command::new("xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(app_bundle_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    // libobs `os_dlopen("libobs-metal")` on macOS resolves to `libobs-metal.so`
+    // when no extension is specified, while `.app/Contents/Frameworks` ships `.dylib`.
+    let frameworks_dir = contents_dir.join("Frameworks");
+    if frameworks_dir.is_dir() {
+        for stem in ["libobs-metal", "libobs-opengl"] {
+            let dylib_name = format!("{stem}.dylib");
+            let so_path = frameworks_dir.join(format!("{stem}.so"));
+            if frameworks_dir.join(&dylib_name).exists() && !so_path.exists() {
+                let _ = std::os::unix::fs::symlink(&dylib_name, &so_path);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn prepare_macos_plugin_bundle(_entry_path: &Path) {}
+
 pub fn start_plugin_blocking<R: tauri::Runtime>(
     app: Option<AppHandle<R>>,
     base_dir: &Path,
@@ -1932,8 +1988,9 @@ pub fn start_plugin_blocking<R: tauri::Runtime>(
     let token = generate_random_token_hex();
     let parent_pid = std::process::id();
     let bridge_file = base_dir.join("bridge.json");
-    let runtime_root = PathBuf::from(&plugin.local_path);
     let entry_path = PathBuf::from(&plugin.entrypoint_path);
+    prepare_macos_plugin_bundle(&entry_path);
+    let runtime_root = resolve_plugin_runtime_root(Path::new(&plugin.local_path), &entry_path);
     let runtime_hint = resolve_runtime_hint_from_manifest(&plugin.manifest);
 
     let mut cmd = build_plugin_command(&entry_path, runtime_hint.as_deref());
@@ -1952,7 +2009,7 @@ pub fn start_plugin_blocking<R: tauri::Runtime>(
         .current_dir(&runtime_root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
 
     #[cfg(target_os = "windows")]
     {
@@ -1966,6 +2023,39 @@ pub fn start_plugin_blocking<R: tauri::Runtime>(
         .map_err(|e| format!("启动插件进程 {plugin_id} 失败: {e}"))?;
     let pid = child.id();
 
+    let stderr_tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let tail_ref = Arc::clone(&stderr_tail);
+        let _ = thread::Builder::new()
+            .name(format!("pie-plugin-stderr-{plugin_id}"))
+            .spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    let trimmed = line.trim().to_string();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Ok(mut buf) = tail_ref.lock() {
+                        if buf.len() >= 24 {
+                            buf.remove(0);
+                        }
+                        buf.push(trimmed);
+                    }
+                }
+            });
+    }
+
+    let format_stderr_tail = || -> String {
+        let Ok(buf) = stderr_tail.lock() else {
+            return String::new();
+        };
+        if buf.is_empty() {
+            String::new()
+        } else {
+            format!("\nstderr: {}", buf.join(" | "))
+        }
+    };
+
     let health_url = format!("http://127.0.0.1:{port}/api/health");
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_millis(500))
@@ -1976,7 +2066,8 @@ pub fn start_plugin_blocking<R: tauri::Runtime>(
 
     while Instant::now() < deadline {
         if let Ok(Some(exit_st)) = child.try_wait() {
-            return Err(format!("插件进程启动后提前退出 ({exit_st})"));
+            thread::sleep(Duration::from_millis(40));
+            return Err(format!("插件进程启动后提前退出 ({exit_st}){}", format_stderr_tail()));
         }
         if let Ok(resp) = agent.get(&health_url).call() {
             if let Ok(txt) = resp.into_string() {
@@ -1992,7 +2083,10 @@ pub fn start_plugin_blocking<R: tauri::Runtime>(
     let Some(health_json) = ready_health else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(format!("等待插件 {plugin_id} 健康检查超时 (45s)"));
+        return Err(format!(
+            "等待插件 {plugin_id} 健康检查超时 (45s){}",
+            format_stderr_tail()
+        ));
     };
 
     let obs_version = health_json
