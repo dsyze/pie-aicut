@@ -10,7 +10,7 @@
 | 类型 | 数量 | 本批新增 |
 |---|---:|---|
 | `motion` 动效组件 | 8（共 12 个卡片模板） | `chapter-card` 章节过场 · `lower-third` 身份条 · `quote-highlight` 引文荧光笔 · `kpi-counter` 大数字 · `compare-split` 双栏对比 · `timeline-axis` 时间轴 · `line-chart` 折线趋势 |
-| `theme` 主题 | 6 | `theme-editorial-paper` 编辑室纸白 · `theme-documentary-noir` 纪录片暗金 · `theme-blackboard-math` 黑板学术蓝 · `theme-swiss-mono` 瑞士极简 |
+| `theme` 主题 | 12 | `theme-editorial-paper` 编辑室纸白 · `theme-documentary-noir` 纪录片暗金 · `theme-blackboard-math` 黑板学术蓝 · `theme-swiss-mono` 瑞士极简 · `theme-apple-keynote` Apple 发布会亮白 · `theme-apple-pro-dark` Apple Pro 暗黑 · `theme-linear-midnight` Linear 极客暗夜 · `theme-notion-warm` Notion 暖白笔记 · `theme-vox-journal` Vox 信息图杂志 · `theme-cyber-neon` 霓虹数据科技 |
 | `template` 工程模板 | 6 | 历史纪录片 · 财经数据解读 · 论文拆解 · 9:16 竖屏知识 |
 | `transition` 转场 | 10 | `transition-whip-pan` 甩镜 · `transition-slide-up` 上推（竖屏） · `transition-ink-wash` 水墨晕染 |
 | `effect` 特效 | 8 | `effect-paper-texture` 纸张纹理 · `effect-aurora-gradient` 极光渐变 · `effect-letterbox` 电影遮幅 |

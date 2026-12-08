@@ -126,7 +126,7 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 ```
 
 ### 官方预设速查（完整字段语义见 `assets_list` 中各资产 `description`）
-- **主题 (`project.theme`)**：`asset://official/theme-gemini-obsidian`、`theme-parchment-antique`、`theme-editorial-paper`（浅色）、`theme-documentary-noir`、`theme-blackboard-math`、`theme-swiss-mono`（浅色）。主题统一驱动动效卡、字幕、无地图画布底色与转场幕色；`themeOverrides` 可局部覆盖 `accent`、`radius`、`fontDisplay` 等令牌。
+- **主题 (`project.theme`，共 12 套)**：`asset://official/theme-gemini-obsidian`、`theme-parchment-antique`、`theme-editorial-paper`（浅色）、`theme-documentary-noir`、`theme-blackboard-math`、`theme-swiss-mono`（浅色）、`theme-apple-keynote`（浅色，Apple 发布会亮白）、`theme-apple-pro-dark`（Apple Pro 暗黑）、`theme-linear-midnight`（Linear 极客暗夜）、`theme-notion-warm`（浅色，Notion 暖白笔记）、`theme-vox-journal`（浅色，Vox 信息图杂志）、`theme-cyber-neon`（霓虹数据科技）。主题统一驱动动效卡、字幕、无地图画布底色与转场幕色；`themeOverrides` 可局部覆盖 `accent`、`radius`、`fontDisplay` 等令牌。
 - **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：
 
 | 创作场景 | 推荐官方示例模板 | 适用特点与内置范式 |

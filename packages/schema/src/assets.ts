@@ -585,6 +585,48 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "纯白底 + 黑色粗体无衬线 + 瑞士红 #e30613，零圆角零阴影的国际主义排版，适合竖屏知识与品牌短视频。",
       ["light", "swiss", "minimal", "vertical"],
     ),
+    official(
+      "theme",
+      "theme-apple-keynote",
+      "Apple 发布会亮白主题",
+      "浅灰白底 #f5f5f7 + 纯白大圆角卡片（22px）+ 柔和弥散阴影 + Apple 系统蓝 #0071e3，适合产品发布、软件录屏演示与科技评测。",
+      ["light", "apple", "keynote", "product", "tutorial", "clean"],
+    ),
+    official(
+      "theme",
+      "theme-apple-pro-dark",
+      "Apple Pro 暗黑主题",
+      "纯黑底 #000000 + 深钛灰卡片 #1d1d1f + 亮蓝 #2997ff / 极光紫点缀 + 大圆角高对比白字，适合 AI/硬件发布会与深色 IDE 代码演示。",
+      ["dark", "apple", "pro", "keynote", "tech", "code"],
+    ),
+    official(
+      "theme",
+      "theme-linear-midnight",
+      "Linear 极客暗夜主题",
+      "极暗底 #09090b + 1px 细高光描边 + 紫蓝微光（#818cf8 / #c084fc），适合开发者工具、SaaS 录屏与系统架构讲解。",
+      ["dark", "linear", "saas", "developer", "modern", "tech"],
+    ),
+    official(
+      "theme",
+      "theme-notion-warm",
+      "Notion 暖白笔记主题",
+      "暖白底 #fbfbfa + 柔和暖灰卡片 #f3f2ee + 珊瑚红与淡黄荧光笔标记，适合知识口播、读书笔记与方法论分享。",
+      ["light", "notion", "notes", "knowledge", "warm", "talking-head"],
+    ),
+    official(
+      "theme",
+      "theme-vox-journal",
+      "Vox 信息图杂志主题",
+      "暖米报刊底 #f7f4eb + 炭黑超粗标题 + 标志性亮黄 #f4d03f 荧光笔与硬朗小圆角，适合科普、商业故事与数据新闻。",
+      ["light", "vox", "journal", "explainer", "infographic", "data"],
+    ),
+    official(
+      "theme",
+      "theme-cyber-neon",
+      "霓虹数据科技主题",
+      "深靛底 #070b18 + 霓虹青 #00f0ff / 玫红 #ff2e93 高饱和对比，适合短视频开场钩子、性能跑分对比与 AI 热点快讯。",
+      ["dark", "cyber", "neon", "benchmark", "shorts", "ai"],
+    ),
 
     // Templates
     official(

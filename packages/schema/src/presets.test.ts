@@ -35,11 +35,11 @@ describe("official presets wave 1 — catalog integrity", () => {
     const count = (kind: string) => BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === kind).length;
     expect(count("transition")).toBe(10);
     expect(count("effect")).toBe(10);
-    expect(count("theme")).toBe(6);
+    expect(count("theme")).toBe(12);
     expect(count("template")).toBe(8);
     expect(count("motion")).toBe(20);
     expect(count("media")).toBe(2);
-    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(57);
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(63);
   });
 
   it("maps every editorial motion template (wave 1 + wave 2) to a motion asset via `entry`", () => {
@@ -122,6 +122,13 @@ describe("theme token resolution", () => {
   it("accepts versioned URIs and bare ids", () => {
     expect(resolveThemeTokens("asset://official/theme-swiss-mono@1.0.0").id).toBe("theme-swiss-mono");
     expect(resolveThemeTokens("theme-editorial-paper").mode).toBe("light");
+    expect(resolveThemeTokens("asset://official/theme-apple-keynote").mode).toBe("light");
+    expect(resolveThemeTokens("asset://official/theme-apple-keynote").accent).toBe("#0071e3");
+    expect(resolveThemeTokens("theme-apple-pro-dark").mode).toBe("dark");
+    expect(resolveThemeTokens("theme-linear-midnight").mode).toBe("dark");
+    expect(resolveThemeTokens("theme-notion-warm").mode).toBe("light");
+    expect(resolveThemeTokens("theme-vox-journal").mode).toBe("light");
+    expect(resolveThemeTokens("theme-cyber-neon").mode).toBe("dark");
   });
 
   it("applies type-safe overrides and ignores unknown keys", () => {
