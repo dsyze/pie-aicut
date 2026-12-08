@@ -44,7 +44,13 @@ fn proxy_cache_dir() -> PathBuf {
 
 /// Generate (or reuse cached) 720p keyframe-dense (`-g 15`) proxy MP4 for smooth timeline scrubbing.
 #[tauri::command]
-pub fn ensure_video_proxy(source_path: String) -> Result<ProxyResult, String> {
+pub async fn ensure_video_proxy(source_path: String) -> Result<ProxyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || ensure_video_proxy_sync(source_path))
+        .await
+        .map_err(|e| format!("ensure_video_proxy task failed: {e}"))?
+}
+
+fn ensure_video_proxy_sync(source_path: String) -> Result<ProxyResult, String> {
     let src = Path::new(&source_path);
     if !src.is_file() {
         return Err(format!("Video file not found: {source_path}"));

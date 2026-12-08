@@ -260,6 +260,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
   const [playing, setPlaying] = useState<boolean>(
     asset.kind === "transition" || asset.kind === "motion" || asset.kind === "effect",
   );
+  const [liveProgress, setLiveProgress] = useState<number>(0);
   const [manualProgress, setManualProgress] = useState<number | null>(null);
   const [compareEnabled, setCompareEnabled] = useState<boolean>(asset.kind === "effect");
   const [splitPos, setSplitPos] = useState<number>(0.45);
@@ -268,6 +269,7 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
   useEffect(() => {
     setParams(buildInitialParams(asset));
     setPlaying(asset.kind === "transition" || asset.kind === "motion" || asset.kind === "effect");
+    setLiveProgress(0);
     setManualProgress(null);
     setCompareEnabled(asset.kind === "effect");
     setSplitPos(0.45);
@@ -297,6 +299,12 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
       setCopiedField(null);
     }
   };
+
+  const hasInteractiveTimeline =
+    asset.kind === "transition" ||
+    asset.kind === "motion" ||
+    asset.kind === "effect" ||
+    (asset.kind === "template" && asset.id !== "template-blank-canvas");
 
   const updateParam = (key: string, val: unknown) => {
     setParams((prev) => ({ ...prev, [key]: val }));
@@ -344,21 +352,28 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
               <AssetPreviewCanvas
                 asset={asset}
                 params={params}
-                playing={playing && manualProgress === null}
-                progressOverride={manualProgress}
+                playing={hasInteractiveTimeline && playing && manualProgress === null}
+                progressOverride={hasInteractiveTimeline ? manualProgress : null}
+                onProgressChange={hasInteractiveTimeline ? setLiveProgress : undefined}
                 splitCompare={asset.kind === "effect" && compareEnabled ? splitPos : null}
                 width={720}
                 height={405}
               />
             </div>
 
-            {/* Playback & Scrub Controls */}
-            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/[0.06] bg-[#131314] px-4 py-2.5 text-xs">
+            {/* Playback & Scrub Controls (only for animated/time-based assets) */}
+            {hasInteractiveTimeline && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/[0.06] bg-[#131314] px-4 py-2.5 text-xs">
               <button
                 data-testid="btn-preview-play-toggle"
                 onClick={() => {
-                  setManualProgress(null);
-                  setPlaying((p) => !p);
+                  if (playing && manualProgress === null) {
+                    setPlaying(false);
+                    setManualProgress(liveProgress);
+                  } else {
+                    setManualProgress(null);
+                    setPlaying(true);
+                  }
                 }}
                 className="flex items-center gap-1.5 rounded-full bg-[#282a2c] px-3 py-1.5 font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
               >
@@ -380,15 +395,17 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
                   min={0}
                   max={1}
                   step={0.01}
-                  value={manualProgress ?? 0.5}
+                  value={manualProgress ?? liveProgress}
                   onChange={(e) => {
+                    const next = Number(e.target.value);
                     setPlaying(false);
-                    setManualProgress(Number(e.target.value));
+                    setLiveProgress(next);
+                    setManualProgress(next);
                   }}
                   className="h-1.5 flex-1 cursor-pointer accent-[#a8c7fa]"
                 />
                 <span className="w-9 text-right font-mono text-[11px] text-[#9aa0a6]">
-                  {Math.round((manualProgress ?? 0.5) * 100)}%
+                  {Math.round((manualProgress ?? liveProgress) * 100)}%
                 </span>
               </div>
 
@@ -418,7 +435,8 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
                   )}
                 </div>
               )}
-            </div>
+              </div>
+            )}
 
             {asset.kind === "media" && asset.id.startsWith("bgm-") && (
               <div className="flex flex-col gap-2 rounded-2xl border border-white/[0.06] bg-[#131314] px-4 py-3">

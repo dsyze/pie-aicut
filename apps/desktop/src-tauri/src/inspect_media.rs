@@ -262,7 +262,19 @@ pub fn write_silent_wav(path: &Path, duration_sec: f64, sample_rate: u32) -> Res
 }
 
 #[tauri::command]
-pub fn inspect_write_scratch_base64(
+pub async fn inspect_write_scratch_base64(
+    prefix: String,
+    ext: String,
+    base64_data: String,
+) -> Result<ScratchFileResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        inspect_write_scratch_base64_sync(prefix, ext, base64_data)
+    })
+    .await
+    .map_err(|e| format!("inspect_write_scratch_base64 task failed: {e}"))?
+}
+
+fn inspect_write_scratch_base64_sync(
     prefix: String,
     ext: String,
     base64_data: String,
@@ -569,13 +581,30 @@ fn resolve_inspect_file_ref(raw: &str) -> String {
 }
 
 #[tauri::command]
-pub fn inspect_probe_media(path: String) -> Result<MediaProbeResult, String> {
-    let resolved = resolve_inspect_file_ref(&path);
-    probe_media_path(&resolved)
+pub async fn inspect_probe_media(path: String) -> Result<MediaProbeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = resolve_inspect_file_ref(&path);
+        probe_media_path(&resolved)
+    })
+    .await
+    .map_err(|e| format!("inspect_probe_media task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn inspect_render_audio_clip(
+pub async fn inspect_render_audio_clip(
+    tracks: Vec<AudioSliceTrack>,
+    start_sec: f64,
+    end_sec: f64,
+    sample_rate: Option<u32>,
+) -> Result<InspectAudioClipResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        inspect_render_audio_clip_sync(tracks, start_sec, end_sec, sample_rate)
+    })
+    .await
+    .map_err(|e| format!("inspect_render_audio_clip task failed: {e}"))?
+}
+
+fn inspect_render_audio_clip_sync(
     mut tracks: Vec<AudioSliceTrack>,
     start_sec: f64,
     end_sec: f64,
@@ -728,7 +757,21 @@ pub fn inspect_render_audio_clip(
 }
 
 #[tauri::command]
-pub fn inspect_encode_preview_clip(
+pub async fn inspect_encode_preview_clip(
+    width: u32,
+    height: u32,
+    fps: u32,
+    frames_base64: Vec<String>,
+    audio_wav_path: Option<String>,
+) -> Result<InspectVideoClipResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        inspect_encode_preview_clip_sync(width, height, fps, frames_base64, audio_wav_path)
+    })
+    .await
+    .map_err(|e| format!("inspect_encode_preview_clip task failed: {e}"))?
+}
+
+fn inspect_encode_preview_clip_sync(
     width: u32,
     height: u32,
     fps: u32,
@@ -848,7 +891,13 @@ pub fn inspect_encode_preview_clip(
 }
 
 #[tauri::command]
-pub fn inspect_audio_tracks_qc(mut tracks: Vec<AudioSliceTrack>) -> Result<Vec<TrackAudioQcResult>, String> {
+pub async fn inspect_audio_tracks_qc(tracks: Vec<AudioSliceTrack>) -> Result<Vec<TrackAudioQcResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_audio_tracks_qc_sync(tracks))
+        .await
+        .map_err(|e| format!("inspect_audio_tracks_qc task failed: {e}"))?
+}
+
+fn inspect_audio_tracks_qc_sync(mut tracks: Vec<AudioSliceTrack>) -> Result<Vec<TrackAudioQcResult>, String> {
     for tr in &mut tracks {
         tr.file = resolve_inspect_file_ref(&tr.file);
     }
@@ -1057,7 +1106,7 @@ mod tests {
         assert!(probed_silent.has_video);
         assert!(!probed_silent.has_audio);
 
-        let sliced = inspect_render_audio_clip(
+        let sliced = inspect_render_audio_clip_sync(
             vec![
                 AudioSliceTrack {
                     id: "video:S01:vc_silent".into(),

@@ -547,7 +547,13 @@ fn resolve_audio_file_ref(raw: &str) -> String {
 }
 
 #[tauri::command]
-pub fn mix_audio_and_mux(mut config: AudioMixConfig) -> Result<AudioMixResult, String> {
+pub async fn mix_audio_and_mux(config: AudioMixConfig) -> Result<AudioMixResult, String> {
+    tauri::async_runtime::spawn_blocking(move || mix_audio_and_mux_sync(config))
+        .await
+        .map_err(|e| format!("mix_audio_and_mux task failed: {e}"))?
+}
+
+fn mix_audio_and_mux_sync(mut config: AudioMixConfig) -> Result<AudioMixResult, String> {
     if !std::path::Path::new(&config.video_path).exists() {
         return Err(format!("Video file not found: {}", config.video_path));
     }

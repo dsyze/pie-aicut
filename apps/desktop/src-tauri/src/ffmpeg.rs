@@ -390,7 +390,13 @@ fn verify_encoder_runtime(bin: &PathBuf, encoder: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn probe_ffmpeg(refresh: Option<bool>) -> FfmpegCapabilities {
+pub async fn probe_ffmpeg(refresh: Option<bool>) -> Result<FfmpegCapabilities, String> {
+    tauri::async_runtime::spawn_blocking(move || probe_ffmpeg_sync(refresh))
+        .await
+        .map_err(|e| format!("probe_ffmpeg task failed: {e}"))
+}
+
+pub fn probe_ffmpeg_sync(refresh: Option<bool>) -> FfmpegCapabilities {
     let force_refresh = refresh.unwrap_or(false);
     if force_refresh {
         clear_ffmpeg_cache();
@@ -501,7 +507,7 @@ mod tests {
 
     #[test]
     fn probe_ffmpeg_returns_valid_preferred_encoder_when_installed() {
-        let caps = probe_ffmpeg(Some(true));
+        let caps = probe_ffmpeg_sync(Some(true));
         assert!(!caps.platform.is_empty());
         assert!(!caps.candidate_dirs.is_empty());
         if caps.available {

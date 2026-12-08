@@ -668,25 +668,31 @@ pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
 }
 
 #[tauri::command]
-pub fn probe_asr() -> AsrCapabilities {
-    probe_asr_capabilities_impl()
+pub async fn probe_asr() -> Result<AsrCapabilities, String> {
+    tauri::async_runtime::spawn_blocking(probe_asr_capabilities_impl)
+        .await
+        .map_err(|e| format!("probe_asr task failed: {e}"))
 }
 
 #[tauri::command]
-pub fn transcribe_media(
+pub async fn transcribe_media(
     path: String,
     subtitle_path: Option<String>,
     language: Option<String>,
     model: Option<String>,
     force_transcribe: Option<bool>,
 ) -> Result<TranscribeResult, String> {
-    transcribe_media_impl(TranscribeOptions {
-        path,
-        subtitle_path,
-        language,
-        model,
-        force_transcribe,
+    tauri::async_runtime::spawn_blocking(move || {
+        transcribe_media_impl(TranscribeOptions {
+            path,
+            subtitle_path,
+            language,
+            model,
+            force_transcribe,
+        })
     })
+    .await
+    .map_err(|e| format!("transcribe_media task failed: {e}"))?
 }
 
 #[cfg(test)]

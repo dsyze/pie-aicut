@@ -1647,7 +1647,7 @@ export default function App() {
     if (isTauriRuntime()) {
       let unlisten: (() => void) | null = null;
       void (async () => {
-        unlisten = await listenBridgeRequests(async (req) => {
+        const fn = await listenBridgeRequests(async (req) => {
           const res = await runCommand(req.command, req.params ?? {});
           await respondToBridgeRequest({
             requestId: req.requestId,
@@ -1656,6 +1656,11 @@ export default function App() {
             error: res.ok ? undefined : res.error,
           });
         });
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
         const info = await getBridgeInfo();
         if (!disposed && info) {
           bridgeInfoRef.current = info;

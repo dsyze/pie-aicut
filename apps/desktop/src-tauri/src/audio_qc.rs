@@ -302,19 +302,22 @@ pub(crate) fn decode_audio_to_mono_pcm(path: &str) -> Result<(Vec<f32>, u32), St
 }
 
 #[tauri::command]
-pub fn analyze_audio_qc(path: String) -> Result<AudioQcReport, String> {
-    let (mono, sample_rate) = decode_audio_to_mono_pcm(&path)?;
-    let duration_sec = mono.len() as f64 / sample_rate as f64;
-    let whistles = detect_whistles_in_pcm(&mono, sample_rate);
-    Ok(AudioQcReport {
-        duration_sec,
-        sample_rate,
-        whistles,
+pub async fn analyze_audio_qc(path: String) -> Result<AudioQcReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (mono, sample_rate) = decode_audio_to_mono_pcm(&path)?;
+        let duration_sec = mono.len() as f64 / sample_rate as f64;
+        let whistles = detect_whistles_in_pcm(&mono, sample_rate);
+        Ok(AudioQcReport {
+            duration_sec,
+            sample_rate,
+            whistles,
+        })
     })
+    .await
+    .map_err(|e| format!("analyze_audio_qc task failed: {e}"))?
 }
 
-#[tauri::command]
-pub fn detect_audio_silences(
+fn detect_audio_silences_sync(
     path: String,
     threshold_db: Option<f64>,
     min_silence_sec: Option<f64>,
@@ -345,6 +348,20 @@ pub fn detect_audio_silences(
         kept_speech_sec: (kept_speech_sec * 100.0).round() / 100.0,
         trim_ratio: (trim_ratio * 1000.0).round() / 1000.0,
     })
+}
+
+#[tauri::command]
+pub async fn detect_audio_silences(
+    path: String,
+    threshold_db: Option<f64>,
+    min_silence_sec: Option<f64>,
+    keep_padding_sec: Option<f64>,
+) -> Result<SilenceReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        detect_audio_silences_sync(path, threshold_db, min_silence_sec, keep_padding_sec)
+    })
+    .await
+    .map_err(|e| format!("detect_audio_silences task failed: {e}"))?
 }
 
 #[cfg(test)]

@@ -49,6 +49,8 @@ interface AssetPreviewCanvasProps {
   eager?: boolean;
   /** Manual progress override in [0, 1] (used when scrubbing inside the preview modal). */
   progressOverride?: number | null;
+  /** Optional callback receiving live playback progress in [0, 1] while `playing` is true. */
+  onProgressChange?: (progress: number) => void;
   /** Optional Before/After split position in [0, 1] for effect assets. */
   splitCompare?: number | null;
   width?: number;
@@ -1419,12 +1421,15 @@ export function AssetPreviewCanvas({
   playing = false,
   eager = false,
   progressOverride = null,
+  onProgressChange,
   splitCompare = null,
   width = 384,
   height = 216,
   className = "",
 }: AssetPreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const onProgressChangeRef = useRef(onProgressChange);
+  onProgressChangeRef.current = onProgressChange;
   const [geoReady, setGeoReady] = useState<boolean>(() => Boolean(cachedAsiaWaterPack));
   const [hasEnteredViewport, setHasEnteredViewport] = useState<boolean>(
     () => eager || typeof IntersectionObserver === "undefined" || playing || progressOverride !== null,
@@ -1510,11 +1515,16 @@ export function AssetPreviewCanvas({
     let rafId = 0;
     const t0 = performance.now();
     const cycleMs = asset.kind === "transition" ? 1800 : 2800;
+    let lastReportMs = 0;
 
     const tick = (now: number) => {
       const elapsedSec = (now - t0) / 1000;
       const p = ((now - t0) % cycleMs) / cycleMs;
       renderAssetFrame(ctx, width, height, asset, mergedParams, p, elapsedSec, splitCompare);
+      if (onProgressChangeRef.current && now - lastReportMs >= 32) {
+        lastReportMs = now;
+        onProgressChangeRef.current(p);
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);

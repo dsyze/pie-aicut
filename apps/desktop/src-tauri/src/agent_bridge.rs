@@ -1031,7 +1031,7 @@ where
                 "frontendReady": false,
                 "note": reply.error,
                 "environment": {
-                    "ffmpeg": crate::ffmpeg::probe_ffmpeg(Some(refresh))
+                    "ffmpeg": crate::ffmpeg::probe_ffmpeg_sync(Some(refresh))
                 }
             }),
         );

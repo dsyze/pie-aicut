@@ -1,4 +1,4 @@
-use crate::ffmpeg::{ffmpeg_command, probe_ffmpeg};
+use crate::ffmpeg::{ffmpeg_command, probe_ffmpeg_sync};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -79,9 +79,8 @@ fn encoder_args(encoder: &str, width: u32, height: u32) -> Vec<&'static str> {
     }
 }
 
-#[tauri::command]
-pub fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, String> {
-    let caps = probe_ffmpeg(None);
+fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> {
+    let caps = probe_ffmpeg_sync(None);
     if !caps.available {
         return Err(caps
             .install_hint
@@ -267,7 +266,13 @@ pub fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, String> {
 }
 
 #[tauri::command]
-pub fn export_finish() -> Result<ExportResult, String> {
+pub async fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || export_start_sync(config))
+        .await
+        .map_err(|e| format!("export_start task failed: {e}"))?
+}
+
+fn export_finish_sync() -> Result<ExportResult, String> {
     let mut guard = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
     let active = guard.take().ok_or("No active export")?;
     active.cancel.store(true, Ordering::Relaxed);
@@ -288,6 +293,13 @@ pub fn export_finish() -> Result<ExportResult, String> {
         out_path: active.out_path,
         frames_written: active.frames_written.load(Ordering::Relaxed),
     })
+}
+
+#[tauri::command]
+pub async fn export_finish() -> Result<ExportResult, String> {
+    tauri::async_runtime::spawn_blocking(export_finish_sync)
+        .await
+        .map_err(|e| format!("export_finish task failed: {e}"))?
 }
 
 #[tauri::command]
