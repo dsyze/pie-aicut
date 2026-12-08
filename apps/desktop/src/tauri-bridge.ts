@@ -62,6 +62,82 @@ export interface HubRuntimeInfoDto {
   apiBaseOverride?: string | null;
 }
 
+export interface AppUpdateProgressEventDto {
+  phase: "checking" | "downloading" | "verifying" | "installing" | "ready" | "up-to-date" | "error" | string;
+  version?: string | null;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+  message?: string | null;
+  usingFallback: boolean;
+}
+
+export interface UpdaterCheckResultDto {
+  available: boolean;
+  currentVersion: string;
+  version?: string | null;
+  notes?: string | null;
+  downloadUrl?: string | null;
+  pubDate?: string | null;
+}
+
+export interface UpdaterInstallResultDto {
+  installed: boolean;
+  currentVersion: string;
+  targetVersion?: string | null;
+  willRestart: boolean;
+  usedFallback: boolean;
+  message: string;
+}
+
+export async function checkNativeAppUpdate(options?: {
+  channel?: string;
+  lang?: string;
+  bucket?: number;
+  preferPrimary?: boolean;
+}): Promise<UpdaterCheckResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("应用内检查更新仅支持 Tauri 桌面端");
+  }
+  return invoke<UpdaterCheckResultDto>("updater_check", {
+    channel: options?.channel ?? null,
+    lang: options?.lang ?? null,
+    bucket: options?.bucket ?? null,
+    preferPrimary: options?.preferPrimary ?? null,
+  });
+}
+
+export async function installNativeAppUpdate(options?: {
+  channel?: string;
+  lang?: string;
+  bucket?: number;
+  autoRestart?: boolean;
+}): Promise<UpdaterInstallResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("应用内一键升级仅支持 Tauri 桌面端");
+  }
+  return invoke<UpdaterInstallResultDto>("updater_install_and_restart", {
+    channel: options?.channel ?? null,
+    lang: options?.lang ?? null,
+    bucket: options?.bucket ?? null,
+    autoRestart: options?.autoRestart ?? true,
+  });
+}
+
+export async function restartAppAfterUpdate(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("updater_restart");
+}
+
+export async function listenAppUpdateProgress(
+  handler: (payload: AppUpdateProgressEventDto) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<AppUpdateProgressEventDto>("pie-aicut://app-update-progress", (e) => {
+    if (e.payload) handler(e.payload);
+  });
+}
+
 function normalizeHubOs(raw: string | undefined): HostPlatform {
   const low = (raw ?? "").toLowerCase();
   if (low === "macos" || low === "darwin" || low === "osx" || low === "mac") return "macos";

@@ -42,7 +42,26 @@ DEFAULT_REPO = "dsyze/pie-aicut"
 DEFAULT_HUB_URL = "https://api.deskfamiliar.com"
 DEFAULT_TAURI_CONF = Path("apps/desktop/src-tauri/tauri.conf.json")
 
-# Priority order per Hub target triple (matches UpdateService.toTargetTriple)
+# Prefer updater-signed artifacts when `.sig` is present; otherwise fall back to primary installers.
+TARGET_SIGNED_PATTERNS: dict[str, list[tuple[str, ...]]] = {
+    "windows-x86_64": [
+        ("nsis", "*-setup.exe"),
+        ("nsis", "*.exe"),
+        ("msi", "*.msi"),
+    ],
+    "darwin-aarch64": [
+        ("macos", "*.app.tar.gz"),
+    ],
+    "darwin-x86_64": [
+        ("macos", "*.app.tar.gz"),
+    ],
+    "linux-x86_64": [
+        ("appimage", "*.AppImage"),
+        ("deb", "*.deb"),
+    ],
+}
+
+# Fallback priority order when no `.sig` updater signature file is present
 TARGET_PATTERNS: dict[str, list[tuple[str, ...]]] = {
     "windows-x86_64": [
         ("nsis", "*-setup.exe"),
@@ -87,28 +106,40 @@ def github_release_asset_name(filename: str) -> str:
     return re.sub(r"\s+", ".", filename.strip())
 
 
-def find_primary_installer(bundle_dir: Path, target: str) -> Path:
-    patterns = TARGET_PATTERNS.get(target)
-    if not patterns:
-        raise RuntimeError(f"Unsupported Hub target triple: {target}")
+def _find_matching_bundle(bundle_dir: Path, patterns: list[tuple[str, ...]], require_sig: bool) -> Path | None:
+    def has_sig(p: Path) -> bool:
+        return (not require_sig) or Path(str(p) + ".sig").is_file()
+
     for subdir, glob_pat in patterns:
         search_root = bundle_dir / subdir
         if not search_root.is_dir():
             continue
         matches = sorted(
             p for p in search_root.glob(glob_pat)
-            if p.is_file() and not p.name.endswith(".sig")
+            if p.is_file() and not p.name.endswith(".sig") and has_sig(p)
         )
         if matches:
             return matches[0]
-    # Fallback recursive search if tauri layout differs
     for _, glob_pat in patterns:
         matches = sorted(
             p for p in bundle_dir.rglob(glob_pat)
-            if p.is_file() and not p.name.endswith(".sig")
+            if p.is_file() and not p.name.endswith(".sig") and has_sig(p)
         )
         if matches:
             return matches[0]
+    return None
+
+
+def find_primary_installer(bundle_dir: Path, target: str) -> Path:
+    if target not in TARGET_PATTERNS:
+        raise RuntimeError(f"Unsupported Hub target triple: {target}")
+    signed_patterns = TARGET_SIGNED_PATTERNS.get(target, [])
+    signed = _find_matching_bundle(bundle_dir, signed_patterns, require_sig=True)
+    if signed is not None:
+        return signed
+    unsigned = _find_matching_bundle(bundle_dir, TARGET_PATTERNS[target], require_sig=False)
+    if unsigned is not None:
+        return unsigned
     raise RuntimeError(f"No installer found for {target} under {bundle_dir}")
 
 
@@ -177,6 +208,74 @@ def post_hub_draft(hub_url: str, app_id: str, ci_token: str, payload: dict[str, 
         raise RuntimeError(f"Hub CI sync failed: HTTP {exc.code} {endpoint}: {err_body}") from exc
 
 
+def fetch_github_release_assets(repo: str, tag: str, github_token: str) -> list[dict[str, Any]]:
+    if not github_token:
+        return []
+    url = f"https://api.github.com/repos/{repo}/releases?per_page=20"
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {github_token}",
+            "User-Agent": "pie-aicut-release-sync/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            releases = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(releases, list):
+            return []
+        for rel in releases:
+            if rel.get("tag_name") == tag:
+                assets = rel.get("assets", [])
+                return assets if isinstance(assets, list) else []
+    except Exception as exc:
+        print(f"[sync] WARN: Failed to query GitHub release assets for {tag}: {exc}")
+    return []
+
+
+def resolve_exact_github_asset_url(
+    target: str,
+    raw: dict[str, Any],
+    gh_assets: list[dict[str, Any]],
+) -> tuple[str, str | None]:
+    primary_url = raw["primary_url"]
+    mirror_url = raw.get("mirror_url")
+    file_size = raw.get("file_size")
+    filename = str(raw.get("filename") or "")
+    if not gh_assets or not file_size:
+        return primary_url, mirror_url
+
+    candidates = [
+        a for a in gh_assets
+        if a.get("size") == file_size and not str(a.get("name", "")).endswith(".sig")
+    ]
+    if not candidates:
+        return primary_url, mirror_url
+
+    if len(candidates) > 1:
+        arch_hint = "aarch64" if "aarch64" in target else "x64" if "x86_64" in target else ""
+        ext_hint = ".app.tar.gz" if filename.endswith(".app.tar.gz") else Path(filename).suffix
+        hinted = [
+            a for a in candidates
+            if (not arch_hint or arch_hint in str(a.get("name", "")).lower() or target in str(a.get("name", "")).lower())
+            and (not ext_hint or str(a.get("name", "")).endswith(ext_hint))
+        ]
+        if hinted:
+            candidates = hinted
+
+    best = candidates[0]
+    exact_url = best.get("browser_download_url")
+    exact_name = best.get("name")
+    if isinstance(exact_url, str) and exact_url.startswith("https://"):
+        primary_url = exact_url
+        if isinstance(mirror_url, str) and "/" in mirror_url and isinstance(exact_name, str) and exact_name:
+            mirror_prefix = mirror_url.rsplit("/", 1)[0]
+            mirror_url = f"{mirror_prefix}/{urllib.parse.quote(exact_name)}"
+    return primary_url, mirror_url
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
     version = (args.version or read_tauri_version(Path(args.tauri_conf))).lstrip("vV")
     tag = args.tag or f"v{version}"
@@ -186,6 +285,9 @@ def cmd_sync(args: argparse.Namespace) -> int:
     if not meta_files:
         raise RuntimeError(f"No artifact metadata JSON files found under {meta_dir}")
 
+    github_token = (getattr(args, "github_token", "") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    gh_assets = fetch_github_release_assets(args.repo, tag, github_token) if github_token else []
+
     artifacts: list[dict[str, Any]] = []
     seen_targets: set[str] = set()
     for mf in meta_files:
@@ -194,11 +296,12 @@ def cmd_sync(args: argparse.Namespace) -> int:
         if not target or target in seen_targets:
             continue
         seen_targets.add(target)
+        primary_url, mirror_url = resolve_exact_github_asset_url(target, raw, gh_assets)
         artifacts.append(
             {
                 "target": target,
-                "primary_url": raw["primary_url"],
-                "mirror_url": raw.get("mirror_url"),
+                "primary_url": primary_url,
+                "mirror_url": mirror_url,
                 "signature": raw.get("signature"),
                 "sha256": raw.get("sha256"),
                 "file_size": raw.get("file_size"),
@@ -270,15 +373,22 @@ def run_self_test() -> int:
         with tempfile.TemporaryDirectory(prefix="pie-aicut-hub-sync-test-") as td:
             root = Path(td)
             win_bundle = root / "win-bundle" / "nsis"
-            mac_bundle = root / "mac-bundle" / "dmg"
+            mac_dmg_dir = root / "mac-bundle" / "dmg"
+            mac_updater_dir = root / "mac-bundle" / "macos"
             meta_dir = root / "meta"
             win_bundle.mkdir(parents=True)
-            mac_bundle.mkdir(parents=True)
+            mac_dmg_dir.mkdir(parents=True)
+            mac_updater_dir.mkdir(parents=True)
 
             win_exe = win_bundle / "Pie AICut_0.2.0_x64-setup.exe"
             win_exe.write_bytes(b"fake-win-installer-bytes")
-            mac_dmg = mac_bundle / "Pie AICut_0.2.0_aarch64.dmg"
-            mac_dmg.write_bytes(b"fake-mac-dmg-bytes")
+            (win_bundle / "Pie AICut_0.2.0_x64-setup.exe.sig").write_text("WIN_MINISIGN_SIG", encoding="utf-8")
+
+            # Unsigned dmg + signed .app.tar.gz: signed updater bundle must win
+            (mac_dmg_dir / "Pie AICut_0.2.0_aarch64.dmg").write_bytes(b"fake-mac-dmg-bytes")
+            mac_tar = mac_updater_dir / "Pie AICut.app.tar.gz"
+            mac_tar.write_bytes(b"fake-mac-updater-tar-gz")
+            (mac_updater_dir / "Pie AICut.app.tar.gz.sig").write_text("MAC_MINISIGN_SIG", encoding="utf-8")
 
             cmd_collect_target(
                 argparse.Namespace(
@@ -321,6 +431,7 @@ def run_self_test() -> int:
                     tauri_conf=str(DEFAULT_TAURI_CONF),
                     hub_url=f"http://127.0.0.1:{port}",
                     hub_ci_token="self-test-token",
+                    github_token="",
                     require_push=True,
                 )
             )
@@ -332,12 +443,33 @@ def run_self_test() -> int:
             assert arts["windows-x86_64"]["primary_url"].endswith(
                 "/v0.2.0/Pie.AICut_0.2.0_x64-setup.exe"
             ), arts["windows-x86_64"]
+            assert arts["windows-x86_64"]["signature"] == "WIN_MINISIGN_SIG"
             assert arts["windows-x86_64"]["mirror_url"].endswith(
                 "/0.2.0/Pie.AICut_0.2.0_x64-setup.exe"
             ), arts["windows-x86_64"]
             assert len(arts["windows-x86_64"]["sha256"]) == 64
-            assert arts["darwin-aarch64"]["file_size"] == len(b"fake-mac-dmg-bytes")
-            print("OK: mappie-studio sync-release-to-hub.py self-test passed (2 targets verified).")
+            assert arts["darwin-aarch64"]["signature"] == "MAC_MINISIGN_SIG"
+            assert arts["darwin-aarch64"]["file_size"] == len(b"fake-mac-updater-tar-gz")
+
+            resolved_url, resolved_mirror = resolve_exact_github_asset_url(
+                "darwin-aarch64",
+                {
+                    "filename": "Pie AICut.app.tar.gz",
+                    "primary_url": "https://github.com/dsyze/pie-aicut/releases/download/v0.2.0/Pie.AICut.app.tar.gz",
+                    "mirror_url": "https://api.deskfamiliar.com/downloads/apps/pie-aicut/0.2.0/Pie.AICut.app.tar.gz",
+                    "file_size": len(b"fake-mac-updater-tar-gz"),
+                },
+                [
+                    {
+                        "name": "Pie.AICut_aarch64.app.tar.gz",
+                        "size": len(b"fake-mac-updater-tar-gz"),
+                        "browser_download_url": "https://github.com/dsyze/pie-aicut/releases/download/v0.2.0/Pie.AICut_aarch64.app.tar.gz",
+                    }
+                ],
+            )
+            assert resolved_url.endswith("/Pie.AICut_aarch64.app.tar.gz"), resolved_url
+            assert resolved_mirror and resolved_mirror.endswith("/Pie.AICut_aarch64.app.tar.gz"), resolved_mirror
+            print("OK: mappie-studio sync-release-to-hub.py self-test passed (2 targets + .sig priority verified).")
             return 0
     finally:
         server.shutdown()
@@ -373,6 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tauri-conf", default=str(DEFAULT_TAURI_CONF))
     s.add_argument("--hub-url", default=os.environ.get("HUB_BASE_URL", DEFAULT_HUB_URL))
     s.add_argument("--hub-ci-token", default=os.environ.get("HUB_CI_TOKEN", ""))
+    s.add_argument("--github-token", default=os.environ.get("GITHUB_TOKEN", ""))
     s.add_argument("--require-push", action="store_true")
 
     p.add_argument("--self-test", action="store_true", help="Run built-in self-test")

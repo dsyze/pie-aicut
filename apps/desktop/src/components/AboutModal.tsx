@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import {
+  bucketFromInstallHash,
+  getInstallHash,
   isHubOfflineEffective,
   type BootstrapData,
   type HubPreferences,
@@ -27,11 +29,15 @@ import {
 } from "../editor/hub-client";
 import { useI18n } from "../i18n";
 import {
+  installNativeAppUpdate,
   isMacOS,
   isTauriRuntime,
+  listenAppUpdateProgress,
   openExternalUrl,
   openLocalPath,
+  restartAppAfterUpdate,
   revealInExplorer,
+  type AppUpdateProgressEventDto,
   type BridgeInfo,
   type HubRuntimeInfoDto,
 } from "../tauri-bridge";
@@ -72,6 +78,10 @@ function formatFileSize(bytes: number | null | undefined): string | null {
 export function AboutModal(props: AboutModalProps) {
   const { locale, setLocale, t } = useI18n();
   const [showPayloadPreview, setShowPayloadPreview] = useState(false);
+  const [nativeProgress, setNativeProgress] = useState<AppUpdateProgressEventDto | null>(null);
+  const [nativeInstalling, setNativeInstalling] = useState(false);
+  const [nativeError, setNativeError] = useState<string | null>(null);
+  const [preferManualInstaller, setPreferManualInstaller] = useState(false);
 
   const onCloseRef = useRef(props.onClose);
   onCloseRef.current = props.onClose;
@@ -82,6 +92,29 @@ export function AboutModal(props: AboutModalProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void listenAppUpdateProgress((ev) => {
+      if (cancelled) return;
+      setNativeProgress(ev);
+      if (ev.phase === "error") {
+        setNativeInstalling(false);
+        setNativeError(ev.message ?? "Native update failed");
+      } else if (ev.phase === "ready" || ev.phase === "up-to-date") {
+        setNativeInstalling(false);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
   }, []);
 
   const runtimeLabel = isTauriRuntime()
@@ -115,6 +148,45 @@ export function AboutModal(props: AboutModalProps) {
       ? t("GitHub 备用源", "GitHub Fallback")
       : t("镜像备用源", "Mirror Fallback");
   const sizeLabel = formatFileSize(artifact?.file_size);
+  const showNativeUpdater = Boolean(artifact?.updater_ready) && !preferManualInstaller;
+
+  async function handleNativeUpgrade() {
+    if (nativeInstalling || !latest) return;
+    setNativeError(null);
+    setPreferManualInstaller(false);
+    setNativeInstalling(true);
+    setNativeProgress({
+      phase: "checking",
+      version: latest.version,
+      downloadedBytes: 0,
+      totalBytes: artifact?.file_size ?? null,
+      percent: null,
+      message: t("正在检查签名更新包...", "Checking signed update..."),
+      usingFallback: false,
+    });
+    try {
+      const channel = props.hubPrefs.updateChannel === "off" ? "stable" : props.hubPrefs.updateChannel;
+      const bucket = props.hubPrefs.telemetryEnabled
+        ? bucketFromInstallHash(await getInstallHash())
+        : undefined;
+      const res = await installNativeAppUpdate({
+        channel,
+        lang: locale,
+        bucket,
+        autoRestart: true,
+      });
+      if (!res.installed) {
+        setNativeError(
+          res.message ||
+            t("暂无可用的应用内签名更新，可改用完整安装包。", "No signed in-app update available; try the full installer."),
+        );
+      }
+    } catch (err) {
+      setNativeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setNativeInstalling(false);
+    }
+  }
 
   const channelOptions: Array<{ value: UpdateChannelSetting; label: string }> = [
     { value: "stable", label: t("正式版", "Stable") },
@@ -309,35 +381,151 @@ export function AboutModal(props: AboutModalProps) {
                 <div className="mt-2.5 space-y-2">
                   {artifact?.preferred_url && isTauriRuntime() ? (
                     <>
-                      <DownloadActionButton
-                        variant="banner"
-                        testId="btn-hub-download-preferred"
-                        task={updateTask}
-                        idleLabel={t("下载安装包", "Download Update")}
-                        idleHint={sizeLabel}
-                        completedLabel={t(
-                          `v${latest.version} 安装包已就绪`,
-                          `v${latest.version} installer ready`,
-                        )}
-                        openLabel={t("运行安装", "Install")}
-                        onStart={() =>
-                          enqueueAppUpdateDownload({
-                            version: latest.version,
-                            title: `Pie AICut v${latest.version}`,
-                            url: artifact.preferred_url,
-                            fallbackUrls: fallbackDownloadUrls,
-                            expectedSha256: artifact.sha256 ?? undefined,
-                            fileSize: artifact.file_size ?? undefined,
-                          })
-                        }
-                        onOpenCompleted={(task) => {
-                          if (task.openPath) void openLocalPath(task.openPath);
-                        }}
-                        onRevealCompleted={(task) => {
-                          if (task.destPath) void revealInExplorer(task.destPath);
-                        }}
-                      />
+                      {showNativeUpdater ? (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            data-testid="btn-hub-native-upgrade"
+                            disabled={nativeInstalling}
+                            onClick={() => {
+                              if (nativeProgress?.phase === "ready") {
+                                void restartAppAfterUpdate();
+                              } else {
+                                void handleNativeUpgrade();
+                              }
+                            }}
+                            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#81c995] px-3 py-2 text-xs font-semibold text-[#0b2314] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-75"
+                          >
+                            {nativeInstalling ? (
+                              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <ArrowUpCircle className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {nativeProgress?.phase === "ready"
+                                ? t("安装完成 · 立即重启", "Ready · Restart Now")
+                                : nativeInstalling
+                                  ? nativeProgress?.phase === "verifying"
+                                    ? t("下载完成，正在验证加密签名...", "Verifying cryptographic signature...")
+                                    : nativeProgress?.phase === "installing"
+                                      ? t("正在应用更新...", "Installing update...")
+                                      : nativeProgress?.phase === "downloading"
+                                        ? t(
+                                            `正在下载更新${nativeProgress.percent != null ? ` ${Math.round(nativeProgress.percent)}%` : "..."}`,
+                                            `Downloading update${nativeProgress.percent != null ? ` ${Math.round(nativeProgress.percent)}%` : "..."}`,
+                                          )
+                                        : t("正在获取签名更新清单...", "Fetching signed update manifest...")
+                                  : t(
+                                      `一键升级 v${latest.version} 并重启${sizeLabel ? ` · ${sizeLabel}` : ""}`,
+                                      `Upgrade to v${latest.version} & Restart${sizeLabel ? ` · ${sizeLabel}` : ""}`,
+                                    )}
+                            </span>
+                          </button>
+
+                          {nativeProgress && (nativeInstalling || nativeProgress.phase === "ready") && (
+                            <div className="space-y-1 rounded-lg border border-white/[0.08] bg-black/25 px-2.5 py-2">
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-[#c4c7c5]">
+                                <span className="truncate">
+                                  {nativeProgress.message ||
+                                    t("正在准备应用内更新...", "Preparing in-app update...")}
+                                </span>
+                                <span className="shrink-0 font-mono text-[#9aa0a6]">
+                                  {nativeProgress.totalBytes
+                                    ? `${formatFileSize(nativeProgress.downloadedBytes) ?? "0 KB"} / ${formatFileSize(nativeProgress.totalBytes) ?? ""}`
+                                    : nativeProgress.downloadedBytes > 0
+                                      ? formatFileSize(nativeProgress.downloadedBytes)
+                                      : nativeProgress.percent != null
+                                        ? `${Math.round(nativeProgress.percent)}%`
+                                        : ""}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                                <div
+                                  className="h-full rounded-full bg-[#81c995] transition-all duration-150"
+                                  style={{
+                                    width: `${Math.max(4, Math.min(100, Math.round(nativeProgress.percent ?? 15)))}%`,
+                                  }}
+                                />
+                              </div>
+                              {nativeProgress.usingFallback && (
+                                <div className="text-[10px] text-[#fbbc04]">
+                                  {t("镜像源不可用，已自动切换为主下载源", "Mirror unavailable — switched to primary source")}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {nativeError && (
+                            <div className="rounded-lg border border-[#f28b82]/35 bg-[#311817]/60 px-2.5 py-2 text-[11px] text-[#f6aea8]">
+                              <div className="leading-relaxed">{nativeError}</div>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleNativeUpgrade()}
+                                  className="font-medium text-white underline-offset-2 hover:underline"
+                                >
+                                  {t("重试一键升级", "Retry In-App Upgrade")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreferManualInstaller(true)}
+                                  className="font-medium text-[#81c995] underline-offset-2 hover:underline"
+                                >
+                                  {t("改用完整安装包下载", "Use Full Installer Instead")}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <DownloadActionButton
+                          variant="banner"
+                          testId="btn-hub-download-preferred"
+                          task={updateTask}
+                          idleLabel={t("下载安装包", "Download Update")}
+                          idleHint={sizeLabel}
+                          completedLabel={t(
+                            `v${latest.version} 安装包已就绪`,
+                            `v${latest.version} installer ready`,
+                          )}
+                          openLabel={t("运行安装", "Install")}
+                          onStart={() =>
+                            enqueueAppUpdateDownload({
+                              version: latest.version,
+                              title: `Pie AICut v${latest.version}`,
+                              url: artifact.preferred_url,
+                              fallbackUrls: fallbackDownloadUrls,
+                              expectedSha256: artifact.sha256 ?? undefined,
+                              fileSize: artifact.file_size ?? undefined,
+                            })
+                          }
+                          onOpenCompleted={(task) => {
+                            if (task.openPath) void openLocalPath(task.openPath);
+                          }}
+                          onRevealCompleted={(task) => {
+                            if (task.destPath) void revealInExplorer(task.destPath);
+                          }}
+                        />
+                      )}
                       <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        {artifact.updater_ready && !preferManualInstaller && (
+                          <button
+                            type="button"
+                            onClick={() => setPreferManualInstaller(true)}
+                            className="inline-flex items-center gap-1 text-[#9aa0a6] transition hover:text-white"
+                          >
+                            <span>{t("下载完整安装包", "Download Full Installer")}</span>
+                          </button>
+                        )}
+                        {artifact.updater_ready && preferManualInstaller && (
+                          <button
+                            type="button"
+                            onClick={() => setPreferManualInstaller(false)}
+                            className="inline-flex items-center gap-1 text-[#81c995] transition hover:text-white"
+                          >
+                            <span>{t("返回一键升级", "Back to In-App Upgrade")}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void openExternalUrl(artifact.preferred_url)}

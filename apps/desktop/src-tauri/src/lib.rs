@@ -13,6 +13,7 @@ mod project_io;
 mod recorder_window;
 mod tiles;
 mod transcribe;
+mod updater;
 
 #[cfg(target_os = "macos")]
 fn setup_macos_menu(app: &tauri::App) -> tauri::Result<()> {
@@ -233,6 +234,7 @@ fn open_local_path(path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             setup_macos_menu(app)?;
@@ -248,6 +250,9 @@ pub fn run() {
             open_external_url,
             reveal_in_explorer,
             open_local_path,
+            updater::updater_check,
+            updater::updater_install_and_restart,
+            updater::updater_restart,
             downloads::downloads_list,
             downloads::downloads_enqueue_asset,
             downloads::downloads_enqueue_plugin,

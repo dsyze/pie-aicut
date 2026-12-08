@@ -60,6 +60,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/desktop
           tagName: v__VERSION__
@@ -107,6 +109,7 @@ jobs:
         env:
           HUB_BASE_URL: ${{ secrets.HUB_BASE_URL || vars.HUB_BASE_URL || 'https://api.deskfamiliar.com' }}
           HUB_CI_TOKEN: ${{ secrets.HUB_CI_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
           python scripts/sync-release-to-hub.py sync
           --meta-dir dist-meta
