@@ -9,13 +9,14 @@ use crate::transcribe::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 pub const MEDIA_INDEX_PROGRESS_EVENT: &str = "pie-aicut://media-index-progress";
@@ -50,6 +51,22 @@ fn default_gpu_layers() -> i32 {
     99
 }
 
+fn default_tts_backend_mode() -> String {
+    "builtin".to_string()
+}
+
+fn default_active_tts_model() -> String {
+    "kokoro-v1.1-zh-int8".to_string()
+}
+
+fn default_active_tts_voice() -> String {
+    "zf_001".to_string()
+}
+
+fn default_tts_speed() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAiConfig {
@@ -68,6 +85,22 @@ pub struct LocalAiConfig {
     pub idle_unload_secs: u64,
     #[serde(default = "default_gpu_layers")]
     pub gpu_layers: i32,
+    #[serde(default = "default_tts_backend_mode")]
+    pub tts_backend_mode: String, // "builtin" | "custom"
+    #[serde(default = "default_active_tts_model")]
+    pub active_tts_model_id: String,
+    #[serde(default = "default_active_tts_voice")]
+    pub active_tts_voice_id: String,
+    #[serde(default = "default_tts_speed")]
+    pub tts_speed: f64,
+    #[serde(default)]
+    pub tts_custom_base_url: Option<String>,
+    #[serde(default)]
+    pub tts_custom_model_name: Option<String>,
+    #[serde(default)]
+    pub tts_custom_voice_name: Option<String>,
+    #[serde(default)]
+    pub tts_custom_api_key: Option<String>,
 }
 
 impl Default for LocalAiConfig {
@@ -82,6 +115,14 @@ impl Default for LocalAiConfig {
             mirror_mode: default_mirror_mode(),
             idle_unload_secs: default_idle_unload_secs(),
             gpu_layers: default_gpu_layers(),
+            tts_backend_mode: default_tts_backend_mode(),
+            active_tts_model_id: default_active_tts_model(),
+            active_tts_voice_id: default_active_tts_voice(),
+            tts_speed: default_tts_speed(),
+            tts_custom_base_url: None,
+            tts_custom_model_name: None,
+            tts_custom_voice_name: None,
+            tts_custom_api_key: None,
         }
     }
 }
@@ -98,6 +139,14 @@ pub struct LocalAiConfigPatch {
     pub mirror_mode: Option<String>,
     pub idle_unload_secs: Option<u64>,
     pub gpu_layers: Option<i32>,
+    pub tts_backend_mode: Option<String>,
+    pub active_tts_model_id: Option<String>,
+    pub active_tts_voice_id: Option<String>,
+    pub tts_speed: Option<f64>,
+    pub tts_custom_base_url: Option<String>,
+    pub tts_custom_model_name: Option<String>,
+    pub tts_custom_voice_name: Option<String>,
+    pub tts_custom_api_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -131,6 +180,17 @@ pub struct HostHardwareInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TtsVoicePresetDto {
+    pub id: String,
+    pub sid: usize,
+    pub name: String,
+    pub language: String,
+    pub gender: String,
+    pub style: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalAiStatusDto {
     pub config: LocalAiConfig,
     pub hardware: HostHardwareInfo,
@@ -145,8 +205,40 @@ pub struct LocalAiStatusDto {
     pub whisper_runtime_path: Option<String>,
     pub whisper_ready: bool,
     pub whisper_models: Vec<LocalModelPresetDto>,
+    pub tts_runtime_available: bool,
+    pub tts_runtime_path: Option<String>,
+    pub tts_ready: bool,
+    pub tts_models: Vec<LocalModelPresetDto>,
+    pub tts_voices: Vec<TtsVoicePresetDto>,
     pub storage_dir: String,
     pub disk_usage_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsSynthesizeOptions {
+    pub text: String,
+    pub output_path: Option<String>,
+    pub voice_id: Option<String>,
+    pub speed: Option<f64>,
+    pub model_id: Option<String>,
+    pub return_base64: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsSynthesizeResult {
+    pub ok: bool,
+    pub path: String,
+    pub duration_sec: f64,
+    pub sample_rate: u32,
+    pub engine: String,
+    pub model_id: String,
+    pub voice_id: String,
+    pub speed: f64,
+    pub chunk_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_base64: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,6 +426,67 @@ const WHISPER_PRESETS: &[PresetSpec] = &[
     },
 ];
 
+const TTS_PRESETS: &[PresetSpec] = &[
+    PresetSpec {
+        id: "kokoro-v1.1-zh-int8",
+        category: "tts",
+        name: "Kokoro v1.1 中英多音色 (INT8 推荐)",
+        description: "内置 103 种中英男女预置音色，免 Python、CPU 秒级出声，适合教程与知识科普配音",
+        repo: "k2-fsa/sherpa-onnx",
+        license: "Apache-2.0",
+        quantization: "INT8",
+        approx_bytes: 147_052_523,
+        recommended: true,
+        files: &[(
+            "Kokoro v1.1 INT8 语音包",
+            "kokoro-int8-multi-lang-v1_1.tar.bz2",
+            147_052_523,
+        )],
+    },
+    PresetSpec {
+        id: "kokoro-v1.1-zh-fp32",
+        category: "tts",
+        name: "Kokoro v1.1 中英多音色 (FP32 高精版)",
+        description: "全精度音质更饱满、齿音与气口停顿更细腻，适合正式成片配音（约 348 MB）",
+        repo: "k2-fsa/sherpa-onnx",
+        license: "Apache-2.0",
+        quantization: "FP32",
+        approx_bytes: 364_855_331,
+        recommended: false,
+        files: &[(
+            "Kokoro v1.1 FP32 语音包",
+            "kokoro-multi-lang-v1_1.tar.bz2",
+            364_855_331,
+        )],
+    },
+];
+
+struct CuratedKokoroVoice {
+    id: &'static str,
+    fallback_sid: usize,
+    name: &'static str,
+    language: &'static str,
+    gender: &'static str,
+    style: &'static str,
+}
+
+const CURATED_KOKORO_VOICES: &[CuratedKokoroVoice] = &[
+    CuratedKokoroVoice { id: "zf_001", fallback_sid: 3, name: "清澈女声 (zf_001)", language: "zh+en", gender: "female", style: "清晰自然 · 推荐" },
+    CuratedKokoroVoice { id: "zf_002", fallback_sid: 4, name: "温柔女声 (zf_002)", language: "zh+en", gender: "female", style: "温和叙述" },
+    CuratedKokoroVoice { id: "zf_003", fallback_sid: 5, name: "知性女声 (zf_003)", language: "zh+en", gender: "female", style: "科普/课程" },
+    CuratedKokoroVoice { id: "zf_004", fallback_sid: 6, name: "活力女声 (zf_004)", language: "zh+en", gender: "female", style: "轻快解说" },
+    CuratedKokoroVoice { id: "zf_005", fallback_sid: 7, name: "播音女声 (zf_005)", language: "zh+en", gender: "female", style: "标准资讯" },
+    CuratedKokoroVoice { id: "zf_008", fallback_sid: 10, name: "故事女声 (zf_008)", language: "zh+en", gender: "female", style: "细腻口播" },
+    CuratedKokoroVoice { id: "zm_009", fallback_sid: 59, name: "沉稳男声 (zm_009)", language: "zh+en", gender: "male", style: "中音稳定 · 推荐" },
+    CuratedKokoroVoice { id: "zm_010", fallback_sid: 60, name: "磁性男声 (zm_010)", language: "zh+en", gender: "male", style: "低沉质感" },
+    CuratedKokoroVoice { id: "zm_011", fallback_sid: 61, name: "青年男声 (zm_011)", language: "zh+en", gender: "male", style: "教程解说" },
+    CuratedKokoroVoice { id: "zm_012", fallback_sid: 62, name: "纪录片男声 (zm_012)", language: "zh+en", gender: "male", style: "庄重叙事" },
+    CuratedKokoroVoice { id: "zm_015", fallback_sid: 65, name: "温和男声 (zm_015)", language: "zh+en", gender: "male", style: "亲切口播" },
+    CuratedKokoroVoice { id: "af_maple", fallback_sid: 0, name: "Maple 美式女声", language: "en", gender: "female", style: "English US" },
+    CuratedKokoroVoice { id: "af_sol", fallback_sid: 1, name: "Sol 活力英文", language: "en", gender: "female", style: "English US" },
+    CuratedKokoroVoice { id: "bf_vale", fallback_sid: 2, name: "Vale 英式女声", language: "en", gender: "female", style: "English UK" },
+];
+
 pub fn local_ai_root_in(base: &Path) -> PathBuf {
     base.join("local-ai")
 }
@@ -383,10 +536,15 @@ pub fn build_hf_urls(repo: &str, filename: &str, mirror_mode: &str) -> (String, 
     }
 }
 
+fn tts_preview_dir_in(base: &Path) -> PathBuf {
+    local_ai_root_in(base).join("tts-preview")
+}
+
 fn find_preset_by_id(model_id: &str) -> Option<&'static PresetSpec> {
     VLM_PRESETS
         .iter()
         .chain(WHISPER_PRESETS.iter())
+        .chain(TTS_PRESETS.iter())
         .find(|p| p.id == model_id)
 }
 
@@ -408,18 +566,25 @@ fn dir_size_bytes(path: &Path) -> u64 {
 
 fn inspect_preset_installed(base: &Path, spec: &PresetSpec, active_id: &str) -> LocalModelPresetDto {
     let dir = models_dir_in(base, spec.category).join(spec.id);
-    let mut all_present = !spec.files.is_empty();
-    let mut actual_bytes = 0u64;
-    for (_, fname, _) in spec.files {
-        let fp = dir.join(fname);
-        if let Ok(meta) = fs::metadata(&fp) {
-            if meta.is_file() && meta.len() > 0 {
-                actual_bytes = actual_bytes.saturating_add(meta.len());
-                continue;
+    let (all_present, actual_bytes) = if spec.category == "tts" {
+        let ready = find_kokoro_model_files(&dir).is_some();
+        let bytes = if ready { dir_size_bytes(&dir) } else { 0 };
+        (ready, bytes)
+    } else {
+        let mut ok = !spec.files.is_empty();
+        let mut bytes = 0u64;
+        for (_, fname, _) in spec.files {
+            let fp = dir.join(fname);
+            if let Ok(meta) = fs::metadata(&fp) {
+                if meta.is_file() && meta.len() > 0 {
+                    bytes = bytes.saturating_add(meta.len());
+                    continue;
+                }
             }
+            ok = false;
         }
-        all_present = false;
-    }
+        (ok, bytes)
+    };
     LocalModelPresetDto {
         id: spec.id.to_string(),
         category: spec.category.to_string(),
@@ -435,6 +600,736 @@ fn inspect_preset_installed(base: &Path, spec: &PresetSpec, active_id: &str) -> 
         local_dir: dir.to_string_lossy().to_string(),
         actual_bytes,
     }
+}
+
+#[derive(Debug, Clone)]
+struct KokoroModelFiles {
+    model_onnx: PathBuf,
+    voices_bin: PathBuf,
+    tokens_txt: PathBuf,
+    lexicons: Vec<PathBuf>,
+    rule_fsts: Vec<PathBuf>,
+}
+
+fn find_kokoro_model_files(model_dir: &Path) -> Option<KokoroModelFiles> {
+    if !model_dir.is_dir() {
+        return None;
+    }
+    let model_onnx = find_bin_recursive(
+        model_dir,
+        &["model.int8.onnx", "model.onnx", "kokoro.int8.onnx", "kokoro.onnx"],
+        3,
+    )?;
+    let root = model_onnx.parent().unwrap_or(model_dir);
+    let voices_bin = find_bin_recursive(root, &["voices.bin"], 1)
+        .or_else(|| find_bin_recursive(model_dir, &["voices.bin"], 3))?;
+    let tokens_txt = find_bin_recursive(root, &["tokens.txt"], 1)
+        .or_else(|| find_bin_recursive(model_dir, &["tokens.txt"], 3))?;
+
+    let mut lexicons = Vec::new();
+    for lex_name in ["lexicon-us-en.txt", "lexicon-zh.txt"] {
+        if let Some(p) = find_bin_recursive(root, &[lex_name], 1)
+            .or_else(|| find_bin_recursive(model_dir, &[lex_name], 3))
+        {
+            lexicons.push(p);
+        }
+    }
+
+    let mut rule_fsts = Vec::new();
+    for fst_name in ["date-zh.fst", "number-zh.fst", "phone-zh.fst"] {
+        if let Some(p) = find_bin_recursive(root, &[fst_name], 1)
+            .or_else(|| find_bin_recursive(model_dir, &[fst_name], 3))
+        {
+            rule_fsts.push(p);
+        }
+    }
+
+    Some(KokoroModelFiles {
+        model_onnx,
+        voices_bin,
+        tokens_txt,
+        lexicons,
+        rule_fsts,
+    })
+}
+
+fn sherpa_tts_bin_names() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
+        &["sherpa-onnx-offline-tts.exe"]
+    } else {
+        &["sherpa-onnx-offline-tts"]
+    }
+}
+
+pub fn resolve_sherpa_tts_path_in(base: &Path) -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("PIE_AICUT_SHERPA_TTS") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    let rt_dir = runtime_dir_in(base, "sherpa-onnx");
+    if let Ok(raw) = fs::read_to_string(rt_dir.join("runtime.json")) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(bp) = val.get("binaryPath").and_then(|v| v.as_str()) {
+                let p = PathBuf::from(bp);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    if let Some(found) = find_bin_recursive(&rt_dir, sherpa_tts_bin_names(), 4) {
+        return Some(found);
+    }
+
+    let candidates: Vec<PathBuf> = if cfg!(target_os = "macos") {
+        vec![
+            PathBuf::from("/opt/homebrew/bin/sherpa-onnx-offline-tts"),
+            PathBuf::from("/usr/local/bin/sherpa-onnx-offline-tts"),
+            PathBuf::from("sherpa-onnx-offline-tts"),
+        ]
+    } else if cfg!(target_os = "windows") {
+        vec![
+            PathBuf::from("sherpa-onnx-offline-tts.exe"),
+            PathBuf::from("sherpa-onnx-offline-tts"),
+        ]
+    } else {
+        vec![
+            PathBuf::from("/usr/local/bin/sherpa-onnx-offline-tts"),
+            PathBuf::from("/usr/bin/sherpa-onnx-offline-tts"),
+            PathBuf::from("sherpa-onnx-offline-tts"),
+        ]
+    };
+
+    for cand in candidates {
+        if cand.components().count() > 1 && !cand.is_file() {
+            continue;
+        }
+        let mut cmd = Command::new(&cand);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.arg("--help").stdout(Stdio::null()).stderr(Stdio::null());
+        if cmd.output().is_ok() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn resolve_active_kokoro_model_in(
+    base: &Path,
+    preferred_id: &str,
+) -> Option<(String, KokoroModelFiles)> {
+    let mut order: Vec<&PresetSpec> = Vec::new();
+    if let Some(pref) = TTS_PRESETS.iter().find(|p| p.id == preferred_id) {
+        order.push(pref);
+    }
+    for p in TTS_PRESETS {
+        if p.id != preferred_id {
+            order.push(p);
+        }
+    }
+    for spec in order {
+        let dir = models_dir_in(base, "tts").join(spec.id);
+        if let Some(files) = find_kokoro_model_files(&dir) {
+            return Some((spec.id.to_string(), files));
+        }
+    }
+    None
+}
+
+fn parse_kokoro_speaker_names_from_slice(text: &str) -> Option<Vec<String>> {
+    let idx = text.find("af_maple,af_sol,bf_vale,")?;
+    let tail = &text[idx..];
+    let end = tail
+        .bytes()
+        .position(|b| !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b','))
+        .unwrap_or(tail.len());
+    let list: Vec<String> = tail[..end]
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    if list.len() >= 10 {
+        Some(list)
+    } else {
+        None
+    }
+}
+
+fn extract_kokoro_speaker_names_from_onnx(onnx_path: &Path) -> Option<Vec<String>> {
+    let mut f = File::open(onnx_path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let tail_len = len.min(256 * 1024);
+    let _ = f.seek(SeekFrom::End(-(tail_len as i64))).ok()?;
+    let mut buf = Vec::with_capacity(tail_len as usize);
+    f.read_to_end(&mut buf).ok()?;
+    let lossy = String::from_utf8_lossy(&buf);
+    if let Some(found) = parse_kokoro_speaker_names_from_slice(&lossy) {
+        return Some(found);
+    }
+    // Check head as fallback in case metadata sits near file beginning
+    let _ = f.seek(SeekFrom::Start(0)).ok()?;
+    let head_len = len.min(128 * 1024);
+    let mut head = vec![0u8; head_len as usize];
+    let n = f.read(&mut head).ok()?;
+    parse_kokoro_speaker_names_from_slice(&String::from_utf8_lossy(&head[..n]))
+}
+
+pub fn resolve_kokoro_sid(voice_id: &str, speaker_names: Option<&[String]>) -> usize {
+    let clean = voice_id.trim();
+    if let Ok(num) = clean.parse::<usize>() {
+        return num;
+    }
+    if let Some(names) = speaker_names {
+        if let Some(pos) = names.iter().position(|s| s.eq_ignore_ascii_case(clean)) {
+            return pos;
+        }
+    }
+    if let Some(cur) = CURATED_KOKORO_VOICES.iter().find(|v| v.id.eq_ignore_ascii_case(clean)) {
+        return cur.fallback_sid;
+    }
+    CURATED_KOKORO_VOICES[0].fallback_sid
+}
+
+pub fn build_kokoro_voice_presets(speaker_names: Option<&[String]>) -> Vec<TtsVoicePresetDto> {
+    let mut voices: Vec<TtsVoicePresetDto> = CURATED_KOKORO_VOICES
+        .iter()
+        .map(|cur| TtsVoicePresetDto {
+            id: cur.id.to_string(),
+            sid: resolve_kokoro_sid(cur.id, speaker_names),
+            name: cur.name.to_string(),
+            language: cur.language.to_string(),
+            gender: cur.gender.to_string(),
+            style: cur.style.to_string(),
+        })
+        .collect();
+
+    if let Some(names) = speaker_names {
+        for (idx, raw_id) in names.iter().enumerate() {
+            if voices.iter().any(|v| v.id == *raw_id) {
+                continue;
+            }
+            let (language, gender, style) = if raw_id.starts_with("zf_") {
+                ("zh+en", "female", "中文女声")
+            } else if raw_id.starts_with("zm_") {
+                ("zh+en", "male", "中文男声")
+            } else if raw_id.starts_with("af_") || raw_id.starts_with("bf_") {
+                ("en", "female", "English")
+            } else {
+                ("en", "male", "English")
+            };
+            voices.push(TtsVoicePresetDto {
+                id: raw_id.clone(),
+                sid: idx,
+                name: raw_id.clone(),
+                language: language.to_string(),
+                gender: gender.to_string(),
+                style: style.to_string(),
+            });
+        }
+    }
+    voices
+}
+
+pub fn split_tts_sentences(text: &str, max_chars: usize) -> Vec<String> {
+    let max_len = max_chars.max(24);
+    let normalized = text
+        .replace("\r\n", "\n")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+
+    let mut raw_pieces = Vec::new();
+    let mut current = String::new();
+    for ch in normalized.chars() {
+        current.push(ch);
+        if matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';' | '\n') {
+            let trimmed = current.trim();
+            if !trimmed.is_empty() {
+                raw_pieces.push(trimmed.to_string());
+            }
+            current.clear();
+        }
+    }
+    if !current.trim().is_empty() {
+        raw_pieces.push(current.trim().to_string());
+    }
+
+    // Split overly long pieces at secondary pauses before merging
+    let mut clauses = Vec::new();
+    for piece in raw_pieces {
+        if piece.chars().count() <= max_len {
+            clauses.push(piece);
+            continue;
+        }
+        let mut sub = String::new();
+        for ch in piece.chars() {
+            sub.push(ch);
+            if matches!(ch, '，' | ',' | '、' | '：' | ':') && sub.chars().count() >= max_len / 2
+            {
+                let trimmed = sub.trim();
+                if !trimmed.is_empty() {
+                    clauses.push(trimmed.to_string());
+                }
+                sub.clear();
+            } else if sub.chars().count() >= max_len {
+                let trimmed = sub.trim();
+                if !trimmed.is_empty() {
+                    clauses.push(trimmed.to_string());
+                }
+                sub.clear();
+            }
+        }
+        if !sub.trim().is_empty() {
+            clauses.push(sub.trim().to_string());
+        }
+    }
+
+    // Merge consecutive short clauses up to max_len
+    let mut merged: Vec<String> = Vec::new();
+    for clause in clauses {
+        if let Some(last) = merged.last_mut() {
+            let combined_len = last.chars().count() + 1 + clause.chars().count();
+            if combined_len <= max_len {
+                last.push(' ');
+                last.push_str(&clause);
+                continue;
+            }
+        }
+        merged.push(clause);
+    }
+    merged
+}
+
+struct ParsedPcm16Wav {
+    channels: u16,
+    sample_rate: u32,
+    pcm_data: Vec<u8>,
+}
+
+fn parse_pcm16_wav_bytes(bytes: &[u8]) -> Result<ParsedPcm16Wav, String> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("无效的 WAV 音频头".to_string());
+    }
+    let mut pos = 12usize;
+    let mut audio_format = 1u16;
+    let mut channels = 1u16;
+    let mut sample_rate = 24000u32;
+    let mut bits_per_sample = 16u16;
+    let mut found_fmt = false;
+    let mut pcm_data: Option<Vec<u8>> = None;
+
+    while pos + 8 <= bytes.len() {
+        let chunk_id = &bytes[pos..pos + 4];
+        let chunk_len =
+            u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
+                as usize;
+        pos += 8;
+        let avail_len = chunk_len.min(bytes.len().saturating_sub(pos));
+        if chunk_id == b"fmt " && avail_len >= 16 {
+            audio_format = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
+            channels = u16::from_le_bytes([bytes[pos + 2], bytes[pos + 3]]).max(1);
+            sample_rate = u32::from_le_bytes([
+                bytes[pos + 4],
+                bytes[pos + 5],
+                bytes[pos + 6],
+                bytes[pos + 7],
+            ])
+            .max(8000);
+            bits_per_sample = u16::from_le_bytes([bytes[pos + 14], bytes[pos + 15]]);
+            found_fmt = true;
+        } else if chunk_id == b"data" {
+            pcm_data = Some(bytes[pos..pos + avail_len].to_vec());
+            break;
+        }
+        pos = pos.saturating_add(chunk_len + (chunk_len % 2));
+    }
+
+    if !found_fmt {
+        return Err("WAV 缺少 fmt chunk".to_string());
+    }
+    if audio_format != 1 || bits_per_sample != 16 {
+        return Err(format!(
+            "仅支持 16-bit PCM WAV（收到 format={audio_format}, bits={bits_per_sample}）"
+        ));
+    }
+    Ok(ParsedPcm16Wav {
+        channels,
+        sample_rate,
+        pcm_data: pcm_data.unwrap_or_default(),
+    })
+}
+
+pub fn read_wav_info(path: &Path) -> Option<(f64, u32)> {
+    let bytes = fs::read(path).ok()?;
+    let parsed = parse_pcm16_wav_bytes(&bytes).ok()?;
+    let bytes_per_sample_frame = (parsed.channels as usize).saturating_mul(2).max(2);
+    let total_frames = parsed.pcm_data.len() / bytes_per_sample_frame;
+    let duration_sec = total_frames as f64 / parsed.sample_rate.max(1) as f64;
+    Some(((duration_sec * 1000.0).round() / 1000.0, parsed.sample_rate))
+}
+
+pub fn concat_pcm16_wavs(
+    wav_paths: &[PathBuf],
+    gap_ms: u32,
+    out_path: &Path,
+) -> Result<(f64, u32), String> {
+    if wav_paths.is_empty() {
+        return Err("没有可拼接的 WAV 分段".to_string());
+    }
+    let mut ref_channels = 1u16;
+    let mut ref_rate = 24000u32;
+    let mut combined_pcm: Vec<u8> = Vec::new();
+    let mut gap_bytes_len = 0usize;
+
+    for (idx, p) in wav_paths.iter().enumerate() {
+        let raw = fs::read(p).map_err(|e| format!("读取 WAV 分段失败: {e}"))?;
+        let parsed = parse_pcm16_wav_bytes(&raw)?;
+        if idx == 0 {
+            ref_channels = parsed.channels;
+            ref_rate = parsed.sample_rate;
+            let gap_frames = (ref_rate as u64 * gap_ms as u64) / 1000;
+            gap_bytes_len = (gap_frames as usize) * (ref_channels as usize) * 2;
+        } else if parsed.channels != ref_channels || parsed.sample_rate != ref_rate {
+            return Err("WAV 分段采样率或声道数不一致".to_string());
+        } else if gap_bytes_len > 0 {
+            combined_pcm.resize(combined_pcm.len() + gap_bytes_len, 0);
+        }
+        combined_pcm.extend_from_slice(&parsed.pcm_data);
+    }
+
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败: {e}"))?;
+    }
+
+    let data_bytes = combined_pcm.len() as u32;
+    let byte_rate = ref_rate * (ref_channels as u32) * 2;
+    let block_align = ref_channels * 2;
+    let riff_size = 36u32.saturating_add(data_bytes);
+
+    let mut header = Vec::with_capacity(44 + combined_pcm.len());
+    header.extend_from_slice(b"RIFF");
+    header.extend_from_slice(&riff_size.to_le_bytes());
+    header.extend_from_slice(b"WAVE");
+    header.extend_from_slice(b"fmt ");
+    header.extend_from_slice(&16u32.to_le_bytes());
+    header.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    header.extend_from_slice(&ref_channels.to_le_bytes());
+    header.extend_from_slice(&ref_rate.to_le_bytes());
+    header.extend_from_slice(&byte_rate.to_le_bytes());
+    header.extend_from_slice(&block_align.to_le_bytes());
+    header.extend_from_slice(&16u16.to_le_bytes());
+    header.extend_from_slice(b"data");
+    header.extend_from_slice(&data_bytes.to_le_bytes());
+    header.extend_from_slice(&combined_pcm);
+
+    fs::write(out_path, &header).map_err(|e| format!("写入拼接 WAV 失败: {e}"))?;
+    let frames = combined_pcm.len() / ((ref_channels as usize) * 2).max(2);
+    let dur = (frames as f64 / ref_rate.max(1) as f64 * 1000.0).round() / 1000.0;
+    Ok((dur, ref_rate))
+}
+
+fn prune_old_tts_previews(dir: &Path, keep_max: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("wav") {
+                let m = fs::metadata(&p)
+                    .and_then(|md| md.modified())
+                    .unwrap_or(UNIX_EPOCH);
+                Some((m, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if files.len() <= keep_max {
+        return;
+    }
+    files.sort_by_key(|(t, _)| *t);
+    for (_, p) in files.iter().take(files.len() - keep_max) {
+        let _ = fs::remove_file(p);
+    }
+}
+
+pub fn media_synthesize_voice_impl_in(
+    base: &Path,
+    options: TtsSynthesizeOptions,
+) -> Result<TtsSynthesizeResult, String> {
+    let clean_text = options.text.trim();
+    if clean_text.is_empty() {
+        return Err("待合成文案 text 不能为空".to_string());
+    }
+
+    let cfg = load_config_in(base);
+    let speed = options.speed.unwrap_or(cfg.tts_speed).clamp(0.5, 2.0);
+    let preview_dir = tts_preview_dir_in(base);
+    fs::create_dir_all(&preview_dir).map_err(|e| format!("创建 TTS 缓存目录失败: {e}"))?;
+    prune_old_tts_previews(&preview_dir, 20);
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let final_output_path = if let Some(explicit) = options.output_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(explicit);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败: {e}"))?;
+        }
+        p
+    } else {
+        preview_dir.join(format!("preview-{now_ms}.wav"))
+    };
+
+    let (engine_label, model_id_used, voice_used, chunk_count, duration_sec, sample_rate) =
+        if cfg.tts_backend_mode.eq_ignore_ascii_case("custom") {
+            let raw_base = cfg
+                .tts_custom_base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                .ok_or_else(|| "自定义 TTS 服务地址无效（需以 http:// 或 https:// 开头）".to_string())?
+                .trim_end_matches('/');
+            let endpoint = if raw_base.ends_with("/audio/speech") {
+                raw_base.to_string()
+            } else if raw_base.ends_with("/v1") {
+                format!("{raw_base}/audio/speech")
+            } else {
+                format!("{raw_base}/v1/audio/speech")
+            };
+            let model_name = cfg
+                .tts_custom_model_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("kokoro")
+                .to_string();
+            let voice_name = options
+                .voice_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    cfg.tts_custom_voice_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_else(|| cfg.active_tts_voice_id.clone());
+
+            let agent = ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(10))
+                .timeout_read(Duration::from_secs(120))
+                .build();
+            let mut req = agent
+                .post(&endpoint)
+                .set("Content-Type", "application/json");
+            if let Some(key) = cfg.tts_custom_api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                req = req.set("Authorization", &format!("Bearer {key}"));
+            }
+            let payload = json!({
+                "model": model_name,
+                "input": clean_text,
+                "voice": voice_name,
+                "speed": speed,
+                "response_format": "wav",
+            });
+            let resp = req
+                .send_string(&payload.to_string())
+                .map_err(|e| format!("调用自定义 OpenAI TTS 接口失败: {e}"))?;
+            let mut wav_bytes = Vec::new();
+            resp.into_reader()
+                .take(64 * 1024 * 1024)
+                .read_to_end(&mut wav_bytes)
+                .map_err(|e| format!("读取自定义 TTS 音频响应失败: {e}"))?;
+            if wav_bytes.is_empty() {
+                return Err("自定义 TTS 服务返回空音频".to_string());
+            }
+            fs::write(&final_output_path, &wav_bytes)
+                .map_err(|e| format!("写入配音文件失败: {e}"))?;
+
+            let (dur, sr) = read_wav_info(&final_output_path).unwrap_or_else(|| {
+                if let Ok(pr) = probe_media_path(&final_output_path.to_string_lossy()) {
+                    (pr.duration_sec.unwrap_or(0.0), pr.audio_sample_rate.unwrap_or(24000) as u32)
+                } else {
+                    (0.0, 24000)
+                }
+            });
+            (
+                format!("custom-openai:{model_name}"),
+                model_name,
+                voice_name,
+                1usize,
+                dur,
+                sr,
+            )
+        } else {
+            let bin = resolve_sherpa_tts_path_in(base).ok_or_else(|| {
+                "未安装本地配音引擎 (sherpa-onnx)。请先在「插件中心 -> 本地配音合成」安装引擎。".to_string()
+            })?;
+            let preferred_model = options
+                .model_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&cfg.active_tts_model_id);
+            let (model_id_used, kokoro) =
+                resolve_active_kokoro_model_in(base, preferred_model).ok_or_else(|| {
+                    "未安装 Kokoro 本地语音包。请先在「插件中心 -> 本地配音合成」下载模型。".to_string()
+                })?;
+
+            let speaker_names = extract_kokoro_speaker_names_from_onnx(&kokoro.model_onnx);
+            let voice_used = options
+                .voice_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&cfg.active_tts_voice_id)
+                .to_string();
+            let sid = resolve_kokoro_sid(&voice_used, speaker_names.as_deref());
+
+            let chunks = split_tts_sentences(clean_text, 140);
+            if chunks.is_empty() {
+                return Err("待合成文本为空".to_string());
+            }
+
+            let bin_dir = bin.parent().unwrap_or(base);
+            let lexicon_arg = kokoro
+                .lexicons
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let fsts_arg = kokoro
+                .rule_fsts
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+
+            let mut chunk_wavs = Vec::with_capacity(chunks.len());
+            for (idx, chunk_text) in chunks.iter().enumerate() {
+                let chunk_wav = preview_dir.join(format!("chunk-{now_ms}-{idx}.wav"));
+                let mut cmd = Command::new(&bin);
+                cmd.current_dir(bin_dir);
+                #[cfg(target_os = "windows")]
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                #[cfg(target_os = "macos")]
+                if let Some(lib_dir) = bin_dir.parent().map(|p| p.join("lib")).filter(|p| p.is_dir()) {
+                    cmd.env("DYLD_LIBRARY_PATH", lib_dir);
+                }
+                #[cfg(all(unix, not(target_os = "macos")))]
+                if let Some(lib_dir) = bin_dir.parent().map(|p| p.join("lib")).filter(|p| p.is_dir()) {
+                    cmd.env("LD_LIBRARY_PATH", lib_dir);
+                }
+
+                cmd.arg(format!("--kokoro-model={}", kokoro.model_onnx.to_string_lossy()))
+                    .arg(format!("--kokoro-voices={}", kokoro.voices_bin.to_string_lossy()))
+                    .arg(format!("--kokoro-tokens={}", kokoro.tokens_txt.to_string_lossy()))
+                    .arg("--num-threads=4")
+                    .arg(format!("--sid={sid}"))
+                    .arg(format!("--speed={speed:.2}"))
+                    .arg(format!("--output-filename={}", chunk_wav.to_string_lossy()));
+                if !lexicon_arg.is_empty() {
+                    cmd.arg(format!("--kokoro-lexicon={lexicon_arg}"));
+                }
+                if !fsts_arg.is_empty() {
+                    cmd.arg(format!("--tts-rule-fsts={fsts_arg}"));
+                }
+                cmd.arg(chunk_text);
+
+                let out = cmd
+                    .output()
+                    .map_err(|e| format!("启动 sherpa-onnx-offline-tts 失败: {e}"))?;
+                if !out.status.success() || !chunk_wav.is_file() {
+                    for p in &chunk_wavs {
+                        let _ = fs::remove_file(p);
+                    }
+                    let _ = fs::remove_file(&chunk_wav);
+                    let err_msg = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!(
+                        "语音合成失败 ({}): {}",
+                        out.status,
+                        err_msg.lines().last().unwrap_or("unknown error")
+                    ));
+                }
+                chunk_wavs.push(chunk_wav);
+            }
+
+            let (dur, sr) = if chunk_wavs.len() == 1 {
+                fs::copy(&chunk_wavs[0], &final_output_path)
+                    .map_err(|e| format!("复制合成 WAV 失败: {e}"))?;
+                let _ = fs::remove_file(&chunk_wavs[0]);
+                read_wav_info(&final_output_path).unwrap_or((0.0, 24000))
+            } else {
+                let res = concat_pcm16_wavs(&chunk_wavs, 220, &final_output_path);
+                for p in &chunk_wavs {
+                    let _ = fs::remove_file(p);
+                }
+                res?
+            };
+
+            (
+                "sherpa-onnx:kokoro".to_string(),
+                model_id_used,
+                voice_used,
+                chunks.len(),
+                dur,
+                sr,
+            )
+        };
+
+    let audio_base64 = if options.return_base64 == Some(true) {
+        fs::metadata(&final_output_path)
+            .ok()
+            .filter(|m| m.len() <= 8 * 1024 * 1024)
+            .and_then(|_| fs::read(&final_output_path).ok())
+            .map(|b| encode_base64(&b))
+    } else {
+        None
+    };
+
+    Ok(TtsSynthesizeResult {
+        ok: true,
+        path: final_output_path.to_string_lossy().to_string(),
+        duration_sec,
+        sample_rate,
+        engine: engine_label,
+        model_id: model_id_used,
+        voice_id: voice_used,
+        speed,
+        chunk_count,
+        audio_base64,
+    })
+}
+
+pub fn tts_list_voices_impl_in(base: &Path) -> Value {
+    let status = build_status_in(base);
+    json!({
+        "ok": true,
+        "ttsBackendMode": status.config.tts_backend_mode,
+        "ttsRuntimeAvailable": status.tts_runtime_available,
+        "ttsReady": status.tts_ready,
+        "activeTtsModelId": status.config.active_tts_model_id,
+        "activeTtsVoiceId": status.config.active_tts_voice_id,
+        "ttsSpeed": status.config.tts_speed,
+        "models": status.tts_models,
+        "voices": status.tts_voices,
+    })
 }
 
 fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
@@ -1759,6 +2654,26 @@ pub fn build_status_in(base: &Path) -> LocalAiStatusDto {
         whisper_models.iter().any(|m| m.installed) || !list_installed_whisper_cpp_models().is_empty();
     let whisper_ready = whisper_bin.is_some() && has_installed_whisper;
 
+    let tts_bin = resolve_sherpa_tts_path_in(base);
+    let tts_models: Vec<LocalModelPresetDto> = TTS_PRESETS
+        .iter()
+        .map(|s| inspect_preset_installed(base, s, &config.active_tts_model_id))
+        .collect();
+    let active_kokoro = resolve_active_kokoro_model_in(base, &config.active_tts_model_id);
+    let tts_ready = if config.tts_backend_mode.eq_ignore_ascii_case("custom") {
+        config
+            .tts_custom_base_url
+            .as_deref()
+            .map(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .unwrap_or(false)
+    } else {
+        tts_bin.is_some() && active_kokoro.is_some()
+    };
+    let speaker_names = active_kokoro
+        .as_ref()
+        .and_then(|(_, files)| extract_kokoro_speaker_names_from_onnx(&files.model_onnx));
+    let tts_voices = build_kokoro_voice_presets(speaker_names.as_deref());
+
     let root_dir = local_ai_root_in(base);
     let disk_usage_bytes = dir_size_bytes(&root_dir);
     let hardware = detect_host_hardware();
@@ -1777,6 +2692,11 @@ pub fn build_status_in(base: &Path) -> LocalAiStatusDto {
         whisper_runtime_path: whisper_bin.map(|p| p.to_string_lossy().to_string()),
         whisper_ready,
         whisper_models,
+        tts_runtime_available: tts_bin.is_some(),
+        tts_runtime_path: tts_bin.map(|p| p.to_string_lossy().to_string()),
+        tts_ready,
+        tts_models,
+        tts_voices,
         storage_dir: root_dir.to_string_lossy().to_string(),
         disk_usage_bytes,
     }
@@ -1832,6 +2752,42 @@ pub fn local_ai_save_config(patch: LocalAiConfigPatch) -> Result<LocalAiStatusDt
     if let Some(gl) = patch.gpu_layers {
         cfg.gpu_layers = gl.clamp(0, 999);
     }
+    if let Some(tm) = patch.tts_backend_mode {
+        if tm == "builtin" || tm == "custom" {
+            cfg.tts_backend_mode = tm;
+        }
+    }
+    if let Some(tm_id) = patch.active_tts_model_id {
+        if !tm_id.trim().is_empty() {
+            cfg.active_tts_model_id = tm_id.trim().to_string();
+        }
+    }
+    if let Some(tv_id) = patch.active_tts_voice_id {
+        if !tv_id.trim().is_empty() {
+            cfg.active_tts_voice_id = tv_id.trim().to_string();
+        }
+    }
+    if let Some(sp) = patch.tts_speed {
+        if sp.is_finite() {
+            cfg.tts_speed = sp.clamp(0.5, 2.0);
+        }
+    }
+    if let Some(u) = patch.tts_custom_base_url {
+        let trimmed = u.trim().to_string();
+        cfg.tts_custom_base_url = if trimmed.is_empty() { None } else { Some(trimmed) };
+    }
+    if let Some(n) = patch.tts_custom_model_name {
+        let trimmed = n.trim().to_string();
+        cfg.tts_custom_model_name = if trimmed.is_empty() { None } else { Some(trimmed) };
+    }
+    if let Some(vn) = patch.tts_custom_voice_name {
+        let trimmed = vn.trim().to_string();
+        cfg.tts_custom_voice_name = if trimmed.is_empty() { None } else { Some(trimmed) };
+    }
+    if let Some(k) = patch.tts_custom_api_key {
+        let trimmed = k.trim().to_string();
+        cfg.tts_custom_api_key = if trimmed.is_empty() { None } else { Some(trimmed) };
+    }
 
     save_config_in(&base, &cfg)?;
     if cfg.active_vlm_model_id != prev_vlm || cfg.gpu_layers != prev_gpu {
@@ -1882,6 +2838,21 @@ pub fn local_ai_download_runtime(
                 expected,
             )
         }
+        "sherpa-onnx" => {
+            let expected = if cfg!(target_os = "windows") {
+                vec!["sherpa-onnx-offline-tts.exe".to_string()]
+            } else {
+                vec!["sherpa-onnx-offline-tts".to_string()]
+            };
+            mgr.enqueue_local_ai_runtime(
+                "sherpa-onnx".to_string(),
+                "sherpa-onnx 本地配音引擎".to_string(),
+                "k2-fsa/sherpa-onnx".to_string(),
+                explicit_url,
+                runtime_dir_in(&base, "sherpa-onnx"),
+                expected,
+            )
+        }
         other => Err(format!("不支持的本地 AI 运行时: {other}")),
     }
 }
@@ -1898,7 +2869,14 @@ pub fn local_ai_download_model(model_id: String) -> Result<DownloadTaskSnapshot,
         .files
         .iter()
         .map(|(label, fname, approx)| {
-            let (url, fallbacks) = build_hf_urls(spec.repo, fname, &cfg.mirror_mode);
+            let (url, fallbacks) = if spec.category == "tts" {
+                (
+                    format!("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{fname}"),
+                    Vec::new(),
+                )
+            } else {
+                build_hf_urls(spec.repo, fname, &cfg.mirror_mode)
+            };
             ModelFileSpec {
                 label: (*label).to_string(),
                 file_name: (*fname).to_string(),
@@ -1987,6 +2965,22 @@ pub async fn media_analyze_talking_head<R: tauri::Runtime>(
     })
     .await
     .map_err(|e| format!("media_analyze_talking_head task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn local_ai_tts_list_voices() -> Value {
+    tts_list_voices_impl_in(&pie_home_dir())
+}
+
+#[tauri::command]
+pub async fn media_synthesize_voice(
+    options: TtsSynthesizeOptions,
+) -> Result<TtsSynthesizeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        media_synthesize_voice_impl_in(&pie_home_dir(), options)
+    })
+    .await
+    .map_err(|e| format!("media_synthesize_voice task failed: {e}"))?
 }
 
 #[cfg(test)]
@@ -2217,6 +3211,152 @@ mod tests {
         .unwrap();
         assert!(res2.cached);
         assert_eq!(res2.window_count, 1);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    fn make_pcm16_wav_bytes(sample_rate: u32, num_samples: usize, sample_val: i16) -> Vec<u8> {
+        let data_bytes = (num_samples * 2) as u32;
+        let riff_size = 36u32 + data_bytes;
+        let mut buf = Vec::with_capacity(44 + data_bytes as usize);
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&riff_size.to_le_bytes());
+        buf.extend_from_slice(b"WAVE");
+        buf.extend_from_slice(b"fmt ");
+        buf.extend_from_slice(&16u32.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes());
+        buf.extend_from_slice(&sample_rate.to_le_bytes());
+        buf.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        buf.extend_from_slice(&2u16.to_le_bytes());
+        buf.extend_from_slice(&16u16.to_le_bytes());
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&data_bytes.to_le_bytes());
+        for _ in 0..num_samples {
+            buf.extend_from_slice(&sample_val.to_le_bytes());
+        }
+        buf
+    }
+
+    #[test]
+    fn splits_sentences_and_concatenates_pcm16_wavs() {
+        let chunks = split_tts_sentences(
+            "第一句欢迎使用 Pie AICut。第二句支持中英文混读！第三句非常简短。",
+            28,
+        );
+        assert!(chunks.len() >= 2);
+
+        let tmp = std::env::temp_dir().join(format!("pie-tts-wav-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let w1 = tmp.join("w1.wav");
+        let w2 = tmp.join("w2.wav");
+        let merged = tmp.join("merged.wav");
+        fs::write(&w1, make_pcm16_wav_bytes(24000, 12000, 1200)).unwrap(); // 0.5s
+        fs::write(&w2, make_pcm16_wav_bytes(24000, 12000, -1200)).unwrap(); // 0.5s
+
+        let (dur, sr) = concat_pcm16_wavs(&[w1, w2], 250, &merged).unwrap();
+        assert_eq!(sr, 24000);
+        assert!((dur - 1.25).abs() < 0.01);
+        let (read_dur, read_sr) = read_wav_info(&merged).unwrap();
+        assert_eq!(read_sr, 24000);
+        assert!((read_dur - 1.25).abs() < 0.01);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolves_kokoro_speaker_sid_from_onnx_metadata_or_curated_fallback() {
+        assert_eq!(resolve_kokoro_sid("af_maple", None), 0);
+        assert_eq!(resolve_kokoro_sid("zf_001", None), 3);
+        assert_eq!(resolve_kokoro_sid("zm_009", None), 59);
+        assert_eq!(resolve_kokoro_sid("18", None), 18);
+
+        let fake_meta = vec![
+            "af_maple".to_string(),
+            "af_sol".to_string(),
+            "bf_vale".to_string(),
+            "zf_001".to_string(),
+            "zm_009".to_string(),
+        ];
+        assert_eq!(resolve_kokoro_sid("zm_009", Some(&fake_meta)), 4);
+    }
+
+    #[test]
+    fn synthesizes_voice_against_mock_openai_tts_server() {
+        let tmp = std::env::temp_dir().join(format!("pie-tts-http-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let wav_bytes = make_pcm16_wav_bytes(24000, 24000, 800); // 1.0s
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let wav_clone = wav_bytes.clone();
+        let srv = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).unwrap();
+            assert!(req_line.contains("/v1/audio/speech"));
+            let mut content_len = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = trimmed.split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("Content-Length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            let mut body_buf = vec![0u8; content_len];
+            if content_len > 0 {
+                reader.read_exact(&mut body_buf).unwrap();
+            }
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                wav_clone.len()
+            );
+            stream.write_all(hdr.as_bytes()).unwrap();
+            stream.write_all(&wav_clone).unwrap();
+        });
+
+        let home = tmp.join("home");
+        save_config_in(
+            &home,
+            &LocalAiConfig {
+                tts_backend_mode: "custom".to_string(),
+                tts_custom_base_url: Some(format!("http://127.0.0.1:{port}")),
+                tts_custom_model_name: Some("kokoro-test".to_string()),
+                ..LocalAiConfig::default()
+            },
+        )
+        .unwrap();
+
+        let out_wav = tmp.join("project").join("voice.wav");
+        let res = media_synthesize_voice_impl_in(
+            &home,
+            TtsSynthesizeOptions {
+                text: "测试配音生成".to_string(),
+                output_path: Some(out_wav.to_string_lossy().to_string()),
+                voice_id: Some("zf_001".to_string()),
+                speed: Some(1.05),
+                model_id: None,
+                return_base64: Some(true),
+            },
+        )
+        .unwrap();
+        srv.join().unwrap();
+
+        assert!(res.ok);
+        assert!(out_wav.is_file());
+        assert_eq!(res.sample_rate, 24000);
+        assert!((res.duration_sec - 1.0).abs() < 0.01);
+        assert!(res.audio_base64.is_some());
 
         let _ = fs::remove_dir_all(&tmp);
     }

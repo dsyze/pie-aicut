@@ -38,23 +38,42 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
   it("builds canonical runtime and model download keys matching Rust DownloadManager", () => {
     expect(localAiRuntimeDownloadKey("llama-cpp")).toBe("runtime:llama-cpp");
     expect(localAiRuntimeDownloadKey("whisper-cpp")).toBe("runtime:whisper-cpp");
+    expect(localAiRuntimeDownloadKey("sherpa-onnx")).toBe("runtime:sherpa-onnx");
     expect(localAiModelDownloadKey("vlm", "qwen2.5-vl-7b-q4")).toBe("model:vlm:qwen2.5-vl-7b-q4");
     expect(localAiModelDownloadKey("whisper", "whisper-large-v3-turbo-q5")).toBe(
       "model:whisper:whisper-large-v3-turbo-q5",
     );
+    expect(localAiModelDownloadKey("tts", "kokoro-v1.1-zh-int8")).toBe(
+      "model:tts:kokoro-v1.1-zh-int8",
+    );
     expect(matchesLocalAiCards("vision", "")).toEqual({
       showVision: true,
       showWhisper: false,
+      showTts: false,
       anyVisible: true,
     });
     expect(matchesLocalAiCards("asr", "whisper")).toEqual({
       showVision: false,
       showWhisper: true,
+      showTts: false,
+      anyVisible: true,
+    });
+    expect(matchesLocalAiCards("asr", "配音")).toEqual({
+      showVision: false,
+      showWhisper: false,
+      showTts: true,
+      anyVisible: true,
+    });
+    expect(matchesLocalAiCards("asr", "kokoro")).toEqual({
+      showVision: false,
+      showWhisper: false,
+      showTts: true,
       anyVisible: true,
     });
     expect(matchesLocalAiCards("recorder", "")).toEqual({
       showVision: false,
       showWhisper: false,
+      showTts: false,
       anyVisible: false,
     });
   });
@@ -138,6 +157,9 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
         gpuVramBytes: 0,
       }),
     ).toBe("whisper-small-q5");
+    expect(recommendLocalAiPresetId("tts", { os: "windows", arch: "x86_64" })).toBe(
+      "kokoro-v1.1-zh-int8",
+    );
 
     const listener = vi.fn();
     const unsub = subscribeLocalAiChanged(listener);
@@ -202,6 +224,61 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
       thresholdDb: -36,
       minSilenceSec: undefined,
       force: false,
+    });
+  });
+
+  it("dispatches tts_list_voices and media_synthesize_voice via AgentBridgeHost", async () => {
+    const noHostVoices = await executeAgentBridgeCommandAsync("tts_list_voices", {}, makeTestHost());
+    expect(noHostVoices.ok).toBe(false);
+    const noHostSynth = await executeAgentBridgeCommandAsync(
+      "media_synthesize_voice",
+      { text: "你好" },
+      makeTestHost(),
+    );
+    expect(noHostSynth.ok).toBe(false);
+
+    const listTtsVoices = vi.fn(async () => ({
+      ok: true,
+      ttsReady: true,
+      voices: [{ id: "zf_001", sid: 3, name: "zf_001", language: "zh", gender: "female", style: "清亮女声" }],
+    }));
+    const synthesizeVoice = vi.fn(async () => ({
+      ok: true,
+      path: "D:/proj/vo.wav",
+      durationSec: 2.35,
+      sampleRate: 24000,
+      engine: "sherpa-onnx:kokoro",
+      voiceId: "zf_001",
+    }));
+    const host = makeTestHost({ listTtsVoices, synthesizeVoice });
+
+    const voicesRes = await executeAgentBridgeCommandAsync("tts_list_voices", {}, host);
+    expect(voicesRes.ok).toBe(true);
+    expect(listTtsVoices).toHaveBeenCalledTimes(1);
+
+    const emptyTextRes = await executeAgentBridgeCommandAsync("media_synthesize_voice", { text: "  " }, host);
+    expect(emptyTextRes.ok).toBe(false);
+
+    const synthRes = await executeAgentBridgeCommandAsync(
+      "media_synthesize_voice",
+      {
+        text: "测试配音合成",
+        outputPath: "D:/proj/vo.wav",
+        voiceId: "zf_001",
+        speed: 1.1,
+        modelId: "kokoro-v1.1-zh-int8",
+        returnBase64: false,
+      },
+      host,
+    );
+    expect(synthRes.ok).toBe(true);
+    expect(synthesizeVoice).toHaveBeenCalledWith({
+      text: "测试配音合成",
+      outputPath: "D:/proj/vo.wav",
+      voiceId: "zf_001",
+      speed: 1.1,
+      modelId: "kokoro-v1.1-zh-int8",
+      returnBase64: false,
     });
   });
 });

@@ -21,6 +21,7 @@ import {
   Square,
   Trash2,
   Video,
+  Volume2,
   WifiOff,
   X,
 } from "lucide-react";
@@ -65,12 +66,13 @@ interface PluginsHubProps {
 type ActivePluginDetail =
   | { type: "vision" }
   | { type: "whisper" }
+  | { type: "tts" }
   | { type: "external"; pluginId: string };
 
 const KIND_TABS: Array<{ id: "all" | PluginKind; label: [string, string] }> = [
   { id: "all", label: ["全部类型", "All"] },
   { id: "recorder", label: ["采集录制", "Recorder"] },
-  { id: "asr", label: ["语音识别", "ASR"] },
+  { id: "asr", label: ["语音与配音", "Speech & TTS"] },
   { id: "vision", label: ["视觉理解", "Vision"] },
   { id: "codec", label: ["编解码", "Codec"] },
   { id: "integration", label: ["生态集成", "Integration"] },
@@ -95,7 +97,7 @@ const CAPABILITY_LABELS: Record<string, [string, string]> = {
 
 const KIND_LABELS: Record<PluginKind, [string, string]> = {
   recorder: ["采集录制", "Recorder"],
-  asr: ["语音识别", "ASR"],
+  asr: ["语音与配音", "Speech & TTS"],
   vision: ["视觉理解", "Vision"],
   codec: ["编解码", "Codec"],
   integration: ["生态集成", "Integration"],
@@ -115,6 +117,10 @@ function shortPresetLabel(id: string): string {
       return "Whisper Medium";
     case "whisper-small-q5":
       return "Whisper Small";
+    case "kokoro-v1.1-zh-int8":
+      return "Kokoro v1.1 INT8";
+    case "kokoro-v1.1-zh-fp32":
+      return "Kokoro v1.1 FP32";
     default:
       return id;
   }
@@ -253,6 +259,9 @@ export function PluginsHub({
   const showWhisperCard =
     localMatch.showWhisper &&
     (statusFilter === "all" || (statusFilter === "installed" && localAi.whisperInstalled));
+  const showTtsCard =
+    localMatch.showTts &&
+    (statusFilter === "all" || (statusFilter === "installed" && localAi.ttsInstalled));
 
   const detailItem = useMemo(
     () =>
@@ -266,11 +275,12 @@ export function PluginsHub({
     () => items.filter((i) => i.installed && i.hasUpdate).length,
     [items],
   );
-  const totalCount = items.length + 2;
+  const totalCount = items.length + 3;
   const installedCount =
     items.filter((i) => i.installed).length +
     (localAi.visionInstalled ? 1 : 0) +
-    (localAi.whisperInstalled ? 1 : 0);
+    (localAi.whisperInstalled ? 1 : 0) +
+    (localAi.ttsInstalled ? 1 : 0);
 
   const probeHealthFor = async (pluginId: string) => {
     setProbingHealth(true);
@@ -487,8 +497,48 @@ export function PluginsHub({
     };
   })();
 
+  const activeTtsModel = localAi.status?.ttsModels.find((m) => m.installed && m.active)
+    ?? localAi.status?.ttsModels.find((m) => m.installed);
+  const ttsCustomReady =
+    localAi.status?.config.ttsBackendMode === "custom" &&
+    Boolean(localAi.status?.config.ttsCustomBaseUrl?.trim());
+  const ttsStatusPill = (() => {
+    if (localAi.ttsActiveDownloads > 0) {
+      return {
+        label: t("下载中", "Downloading"),
+        cls: "border-[#a8c7fa]/35 bg-[#172336] text-[#a8c7fa]",
+      };
+    }
+    if (localAi.ttsReady) {
+      return {
+        label: t("已就绪", "Ready"),
+        cls: "border-white/[0.1] bg-[#131314] text-[#c4c7c5]",
+      };
+    }
+    if (ttsCustomReady) {
+      return {
+        label: t("自定义接口", "Custom API"),
+        cls: "border-[#a8c7fa]/35 bg-[#172336] text-[#a8c7fa]",
+      };
+    }
+    if (localAi.ttsInstalled) {
+      const missingEngine = !localAi.status?.ttsRuntimeAvailable;
+      return {
+        label: missingEngine ? t("缺引擎", "No Engine") : t("待下模型", "No Model"),
+        cls: "border-[#fdd663]/35 bg-[#2b220d] text-[#fdd663]",
+      };
+    }
+    return {
+      label: t("待配置", "Setup"),
+      cls: "border-white/[0.08] bg-[#131314] text-[#9aa0a6]",
+    };
+  })();
+
   const visibleCardCount =
-    (showVisionCard ? 1 : 0) + (showWhisperCard ? 1 : 0) + filteredItems.length;
+    (showVisionCard ? 1 : 0) +
+    (showWhisperCard ? 1 : 0) +
+    (showTtsCard ? 1 : 0) +
+    filteredItems.length;
 
   return (
     <div
@@ -727,7 +777,7 @@ export function PluginsHub({
         </div>
 
         {/* Unified 3-Column Compact Thumbnail Grid */}
-        {loading && items.length === 0 && !showVisionCard && !showWhisperCard ? (
+        {loading && items.length === 0 && !showVisionCard && !showWhisperCard && !showTtsCard ? (
           <div className="rounded-2xl border border-white/[0.07] bg-[#1b1c1e] p-10 text-center text-xs text-[#9aa0a6]">
             {t("正在同步插件目录...", "Loading plugin catalog...")}
           </div>
@@ -893,7 +943,82 @@ export function PluginsHub({
               </div>
             )}
 
-            {/* Compact Cards 3+: External Plugins */}
+            {/* Compact Card 3: Built-in Kokoro Voiceover TTS */}
+            {showTtsCard && (
+              <div
+                role="button"
+                tabIndex={0}
+                data-testid="local-ai-tts-card"
+                onClick={() => setActiveDetail({ type: "tts" })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActiveDetail({ type: "tts" });
+                  }
+                }}
+                className="group flex min-h-[168px] cursor-pointer flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#1b1c1e] p-4 transition hover:border-white/[0.18] hover:bg-[#1f2023]"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#172336] text-[#a8c7fa] ring-1 ring-[#a8c7fa]/20">
+                        <Volume2 className="h-4.5 w-4.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-[#f1f3f4]">
+                          {t("本地配音合成", "Voiceover TTS")}
+                        </h3>
+                        <div className="truncate text-[11px] text-[#8e918f]">
+                          {t("内置 · Kokoro TTS", "Built-in · Kokoro TTS")}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${ttsStatusPill.cls}`}
+                    >
+                      {ttsStatusPill.label}
+                    </span>
+                  </div>
+
+                  <p className="line-clamp-2 text-xs leading-relaxed text-[#9aa0a6]">
+                    {t(
+                      "免 Python 原生中英文多音色合成，支持内置 Kokoro 试听与自定义 OpenAI 语音接口。",
+                      "Zero-Python bilingual voice synthesis via Kokoro or custom OpenAI /v1/audio/speech endpoints.",
+                    )}
+                  </p>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                  <span className="truncate text-[11px] text-[#8e918f]">
+                    {ttsCustomReady
+                      ? localAi.status?.config.ttsCustomModelName || "OpenAI Speech"
+                      : activeTtsModel
+                        ? `${shortPresetLabel(activeTtsModel.id)} · ${formatBytes(localAi.ttsInstalledBytes)}`
+                        : `${t("推荐", "Rec")}: ${shortPresetLabel(localAi.recommendedTtsId)}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveDetail({ type: "tts" });
+                    }}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                      localAi.ttsReady || ttsCustomReady
+                        ? "border border-white/[0.12] bg-[#24262a] text-[#e3e3e3] hover:bg-[#2e3137]"
+                        : "bg-[#a8c7fa] font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
+                    }`}
+                  >
+                    {localAi.ttsReady || ttsCustomReady
+                      ? t("试听 / 管理", "Audition")
+                      : localAi.ttsInstalled && !localAi.status?.ttsRuntimeAvailable
+                        ? t("补全引擎", "Get Engine")
+                        : t("去配置", "Configure")}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Compact Cards 4+: External Plugins */}
             {filteredItems.map((item) => {
               const dlTask = tasks.find((tk) => tk.key === `plugin:${item.pluginId}`) ?? null;
               const isRunning = Boolean(item.runtime?.running);
@@ -1107,16 +1232,20 @@ export function PluginsHub({
             onClick={(e) => e.stopPropagation()}
             className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/[0.12] bg-[#1a1b1d] shadow-2xl"
           >
-            {/* Modal Header for Vision / Whisper */}
-            {(activeDetail.type === "vision" || activeDetail.type === "whisper") && (
+            {/* Modal Header for Vision / Whisper / TTS */}
+            {(activeDetail.type === "vision" ||
+              activeDetail.type === "whisper" ||
+              activeDetail.type === "tts") && (
               <>
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] px-6 py-4">
                   <div className="flex items-start gap-3 min-w-0 flex-1">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#172336] text-[#a8c7fa]">
                       {activeDetail.type === "vision" ? (
                         <Eye className="h-5 w-5" />
-                      ) : (
+                      ) : activeDetail.type === "whisper" ? (
                         <FileAudio className="h-5 w-5" />
+                      ) : (
+                        <Volume2 className="h-5 w-5" />
                       )}
                     </div>
                     <div className="min-w-0">
@@ -1124,7 +1253,9 @@ export function PluginsHub({
                         <h3 className="text-base font-semibold text-white">
                           {activeDetail.type === "vision"
                             ? t("本地视觉内容理解（Qwen2.5-VL + llama.cpp）", "Local Vision Indexer (Qwen2.5-VL + llama.cpp)")
-                            : t("本地原生语音转写（whisper.cpp · 免 Python）", "Native Speech-to-Text (whisper.cpp)")}
+                            : activeDetail.type === "whisper"
+                              ? t("本地原生语音转写（whisper.cpp · 免 Python）", "Native Speech-to-Text (whisper.cpp)")
+                              : t("本地配音合成（Kokoro v1.1 · 免 Python）", "Local Voiceover Synthesis (Kokoro v1.1)")}
                         </h3>
                         <span className="rounded-full border border-white/[0.1] bg-[#202226] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
                           {t("内置插件", "Built-in")}
@@ -1136,10 +1267,15 @@ export function PluginsHub({
                               "识别长口播无声演示防误剪、低头翻稿 NG 与录屏 OCR；按需自动拉起推理，闲置自动卸载释放内存。",
                               "Detects silent screen demos, NG retakes, and on-screen OCR. Auto-starts and unloads GPU memory when idle.",
                             )
-                          : t(
-                              "一键拉取官方静态二进制与 GGML 量化权重，免装 Python 即可生成词级时间戳字幕。",
-                              "Downloads native whisper.cpp binaries and GGML models for word-level transcription without Python.",
-                            )}
+                          : activeDetail.type === "whisper"
+                            ? t(
+                                "一键拉取官方静态二进制与 GGML 量化权重，免装 Python 即可生成词级时间戳字幕。",
+                                "Downloads native whisper.cpp binaries and GGML models for word-level transcription without Python.",
+                              )
+                            : t(
+                                "内置 sherpa-onnx 原生 Kokoro 推理，支持多音色中文/英文合成试听与自定义 OpenAI /v1/audio/speech 接口。",
+                                "Native sherpa-onnx Kokoro TTS with bilingual voices, live audition, and custom OpenAI /v1/audio/speech support.",
+                              )}
                       </p>
                     </div>
                   </div>

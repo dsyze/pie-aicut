@@ -5,12 +5,14 @@ import type { VisualWindowTagDto } from "../tauri-bridge";
  * and `apps/desktop/src-tauri/src/local_ai.rs` verbatim so UI progress rings
  * stay synchronized with background downloads.
  */
-export function localAiRuntimeDownloadKey(runtimeId: "llama-cpp" | "whisper-cpp"): string {
+export function localAiRuntimeDownloadKey(
+  runtimeId: "llama-cpp" | "whisper-cpp" | "sherpa-onnx",
+): string {
   return `runtime:${runtimeId}`;
 }
 
 export function localAiModelDownloadKey(
-  category: "vlm" | "whisper" | string,
+  category: "vlm" | "whisper" | "tts" | string,
   modelId: string,
 ): string {
   return `model:${category}:${modelId}`;
@@ -19,7 +21,7 @@ export function localAiModelDownloadKey(
 export function matchesLocalAiCards(
   kindFilter: string,
   query: string,
-): { showVision: boolean; showWhisper: boolean; anyVisible: boolean } {
+): { showVision: boolean; showWhisper: boolean; showTts: boolean; anyVisible: boolean } {
   const q = query.trim().toLowerCase();
   const visionMatchesQuery =
     !q ||
@@ -57,12 +59,38 @@ export function matchesLocalAiCards(
       "免python",
     ].some((kw) => kw.includes(q) || q.includes(kw));
 
+  const ttsMatchesQuery =
+    !q ||
+    [
+      "local",
+      "tts",
+      "voice",
+      "voiceover",
+      "speech",
+      "kokoro",
+      "sherpa",
+      "sherpa-onnx",
+      "dub",
+      "dubbing",
+      "narration",
+      "音频",
+      "语音",
+      "配音",
+      "旁白",
+      "合成",
+      "音色",
+      "朗读",
+      "播音",
+    ].some((kw) => kw.includes(q) || q.includes(kw));
+
   const showVision = (kindFilter === "all" || kindFilter === "vision") && visionMatchesQuery;
   const showWhisper = (kindFilter === "all" || kindFilter === "asr") && whisperMatchesQuery;
+  const showTts = (kindFilter === "all" || kindFilter === "asr") && ttsMatchesQuery;
   return {
     showVision,
     showWhisper,
-    anyVisible: showVision || showWhisper,
+    showTts,
+    anyVisible: showVision || showWhisper || showTts,
   };
 }
 
@@ -143,12 +171,16 @@ export interface HardwareRecommendInput {
 }
 
 export function recommendLocalAiPresetId(
-  category: "vlm" | "whisper",
+  category: "vlm" | "whisper" | "tts",
   env: HardwareRecommendInput,
 ): string {
   const GiB = 1024 ** 3;
   const ramGb = (env.totalRamBytes ?? 0) / GiB;
   const vramGb = (env.gpuVramBytes ?? 0) / GiB;
+
+  if (category === "tts") {
+    return "kokoro-v1.1-zh-int8";
+  }
 
   if (category === "whisper") {
     if (ramGb > 0 && ramGb < 16 && vramGb < 4) {

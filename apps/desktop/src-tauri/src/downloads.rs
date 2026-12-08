@@ -4,7 +4,7 @@ use crate::assets::{
 };
 use crate::ffmpeg;
 use crate::plugins::{
-    extract_tar_gz_file_to_dir, extract_zip_archive_preserving_paths,
+    extract_tar_bz2_file_to_dir, extract_tar_gz_file_to_dir, extract_zip_archive_preserving_paths,
     install_plugin_archive_into_dir_in, is_valid_non_zero_sha256, plugins_root_in,
 };
 use serde::{Deserialize, Serialize};
@@ -338,6 +338,14 @@ fn starts_with_gzip_magic(path: &Path) -> bool {
     f.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b]
 }
 
+fn starts_with_bzip2_magic(path: &Path) -> bool {
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 3];
+    f.read_exact(&mut magic).is_ok() && &magic == b"BZh"
+}
+
 fn find_file_recursive(root: &Path, candidate_names: &[String], max_depth: usize) -> Option<PathBuf> {
     if !root.is_dir() {
         return None;
@@ -385,7 +393,10 @@ pub fn pick_github_release_asset_for_target(
     }
 
     let is_archive = |lc: &str| {
-        lc.ends_with(".zip") || lc.ends_with(".tar.gz") || lc.ends_with(".tgz")
+        lc.ends_with(".zip")
+            || lc.ends_with(".tar.gz")
+            || lc.ends_with(".tgz")
+            || lc.ends_with(".tar.bz2")
     };
 
     let patterns: Vec<&str> = match (runtime_id, os, arch) {
@@ -406,15 +417,45 @@ pub fn pick_github_release_asset_for_target(
         ("whisper-cpp", "macos", "aarch64") => vec!["bin-macos-arm64", "macos-arm64"],
         ("whisper-cpp", "macos", _) => vec!["bin-macos-x64", "macos-x64"],
         ("whisper-cpp", _, _) => vec!["whisper-bin-ubuntu-x64", "ubuntu-x64", "linux-x64"],
+        ("sherpa-onnx", "windows", "aarch64") => {
+            vec![
+                "win-arm64-shared-mt-release",
+                "win-arm64-shared-md-release",
+                "win-arm64-shared",
+            ]
+        }
+        ("sherpa-onnx", "windows", _) => {
+            vec![
+                "win-x64-shared-mt-release",
+                "win-x64-shared-md-release",
+                "win-x64-shared-mt-minsizerel",
+            ]
+        }
+        ("sherpa-onnx", "macos", "aarch64") => {
+            vec!["osx-arm64-shared", "osx-universal2-shared"]
+        }
+        ("sherpa-onnx", "macos", _) => {
+            vec!["osx-universal2-shared", "osx-x64-shared"]
+        }
+        ("sherpa-onnx", "linux", "aarch64") => {
+            vec!["linux-aarch64-shared", "linux-arm64-shared"]
+        }
+        ("sherpa-onnx", _, _) => vec!["linux-x64-shared"],
         _ => Vec::new(),
     };
 
     for pat in patterns {
         if let Some(found) = items.iter().find(|(name, _, _)| {
             let lc = name.to_ascii_lowercase();
+            let sherpa_excluded = runtime_id == "sherpa-onnx"
+                && (lc.contains("-no-tts")
+                    || lc.contains("-lib.")
+                    || lc.contains("-jni")
+                    || lc.contains("-debug"));
             is_archive(&lc)
                 && !lc.contains("xcframework")
                 && !lc.contains(".sha256")
+                && !sherpa_excluded
                 && lc.contains(pat)
         }) {
             return Some(found.clone());
@@ -2062,9 +2103,19 @@ impl DownloadManager {
                 return;
             }
 
+            let name_lc = file.file_name.to_ascii_lowercase();
+            let is_tar_bz2 = name_lc.ends_with(".tar.bz2");
+            let is_tar_gz = name_lc.ends_with(".tar.gz") || name_lc.ends_with(".tgz");
+            let is_zip = name_lc.ends_with(".zip");
+            let is_archive = is_tar_bz2 || is_tar_gz || is_zip;
+
             let final_path = dest_dir.join(&file.file_name);
             let mut already_valid = false;
-            if final_path.is_file() {
+            if is_archive {
+                if dest_dir.join("model.json").is_file() {
+                    already_valid = true;
+                }
+            } else if final_path.is_file() {
                 if let Some(ref exp) = file.expected_sha256.as_deref().filter(|s| !s.trim().is_empty()) {
                     if let Ok(actual) = sha256_file_hex(&final_path, cancel_flag) {
                         if actual.eq_ignore_ascii_case(exp.trim()) {
@@ -2086,7 +2137,11 @@ impl DownloadManager {
             }
 
             if already_valid {
-                let sz = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+                let sz = if is_archive {
+                    file.size_hint.unwrap_or(0)
+                } else {
+                    fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0)
+                };
                 prior_bytes = prior_bytes.saturating_add(sz);
                 self.update_task(id, true, |s| {
                     s.downloaded_bytes = prior_bytes;
@@ -2181,7 +2236,62 @@ impl DownloadManager {
                 verified_sha = Some(actual);
             }
 
-            if let Err(err) = move_or_copy_file(part_path, &final_path) {
+            if is_archive {
+                self.update_task(id, true, |s| {
+                    s.status = DownloadStatus::Extracting;
+                    s.speed_bps = 0;
+                    s.eta_sec = None;
+                    s.progress = Some(0.95);
+                });
+                let extract_stage = dest_dir.with_extension("extracting");
+                let _ = fs::remove_dir_all(&extract_stage);
+                let extract_res = if is_tar_bz2 || starts_with_bzip2_magic(part_path) {
+                    extract_tar_bz2_file_to_dir(
+                        part_path,
+                        &extract_stage,
+                        2 * 1024 * 1024 * 1024,
+                        cancel_flag,
+                    )
+                } else if is_tar_gz || starts_with_gzip_magic(part_path) {
+                    extract_tar_gz_file_to_dir(
+                        part_path,
+                        &extract_stage,
+                        2 * 1024 * 1024 * 1024,
+                        cancel_flag,
+                    )
+                } else {
+                    extract_zip_archive_preserving_paths(
+                        part_path,
+                        &extract_stage,
+                        2 * 1024 * 1024 * 1024,
+                        cancel_flag,
+                    )
+                };
+                if let Err(err) = extract_res {
+                    let _ = fs::remove_dir_all(&extract_stage);
+                    if err == "DOWNLOAD_CANCELLED" {
+                        self.mark_cancelled(id);
+                    } else {
+                        self.mark_failed(id, err, true, &[part_path.clone()]);
+                    }
+                    return;
+                }
+                let _ = fs::remove_dir_all(&dest_dir);
+                if let Some(parent) = dest_dir.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if let Err(e) = fs::rename(&extract_stage, &dest_dir) {
+                    let _ = fs::remove_dir_all(&extract_stage);
+                    self.mark_failed(
+                        id,
+                        format!("部署模型归档目录失败: {e}"),
+                        false,
+                        &[part_path.clone()],
+                    );
+                    return;
+                }
+                let _ = fs::remove_file(part_path);
+            } else if let Err(err) = move_or_copy_file(part_path, &final_path) {
                 self.mark_failed(id, err, false, &[part_path.clone()]);
                 return;
             }
@@ -2414,11 +2524,19 @@ impl DownloadManager {
         let extract_stage = dest_dir.with_extension("extracting");
         let _ = fs::remove_dir_all(&extract_stage);
         let name_lc = asset_name.to_ascii_lowercase();
+        let is_tar_bz2 = name_lc.ends_with(".tar.bz2") || starts_with_bzip2_magic(part_path);
         let is_tar_gz = name_lc.ends_with(".tar.gz")
             || name_lc.ends_with(".tgz")
             || starts_with_gzip_magic(part_path);
 
-        let extract_res = if is_tar_gz {
+        let extract_res = if is_tar_bz2 {
+            extract_tar_bz2_file_to_dir(
+                part_path,
+                &extract_stage,
+                1024 * 1024 * 1024,
+                cancel_flag,
+            )
+        } else if is_tar_gz {
             extract_tar_gz_file_to_dir(part_path, &extract_stage, 1024 * 1024 * 1024, cancel_flag)
         } else {
             extract_zip_archive_preserving_paths(
@@ -3865,6 +3983,19 @@ mod tests {
         let picked_l = pick_github_release_from_list(&llama_releases, "llama-cpp", "windows", "x86_64").unwrap();
         assert_eq!(picked_l.0, "b13070");
         assert_eq!(picked_l.2, "llama-b13070-bin-win-vulkan-x64.zip");
+
+        let sherpa_assets = vec![
+            json!({ "name": "sherpa-onnx-v2.0.3-win-x64-shared-MT-Debug.tar.bz2", "browser_download_url": "https://example.com/s-dbg.tar.bz2", "size": 261_000_000 }),
+            json!({ "name": "sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-lib.tar.bz2", "browser_download_url": "https://example.com/s-lib.tar.bz2", "size": 8_500_000 }),
+            json!({ "name": "sherpa-onnx-v2.0.3-win-x64-shared-no-tts.tar.bz2", "browser_download_url": "https://example.com/s-notts.tar.bz2", "size": 25_000_000 }),
+            json!({ "name": "sherpa-onnx-v2.0.3-win-x64-shared-MT-Release.tar.bz2", "browser_download_url": "https://example.com/s-rel.tar.bz2", "size": 32_180_449 }),
+            json!({ "name": "sherpa-onnx-v2.0.3-osx-arm64-shared-no-tts.tar.bz2", "browser_download_url": "https://example.com/mac-notts.tar.bz2", "size": 22_000_000 }),
+            json!({ "name": "sherpa-onnx-v2.0.3-osx-arm64-shared.tar.bz2", "browser_download_url": "https://example.com/mac-rel.tar.bz2", "size": 30_000_000 }),
+        ];
+        let sh_win = pick_github_release_asset_for_target(&sherpa_assets, "sherpa-onnx", "windows", "x86_64").unwrap();
+        assert_eq!(sh_win.0, "sherpa-onnx-v2.0.3-win-x64-shared-MT-Release.tar.bz2");
+        let sh_mac = pick_github_release_asset_for_target(&sherpa_assets, "sherpa-onnx", "macos", "aarch64").unwrap();
+        assert_eq!(sh_mac.0, "sherpa-onnx-v2.0.3-osx-arm64-shared.tar.bz2");
     }
 
     #[test]

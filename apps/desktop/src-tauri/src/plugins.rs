@@ -1,4 +1,5 @@
 use crate::assets::{is_safe_segment, pie_home_dir, sha256_file_hex, sha256_hex};
+use bzip2_rs::DecoderReader as Bz2DecoderReader;
 use flate2::read::{DeflateDecoder, GzDecoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -545,8 +546,8 @@ fn is_symlink_target_within_root(rel_entry: &Path, link_target: &str) -> bool {
     true
 }
 
-pub fn extract_tar_gz_file_to_dir(
-    archive_path: &Path,
+pub fn extract_tar_reader_to_dir<R: Read>(
+    mut reader: R,
     target_dir: &Path,
     max_extracted_bytes: usize,
     cancel: &AtomicBool,
@@ -554,8 +555,6 @@ pub fn extract_tar_gz_file_to_dir(
     if cancel.load(Ordering::Relaxed) {
         return Err("DOWNLOAD_CANCELLED".to_string());
     }
-    let file = File::open(archive_path).map_err(|e| format!("打开 .tar.gz 归档失败: {e}"))?;
-    let mut gz = GzDecoder::new(BufReader::new(file));
 
     fs::create_dir_all(target_dir).map_err(|e| format!("创建解压目录失败: {e}"))?;
 
@@ -572,7 +571,7 @@ pub fn extract_tar_gz_file_to_dir(
         if cancel.load(Ordering::Relaxed) {
             return Err("DOWNLOAD_CANCELLED".to_string());
         }
-        if !read_exact_or_eof(&mut gz, &mut hdr)? {
+        if !read_exact_or_eof(&mut reader, &mut hdr)? {
             break;
         }
         if hdr.iter().all(|&b| b == 0) {
@@ -592,10 +591,10 @@ pub fn extract_tar_gz_file_to_dir(
                 return Err("TAR 扩展头过大".to_string());
             }
             let mut ext_buf = vec![0u8; size as usize];
-            if !read_exact_or_eof(&mut gz, &mut ext_buf)? {
+            if !read_exact_or_eof(&mut reader, &mut ext_buf)? {
                 return Err("TAR 扩展头被截断".to_string());
             }
-            discard_tar_bytes(&mut gz, padding, cancel)?;
+            discard_tar_bytes(&mut reader, padding, cancel)?;
             match typeflag {
                 b'L' => {
                     next_long_name = Some(
@@ -640,7 +639,7 @@ pub fn extract_tar_gz_file_to_dir(
         next_pax.clear();
 
         let Some(rel_path) = sanitize_relative_path(&raw_name)? else {
-            discard_tar_bytes(&mut gz, size + padding, cancel)?;
+            discard_tar_bytes(&mut reader, size + padding, cancel)?;
             continue;
         };
 
@@ -648,10 +647,10 @@ pub fn extract_tar_gz_file_to_dir(
             b'5' => {
                 fs::create_dir_all(target_dir.join(&rel_path))
                     .map_err(|e| format!("创建 TAR 目录失败 {raw_name}: {e}"))?;
-                discard_tar_bytes(&mut gz, size + padding, cancel)?;
+                discard_tar_bytes(&mut reader, size + padding, cancel)?;
             }
             b'2' => {
-                discard_tar_bytes(&mut gz, size + padding, cancel)?;
+                discard_tar_bytes(&mut reader, size + padding, cancel)?;
                 if !is_symlink_target_within_root(&rel_path, &link_target) {
                     return Err(format!("TAR 符号链接越界: {raw_name} -> {link_target}"));
                 }
@@ -683,7 +682,7 @@ pub fn extract_tar_gz_file_to_dir(
                         return Err("DOWNLOAD_CANCELLED".to_string());
                     }
                     let want = (remaining as usize).min(copy_buf.len());
-                    let n = gz
+                    let n = reader
                         .read(&mut copy_buf[..want])
                         .map_err(|e| format!("解压 TAR 条目 {raw_name} 失败: {e}"))?;
                     if n == 0 {
@@ -706,7 +705,7 @@ pub fn extract_tar_gz_file_to_dir(
                     .flush()
                     .map_err(|e| format!("刷新 TAR 解压文件 {raw_name} 失败: {e}"))?;
                 drop(writer);
-                discard_tar_bytes(&mut gz, padding, cancel)?;
+                discard_tar_bytes(&mut reader, padding, cancel)?;
 
                 #[cfg(unix)]
                 {
@@ -722,15 +721,43 @@ pub fn extract_tar_gz_file_to_dir(
                 extracted_paths.push(out_path);
             }
             _ => {
-                discard_tar_bytes(&mut gz, size + padding, cancel)?;
+                discard_tar_bytes(&mut reader, size + padding, cancel)?;
             }
         }
     }
 
     if extracted_paths.is_empty() {
-        return Err("TAR.GZ 归档中没有可解压的有效文件".to_string());
+        return Err("TAR 归档中没有可解压的有效文件".to_string());
     }
     Ok(extracted_paths)
+}
+
+pub fn extract_tar_gz_file_to_dir(
+    archive_path: &Path,
+    target_dir: &Path,
+    max_extracted_bytes: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<PathBuf>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("DOWNLOAD_CANCELLED".to_string());
+    }
+    let file = File::open(archive_path).map_err(|e| format!("打开 .tar.gz 归档失败: {e}"))?;
+    let gz = GzDecoder::new(BufReader::new(file));
+    extract_tar_reader_to_dir(gz, target_dir, max_extracted_bytes, cancel)
+}
+
+pub fn extract_tar_bz2_file_to_dir(
+    archive_path: &Path,
+    target_dir: &Path,
+    max_extracted_bytes: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<PathBuf>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("DOWNLOAD_CANCELLED".to_string());
+    }
+    let file = File::open(archive_path).map_err(|e| format!("打开 .tar.bz2 归档失败: {e}"))?;
+    let bz = Bz2DecoderReader::new(BufReader::new(file));
+    extract_tar_reader_to_dir(bz, target_dir, max_extracted_bytes, cancel)
 }
 
 fn resolve_entrypoint_from_manifest(manifest: &Value) -> Result<PathBuf, String> {

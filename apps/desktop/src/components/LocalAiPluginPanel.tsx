@@ -8,13 +8,16 @@ import {
   ChevronRight,
   Copy,
   Cpu,
+  FolderOpen,
   Globe,
+  Loader2,
   Pause,
   Play,
   RefreshCw,
   Sparkles,
   Trash2,
   Video,
+  Volume2,
   Wrench,
 } from "lucide-react";
 import {
@@ -48,11 +51,14 @@ import {
   localAiStopVlm,
   mediaAnalyzeTalkingHead,
   mediaIndexVisual,
+  mediaSynthesizeVoice,
+  revealInExplorer,
   type HubRuntimeInfoDto,
   type LocalAiStatusDto,
   type LocalModelPresetDto,
   type MediaIndexProgressEventDto,
   type TalkingHeadAnalysisResultDto,
+  type TtsSynthesizeResultDto,
   type VisualIndexResultDto,
 } from "../tauri-bridge";
 import { DownloadActionButton } from "./DownloadCenter";
@@ -69,6 +75,7 @@ export interface LocalAiStateController {
   runMutation: (key: string, fn: () => Promise<LocalAiStatusDto>, notifyEnv?: boolean) => Promise<void>;
   recommendedVlmId: string;
   recommendedWhisperId: string;
+  recommendedTtsId: string;
   hardwareBadge: string | null;
   visionInstalled: boolean;
   visionReady: boolean;
@@ -78,6 +85,10 @@ export interface LocalAiStateController {
   whisperReady: boolean;
   whisperActiveDownloads: number;
   whisperInstalledBytes: number;
+  ttsInstalled: boolean;
+  ttsReady: boolean;
+  ttsActiveDownloads: number;
+  ttsInstalledBytes: number;
 }
 
 export function useLocalAiPluginState(
@@ -95,6 +106,7 @@ export function useLocalAiPluginState(
 
   const llamaTask = useDownloadByKey(localAiRuntimeDownloadKey("llama-cpp"));
   const whisperTask = useDownloadByKey(localAiRuntimeDownloadKey("whisper-cpp"));
+  const sherpaTask = useDownloadByKey(localAiRuntimeDownloadKey("sherpa-onnx"));
 
   const refreshStatus = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -121,11 +133,21 @@ export function useLocalAiPluginState(
   }, [refreshStatus]);
 
   useEffect(() => {
-    if (llamaTask?.status === "completed" || whisperTask?.status === "completed") {
+    if (
+      llamaTask?.status === "completed" ||
+      whisperTask?.status === "completed" ||
+      sherpaTask?.status === "completed"
+    ) {
       void refreshStatus();
       onEnvironmentChanged?.();
     }
-  }, [llamaTask?.status, onEnvironmentChanged, refreshStatus, whisperTask?.status]);
+  }, [
+    llamaTask?.status,
+    onEnvironmentChanged,
+    refreshStatus,
+    sherpaTask?.status,
+    whisperTask?.status,
+  ]);
 
   const runMutation = useCallback(
     async (key: string, fn: () => Promise<LocalAiStatusDto>, notifyEnv = false) => {
@@ -155,6 +177,7 @@ export function useLocalAiPluginState(
 
   const recommendedVlmId = recommendLocalAiPresetId("vlm", hardwareEnv);
   const recommendedWhisperId = recommendLocalAiPresetId("whisper", hardwareEnv);
+  const recommendedTtsId = recommendLocalAiPresetId("tts", hardwareEnv);
   const hardwareBadge = formatHostHardwareBadge(status?.hardware);
 
   const visionInstalled = Boolean(
@@ -167,11 +190,19 @@ export function useLocalAiPluginState(
       status?.whisperRuntimeAvailable ||
       status?.whisperModels.some((m) => m.installed),
   );
+  const ttsInstalled = Boolean(
+    status?.ttsReady ||
+      status?.ttsRuntimeAvailable ||
+      status?.ttsModels.some((m) => m.installed),
+  );
 
   const visionInstalledBytes = (status?.vlmModels ?? [])
     .filter((m) => m.installed)
     .reduce((acc, m) => acc + (m.actualBytes > 0 ? m.actualBytes : m.approxBytes), 0);
   const whisperInstalledBytes = (status?.whisperModels ?? [])
+    .filter((m) => m.installed)
+    .reduce((acc, m) => acc + (m.actualBytes > 0 ? m.actualBytes : m.approxBytes), 0);
+  const ttsInstalledBytes = (status?.ttsModels ?? [])
     .filter((m) => m.installed)
     .reduce((acc, m) => acc + (m.actualBytes > 0 ? m.actualBytes : m.approxBytes), 0);
 
@@ -184,6 +215,11 @@ export function useLocalAiPluginState(
     (tk) =>
       isDownloadActive(tk.status) &&
       (tk.key === localAiRuntimeDownloadKey("whisper-cpp") || tk.key.startsWith("model:whisper:")),
+  ).length;
+  const ttsActiveDownloads = tasks.filter(
+    (tk) =>
+      isDownloadActive(tk.status) &&
+      (tk.key === localAiRuntimeDownloadKey("sherpa-onnx") || tk.key.startsWith("model:tts:")),
   ).length;
 
   return {
@@ -198,6 +234,7 @@ export function useLocalAiPluginState(
     runMutation,
     recommendedVlmId,
     recommendedWhisperId,
+    recommendedTtsId,
     hardwareBadge,
     visionInstalled,
     visionReady: Boolean(status?.vlmReadyForScan),
@@ -207,6 +244,10 @@ export function useLocalAiPluginState(
     whisperReady: Boolean(status?.whisperReady),
     whisperActiveDownloads,
     whisperInstalledBytes,
+    ttsInstalled,
+    ttsReady: Boolean(status?.ttsReady),
+    ttsActiveDownloads,
+    ttsInstalledBytes,
   };
 }
 
@@ -367,8 +408,24 @@ function MirrorSwitcher({ mirrorMode, disabled, onChange }: MirrorSwitchProps) {
   );
 }
 
+function base64ToAudioObjectUrl(base64: string): string {
+  const binStr = window.atob(base64);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i += 1) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  const isRiffWav =
+    bytes.length >= 4 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46;
+  const blob = new Blob([bytes], { type: isRiffWav ? "audio/wav" : "audio/mpeg" });
+  return URL.createObjectURL(blob);
+}
+
 export interface LocalAiDetailBodyProps {
-  kind: "vision" | "whisper";
+  kind: "vision" | "whisper" | "tts";
   ctrl: LocalAiStateController;
   onEnvironmentChanged?: () => void;
 }
@@ -390,11 +447,13 @@ export function LocalAiDetailBody({
     runMutation,
     recommendedVlmId,
     recommendedWhisperId,
+    recommendedTtsId,
     hardwareBadge,
   } = ctrl;
 
   const llamaTask = useDownloadByKey(localAiRuntimeDownloadKey("llama-cpp"));
   const whisperTask = useDownloadByKey(localAiRuntimeDownloadKey("whisper-cpp"));
+  const sherpaTask = useDownloadByKey(localAiRuntimeDownloadKey("sherpa-onnx"));
 
   // Advanced config local form state (vision only)
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -403,6 +462,23 @@ export function LocalAiDetailBody({
   const [customModelName, setCustomModelName] = useState("");
   const [customApiKey, setCustomApiKey] = useState("");
   const [idleUnloadSecs, setIdleUnloadSecs] = useState(240);
+
+  // TTS config & live audition state
+  const [ttsAdvancedOpen, setTtsAdvancedOpen] = useState(false);
+  const [ttsBackendMode, setTtsBackendMode] = useState<"builtin" | "custom">("builtin");
+  const [ttsVoiceId, setTtsVoiceId] = useState("zf_001");
+  const [ttsSpeed, setTtsSpeed] = useState(1.0);
+  const [ttsCustomBaseUrl, setTtsCustomBaseUrl] = useState("");
+  const [ttsCustomModelName, setTtsCustomModelName] = useState("");
+  const [ttsCustomVoiceName, setTtsCustomVoiceName] = useState("");
+  const [ttsCustomApiKey, setTtsCustomApiKey] = useState("");
+  const [ttsText, setTtsText] = useState(
+    "欢迎使用 Pie AICut 本地配音引擎，无需配置 Python，即可生成自然流畅的中文与英文视频旁白。",
+  );
+  const [ttsSynthesizing, setTtsSynthesizing] = useState(false);
+  const [ttsResult, setTtsResult] = useState<TtsSynthesizeResultDto | null>(null);
+  const [ttsError, setTtsError] = useState<string | null>(null);
+  const [auditionUrl, setAuditionUrl] = useState<string | null>(null);
 
   // Quick scanner runner state (vision only)
   const [scanOpen, setScanOpen] = useState(false);
@@ -422,7 +498,27 @@ export function LocalAiDetailBody({
     setCustomModelName(status.config.customModelName ?? "");
     setCustomApiKey(status.config.customApiKey ?? "");
     setIdleUnloadSecs(status.config.idleUnloadSecs ?? 240);
+
+    setTtsBackendMode(status.config.ttsBackendMode === "custom" ? "custom" : "builtin");
+    setTtsVoiceId(status.config.activeTtsVoiceId || "zf_001");
+    setTtsSpeed(
+      typeof status.config.ttsSpeed === "number" && Number.isFinite(status.config.ttsSpeed)
+        ? status.config.ttsSpeed
+        : 1.0,
+    );
+    setTtsCustomBaseUrl(status.config.ttsCustomBaseUrl ?? "");
+    setTtsCustomModelName(status.config.ttsCustomModelName ?? "");
+    setTtsCustomVoiceName(status.config.ttsCustomVoiceName ?? "");
+    setTtsCustomApiKey(status.config.ttsCustomApiKey ?? "");
   }, [status]);
+
+  useEffect(() => {
+    return () => {
+      if (auditionUrl) {
+        URL.revokeObjectURL(auditionUrl);
+      }
+    };
+  }, [auditionUrl]);
 
   useEffect(() => {
     if (!inDesktop || kind !== "vision") return;
@@ -473,12 +569,42 @@ export function LocalAiDetailBody({
     }
   };
 
+  const handleTtsAudition = async () => {
+    const cleanText = ttsText.trim();
+    if (!cleanText) {
+      setTtsError(t("请先输入需要试听的旁白文案", "Enter narration text to audition"));
+      return;
+    }
+    setTtsSynthesizing(true);
+    setTtsError(null);
+    try {
+      const res = await mediaSynthesizeVoice({
+        text: cleanText,
+        voiceId: ttsVoiceId || undefined,
+        speed: ttsSpeed,
+        returnBase64: true,
+      });
+      setTtsResult(res);
+      if (res.audioBase64) {
+        const nextUrl = base64ToAudioObjectUrl(res.audioBase64);
+        setAuditionUrl(nextUrl);
+      } else {
+        setAuditionUrl(null);
+      }
+      void refreshStatus();
+    } catch (err) {
+      setTtsError(String(err));
+    } finally {
+      setTtsSynthesizing(false);
+    }
+  };
+
   if (!inDesktop) {
     return (
       <div className="rounded-xl border border-dashed border-white/[0.1] bg-[#131416] p-4 text-xs text-[#9aa0a6]">
         {t(
-          "当前为浏览器预览态；本地 llama.cpp 与 Whisper 模型下载、GPU 推理与口播索引请在 Tauri 桌面端使用。",
-          "Local llama.cpp / Whisper downloads and inference run in the Tauri desktop app.",
+          "当前为浏览器预览态；本地 llama.cpp、Whisper 与 Kokoro 配音引擎下载及推理请在 Tauri 桌面端使用。",
+          "Local llama.cpp, Whisper, and Kokoro TTS downloads and inference run in the Tauri desktop app.",
         )}
       </div>
     );
@@ -494,6 +620,11 @@ export function LocalAiDetailBody({
     (isDownloadActive(whisperTask.status) ||
       whisperTask.status === "failed" ||
       whisperTask.status === "cancelled");
+  const sherpaActiveOrFailed =
+    sherpaTask != null &&
+    (isDownloadActive(sherpaTask.status) ||
+      sherpaTask.status === "failed" ||
+      sherpaTask.status === "cancelled");
 
   const activeScanTimeline =
     scanFusedResult?.fusedCompactTimeline ?? scanVisualResult?.compactVisualScript ?? "";
@@ -944,6 +1075,373 @@ export function LocalAiDetailBody({
                   {busyKey === "save-adv"
                     ? t("保存中...", "Saving...")
                     : t("保存视觉后端配置", "Save Settings")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === "tts") {
+    const voiceOptions = status?.ttsVoices ?? [];
+    const hasCustomVoiceFallback =
+      ttsVoiceId && !voiceOptions.some((v) => v.id === ttsVoiceId);
+
+    return (
+      <div className="space-y-4" data-testid="local-ai-tts-detail">
+        {bannerError && (
+          <div className="flex items-start gap-2 rounded-xl border border-[#f28b82]/35 bg-[#311817]/75 px-3.5 py-2.5 text-xs text-[#f6d6d3]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#f28b82]" />
+            <div className="min-w-0 flex-1">{bannerError}</div>
+          </div>
+        )}
+
+        {/* Engine Status Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#131416] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                status?.ttsRuntimeAvailable
+                  ? "border-white/[0.1] bg-white/[0.04] text-[#c4c7c5]"
+                  : "border-[#fdd663]/35 bg-[#2b220d] text-[#fdd663]"
+              }`}
+            >
+              <Cpu className="h-3 w-3" />
+              {status?.ttsRuntimeAvailable
+                ? t("sherpa-onnx 配音引擎已就绪", "sherpa-onnx Engine Ready")
+                : t("尚未安装 sherpa-onnx 引擎", "sherpa-onnx Engine Missing")}
+            </span>
+            <span className="rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[10px] text-[#9aa0a6]">
+              {ttsBackendMode === "custom"
+                ? t("当前路由：自定义 OpenAI 语音接口", "Route: Custom OpenAI Speech API")
+                : t("免 Python 原生 Kokoro 中英双语合成", "Zero-Python Native Kokoro Bilingual TTS")}
+            </span>
+          </div>
+
+          {(!status?.ttsRuntimeAvailable || sherpaActiveOrFailed) && (
+            <DownloadActionButton
+              variant="pill"
+              testId="btn-dl-sherpa-onnx"
+              disabled={busyKey !== null}
+              task={sherpaActiveOrFailed ? sherpaTask : null}
+              idleLabel={t("一键安装配音引擎", "Install sherpa-onnx")}
+              onStart={async () => {
+                setBannerError(null);
+                try {
+                  const dto = await localAiDownloadRuntime("sherpa-onnx");
+                  syncDownloadTask(dto);
+                } catch (err) {
+                  setBannerError(err instanceof Error ? err.message : String(err));
+                }
+              }}
+            />
+          )}
+        </div>
+
+        {/* Kokoro Voice Model Presets */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[#c4c7c5]">
+              {t(
+                "Kokoro v1.1 多音色模型包（.tar.bz2 下载后自动解压，含中英文音色与词典）",
+                "Kokoro v1.1 Voice Packages (auto-extracted .tar.bz2 bundles)",
+              )}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {(status?.ttsModels ?? []).map((preset) => (
+              <LocalModelPresetRow
+                key={preset.id}
+                preset={preset}
+                recommendedId={recommendedTtsId}
+                busy={busyKey !== null}
+                onSelectActive={(id) =>
+                  runMutation(
+                    `use-tts-${id}`,
+                    () => localAiSaveConfig({ activeTtsModelId: id }),
+                    true,
+                  )
+                }
+                onDelete={(id) =>
+                  runMutation(`del-tts-${id}`, () => localAiDeleteModel(id), true)
+                }
+                onDownloaded={() => {
+                  void refreshStatus();
+                  onEnvironmentChanged?.();
+                }}
+                onError={(msg) => setBannerError(msg)}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Live Audition Sandbox */}
+        <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#131416] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-[#e3e3e3]">
+              <Volume2 className="h-3.5 w-3.5 text-[#a8c7fa]" />
+              <span>{t("音色试听工作台", "Voice Audition")}</span>
+            </div>
+            <span className="text-[11px] text-[#8e918f]">
+              {ttsBackendMode === "custom"
+                ? t("当前通过自定义 OpenAI /v1/audio/speech 合成", "Using Custom OpenAI Endpoint")
+                : status?.ttsReady
+                  ? t("点击试听将本地生成 24kHz WAV", "Generates local 24kHz WAV on demand")
+                  : t("需先安装引擎与至少 1 个 Kokoro 模型包", "Requires sherpa-onnx engine & a Kokoro package")}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#9aa0a6]">
+                {t("选择音色（支持默认保存）", "Voice Preset")}
+              </span>
+              <select
+                data-testid="select-tts-voice"
+                value={ttsVoiceId}
+                onChange={(e) => {
+                  const nextVoice = e.target.value;
+                  setTtsVoiceId(nextVoice);
+                  void runMutation(
+                    "save-tts-voice",
+                    () => localAiSaveConfig({ activeTtsVoiceId: nextVoice }),
+                    true,
+                  );
+                }}
+                className="w-full rounded-lg border border-white/[0.1] bg-[#1b1c1e] px-2.5 py-1.5 text-xs text-[#f1f3f4] focus:border-[#a8c7fa]/60 focus:outline-none"
+              >
+                {hasCustomVoiceFallback && (
+                  <option value={ttsVoiceId}>{ttsVoiceId}</option>
+                )}
+                {voiceOptions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} · {v.language.toUpperCase()} · {v.style} (#{v.sid})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#9aa0a6]">
+                <span>{t("语速倍率", "Speech Speed")}</span>
+                <span className="font-mono text-[#c4c7c5]">{ttsSpeed.toFixed(2)}x</span>
+              </div>
+              <div className="flex h-[34px] items-center rounded-lg border border-white/[0.08] bg-[#1b1c1e] px-2.5">
+                <input
+                  data-testid="input-tts-speed"
+                  type="range"
+                  min={0.6}
+                  max={1.6}
+                  step={0.05}
+                  value={ttsSpeed}
+                  onChange={(e) => setTtsSpeed(Number(e.target.value))}
+                  onMouseUp={() =>
+                    void runMutation(
+                      "save-tts-speed",
+                      () => localAiSaveConfig({ ttsSpeed }),
+                    )
+                  }
+                  onKeyUp={() =>
+                    void runMutation(
+                      "save-tts-speed",
+                      () => localAiSaveConfig({ ttsSpeed }),
+                    )
+                  }
+                  className="w-full accent-[#a8c7fa]"
+                />
+              </div>
+            </label>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] text-[#9aa0a6]">
+              {t("试听旁白文案（支持中英混排，长句自动分段拼接）", "Sample Narration Text")}
+            </span>
+            <textarea
+              data-testid="textarea-tts-sample"
+              rows={2}
+              value={ttsText}
+              onChange={(e) => setTtsText(e.target.value)}
+              placeholder={t("输入中文或英文旁白文案试听...", "Enter Chinese or English narration text...")}
+              className="w-full resize-y rounded-lg border border-white/[0.1] bg-[#1b1c1e] px-2.5 py-2 text-xs leading-relaxed text-[#f1f3f4] placeholder-[#5f6368] focus:border-[#a8c7fa]/60 focus:outline-none"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              data-testid="btn-tts-audition"
+              disabled={ttsSynthesizing}
+              onClick={() => void handleTtsAudition()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#a8c7fa] px-4 py-1.5 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc] disabled:opacity-50"
+            >
+              {ttsSynthesizing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {ttsSynthesizing ? t("正在合成...", "Synthesizing...") : t("生成并试听", "Synthesize & Play")}
+              </span>
+            </button>
+
+            {ttsResult && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#9aa0a6]">
+                <span className="rounded-full border border-white/[0.08] bg-[#1b1c1e] px-2 py-0.5 font-mono text-[#c4c7c5]">
+                  {ttsResult.durationSec.toFixed(2)}s · {ttsResult.sampleRate} Hz · {ttsResult.engine}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void revealInExplorer(ttsResult.path)}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#202226] px-2 py-0.5 text-[10px] text-[#c4c7c5] hover:text-white"
+                  title={ttsResult.path}
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t("定位 WAV", "Show WAV")}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {ttsError && (
+            <div className="flex items-start gap-2 rounded-lg border border-[#f28b82]/35 bg-[#311817]/75 px-3 py-2 text-[11px] text-[#f6d6d3]">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f28b82]" />
+              <div className="min-w-0 flex-1">{ttsError}</div>
+            </div>
+          )}
+
+          {auditionUrl && (
+            <div className="rounded-lg border border-white/[0.08] bg-[#1b1c1e] p-2">
+              <audio
+                key={auditionUrl}
+                controls
+                autoPlay
+                src={auditionUrl}
+                className="h-8 w-full"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible Custom OpenAI /v1/audio/speech Endpoint Config */}
+        <div className="rounded-xl border border-white/[0.08] bg-[#131416]">
+          <button
+            type="button"
+            onClick={() => setTtsAdvancedOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-[#c4c7c5] hover:text-white"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Wrench className="h-3.5 w-3.5 text-[#9aa0a6]" />
+              {t(
+                "高级配音后端：自定义 OpenAI /v1/audio/speech 接口（Fish Speech / Qwen-TTS / Kokoro-FastAPI）",
+                "Advanced Backend: Custom OpenAI /v1/audio/speech Endpoint",
+              )}
+            </span>
+            {ttsAdvancedOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 text-[#9aa0a6]" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-[#9aa0a6]" />
+            )}
+          </button>
+
+          {ttsAdvancedOpen && (
+            <div className="space-y-3 border-t border-white/[0.06] px-3.5 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-[#9aa0a6]">{t("合成路由:", "Backend Route:")}</span>
+                {(
+                  [
+                    ["builtin", t("内置 Kokoro · 免 Python", "Built-in Kokoro")],
+                    ["custom", t("自定义 OpenAI /v1/audio/speech", "Custom OpenAI Endpoint")],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setTtsBackendMode(mode)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] transition ${
+                      ttsBackendMode === mode
+                        ? "bg-[#a8c7fa] font-semibold text-[#062e6f]"
+                        : "border border-white/[0.1] bg-[#1b1c1e] text-[#c4c7c5] hover:text-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {ttsBackendMode === "custom" && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[#9aa0a6]">Base URL</span>
+                    <input
+                      type="text"
+                      value={ttsCustomBaseUrl}
+                      onChange={(e) => setTtsCustomBaseUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:8880/v1"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#1b1c1e] px-2.5 py-1.5 font-mono text-[11px] text-[#f1f3f4]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[#9aa0a6]">Model</span>
+                    <input
+                      type="text"
+                      value={ttsCustomModelName}
+                      onChange={(e) => setTtsCustomModelName(e.target.value)}
+                      placeholder="kokoro"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#1b1c1e] px-2.5 py-1.5 font-mono text-[11px] text-[#f1f3f4]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[#9aa0a6]">Default Voice</span>
+                    <input
+                      type="text"
+                      value={ttsCustomVoiceName}
+                      onChange={(e) => setTtsCustomVoiceName(e.target.value)}
+                      placeholder="zf_001"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#1b1c1e] px-2.5 py-1.5 font-mono text-[11px] text-[#f1f3f4]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[#9aa0a6]">API Key (Optional)</span>
+                    <input
+                      type="password"
+                      value={ttsCustomApiKey}
+                      onChange={(e) => setTtsCustomApiKey(e.target.value)}
+                      placeholder="sk-..."
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#1b1c1e] px-2.5 py-1.5 font-mono text-[11px] text-[#f1f3f4]"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  onClick={() =>
+                    void runMutation(
+                      "save-tts-adv",
+                      () =>
+                        localAiSaveConfig({
+                          ttsBackendMode,
+                          ttsCustomBaseUrl,
+                          ttsCustomModelName,
+                          ttsCustomVoiceName,
+                          ttsCustomApiKey,
+                          activeTtsVoiceId: ttsVoiceId,
+                          ttsSpeed,
+                        }),
+                      true,
+                    )
+                  }
+                  className="rounded-full bg-[#a8c7fa] px-3.5 py-1 text-[11px] font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc] disabled:opacity-50"
+                >
+                  {busyKey === "save-tts-adv"
+                    ? t("保存中...", "Saving...")
+                    : t("保存配音后端配置", "Save Voice Settings")}
                 </button>
               </div>
             </div>

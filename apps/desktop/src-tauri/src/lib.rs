@@ -298,6 +298,8 @@ pub fn run() {
             local_ai::local_ai_stop_vlm,
             local_ai::media_index_visual,
             local_ai::media_analyze_talking_head,
+            local_ai::local_ai_tts_list_voices,
+            local_ai::media_synthesize_voice,
             project_io::read_text_file,
             project_io::write_text_file,
             project_io::get_file_mtime,
