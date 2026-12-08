@@ -4,6 +4,7 @@ use crate::assets::{
 };
 use crate::ffmpeg;
 use crate::plugins::{
+    extract_tar_gz_file_to_dir, extract_zip_archive_preserving_paths,
     install_plugin_archive_into_dir_in, is_valid_non_zero_sha256, plugins_root_in,
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -20,8 +22,20 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const DOWNLOADS_UPDATED_EVENT: &str = "pie-aicut://downloads-updated";
 const MAX_CONCURRENT_DOWNLOADS: usize = 3;
-const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_DEFAULT_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_RUNTIME_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_MODEL_DOWNLOAD_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const EVENT_THROTTLE_MS: u64 = 100;
+
+pub fn max_download_bytes_for_kind(kind: DownloadKind) -> u64 {
+    match kind {
+        DownloadKind::Model => MAX_MODEL_DOWNLOAD_BYTES,
+        DownloadKind::Plugin | DownloadKind::Geopack | DownloadKind::RuntimeBinary => {
+            MAX_RUNTIME_DOWNLOAD_BYTES
+        }
+        _ => MAX_DEFAULT_DOWNLOAD_BYTES,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -101,6 +115,17 @@ pub struct ArchiveSourceSpec {
     pub only_filenames: Option<Vec<String>>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelFileSpec {
+    pub label: String,
+    pub file_name: String,
+    pub url: String,
+    pub fallback_urls: Vec<String>,
+    pub expected_sha256: Option<String>,
+    pub size_hint: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 pub enum DownloadJobSpec {
     Asset {
@@ -140,6 +165,20 @@ pub enum DownloadJobSpec {
         manifest: Value,
         source: String,
         trust_level: String,
+    },
+    ModelBundle {
+        model_id: String,
+        category: String,
+        dest_dir: PathBuf,
+        files: Vec<ModelFileSpec>,
+        manifest_meta: Value,
+    },
+    LocalAiRuntime {
+        runtime_id: String,
+        github_repo: String,
+        explicit_url: Option<String>,
+        dest_dir: PathBuf,
+        expected_binaries: Vec<String>,
     },
 }
 
@@ -289,6 +328,99 @@ fn make_http_agent() -> ureq::Agent {
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(30))
         .build()
+}
+
+fn starts_with_gzip_magic(path: &Path) -> bool {
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 2];
+    f.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b]
+}
+
+fn find_file_recursive(root: &Path, candidate_names: &[String], max_depth: usize) -> Option<PathBuf> {
+    if !root.is_dir() {
+        return None;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return None;
+    };
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                if candidate_names.iter().any(|c| name.eq_ignore_ascii_case(c)) {
+                    return Some(p);
+                }
+            }
+        } else if p.is_dir() && max_depth > 0 {
+            subdirs.push(p);
+        }
+    }
+    for sub in subdirs {
+        if let Some(found) = find_file_recursive(&sub, candidate_names, max_depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub fn pick_github_release_asset_for_target(
+    assets: &[Value],
+    runtime_id: &str,
+    os: &str,
+    arch: &str,
+) -> Option<(String, String, Option<u64>)> {
+    let mut items: Vec<(String, String, Option<u64>)> = Vec::new();
+    for asset in assets {
+        let Some(name) = asset.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let size = asset.get("size").and_then(|v| v.as_u64());
+        items.push((name.to_string(), url.to_string(), size));
+    }
+
+    let is_archive = |lc: &str| {
+        lc.ends_with(".zip") || lc.ends_with(".tar.gz") || lc.ends_with(".tgz")
+    };
+
+    let patterns: Vec<&str> = match (runtime_id, os, arch) {
+        ("llama-cpp", "macos", "aarch64") => vec!["bin-macos-arm64", "macos-arm64"],
+        ("llama-cpp", "macos", _) => vec!["bin-macos-x64", "macos-x64"],
+        ("llama-cpp", "windows", "aarch64") => vec!["bin-win-cpu-arm64", "bin-win-arm64"],
+        ("llama-cpp", "windows", _) => {
+            vec!["bin-win-vulkan-x64", "bin-win-cpu-x64", "win-vulkan-x64", "win-avx2-x64"]
+        }
+        ("llama-cpp", "linux", "aarch64") => vec!["bin-ubuntu-arm64", "linux-arm64"],
+        ("llama-cpp", _, _) => vec!["bin-ubuntu-vulkan-x64", "bin-ubuntu-x64", "ubuntu-x64"],
+        ("whisper-cpp", "windows", "aarch64") => {
+            vec!["whisper-bin-win-cpu-arm64", "whisper-bin-arm64", "win-arm64"]
+        }
+        ("whisper-cpp", "windows", _) => {
+            vec!["whisper-bin-x64", "whisper-bin-win-x64", "whisper-bin-win32"]
+        }
+        ("whisper-cpp", "macos", "aarch64") => vec!["bin-macos-arm64", "macos-arm64"],
+        ("whisper-cpp", "macos", _) => vec!["bin-macos-x64", "macos-x64"],
+        ("whisper-cpp", _, _) => vec!["whisper-bin-ubuntu-x64", "ubuntu-x64", "linux-x64"],
+        _ => Vec::new(),
+    };
+
+    for pat in patterns {
+        if let Some(found) = items.iter().find(|(name, _, _)| {
+            let lc = name.to_ascii_lowercase();
+            is_archive(&lc)
+                && !lc.contains("xcframework")
+                && !lc.contains(".sha256")
+                && lc.contains(pat)
+        }) {
+            return Some(found.clone());
+        }
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -729,6 +861,19 @@ impl DownloadManager {
         cancel_flag: Arc<AtomicBool>,
         part_paths: Vec<PathBuf>,
     ) {
+        let kind = {
+            let Ok(guard) = self.state.lock() else {
+                return;
+            };
+            guard
+                .tasks
+                .iter()
+                .find(|t| t.snapshot.id == id)
+                .map(|t| t.snapshot.kind)
+                .unwrap_or(DownloadKind::Generic)
+        };
+        let max_bytes = max_download_bytes_for_kind(kind);
+
         match spec {
             DownloadJobSpec::Asset {
                 source,
@@ -741,6 +886,7 @@ impl DownloadManager {
                 &id,
                 &cancel_flag,
                 &part_paths,
+                max_bytes,
                 source,
                 namespace,
                 manifest,
@@ -758,6 +904,7 @@ impl DownloadManager {
                 &id,
                 &cancel_flag,
                 &part_paths,
+                max_bytes,
                 version,
                 url,
                 fallback_urls,
@@ -771,6 +918,7 @@ impl DownloadManager {
                 &id,
                 &cancel_flag,
                 &part_paths,
+                max_bytes,
                 archives,
                 verify_with_probe,
             ),
@@ -785,6 +933,7 @@ impl DownloadManager {
                 &id,
                 &cancel_flag,
                 &part_paths,
+                max_bytes,
                 url,
                 fallback_urls,
                 dest_dir,
@@ -806,6 +955,7 @@ impl DownloadManager {
                 &id,
                 &cancel_flag,
                 &part_paths,
+                max_bytes,
                 plugin_id,
                 version,
                 archive_format,
@@ -815,6 +965,40 @@ impl DownloadManager {
                 manifest,
                 source,
                 trust_level,
+            ),
+            DownloadJobSpec::ModelBundle {
+                model_id,
+                category,
+                dest_dir,
+                files,
+                manifest_meta,
+            } => self.execute_model_bundle_task(
+                &id,
+                &cancel_flag,
+                &part_paths,
+                max_bytes,
+                model_id,
+                category,
+                dest_dir,
+                files,
+                manifest_meta,
+            ),
+            DownloadJobSpec::LocalAiRuntime {
+                runtime_id,
+                github_repo,
+                explicit_url,
+                dest_dir,
+                expected_binaries,
+            } => self.execute_local_ai_runtime_task(
+                &id,
+                &cancel_flag,
+                &part_paths,
+                max_bytes,
+                runtime_id,
+                github_repo,
+                explicit_url,
+                dest_dir,
+                expected_binaries,
             ),
         }
 
@@ -827,6 +1011,7 @@ impl DownloadManager {
         self.schedule_next();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn stream_urls_to_part(
         &self,
         id: &str,
@@ -838,6 +1023,8 @@ impl DownloadManager {
         segment_index: usize,
         segment_count: usize,
         prior_downloaded_bytes: u64,
+        grand_total_hint: Option<u64>,
+        max_bytes: u64,
         subtitle_override: Option<String>,
     ) -> Result<StreamSegmentOutcome, StreamAttemptError> {
         if let Some(parent) = part_path.parent() {
@@ -931,7 +1118,7 @@ impl DownloadManager {
                             };
 
                         self.update_task(id, true, |s| {
-                            s.resumable = seg_resumable && segment_count == 1;
+                            s.resumable = seg_resumable && allow_resume_initial;
                             if segment_count == 1 {
                                 s.downloaded_bytes = seg_downloaded;
                                 if let Some(t) = seg_total {
@@ -942,8 +1129,14 @@ impl DownloadManager {
                                     .filter(|&t| t > 0)
                                     .map(|t| (seg_downloaded as f64 / t as f64).clamp(0.0, 1.0));
                             } else {
-                                s.downloaded_bytes = prior_downloaded_bytes + seg_downloaded;
-                                s.total_bytes = seg_total.map(|t| prior_downloaded_bytes + t);
+                                let total_now = prior_downloaded_bytes + seg_downloaded;
+                                s.downloaded_bytes = total_now;
+                                if let Some(gt) = grand_total_hint {
+                                    s.total_bytes = Some(gt.max(total_now));
+                                    s.progress = Some((total_now as f64 / gt.max(1) as f64).clamp(0.0, 1.0));
+                                } else {
+                                    s.total_bytes = seg_total.map(|t| prior_downloaded_bytes + t);
+                                }
                             }
                         });
 
@@ -971,9 +1164,14 @@ impl DownloadManager {
                                 break Err(StreamAttemptError::Cancelled);
                             }
                             seg_downloaded = seg_downloaded.saturating_add(n as u64);
-                            if seg_downloaded > MAX_DOWNLOAD_BYTES {
+                            if seg_downloaded > max_bytes {
+                                let limit_label = if max_bytes >= 1024 * 1024 * 1024 {
+                                    format!("{} GB", max_bytes / (1024 * 1024 * 1024))
+                                } else {
+                                    format!("{} MB", max_bytes / (1024 * 1024))
+                                };
                                 break Err(StreamAttemptError::HttpOrIo {
-                                    message: "下载文件体积超过 512 MB 安全上限".to_string(),
+                                    message: format!("下载文件体积超过 {limit_label} 安全上限"),
                                     keep_part: false,
                                 });
                             }
@@ -1024,21 +1222,36 @@ impl DownloadManager {
                                         _ => None,
                                     };
                                 } else {
-                                    s.downloaded_bytes = prior_downloaded_bytes + seg_downloaded;
-                                    s.total_bytes = seg_total.map(|t| prior_downloaded_bytes + t);
-                                    let seg_p = seg_total
-                                        .filter(|&t| t > 0)
-                                        .map(|t| (seg_downloaded as f64 / t as f64).clamp(0.0, 1.0))
-                                        .unwrap_or(0.0);
-                                    s.progress = Some(
-                                        ((segment_index as f64) + seg_p) / (segment_count as f64),
-                                    );
-                                    s.eta_sec = match (seg_total, current_bps) {
-                                        (Some(t), bps) if bps > 0 && t >= seg_downloaded => {
-                                            Some((t - seg_downloaded) as f64 / bps as f64)
-                                        }
-                                        _ => None,
-                                    };
+                                    let total_now = prior_downloaded_bytes + seg_downloaded;
+                                    s.downloaded_bytes = total_now;
+                                    if let Some(gt) = grand_total_hint {
+                                        let effective_total = gt.max(total_now);
+                                        s.total_bytes = Some(effective_total);
+                                        s.progress = Some(
+                                            (total_now as f64 / effective_total.max(1) as f64)
+                                                .clamp(0.0, 1.0),
+                                        );
+                                        s.eta_sec = if current_bps > 0 && effective_total >= total_now {
+                                            Some((effective_total - total_now) as f64 / current_bps as f64)
+                                        } else {
+                                            None
+                                        };
+                                    } else {
+                                        s.total_bytes = seg_total.map(|t| prior_downloaded_bytes + t);
+                                        let seg_p = seg_total
+                                            .filter(|&t| t > 0)
+                                            .map(|t| (seg_downloaded as f64 / t as f64).clamp(0.0, 1.0))
+                                            .unwrap_or(0.0);
+                                        s.progress = Some(
+                                            ((segment_index as f64) + seg_p) / (segment_count as f64),
+                                        );
+                                        s.eta_sec = match (seg_total, current_bps) {
+                                            (Some(t), bps) if bps > 0 && t >= seg_downloaded => {
+                                                Some((t - seg_downloaded) as f64 / bps as f64)
+                                            }
+                                            _ => None,
+                                        };
+                                    }
                                 }
                             });
                         };
@@ -1097,6 +1310,7 @@ impl DownloadManager {
         id: &str,
         cancel_flag: &AtomicBool,
         part_paths: &[PathBuf],
+        max_bytes: u64,
         source: String,
         namespace: Option<String>,
         mut manifest: Value,
@@ -1127,6 +1341,8 @@ impl DownloadManager {
                 0,
                 1,
                 0,
+                None,
+                max_bytes,
                 None,
             ) {
                 Ok(out) => out,
@@ -1273,11 +1489,13 @@ impl DownloadManager {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn execute_app_update_task(
         &self,
         id: &str,
         cancel_flag: &AtomicBool,
         part_paths: &[PathBuf],
+        max_bytes: u64,
         version: String,
         url: String,
         fallback_urls: Vec<String>,
@@ -1295,6 +1513,8 @@ impl DownloadManager {
             0,
             1,
             0,
+            None,
+            max_bytes,
             None,
         ) {
             Ok(out) => out,
@@ -1375,6 +1595,7 @@ impl DownloadManager {
         id: &str,
         cancel_flag: &AtomicBool,
         part_paths: &[PathBuf],
+        max_bytes: u64,
         archives: Vec<ArchiveSourceSpec>,
         verify_with_probe: bool,
     ) {
@@ -1400,10 +1621,12 @@ impl DownloadManager {
                 part_path,
                 &archive.url,
                 &archive.fallback_urls,
-                true,
+                false,
                 idx,
                 count,
                 prior_bytes,
+                None,
+                max_bytes,
                 subtitle,
             ) {
                 Ok(out) => out,
@@ -1512,11 +1735,13 @@ impl DownloadManager {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn execute_generic_file_task(
         &self,
         id: &str,
         cancel_flag: &AtomicBool,
         part_paths: &[PathBuf],
+        max_bytes: u64,
         url: String,
         fallback_urls: Vec<String>,
         dest_dir: PathBuf,
@@ -1535,6 +1760,8 @@ impl DownloadManager {
             0,
             1,
             0,
+            None,
+            max_bytes,
             None,
         ) {
             Ok(out) => out,
@@ -1636,6 +1863,7 @@ impl DownloadManager {
         id: &str,
         cancel_flag: &AtomicBool,
         part_paths: &[PathBuf],
+        max_bytes: u64,
         plugin_id: String,
         version: String,
         archive_format: String,
@@ -1657,6 +1885,8 @@ impl DownloadManager {
             0,
             1,
             0,
+            None,
+            max_bytes,
             None,
         ) {
             Ok(out) => out,
@@ -1757,6 +1987,626 @@ impl DownloadManager {
                 "installed": installed,
             }));
             s.completed_at_ms = Some(now_ms());
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_model_bundle_task(
+        &self,
+        id: &str,
+        cancel_flag: &AtomicBool,
+        part_paths: &[PathBuf],
+        max_bytes: u64,
+        model_id: String,
+        category: String,
+        dest_dir: PathBuf,
+        files: Vec<ModelFileSpec>,
+        manifest_meta: Value,
+    ) {
+        let count = files.len().max(1);
+        let grand_total_hint: Option<u64> = if files.iter().all(|f| f.size_hint.unwrap_or(0) > 0) {
+            Some(files.iter().map(|f| f.size_hint.unwrap_or(0)).sum())
+        } else {
+            None
+        };
+        let mut prior_bytes = 0u64;
+        let mut installed_records = Vec::new();
+
+        if let Err(e) = fs::create_dir_all(&dest_dir) {
+            self.mark_failed(
+                id,
+                format!("创建模型存储目录失败: {e}"),
+                false,
+                part_paths,
+            );
+            return;
+        }
+
+        for (idx, file) in files.iter().enumerate() {
+            if cancel_flag.load(Ordering::Relaxed) {
+                self.mark_cancelled(id);
+                return;
+            }
+
+            let final_path = dest_dir.join(&file.file_name);
+            let mut already_valid = false;
+            if final_path.is_file() {
+                if let Some(ref exp) = file.expected_sha256.as_deref().filter(|s| !s.trim().is_empty()) {
+                    if let Ok(actual) = sha256_file_hex(&final_path, cancel_flag) {
+                        if actual.eq_ignore_ascii_case(exp.trim()) {
+                            already_valid = true;
+                        } else {
+                            let _ = fs::remove_file(&final_path);
+                        }
+                    }
+                } else if let Ok(meta) = fs::metadata(&final_path) {
+                    let len = meta.len();
+                    if let Some(expected_sz) = file.size_hint.filter(|&s| s > 0) {
+                        if len == expected_sz {
+                            already_valid = true;
+                        }
+                    } else if len > 0 {
+                        already_valid = true;
+                    }
+                }
+            }
+
+            if already_valid {
+                let sz = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+                prior_bytes = prior_bytes.saturating_add(sz);
+                self.update_task(id, true, |s| {
+                    s.downloaded_bytes = prior_bytes;
+                    if let Some(gt) = grand_total_hint {
+                        s.total_bytes = Some(gt.max(prior_bytes));
+                        s.progress = Some((prior_bytes as f64 / gt.max(1) as f64).clamp(0.0, 1.0));
+                    }
+                });
+                installed_records.push(json!({
+                    "label": file.label,
+                    "fileName": file.file_name,
+                    "sizeBytes": sz,
+                    "sha256": file.expected_sha256,
+                }));
+                continue;
+            }
+
+            let part_path = &part_paths[idx];
+            let origin_file = PathBuf::from(format!("{}.origin", part_path.display()));
+            if let Ok(prev_origin) = fs::read_to_string(&origin_file) {
+                if prev_origin.trim() != file.url {
+                    let _ = fs::remove_file(part_path);
+                }
+            }
+            if let Some(parent) = origin_file.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(&origin_file, &file.url);
+
+            let subtitle = if count > 1 {
+                Some(format!("{} ({}/{})", file.label, idx + 1, count))
+            } else {
+                Some(file.label.clone())
+            };
+
+            let outcome = match self.stream_urls_to_part(
+                id,
+                cancel_flag,
+                part_path,
+                &file.url,
+                &file.fallback_urls,
+                true,
+                idx,
+                count,
+                prior_bytes,
+                grand_total_hint,
+                max_bytes,
+                subtitle,
+            ) {
+                Ok(out) => out,
+                Err(StreamAttemptError::Cancelled) => {
+                    self.mark_cancelled(id);
+                    return;
+                }
+                Err(StreamAttemptError::HttpOrIo { message, keep_part }) => {
+                    self.mark_failed(id, message, !keep_part, &[part_path.clone()]);
+                    return;
+                }
+            };
+
+            let mut verified_sha = None;
+            if let Some(expected) = file.expected_sha256.as_deref().filter(|s| !s.trim().is_empty())
+            {
+                self.update_task(id, true, |s| {
+                    s.status = DownloadStatus::Verifying;
+                    s.speed_bps = 0;
+                    s.eta_sec = None;
+                });
+                let actual = match sha256_file_hex(part_path, cancel_flag) {
+                    Ok(h) => h,
+                    Err(err) if err == "DOWNLOAD_CANCELLED" => {
+                        self.mark_cancelled(id);
+                        return;
+                    }
+                    Err(err) => {
+                        self.mark_failed(id, err, true, &[part_path.clone()]);
+                        return;
+                    }
+                };
+                if !actual.eq_ignore_ascii_case(expected.trim()) {
+                    self.mark_failed(
+                        id,
+                        format!(
+                            "模型文件 {} SHA-256 校验失败: 期望 {}, 实际 {}",
+                            file.file_name, expected, actual
+                        ),
+                        true,
+                        &[part_path.clone()],
+                    );
+                    return;
+                }
+                verified_sha = Some(actual);
+            }
+
+            if let Err(err) = move_or_copy_file(part_path, &final_path) {
+                self.mark_failed(id, err, false, &[part_path.clone()]);
+                return;
+            }
+            let _ = fs::remove_file(&origin_file);
+            prior_bytes = prior_bytes.saturating_add(outcome.bytes_on_disk);
+
+            installed_records.push(json!({
+                "label": file.label,
+                "fileName": file.file_name,
+                "sizeBytes": outcome.bytes_on_disk,
+                "sha256": verified_sha,
+                "usedUrl": outcome.used_url,
+            }));
+        }
+
+        let manifest_doc = json!({
+            "modelId": model_id,
+            "category": category,
+            "installedAtMs": now_ms(),
+            "files": installed_records,
+            "meta": manifest_meta,
+        });
+        if let Ok(pretty) = serde_json::to_string_pretty(&manifest_doc) {
+            if let Err(e) = fs::write(dest_dir.join("model.json"), format!("{pretty}\n")) {
+                self.mark_failed(id, format!("写入 model.json 失败: {e}"), false, part_paths);
+                return;
+            }
+        }
+
+        let dest_str = dest_dir.to_string_lossy().to_string();
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Completed;
+            s.progress = Some(1.0);
+            s.speed_bps = 0;
+            s.eta_sec = None;
+            s.downloaded_bytes = prior_bytes;
+            s.total_bytes = Some(prior_bytes);
+            s.dest_path = Some(dest_str);
+            s.completed_at_ms = Some(now_ms());
+            s.meta = Some(json!({
+                "modelId": model_id,
+                "category": category,
+            }));
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_local_ai_runtime_task(
+        &self,
+        id: &str,
+        cancel_flag: &AtomicBool,
+        part_paths: &[PathBuf],
+        max_bytes: u64,
+        runtime_id: String,
+        github_repo: String,
+        explicit_url: Option<String>,
+        dest_dir: PathBuf,
+        expected_binaries: Vec<String>,
+    ) {
+        if cancel_flag.load(Ordering::Relaxed) {
+            self.mark_cancelled(id);
+            return;
+        }
+
+        let (version_tag, download_url, asset_name, size_hint): (String, String, String, Option<u64>) =
+            if let Some(url) = explicit_url.filter(|u| !u.trim().is_empty()) {
+                let inferred = infer_filename_from_url(&url, "runtime.zip");
+                ("custom".to_string(), url, inferred, None)
+            } else {
+                self.update_task(id, true, |s| {
+                    s.subtitle = Some(format!("正在从 GitHub 检索 {runtime_id} 最新发行版..."));
+                });
+                let api_url = format!("https://api.github.com/repos/{github_repo}/releases/latest");
+                let agent = ureq::AgentBuilder::new()
+                    .timeout_connect(Duration::from_secs(15))
+                    .timeout_read(Duration::from_secs(20))
+                    .build();
+                let resp_res = agent
+                    .get(&api_url)
+                    .set("User-Agent", "pie-aicut")
+                    .set("Accept", "application/vnd.github+json")
+                    .call();
+
+                match resp_res {
+                    Ok(resp) => {
+                        let json_text = match resp.into_string() {
+                            Ok(t) => t,
+                            Err(e) => {
+                                self.mark_failed(
+                                    id,
+                                    format!("读取 GitHub Release 响应失败: {e}"),
+                                    false,
+                                    part_paths,
+                                );
+                                return;
+                            }
+                        };
+                        let json_val: Value = match serde_json::from_str(&json_text) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                self.mark_failed(
+                                    id,
+                                    format!("解析 GitHub Release 元数据失败: {e}"),
+                                    false,
+                                    part_paths,
+                                );
+                                return;
+                            }
+                        };
+                        let tag = json_val
+                            .get("tag_name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("latest")
+                            .to_string();
+                        let assets = json_val
+                            .get("assets")
+                            .and_then(|v| v.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        match pick_github_release_asset_for_target(
+                            &assets,
+                            &runtime_id,
+                            std::env::consts::OS,
+                            std::env::consts::ARCH,
+                        ) {
+                            Some((name, url, sz)) => (tag, url, name, sz),
+                            None if cfg!(target_os = "macos") && runtime_id == "whisper-cpp" => {
+                                self.install_whisper_cpp_via_brew(
+                                    id,
+                                    cancel_flag,
+                                    &dest_dir,
+                                    part_paths,
+                                );
+                                return;
+                            }
+                            None => {
+                                self.mark_failed(
+                                    id,
+                                    format!(
+                                        "GitHub 最新版 {tag} 中未找到适配当前系统 ({}-{}) 的 {runtime_id} 安装包",
+                                        std::env::consts::OS,
+                                        std::env::consts::ARCH
+                                    ),
+                                    false,
+                                    part_paths,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    Err(e) if cfg!(target_os = "macos") && runtime_id == "whisper-cpp" => {
+                        let _ = e;
+                        self.install_whisper_cpp_via_brew(
+                            id,
+                            cancel_flag,
+                            &dest_dir,
+                            part_paths,
+                        );
+                        return;
+                    }
+                    Err(e) => {
+                        self.mark_failed(
+                            id,
+                            format!("获取 {runtime_id} 版本信息失败: {e}"),
+                            false,
+                            part_paths,
+                        );
+                        return;
+                    }
+                }
+            };
+
+        let part_path = &part_paths[0];
+        let origin_file = PathBuf::from(format!("{}.origin", part_path.display()));
+        if let Ok(prev_origin) = fs::read_to_string(&origin_file) {
+            if prev_origin.trim() != download_url {
+                let _ = fs::remove_file(part_path);
+            }
+        }
+        if let Some(parent) = origin_file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&origin_file, &download_url);
+
+        self.update_task(id, true, |s| {
+            s.url = download_url.clone();
+            s.active_url = download_url.clone();
+            s.subtitle = Some(format!("{version_tag} · {asset_name}"));
+            if s.total_bytes.is_none() {
+                s.total_bytes = size_hint;
+            }
+        });
+
+        let outcome = match self.stream_urls_to_part(
+            id,
+            cancel_flag,
+            part_path,
+            &download_url,
+            &[],
+            true,
+            0,
+            1,
+            0,
+            size_hint,
+            max_bytes,
+            None,
+        ) {
+            Ok(out) => out,
+            Err(StreamAttemptError::Cancelled) => {
+                self.mark_cancelled(id);
+                return;
+            }
+            Err(StreamAttemptError::HttpOrIo { message, keep_part }) => {
+                self.mark_failed(id, message, !keep_part, part_paths);
+                return;
+            }
+        };
+
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Extracting;
+            s.speed_bps = 0;
+            s.eta_sec = None;
+            s.progress = Some(0.95);
+        });
+
+        let extract_stage = dest_dir.with_extension("extracting");
+        let _ = fs::remove_dir_all(&extract_stage);
+        let name_lc = asset_name.to_ascii_lowercase();
+        let is_tar_gz = name_lc.ends_with(".tar.gz")
+            || name_lc.ends_with(".tgz")
+            || starts_with_gzip_magic(part_path);
+
+        let extract_res = if is_tar_gz {
+            extract_tar_gz_file_to_dir(part_path, &extract_stage, 1024 * 1024 * 1024, cancel_flag)
+        } else {
+            extract_zip_archive_preserving_paths(
+                part_path,
+                &extract_stage,
+                1024 * 1024 * 1024,
+                cancel_flag,
+            )
+        };
+        if let Err(err) = extract_res {
+            let _ = fs::remove_dir_all(&extract_stage);
+            if err == "DOWNLOAD_CANCELLED" {
+                self.mark_cancelled(id);
+            } else {
+                self.mark_failed(id, err, true, part_paths);
+            }
+            return;
+        }
+
+        let _ = fs::remove_dir_all(&dest_dir);
+        if let Some(parent) = dest_dir.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(e) = fs::rename(&extract_stage, &dest_dir) {
+            let _ = fs::remove_dir_all(&extract_stage);
+            self.mark_failed(id, format!("部署运行时目录失败: {e}"), false, part_paths);
+            return;
+        }
+
+        let _ = fs::remove_file(part_path);
+        let _ = fs::remove_file(&origin_file);
+
+        #[cfg(target_os = "macos")]
+        {
+            let _ = Command::new("xattr")
+                .args(["-rd", "com.apple.quarantine"])
+                .arg(&dest_dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+
+        let Some(binary_path) = find_file_recursive(&dest_dir, &expected_binaries, 4) else {
+            self.mark_failed(
+                id,
+                format!("归档解压成功但未找到可执行文件 ({})", expected_binaries.join("/")),
+                false,
+                part_paths,
+            );
+            return;
+        };
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&binary_path) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = fs::set_permissions(&binary_path, perms);
+            }
+        }
+
+        let bin_str = binary_path.to_string_lossy().to_string();
+        let dest_str = dest_dir.to_string_lossy().to_string();
+        let runtime_meta = json!({
+            "runtimeId": runtime_id,
+            "version": version_tag,
+            "binaryPath": bin_str,
+            "installedAtMs": now_ms(),
+        });
+        if let Ok(pretty) = serde_json::to_string_pretty(&runtime_meta) {
+            let _ = fs::write(dest_dir.join("runtime.json"), format!("{pretty}\n"));
+        }
+
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Completed;
+            s.progress = Some(1.0);
+            s.speed_bps = 0;
+            s.eta_sec = None;
+            s.downloaded_bytes = outcome.bytes_on_disk;
+            s.total_bytes = Some(outcome.bytes_on_disk);
+            s.dest_path = Some(dest_str);
+            s.open_path = Some(bin_str);
+            s.completed_at_ms = Some(now_ms());
+            s.meta = Some(runtime_meta);
+        });
+    }
+
+    fn install_whisper_cpp_via_brew(
+        &self,
+        id: &str,
+        cancel_flag: &AtomicBool,
+        dest_dir: &Path,
+        part_paths: &[PathBuf],
+    ) {
+        let brew_bin = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "brew"]
+            .into_iter()
+            .find(|cand| {
+                if cand.contains('/') {
+                    Path::new(cand).is_file()
+                } else {
+                    Command::new(cand)
+                        .arg("--version")
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false)
+                }
+            });
+
+        let Some(brew) = brew_bin else {
+            self.mark_failed(
+                id,
+                "whisper.cpp 官方未提供 macOS 独立压缩包；请先安装 Homebrew，或在终端执行 `brew install whisper-cpp` 后刷新状态".to_string(),
+                false,
+                part_paths,
+            );
+            return;
+        };
+
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Downloading;
+            s.subtitle = Some("Homebrew: brew install whisper-cpp".to_string());
+        });
+
+        let mut child = match Command::new(brew)
+            .args(["install", "whisper-cpp"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                self.mark_failed(id, format!("启动 brew install 失败: {e}"), false, part_paths);
+                return;
+            }
+        };
+
+        loop {
+            if cancel_flag.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                self.mark_cancelled(id);
+                return;
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        let mut err_txt = String::new();
+                        if let Some(mut stderr) = child.stderr.take() {
+                            let _ = stderr.read_to_string(&mut err_txt);
+                        }
+                        let brief = err_txt.lines().last().unwrap_or("brew install whisper-cpp 失败");
+                        self.mark_failed(id, brief.to_string(), false, part_paths);
+                        return;
+                    }
+                    break;
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(250)),
+                Err(e) => {
+                    self.mark_failed(id, format!("等待 brew 进程失败: {e}"), false, part_paths);
+                    return;
+                }
+            }
+        }
+
+        let mut found_bin: Option<PathBuf> = None;
+        if let Ok(out) = Command::new(brew).args(["--prefix", "whisper-cpp"]).output() {
+            if out.status.success() {
+                let prefix = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+                for name in ["whisper-cli", "whisper-cpp", "main"] {
+                    let p = prefix.join("bin").join(name);
+                    if p.is_file() {
+                        found_bin = Some(p);
+                        break;
+                    }
+                }
+            }
+        }
+        if found_bin.is_none() {
+            for cand in [
+                "/opt/homebrew/bin/whisper-cli",
+                "/usr/local/bin/whisper-cli",
+                "/opt/homebrew/bin/whisper-cpp",
+            ] {
+                let p = PathBuf::from(cand);
+                if p.is_file() {
+                    found_bin = Some(p);
+                    break;
+                }
+            }
+        }
+
+        let Some(bin_path) = found_bin else {
+            self.mark_failed(
+                id,
+                "brew install whisper-cpp 完成，但未找到 whisper-cli 可执行文件".to_string(),
+                false,
+                part_paths,
+            );
+            return;
+        };
+
+        let _ = fs::create_dir_all(dest_dir);
+        let bin_str = bin_path.to_string_lossy().to_string();
+        let runtime_meta = json!({
+            "runtimeId": "whisper-cpp",
+            "version": "homebrew",
+            "binaryPath": bin_str,
+            "installedVia": "homebrew",
+            "installedAtMs": now_ms(),
+        });
+        if let Ok(pretty) = serde_json::to_string_pretty(&runtime_meta) {
+            let _ = fs::write(dest_dir.join("runtime.json"), format!("{pretty}\n"));
+        }
+
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Completed;
+            s.progress = Some(1.0);
+            s.speed_bps = 0;
+            s.eta_sec = None;
+            s.dest_path = Some(dest_dir.to_string_lossy().to_string());
+            s.open_path = Some(bin_str);
+            s.completed_at_ms = Some(now_ms());
+            s.meta = Some(runtime_meta);
         });
     }
 
@@ -2087,6 +2937,129 @@ impl DownloadManager {
                 manifest,
                 source: source.unwrap_or_else(|| "hub".to_string()),
                 trust_level: trust_level.unwrap_or_else(|| "official".to_string()),
+            },
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_model_bundle(
+        self: &Arc<Self>,
+        model_id: String,
+        category: String,
+        title: String,
+        subtitle: Option<String>,
+        dest_dir: PathBuf,
+        files: Vec<ModelFileSpec>,
+        manifest_meta: Value,
+    ) -> Result<DownloadTaskSnapshot, String> {
+        let clean_id = model_id.trim().to_string();
+        if !is_safe_segment(&clean_id) {
+            return Err(format!("非法的模型 ID: {clean_id}"));
+        }
+        let clean_cat = category.trim().to_string();
+        if !is_safe_segment(&clean_cat) {
+            return Err(format!("非法的模型分类: {clean_cat}"));
+        }
+        if files.is_empty() {
+            return Err("模型文件列表不能为空".to_string());
+        }
+
+        let mut sanitized_files = Vec::with_capacity(files.len());
+        let key = format!("model:{clean_cat}:{clean_id}");
+        let mut part_paths = Vec::with_capacity(files.len());
+
+        for f in files {
+            if !is_safe_segment(&f.file_name) {
+                return Err(format!("非法的模型文件名: {}", f.file_name));
+            }
+            let (primary_url, clean_fallbacks) = sanitize_urls(&f.url, &f.fallback_urls)?;
+            let part_hash = sha256_hex(format!("{key}:{}", f.file_name).as_bytes());
+            part_paths.push(self.config.parts_dir().join(format!("{part_hash}.part")));
+            sanitized_files.push(ModelFileSpec {
+                label: f.label,
+                file_name: f.file_name,
+                url: primary_url,
+                fallback_urls: clean_fallbacks,
+                expected_sha256: f
+                    .expected_sha256
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                size_hint: f.size_hint.filter(|&s| s > 0),
+            });
+        }
+
+        let total_hint: Option<u64> = if sanitized_files.iter().all(|f| f.size_hint.is_some()) {
+            Some(sanitized_files.iter().map(|f| f.size_hint.unwrap_or(0)).sum())
+        } else {
+            None
+        };
+        let first = &sanitized_files[0];
+
+        Ok(self.enqueue_or_dedup(
+            key,
+            DownloadKind::Model,
+            title,
+            subtitle,
+            first.url.clone(),
+            first.fallback_urls.clone(),
+            total_hint,
+            first.expected_sha256.clone(),
+            true,
+            part_paths,
+            DownloadJobSpec::ModelBundle {
+                model_id: clean_id,
+                category: clean_cat,
+                dest_dir,
+                files: sanitized_files,
+                manifest_meta,
+            },
+        ))
+    }
+
+    pub fn enqueue_local_ai_runtime(
+        self: &Arc<Self>,
+        runtime_id: String,
+        title: String,
+        github_repo: String,
+        explicit_url: Option<String>,
+        dest_dir: PathBuf,
+        expected_binaries: Vec<String>,
+    ) -> Result<DownloadTaskSnapshot, String> {
+        let clean_id = runtime_id.trim().to_string();
+        if !is_safe_segment(&clean_id) {
+            return Err(format!("非法的运行时 ID: {clean_id}"));
+        }
+        let clean_explicit = match explicit_url.as_deref().map(str::trim) {
+            Some(u) if !u.is_empty() => {
+                let (u_ok, _) = sanitize_urls(u, &[])?;
+                Some(u_ok)
+            }
+            _ => None,
+        };
+        let key = format!("runtime:{clean_id}");
+        let display_url = clean_explicit
+            .clone()
+            .unwrap_or_else(|| format!("https://github.com/{github_repo}/releases/latest"));
+        let key_hash = sha256_hex(key.as_bytes());
+        let part_path = self.config.parts_dir().join(format!("{key_hash}.part"));
+
+        Ok(self.enqueue_or_dedup(
+            key,
+            DownloadKind::RuntimeBinary,
+            title,
+            Some(dest_dir.to_string_lossy().to_string()),
+            display_url,
+            Vec::new(),
+            None,
+            None,
+            true,
+            vec![part_path],
+            DownloadJobSpec::LocalAiRuntime {
+                runtime_id: clean_id,
+                github_repo,
+                explicit_url: clean_explicit,
+                dest_dir,
+                expected_binaries,
             },
         ))
     }
@@ -2794,6 +3767,107 @@ mod tests {
         assert_eq!(done.sha256.as_deref(), Some(good_sha.as_str()));
         assert!(tmp.join("home/plugins/test-plug").join(entry_rel).is_file());
         assert!(tmp.join("home/plugins/test-plug/installed.json").is_file());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn picks_github_release_assets_and_enforces_kind_limits() {
+        assert_eq!(max_download_bytes_for_kind(DownloadKind::Model), 16 * 1024 * 1024 * 1024);
+        assert_eq!(max_download_bytes_for_kind(DownloadKind::Asset), 512 * 1024 * 1024);
+
+        let llama_assets = vec![
+            json!({ "name": "llama-b5000-bin-macos-arm64.tar.gz", "browser_download_url": "https://example.com/mac-arm64.tar.gz", "size": 30_000_000 }),
+            json!({ "name": "llama-b5000-bin-win-cpu-x64.zip", "browser_download_url": "https://example.com/win-cpu.zip", "size": 25_000_000 }),
+            json!({ "name": "llama-b5000-bin-win-vulkan-x64.zip", "browser_download_url": "https://example.com/win-vulkan.zip", "size": 40_000_000 }),
+        ];
+        let mac = pick_github_release_asset_for_target(&llama_assets, "llama-cpp", "macos", "aarch64").unwrap();
+        assert!(mac.0.contains("bin-macos-arm64"));
+        let win = pick_github_release_asset_for_target(&llama_assets, "llama-cpp", "windows", "x86_64").unwrap();
+        assert!(win.0.contains("bin-win-vulkan-x64"));
+
+        let whisper_assets = vec![
+            json!({ "name": "whisper-b1.7.5-xcframework.zip", "browser_download_url": "https://example.com/xc.zip", "size": 50_000_000 }),
+            json!({ "name": "whisper-bin-x64.zip", "browser_download_url": "https://example.com/w-win.zip", "size": 12_000_000 }),
+        ];
+        assert!(pick_github_release_asset_for_target(&whisper_assets, "whisper-cpp", "macos", "aarch64").is_none());
+        let w_win = pick_github_release_asset_for_target(&whisper_assets, "whisper-cpp", "windows", "x86_64").unwrap();
+        assert_eq!(w_win.0, "whisper-bin-x64.zip");
+    }
+
+    #[test]
+    fn downloads_paired_model_bundle_and_writes_manifest() {
+        let (mgr, tmp, _) = create_test_manager("model-bundle");
+        let model_bytes = Arc::new(vec![0x42u8; 4096]);
+        let mmproj_bytes = Arc::new(vec![0x99u8; 2048]);
+        let model_sha = sha256_hex(&model_bytes);
+        let mmproj_sha = sha256_hex(&mmproj_bytes);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let m_clone = Arc::clone(&model_bytes);
+        let p_clone = Arc::clone(&mmproj_bytes);
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                reader.read_line(&mut req_line).unwrap();
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 0 {
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    line.clear();
+                }
+                let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                let body = if path.contains("mmproj") { &p_clone } else { &m_clone };
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(hdr.as_bytes()).unwrap();
+                stream.write_all(body).unwrap();
+            }
+        });
+
+        let dest = tmp.join("models").join("vlm").join("qwen2.5-vl-7b-q4");
+        let task = mgr
+            .enqueue_model_bundle(
+                "qwen2.5-vl-7b-q4".to_string(),
+                "vlm".to_string(),
+                "Qwen2.5-VL-7B Q4".to_string(),
+                None,
+                dest.clone(),
+                vec![
+                    ModelFileSpec {
+                        label: "主模型".to_string(),
+                        file_name: "model.gguf".to_string(),
+                        url: format!("http://127.0.0.1:{port}/model.gguf"),
+                        fallback_urls: vec![],
+                        expected_sha256: Some(model_sha),
+                        size_hint: Some(model_bytes.len() as u64),
+                    },
+                    ModelFileSpec {
+                        label: "视觉投影 mmproj".to_string(),
+                        file_name: "mmproj.gguf".to_string(),
+                        url: format!("http://127.0.0.1:{port}/mmproj.gguf"),
+                        fallback_urls: vec![],
+                        expected_sha256: Some(mmproj_sha),
+                        size_hint: Some(mmproj_bytes.len() as u64),
+                    },
+                ],
+                json!({ "name": "Qwen2.5-VL-7B" }),
+            )
+            .unwrap();
+
+        let done = wait_for_terminal(&mgr, &task.id);
+        srv.join().unwrap();
+        assert_eq!(done.status, DownloadStatus::Completed);
+        assert_eq!(done.downloaded_bytes, 6144);
+        assert_eq!(fs::read(dest.join("model.gguf")).unwrap(), *model_bytes);
+        assert_eq!(fs::read(dest.join("mmproj.gguf")).unwrap(), *mmproj_bytes);
+        assert!(dest.join("model.json").is_file());
 
         let _ = fs::remove_dir_all(&tmp);
     }

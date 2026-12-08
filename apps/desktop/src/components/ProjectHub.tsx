@@ -372,7 +372,7 @@ export function ProjectHub(props: ProjectHubProps) {
               ) : (
                 <>
                   <Copy className="h-4 w-4" />
-                  <span>{t("点击复制提示词到剪贴板 · 粘贴给 AI Agent", "Copy Prompt to Clipboard · Paste to AI Agent")}</span>
+                  <span>{t("复制连接说明文本 · 粘贴给 AI Agent", "Copy Connection Guide · Paste to AI Agent")}</span>
                 </>
               )}
             </button>

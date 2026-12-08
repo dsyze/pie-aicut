@@ -580,6 +580,47 @@ const MCP_TOOLS_SCHEMA = [
     },
   },
   {
+    name: "media_index_visual",
+    description:
+      "Scan a local raw MP4/MOV using smart 2x2 contact sheets (prioritizing long-silence midpoints so silent demos are never missed) and the built-in local Qwen2.5-VL llama-server (or custom OpenAI VLM) with disk cache, returning structured visual window tags and compactVisualScript.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Local MP4/MOV video file path" },
+        profile: {
+          type: "string",
+          enum: ["talking-head", "general"],
+          default: "talking-head",
+        },
+        windowSec: { type: "number", default: 24 },
+        maxWindows: { type: "integer", default: 90 },
+        force: { type: "boolean", default: false },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "media_analyze_talking_head",
+    description:
+      "One-shot talking-head fusion pipeline: runs FFmpeg silence detection + local ASR transcript (whisper.cpp Metal -> faster-whisper -> sidecar) + local Qwen2.5-VL visual window index, outputting `fusedCompactTimeline` so an Agent can distinguish NG retakes (`ng-cut`) from silent screen/product demos (`silent-demo-keep`).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Local MP4/MOV talking-head video path" },
+        subtitlePath: { type: "string", description: "Optional explicit .srt/.vtt/.json transcript path" },
+        language: { type: "string", description: "Language code e.g. 'zh', 'en', or 'auto'" },
+        asrModel: { type: "string", description: "Optional whisper.cpp preset id or model size" },
+        includeVisual: { type: "boolean", default: true },
+        windowSec: { type: "number", default: 24 },
+        maxWindows: { type: "integer", default: 90 },
+        thresholdDb: { type: "number", default: -38 },
+        minSilenceSec: { type: "number", default: 0.45 },
+        force: { type: "boolean", default: false },
+      },
+      required: ["path"],
+    },
+  },
+  {
     name: "media_ensure_proxy",
     description:
       "Ensure a cached 720p short-GOP (-g 15) H.264+AAC preview proxy MP4 exists for a long raw camera MP4 so scrubbing and jump-cut preview stay instant while offline export still uses the original master.",
@@ -1182,7 +1223,9 @@ function agentBridgePreviewPlugin(): Plugin {
   const dispatchToBrowser = (command: string, params: Record<string, unknown>): Promise<BridgeRes> => {
     const requestId = `vite-bridge-${seq++}`;
     const timeoutMs =
-      command === "media_transcribe"
+      command === "media_index_visual" || command === "media_analyze_talking_head"
+        ? 600000
+        : command === "media_transcribe"
         ? 300000
         : command === "media_ensure_proxy"
           ? 180000
@@ -2387,6 +2430,60 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
               ...(u.searchParams.get("forceTranscribe") === "true" ? { forceTranscribe: true } : {}),
             };
       const reply = await dispatchToBrowser("media_transcribe", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/media/visual-index") {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : {
+              ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
+              ...(u.searchParams.get("profile") ? { profile: u.searchParams.get("profile") } : {}),
+              ...(u.searchParams.has("windowSec")
+                ? { windowSec: Number(u.searchParams.get("windowSec")) }
+                : {}),
+              ...(u.searchParams.has("maxWindows")
+                ? { maxWindows: Number(u.searchParams.get("maxWindows")) }
+                : {}),
+              ...(u.searchParams.get("force") === "true" ? { force: true } : {}),
+            };
+      const reply = await dispatchToBrowser("media_index_visual", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (
+      (req.method === "GET" || req.method === "POST") &&
+      path === "/api/media/analyze-talking-head"
+    ) {
+      const p: Record<string, unknown> =
+        req.method === "POST"
+          ? JSON.parse((await readBodyText(req)) || "{}")
+          : {
+              ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
+              ...(u.searchParams.get("subtitlePath")
+                ? { subtitlePath: u.searchParams.get("subtitlePath") }
+                : {}),
+              ...(u.searchParams.get("language") ? { language: u.searchParams.get("language") } : {}),
+              ...(u.searchParams.get("asrModel") ? { asrModel: u.searchParams.get("asrModel") } : {}),
+              ...(u.searchParams.get("includeVisual") === "false"
+                ? { includeVisual: false }
+                : u.searchParams.get("includeVisual") === "true"
+                  ? { includeVisual: true }
+                  : {}),
+              ...(u.searchParams.has("windowSec")
+                ? { windowSec: Number(u.searchParams.get("windowSec")) }
+                : {}),
+              ...(u.searchParams.has("maxWindows")
+                ? { maxWindows: Number(u.searchParams.get("maxWindows")) }
+                : {}),
+              ...(u.searchParams.has("thresholdDb")
+                ? { thresholdDb: Number(u.searchParams.get("thresholdDb")) }
+                : {}),
+              ...(u.searchParams.has("minSilenceSec")
+                ? { minSilenceSec: Number(u.searchParams.get("minSilenceSec")) }
+                : {}),
+              ...(u.searchParams.get("force") === "true" ? { force: true } : {}),
+            };
+      const reply = await dispatchToBrowser("media_analyze_talking_head", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/media/proxy") {

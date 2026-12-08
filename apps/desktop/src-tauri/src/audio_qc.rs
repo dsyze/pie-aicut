@@ -1,5 +1,5 @@
 use rustfft::{num_complex::Complex, FftPlanner};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::DecoderOptions;
@@ -25,7 +25,7 @@ pub struct AudioQcReport {
     pub whistles: Vec<WhistleHit>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SilenceSegment {
     pub start_sec: f64,
@@ -33,7 +33,7 @@ pub struct SilenceSegment {
     pub duration_sec: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SilenceReport {
     pub duration_sec: f64,
@@ -317,7 +317,7 @@ pub async fn analyze_audio_qc(path: String) -> Result<AudioQcReport, String> {
     .map_err(|e| format!("analyze_audio_qc task failed: {e}"))?
 }
 
-fn detect_audio_silences_sync(
+pub fn detect_audio_silences_sync(
     path: String,
     threshold_db: Option<f64>,
     min_silence_sec: Option<f64>,

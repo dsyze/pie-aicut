@@ -517,12 +517,12 @@ export function buildAsrEnvironmentIssue(
     badgeLabel: ctx.locale === "en" ? "Local ASR Optional" : "未装本地转写",
     title:
       ctx.locale === "en"
-        ? "Local speech-to-text engine (faster-whisper) not detected"
-        : "未检测到本地语音转写引擎（faster-whisper）",
+        ? "Local speech-to-text engine (whisper.cpp / faster-whisper) not detected"
+        : "未检测到本地语音转写引擎（whisper.cpp / faster-whisper）",
     summary:
       ctx.locale === "en"
-        ? "Long talking-head rough cuts can read sibling .srt/.vtt/.whisper.json files immediately, or run local faster-whisper to auto-transcribe 30-min raw MP4s into timestamped scripts."
-        : "长口播粗剪可直接秒读同目录 .srt/.vtt/.whisper.json 字幕；若希望直接对 30 分钟原始 MP4 自动语音转写并去 NG 废片，建议安装本地 faster-whisper。",
+        ? "Long talking-head rough cuts can read sibling .srt/.vtt/.whisper.json files immediately, install built-in zero-Python whisper.cpp in Plugins Hub, or use local faster-whisper."
+        : "长口播粗剪可直接秒读同目录 .srt/.vtt/.whisper.json 字幕；也可在「插件」页一键安装内置免 Python 的 whisper.cpp，或安装本机 faster-whisper。",
     affectedFeatures:
       ctx.locale === "en"
         ? ["Auto Talking-Head Transcription", "NG Retake Rough Cut", "Word-Level Captions"]
@@ -568,7 +568,7 @@ export function buildAsrEnvironmentIssue(
       },
       {
         label: ctx.locale === "en" ? "Local ASR Engine" : "本地转写引擎",
-        value: "faster-whisper / whisper CLI (not found)",
+        value: "whisper.cpp / faster-whisper / whisper CLI (not found)",
         mono: true,
       },
     ],

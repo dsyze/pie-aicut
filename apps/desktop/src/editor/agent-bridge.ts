@@ -188,6 +188,25 @@ export interface AgentBridgeHost {
     model?: string;
     forceTranscribe?: boolean;
   }) => Promise<unknown>;
+  indexMediaVisual?: (opts: {
+    path: string;
+    profile?: string;
+    windowSec?: number;
+    maxWindows?: number;
+    force?: boolean;
+  }) => Promise<unknown>;
+  analyzeTalkingHead?: (opts: {
+    path: string;
+    subtitlePath?: string;
+    language?: string;
+    asrModel?: string;
+    includeVisual?: boolean;
+    windowSec?: number;
+    maxWindows?: number;
+    thresholdDb?: number;
+    minSilenceSec?: number;
+    force?: boolean;
+  }) => Promise<unknown>;
   ensureVideoProxy?: (path: string) => Promise<unknown>;
   getCurrentTimeSec: () => number;
   renderAt: (timeSec: number) => number;
@@ -1107,6 +1126,59 @@ export async function executeAgentBridgeCommandAsync(
       };
     } catch (err) {
       return { ok: false, error: `语音转写失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "media_index_visual") {
+    if (!host.indexMediaVisual) {
+      return { ok: false, error: "当前宿主未启用本地视觉内容索引能力（请在桌面端运行并配置视觉插件）" };
+    }
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
+    try {
+      const result = (await host.indexMediaVisual({
+        path: filePath,
+        profile: typeof params.profile === "string" ? params.profile : undefined,
+        windowSec: typeof params.windowSec === "number" ? params.windowSec : undefined,
+        maxWindows: typeof params.maxWindows === "number" ? params.maxWindows : undefined,
+        force: params.force === true,
+      })) as { engine?: string; windowCount?: number; cached?: boolean };
+      return {
+        ok: true,
+        data: result,
+        summary: `已完成视觉内容索引（引擎: ${result?.engine ?? "unknown"}，共 ${result?.windowCount ?? 0} 个时间窗${result?.cached ? "，命中缓存" : ""}）`,
+      };
+    } catch (err) {
+      return { ok: false, error: `视觉内容索引失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "media_analyze_talking_head") {
+    if (!host.analyzeTalkingHead) {
+      return { ok: false, error: "当前宿主未启用音视融合口播分析能力（请在桌面端运行）" };
+    }
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
+    try {
+      const result = (await host.analyzeTalkingHead({
+        path: filePath,
+        subtitlePath: typeof params.subtitlePath === "string" ? params.subtitlePath : undefined,
+        language: typeof params.language === "string" ? params.language : undefined,
+        asrModel: typeof params.asrModel === "string" ? params.asrModel : undefined,
+        includeVisual: typeof params.includeVisual === "boolean" ? params.includeVisual : undefined,
+        windowSec: typeof params.windowSec === "number" ? params.windowSec : undefined,
+        maxWindows: typeof params.maxWindows === "number" ? params.maxWindows : undefined,
+        thresholdDb: typeof params.thresholdDb === "number" ? params.thresholdDb : undefined,
+        minSilenceSec: typeof params.minSilenceSec === "number" ? params.minSilenceSec : undefined,
+        force: params.force === true,
+      })) as { asrEngine?: string | null; visualEngine?: string | null; visualAvailable?: boolean };
+      return {
+        ok: true,
+        data: result,
+        summary: `已完成口播音视融合分析（ASR: ${result?.asrEngine ?? "unavailable"}，视觉: ${result?.visualAvailable ? result?.visualEngine ?? "ready" : "未启用/跳过"}）`,
+      };
+    } catch (err) {
+      return { ok: false, error: `口播融合分析失败: ${String(err)}` };
     }
   }
 

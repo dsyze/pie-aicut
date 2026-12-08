@@ -125,6 +125,8 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "GET /api/media/silences?path=",
             "POST /api/media/transcribe",
             "POST /api/media/proxy",
+            "POST /api/media/visual-index",
+            "POST /api/media/analyze-talking-head",
             "GET /api/media/file?path=",
             "POST /api/export/video",
             "GET /api/export/status?jobId=",
@@ -194,6 +196,7 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
     }
 
     let timeout_secs = match command {
+        "media_index_visual" | "media_analyze_talking_head" => 600,
         "media_transcribe" => 300,
         "media_ensure_proxy" | "project_export_video" => 180,
         "render_preview_clip" => 90,
@@ -785,6 +788,45 @@ pub fn mcp_tools_schema() -> Value {
             }
         },
         {
+            "name": "media_index_visual",
+            "description": "Scan a local raw MP4/MOV using smart 2x2 contact sheets (prioritizing long-silence midpoints so silent demos are never missed) and the built-in local Qwen2.5-VL llama-server (or custom OpenAI VLM) with disk cache, returning structured visual window tags and compactVisualScript.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Local MP4/MOV video file path" },
+                    "profile": {
+                        "type": "string",
+                        "enum": ["talking-head", "general"],
+                        "default": "talking-head"
+                    },
+                    "windowSec": { "type": "number", "default": 24 },
+                    "maxWindows": { "type": "integer", "default": 90 },
+                    "force": { "type": "boolean", "default": false }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "media_analyze_talking_head",
+            "description": "One-shot talking-head fusion pipeline: runs FFmpeg silence detection + local ASR transcript (whisper.cpp Metal -> faster-whisper -> sidecar) + local Qwen2.5-VL visual window index, outputting `fusedCompactTimeline` so an Agent can distinguish NG retakes (`ng-cut`) from silent screen/product demos (`silent-demo-keep`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Local MP4/MOV talking-head video path" },
+                    "subtitlePath": { "type": "string", "description": "Optional explicit .srt/.vtt/.json transcript path" },
+                    "language": { "type": "string", "description": "Language code e.g. 'zh', 'en', or 'auto'" },
+                    "asrModel": { "type": "string", "description": "Optional whisper.cpp preset id or model size" },
+                    "includeVisual": { "type": "boolean", "default": true },
+                    "windowSec": { "type": "number", "default": 24 },
+                    "maxWindows": { "type": "integer", "default": 90 },
+                    "thresholdDb": { "type": "number", "default": -38 },
+                    "minSilenceSec": { "type": "number", "default": 0.45 },
+                    "force": { "type": "boolean", "default": false }
+                },
+                "required": ["path"]
+            }
+        },
+        {
             "name": "media_ensure_proxy",
             "description": "Generate or reuse a cached 720p short-GOP (-g 15) preview proxy MP4 with audio so long 30-min footage scrubs smoothly across dozens of jump cuts while export still uses the master file.",
             "inputSchema": {
@@ -1322,6 +1364,67 @@ where
     }
 
     if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/visual-index"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            for key in ["path", "profile"] {
+                if let Some(v) = q.get(key).filter(|s| !s.is_empty()) {
+                    m.insert(key.to_string(), json!(v));
+                }
+            }
+            if let Some(v) = q.get("windowSec").and_then(|s| s.parse::<f64>().ok()) {
+                m.insert("windowSec".to_string(), json!(v));
+            }
+            if let Some(v) = q.get("maxWindows").and_then(|s| s.parse::<usize>().ok()) {
+                m.insert("maxWindows".to_string(), json!(v));
+            }
+            if q.get("force").map(|s| s == "true").unwrap_or(false) {
+                m.insert("force".to_string(), json!(true));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_index_visual", params));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/analyze-talking-head"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            for key in ["path", "subtitlePath", "language", "asrModel"] {
+                if let Some(v) = q.get(key).filter(|s| !s.is_empty()) {
+                    m.insert(key.to_string(), json!(v));
+                }
+            }
+            if let Some(v) = q.get("includeVisual") {
+                if v == "false" {
+                    m.insert("includeVisual".to_string(), json!(false));
+                } else if v == "true" {
+                    m.insert("includeVisual".to_string(), json!(true));
+                }
+            }
+            for key in ["windowSec", "thresholdDb", "minSilenceSec"] {
+                if let Some(v) = q.get(key).and_then(|s| s.parse::<f64>().ok()) {
+                    m.insert(key.to_string(), json!(v));
+                }
+            }
+            if let Some(v) = q.get("maxWindows").and_then(|s| s.parse::<usize>().ok()) {
+                m.insert("maxWindows".to_string(), json!(v));
+            }
+            if q.get("force").map(|s| s == "true").unwrap_or(false) {
+                m.insert("force".to_string(), json!(true));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_analyze_talking_head", params));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
         && path == "/api/media/proxy"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
@@ -1544,15 +1647,54 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 26);
+        assert_eq!(tools.len(), 28);
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
         assert!(tools.iter().any(|t| t["name"] == "media_probe"));
         assert!(tools.iter().any(|t| t["name"] == "media_detect_silences"));
         assert!(tools.iter().any(|t| t["name"] == "media_transcribe"));
+        assert!(tools.iter().any(|t| t["name"] == "media_index_visual"));
+        assert!(tools.iter().any(|t| t["name"] == "media_analyze_talking_head"));
         assert!(tools.iter().any(|t| t["name"] == "media_ensure_proxy"));
         assert!(tools.iter().any(|t| t["name"] == "project_export_video"));
         assert!(tools.iter().any(|t| t["name"] == "export_status"));
         assert!(tools.iter().any(|t| t["name"] == "recording_import_bundle"));
+    }
+
+    #[test]
+    fn dispatches_visual_index_and_talking_head_rest_routes() {
+        let visual = handle_http_request(
+            "POST",
+            "/api/media/visual-index",
+            br#"{"path":"D:/raw/talk.mp4","profile":"talking-head","windowSec":24}"#,
+            &|cmd, params| {
+                assert_eq!(cmd, "media_index_visual");
+                assert_eq!(params["path"], "D:/raw/talk.mp4");
+                assert_eq!(params["profile"], "talking-head");
+                BridgeReply {
+                    ok: true,
+                    data: json!({"ok": true, "windowCount": 3}),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(visual.status_code, 200);
+
+        let fused = handle_http_request(
+            "POST",
+            "/api/media/analyze-talking-head",
+            br#"{"path":"D:/raw/talk.mp4","includeVisual":true}"#,
+            &|cmd, params| {
+                assert_eq!(cmd, "media_analyze_talking_head");
+                assert_eq!(params["path"], "D:/raw/talk.mp4");
+                assert_eq!(params["includeVisual"], true);
+                BridgeReply {
+                    ok: true,
+                    data: json!({"ok": true, "asrAvailable": true}),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(fused.status_code, 200);
     }
 
     #[test]

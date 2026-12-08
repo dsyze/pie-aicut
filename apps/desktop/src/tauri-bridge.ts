@@ -109,10 +109,14 @@ export async function getHubRuntimeInfo(): Promise<HubRuntimeInfoDto> {
 
 export interface AsrCapabilities {
   available: boolean;
-  preferredEngine: "faster-whisper" | "whisper-cli" | "none";
+  preferredEngine: "whisper.cpp" | "faster-whisper" | "whisper-cli" | "none";
   pythonBin?: string | null;
   fasterWhisperAvailable: boolean;
   whisperCliAvailable: boolean;
+  whisperCppAvailable?: boolean;
+  whisperCppPath?: string | null;
+  whisperCppModels?: string[];
+  activeWhisperCppModel?: string | null;
 }
 
 export async function probeAsr(): Promise<AsrCapabilities> {
@@ -133,6 +137,10 @@ export async function probeAsr(): Promise<AsrCapabilities> {
     pythonBin: null,
     fasterWhisperAvailable: false,
     whisperCliAvailable: false,
+    whisperCppAvailable: false,
+    whisperCppPath: null,
+    whisperCppModels: [],
+    activeWhisperCppModel: null,
   };
 }
 
@@ -1190,4 +1198,215 @@ export async function listenRecordingHandoff(
   return listen("pie-aicut://recording-handoff", (e) =>
     handler((e.payload ?? {}) as { bundleId?: string; bundleDir?: string; bundlePath?: string; durationSec?: number }),
   );
+}
+
+// ── Local Media Intelligence (llama.cpp VLM + whisper.cpp ASR) ────────────────
+
+export interface LocalAiConfig {
+  backendMode: "builtin" | "custom" | string;
+  customBaseUrl?: string | null;
+  customModelName?: string | null;
+  customApiKey?: string | null;
+  activeVlmModelId: string;
+  activeWhisperModelId: string;
+  mirrorMode: "hf-mirror" | "huggingface" | string;
+  idleUnloadSecs: number;
+  gpuLayers: number;
+}
+
+export interface LocalAiConfigPatch {
+  backendMode?: "builtin" | "custom" | string;
+  customBaseUrl?: string | null;
+  customModelName?: string | null;
+  customApiKey?: string | null;
+  activeVlmModelId?: string | null;
+  activeWhisperModelId?: string | null;
+  mirrorMode?: "hf-mirror" | "huggingface" | string;
+  idleUnloadSecs?: number;
+  gpuLayers?: number;
+}
+
+export interface LocalModelPresetDto {
+  id: string;
+  category: "vlm" | "whisper" | string;
+  name: string;
+  description: string;
+  repo: string;
+  license: string;
+  quantization: string;
+  approxBytes: number;
+  recommended: boolean;
+  installed: boolean;
+  active: boolean;
+  localDir: string;
+  actualBytes: number;
+}
+
+export interface LocalAiStatusDto {
+  config: LocalAiConfig;
+  llamaServerAvailable: boolean;
+  llamaServerPath?: string | null;
+  vlmRunning: boolean;
+  vlmPort?: number | null;
+  vlmRunningModelId?: string | null;
+  vlmReadyForScan: boolean;
+  vlmModels: LocalModelPresetDto[];
+  whisperRuntimeAvailable: boolean;
+  whisperRuntimePath?: string | null;
+  whisperReady: boolean;
+  whisperModels: LocalModelPresetDto[];
+  storageDir: string;
+  diskUsageBytes: number;
+}
+
+export interface MediaIndexProgressEventDto {
+  path: string;
+  stage: string;
+  completedWindows: number;
+  totalWindows: number;
+  message: string;
+}
+
+export interface VisualWindowTagDto {
+  index: number;
+  startSec: number;
+  endSec: number;
+  shotType: string;
+  speakerState: string;
+  keepHint: string;
+  summary: string;
+  ocrKeywords: string[];
+  sampleTimesSec: number[];
+}
+
+export interface VisualIndexOptions {
+  path: string;
+  profile?: "talking-head" | "general" | string;
+  windowSec?: number;
+  maxWindows?: number;
+  force?: boolean;
+}
+
+export interface VisualIndexResultDto {
+  ok: boolean;
+  path: string;
+  profile: string;
+  engine: string;
+  modelId: string;
+  cached: boolean;
+  durationSec: number;
+  windowSec: number;
+  windowCount: number;
+  windows: VisualWindowTagDto[];
+  compactVisualScript: string;
+  cachePath?: string | null;
+}
+
+export interface TalkingHeadAnalysisOptions {
+  path: string;
+  subtitlePath?: string;
+  language?: string;
+  asrModel?: string;
+  includeVisual?: boolean;
+  windowSec?: number;
+  maxWindows?: number;
+  thresholdDb?: number;
+  minSilenceSec?: number;
+  force?: boolean;
+}
+
+export interface TalkingHeadAnalysisResultDto {
+  ok: boolean;
+  path: string;
+  durationSec: number;
+  asrAvailable: boolean;
+  asrEngine?: string | null;
+  asrError?: string | null;
+  visualAvailable: boolean;
+  visualEngine?: string | null;
+  visualError?: string | null;
+  silenceReport?: SilenceReport | null;
+  transcript?: TranscribeResultDto | null;
+  visualIndex?: VisualIndexResultDto | null;
+  fusedCompactTimeline: string;
+}
+
+export async function localAiGetStatus(): Promise<LocalAiStatusDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<LocalAiStatusDto>("local_ai_status");
+}
+
+export async function localAiSaveConfig(patch: LocalAiConfigPatch): Promise<LocalAiStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("本地 AI 插件配置需在 Tauri 桌面端保存");
+  }
+  return invoke<LocalAiStatusDto>("local_ai_save_config", { patch });
+}
+
+export async function localAiDownloadRuntime(
+  runtimeId: "llama-cpp" | "whisper-cpp",
+  explicitUrl?: string | null,
+): Promise<DownloadTaskDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("本地 AI 运行时下载需在 Tauri 桌面端运行");
+  }
+  return invoke<DownloadTaskDto>("local_ai_download_runtime", {
+    runtimeId,
+    explicitUrl: explicitUrl ?? null,
+  });
+}
+
+export async function localAiDownloadModel(modelId: string): Promise<DownloadTaskDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("本地 AI 模型下载需在 Tauri 桌面端运行");
+  }
+  return invoke<DownloadTaskDto>("local_ai_download_model", { modelId });
+}
+
+export async function localAiDeleteModel(modelId: string): Promise<LocalAiStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("本地 AI 模型管理需在 Tauri 桌面端运行");
+  }
+  return invoke<LocalAiStatusDto>("local_ai_delete_model", { modelId });
+}
+
+export async function localAiStartVlm(): Promise<LocalAiStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("本地视觉引擎启动需在 Tauri 桌面端运行");
+  }
+  return invoke<LocalAiStatusDto>("local_ai_start_vlm");
+}
+
+export async function localAiStopVlm(): Promise<LocalAiStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error("本地视觉引擎停止需在 Tauri 桌面端运行");
+  }
+  return invoke<LocalAiStatusDto>("local_ai_stop_vlm");
+}
+
+export async function mediaIndexVisual(
+  options: VisualIndexOptions,
+): Promise<VisualIndexResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<VisualIndexResultDto>("media_index_visual", { options });
+  }
+  throw new Error("本地多模态视觉内容索引需在 Tauri 桌面端运行");
+}
+
+export async function mediaAnalyzeTalkingHead(
+  options: TalkingHeadAnalysisOptions,
+): Promise<TalkingHeadAnalysisResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<TalkingHeadAnalysisResultDto>("media_analyze_talking_head", { options });
+  }
+  throw new Error("音视融合口播废片分析需在 Tauri 桌面端运行");
+}
+
+export async function listenMediaIndexProgress(
+  handler: (payload: MediaIndexProgressEventDto) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<MediaIndexProgressEventDto>("pie-aicut://media-index-progress", (e) => {
+    if (e.payload) handler(e.payload);
+  });
 }

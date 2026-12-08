@@ -62,6 +62,7 @@ import {
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
+import { notifyLocalAiChanged } from "./editor/local-ai";
 import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
 import {
   collectEnvironmentIssues,
@@ -184,6 +185,8 @@ import {
   listenBridgeRequests,
   listenRecordingHandoff,
   loadXinhaiFromHost,
+  mediaAnalyzeTalkingHead,
+  mediaIndexVisual,
   mixAudioAndMux,
   pluginsListInstalled,
   pluginsRuntimeStatus,
@@ -1788,7 +1791,8 @@ export default function App() {
       }
     });
     const unsubCompleted = onDownloadCompleted((task) => {
-      if (task.kind === "runtime-binary" && task.key === "runtime:ffmpeg") {
+      if (task.kind === "runtime-binary" || task.kind === "model") {
+        notifyLocalAiChanged();
         void refreshEnvironment(true);
       } else if (task.kind === "asset") {
         const installed = task.meta?.installedAsset as { manifest?: { kind?: string } } | undefined;
@@ -1904,6 +1908,19 @@ export default function App() {
             language: opts.language,
             model: opts.model,
             forceTranscribe: opts.forceTranscribe,
+          }),
+        indexMediaVisual: (opts) =>
+          mediaIndexVisual({
+            ...opts,
+            path: resolveProjectLocalPath(opts.path, syncPathsRef.current?.projectPath),
+          }),
+        analyzeTalkingHead: (opts) =>
+          mediaAnalyzeTalkingHead({
+            ...opts,
+            path: resolveProjectLocalPath(opts.path, syncPathsRef.current?.projectPath),
+            subtitlePath: opts.subtitlePath
+              ? resolveProjectLocalPath(opts.subtitlePath, syncPathsRef.current?.projectPath)
+              : undefined,
           }),
         ensureVideoProxy: (rawPath) =>
           ensureVideoProxy(resolveProjectLocalPath(rawPath, syncPathsRef.current?.projectPath)),
@@ -3120,6 +3137,7 @@ export default function App() {
           hubPrefs={hubPrefs}
           hubRuntime={hubRuntime}
           onOpenRecorder={() => setRecorderOpen(true)}
+          onEnvironmentChanged={() => void refreshEnvironment(true)}
           onCatalogSynced={(list: PluginCatalogItem[]) => {
             setPluginUpdateCount(list.filter((i) => i.installed && i.hasUpdate).length);
             setRunningPluginCount(list.filter((i) => i.runtime?.running).length);
@@ -3693,6 +3711,11 @@ export default function App() {
           rechecking={envRechecking}
           resolvedSummary={envResolvedSummary}
           onRecheck={() => void refreshEnvironment(true)}
+          onOpenPlugins={() => {
+            viewRef.current = "hub";
+            setView("hub");
+            setHubTab("plugins");
+          }}
           onClose={() => setEnvModalOpen(false)}
         />
       )}

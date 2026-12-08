@@ -46,12 +46,15 @@ import {
   type PluginRegistryConfig,
 } from "../tauri-bridge";
 import { DownloadActionButton } from "./DownloadCenter";
+import { LocalAiPluginPanel } from "./LocalAiPluginPanel";
+import { matchesLocalAiCards } from "../editor/local-ai";
 
 interface PluginsHubProps {
   hubPrefs: HubPreferences;
   hubRuntime: HubRuntimeInfoDto;
   onOpenRecorder?: () => void;
   onCatalogSynced?: (items: PluginCatalogItem[]) => void;
+  onEnvironmentChanged?: () => void;
 }
 
 const KIND_TABS: Array<{ id: "all" | PluginKind; label: [string, string] }> = [
@@ -82,6 +85,7 @@ export function PluginsHub({
   hubRuntime,
   onOpenRecorder,
   onCatalogSynced,
+  onEnvironmentChanged,
 }: PluginsHubProps) {
   const { locale, t } = useI18n();
   const { tasks } = useDownloadManagerState();
@@ -582,13 +586,23 @@ export function PluginsHub({
           </div>
         </div>
 
+        <LocalAiPluginPanel
+          kindFilter={kindFilter}
+          query={query}
+          hubRuntime={hubRuntime}
+          onEnvironmentChanged={onEnvironmentChanged}
+        />
+
         {/* Plugin Cards */}
         {loading && items.length === 0 ? (
-          <div className="rounded-2xl border border-white/[0.07] bg-[#1b1c1e] p-10 text-center text-xs text-[#9aa0a6]">
-            {t("正在同步插件目录...", "Loading plugin catalog...")}
-          </div>
+          matchesLocalAiCards(kindFilter, query).anyVisible ? null : (
+            <div className="rounded-2xl border border-white/[0.07] bg-[#1b1c1e] p-10 text-center text-xs text-[#9aa0a6]">
+              {t("正在同步插件目录...", "Loading plugin catalog...")}
+            </div>
+          )
         ) : filteredItems.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#1b1c1e]/60 p-10 text-center space-y-2">
+          matchesLocalAiCards(kindFilter, query).anyVisible ? null : (
+            <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#1b1c1e]/60 p-10 text-center space-y-2">
             <Puzzle className="mx-auto h-7 w-7 text-[#5f6368]" />
             <div className="text-sm font-medium text-[#c4c7c5]">
               {offline
@@ -601,7 +615,8 @@ export function PluginsHub({
                 "You can install a local .zip or .tar.gz plugin archive via Import Archive.",
               )}
             </p>
-          </div>
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {filteredItems.map((item) => {

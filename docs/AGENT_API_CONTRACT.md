@@ -15,7 +15,7 @@
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
-- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 26 个工具）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 28 个工具）
 - **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
@@ -31,7 +31,7 @@
 
 ---
 
-## 3. 接口总览（26 项 MCP 工具 ↔ REST 路由）
+## 3. 接口总览（28 项 MCP 工具 ↔ REST 路由）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
@@ -57,7 +57,9 @@
 | `sfx_search` | `GET /api/sfx?q=&category=&limit=15` | `q`（中英文关键词，如 `"转场"` / `"弹出"` / `"盖章"` / `"whoosh"`）、`category`（`transition\|ui\|accent\|documentary\|data`）、`limit` | **内置 42 组确定性 DSP 音效检索**（CC0-1.0），返回 `{ id, name, category, durationSec, defaultVolume, description }`，支持挂在卡片/贴纸/转场或字幕关键词打点 |
 | `media_probe` | `GET/POST /api/media/probe?path=` | `path`（本地绝对路径或相对当前工程目录的路径） | **输入素材探测（`ffprobe`）**：返回 `{ exists, bytes, formatName, durationSec, bitrateKbps, hasVideo, width, height, fps, videoCodec, pixelFormat, rotationDeg, hasAudio, audioCodec, audioSampleRate, audioChannels }` |
 | `media_detect_silences` | `GET/POST /api/media/silences?path=` | `path`、`thresholdDb`（默认 `-38`）、`minSilenceSec`（默认 `0.45`）、`keepPaddingSec`（默认 `0.10`） | **长口播气口/静音快扫**：支持直接对 30 分钟+ MP4/MOV/音频 1–2 秒扫描，返回 `{ durationSec, silences, speechSegments, keptSpeechSec, trimRatio }` |
-| `media_transcribe` | `GET/POST /api/media/transcribe?path=` | `path`、`subtitlePath`（可选外挂 `.srt/.vtt/.json`）、`language`、`model`（默认 `"base"`）、`forceTranscribe` | **带时间戳文字稿引擎（带磁盘缓存）**：优先秒读同目录 `.srt/.vtt/.whisper.json`，无外挂则自动调用本机 `faster-whisper` / `whisper`，返回 `{ engine, cached, language, segmentCount, segments, compactScript }`，用于 1 轮读完 30 分钟废片去 NG |
+| `media_transcribe` | `GET/POST /api/media/transcribe?path=` | `path`、`subtitlePath`（可选外挂 `.srt/.vtt/.json`）、`language`、`model`（默认 `"base"`）、`forceTranscribe` | **带时间戳文字稿引擎（带磁盘缓存）**：优先秒读同目录 `.srt/.vtt/.whisper.json`，无外挂则优先调用内置免 Python 原生 `whisper.cpp`（Metal/CPU 加速）或 `faster-whisper` / `whisper`，返回 `{ engine, cached, language, segmentCount, segments, compactScript }`，用于 1 轮读完 30 分钟废片去 NG |
+| `media_index_visual` | `GET/POST /api/media/visual-index?path=` | `path`、`profile`（`"talking-head" \| "general"`）、`windowSec`（默认 `24`）、`maxWindows`（默认 `90`）、`force` | **本地多模态视觉内容索引（带缓存）**：FFmpeg 抽取 2×2 关键帧拼图（自动优先采长静音中点防止误剪静默演示），由内置 `llama.cpp`（Qwen2.5-VL，Metal 懒加载按需启停，或自定义 OpenAI 接口）打标 `{ shotType, speakerState, keepHint, summary, ocrKeywords }` 与 `compactVisualScript` |
+| `media_analyze_talking_head` | `GET/POST /api/media/analyze-talking-head?path=` | `path`、`subtitlePath`、`language`、`asrModel`、`includeVisual`（默认 `true`）、`windowSec`、`maxWindows`、`thresholdDb`、`minSilenceSec`、`force` | **音视融合口播废片分析（一站式预处理）**：并联静音检测 + 本地语音转写 + 本地 VLM 视觉打标，输出融合版 `fusedCompactTimeline`，清晰标注 `ng-cut`（口误/低头找词）与 `silent-demo-keep`（重要静默录屏演示） |
 | `media_ensure_proxy` | `GET/POST /api/media/proxy?path=` | `path`（长原始相机 MP4/MOV） | **短 GOP 代理转码（720p H.264+AAC, `-g 15`, 带缓存）**：返回 `{ sourcePath, proxyPath, cached }`，填入 `videoClips[].proxyFile` 让预览/跳剪拖动丝滑不卡顿，最终导出与音频混音仍严格使用原片 `file` |
 | `project_export_video` | `POST /api/export/video` | `outputPath`（可选 `.mp4`，默认落盘至工程目录 `exports/` 或系统视频目录）、`aspect`、`width`（320–3840，默认 1920/1080）、`height`、`fps`（10–60）、`startSec`/`endSec`（默认全片）、`withAudio`（默认 `true`）、`alsoExportNoBgm`、`encoder`、`wait`（默认 `false` 异步返回） | **全片/区间成片导出（硬件加速二进制流式编码 + 两遍 EBU R128 响度混音）**：含旁白、BGM 自动闪避、DSP 音效与实拍原声，默认异步返回 `{ jobId, status: "running", outputPath, encoder, totalFrames }` 避免长片超时 |
 | `export_status` | `GET/POST /api/export/status?jobId=`<br>`POST /api/export/cancel` | `jobId`（可选，省略查最新任务）、`cancel`（设为 `true` 取消导出） | **成片导出进度查询与取消**：返回 `{ jobId, status: "running"\|"muxing"\|"done"\|"failed"\|"cancelled", renderedFrames, totalFrames, percent, elapsedSec, etaSec, outputPath, outNoBgmPath, bytes, integratedLufs, truePeakDb, error }` |
@@ -65,7 +67,7 @@
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 26 个工具的 JSON Schema
+- `tools/list` → 返回以上全部 28 个工具的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -144,9 +146,9 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 - **长口播素材极速粗剪 SOP（10–60 分钟废片 → 3 分钟精剪，必读！）**：
   - **示例模板参考**：若对实拍/口播去 NG 的画面包装、跳剪节奏、B-roll 叠层或验收流程没有更明确方案，请先调用 `load_template("template-talking-head")` 参照官方完整示例模板。
   - **严禁**对 10 分钟以上原始口播素材循环调用 `render_audio_clip`（每次最多 30s）或 `render_preview_clip` 盲听废片！
-  - **标准 4 步文字驱动粗剪流**：
-    1. **三路预处理**：调用 `media_probe(path)` 确认画幅与帧率；并行调用 `media_detect_silences(path)`（秒扫全片气口与 `speechSegments`）、`media_transcribe(path)`（读同目录 `.srt/.vtt/.json` 或跑本机 `faster-whisper` 拿带时间戳 `compactScript`）、`media_ensure_proxy(path)`（生成 720p 短 GOP 预览代理 `proxyPath`）。
-    2. **单轮纯文本去废片 & 留最佳 Take**：直接阅读 `compactScript`（30 分钟口播仅约 4–6k Token），识别重复 NG 段落（通常保留同句**最后一遍最顺畅的 Take**）、口误、停顿与跑题内容，结合 `speechSegments` 精确掐齐每段 `[inSec, outSec]` 起止点（建议前后留 `0.08–0.12s` 自然气口）。
+  - **标准 4 步音视融合粗剪流**：
+    1. **一站式预处理（或三路并行）**：调用 `media_probe(path)` 确认画幅与帧率；若桌面端已启用内置本地 AI 插件，可直接调用 `media_analyze_talking_head(path)` 一次拿齐静音气口 + `whisper.cpp` 文字稿 + `Qwen2.5-VL` 视觉时间线（`fusedCompactTimeline`）；也可按需分别调用 `media_detect_silences(path)`、`media_transcribe(path)`、`media_index_visual(path)` 与 `media_ensure_proxy(path)`（生成 720p 短 GOP 预览代理 `proxyPath`）。
+    2. **单轮精准去废片 & 保护静默演示**：阅读 `fusedCompactTimeline` 或 `compactScript`（30 分钟口播约 4–8k Token），对重复 NG 段落保留**最后一遍最顺畅的 Take**，剔除 `ng-cut`（低头看稿、拍手重来、跑题口误），同时**完整保留**视觉标记为 `silent-demo-keep` 的重要静音实操/界面演示区间；结合 `speechSegments` 掐齐每段 `[inSec, outSec]` 起止点（前后留 `0.08–0.12s` 自然气口）。
     3. **1 次原子粗剪成片**：调用 `project_apply_patch` 执行单条 `assemble_talking_head_cut`（传入 `sourceFile`、`proxyFile`、`autoJumpCutZoom: 1.12`、`audioCrossfadeSec: 0.035` 和筛选后的 `cuts[]`）；每段 `cut.captions` 可直接粘贴 `media_transcribe` 的原片绝对时间戳，引擎会自动换算为各段相对字幕时间，同时自动关闭底图并按需挂载 `kinetic-callout` 重点金句花字。
     4. **局部精修与抽检**：粗剪落地后，再按需用 `upsert_motion_card` / `upsert_image_clip` / `upsert_sfx_event` 叠加 B-roll 截图与数据卡，只对关键跳剪点调用 `render_strip` / `render_preview_clip` 抽检确认即可交付人类审片。
 

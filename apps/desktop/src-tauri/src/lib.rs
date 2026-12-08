@@ -6,6 +6,7 @@ mod downloads;
 mod export;
 mod ffmpeg;
 mod inspect_media;
+mod local_ai;
 mod media_proxy;
 mod plugins;
 mod project_io;
@@ -255,6 +256,15 @@ pub fn run() {
             media_proxy::ensure_video_proxy,
             transcribe::probe_asr,
             transcribe::transcribe_media,
+            local_ai::local_ai_status,
+            local_ai::local_ai_save_config,
+            local_ai::local_ai_download_runtime,
+            local_ai::local_ai_download_model,
+            local_ai::local_ai_delete_model,
+            local_ai::local_ai_start_vlm,
+            local_ai::local_ai_stop_vlm,
+            local_ai::media_index_visual,
+            local_ai::media_analyze_talking_head,
             project_io::read_text_file,
             project_io::write_text_file,
             project_io::get_file_mtime,
@@ -280,6 +290,7 @@ pub fn run() {
         .expect("error while building Pie AICut")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                local_ai::stop_vlm_server();
                 plugins::shutdown_all_plugins();
             }
         });

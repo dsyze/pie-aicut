@@ -234,8 +234,16 @@ pub fn parse_whisper_json(raw: &str) -> Result<(String, Vec<TranscriptSegment>),
         return Ok((lang, out));
     }
 
-    // whisper.cpp JSON format: { transcription: [{ offsets: { from, to }, text }] }
+    // whisper.cpp JSON format: { result?: { language }, transcription: [{ offsets: { from, to }, text, tokens?: [...] }] }
     if let Some(arr) = val.get("transcription").and_then(|v| v.as_array()) {
+        let cpp_lang = val
+            .get("result")
+            .and_then(|r| r.get("language"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or(lang);
+
         for item in arr {
             let from_ms = item
                 .get("offsets")
@@ -256,15 +264,43 @@ pub fn parse_whisper_json(raw: &str) -> Result<(String, Vec<TranscriptSegment>),
             if text.is_empty() {
                 continue;
             }
+            let words = item.get("tokens").and_then(|v| v.as_array()).map(|tarr| {
+                tarr.iter()
+                    .filter_map(|tok| {
+                        let raw_tok = tok.get("text").and_then(|v| v.as_str())?;
+                        let trimmed = raw_tok.trim();
+                        if trimmed.is_empty()
+                            || (trimmed.starts_with("[_") && trimmed.ends_with(']'))
+                            || trimmed == "[BLANK_AUDIO]"
+                        {
+                            return None;
+                        }
+                        let ws_ms = tok
+                            .get("offsets")
+                            .and_then(|o| o.get("from"))
+                            .and_then(|v| v.as_f64())?;
+                        let we_ms = tok
+                            .get("offsets")
+                            .and_then(|o| o.get("to"))
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(ws_ms + 20.0);
+                        Some(TranscriptWord {
+                            start_sec: round3(ws_ms / 1000.0),
+                            end_sec: round3((we_ms / 1000.0).max(ws_ms / 1000.0 + 0.02)),
+                            text: trimmed.to_string(),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
             out.push(TranscriptSegment {
                 id: out.len() + 1,
                 start_sec: round3(from_ms / 1000.0),
                 end_sec: round3((to_ms / 1000.0).max(from_ms / 1000.0 + 0.05)),
                 text,
-                words: None,
+                words: words.filter(|w| !w.is_empty()),
             });
         }
-        return Ok((lang, out));
+        return Ok((cpp_lang, out));
     }
 
     Err("Unrecognized transcript JSON structure (expected `segments` or `transcription`)".into())
@@ -365,6 +401,7 @@ fn python_candidates() -> Vec<(String, &'static [&'static str])> {
 }
 
 fn whisper_cli_candidates() -> Vec<String> {
+    #[allow(unused_mut)]
     let mut list = vec!["whisper".to_string()];
     #[cfg(target_os = "macos")]
     {
@@ -382,6 +419,281 @@ fn whisper_cli_candidates() -> Vec<String> {
         }
     }
     list
+}
+
+fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
+    if !root.is_dir() {
+        return None;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return None;
+    };
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            if let Some(n) = p.file_name().and_then(|s| s.to_str()) {
+                if names.iter().any(|c| n.eq_ignore_ascii_case(c)) {
+                    return Some(p);
+                }
+            }
+        } else if p.is_dir() && depth > 0 {
+            subdirs.push(p);
+        }
+    }
+    for sub in subdirs {
+        if let Some(found) = find_bin_recursive(&sub, names, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn whisper_cpp_bin_names() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
+        &["whisper-cli.exe", "main.exe"]
+    } else {
+        &["whisper-cli", "whisper-cpp", "main"]
+    }
+}
+
+pub fn resolve_whisper_cpp_path() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("PIE_AICUT_WHISPER_CPP") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    let runtime_dir = crate::assets::pie_home_dir()
+        .join("local-ai")
+        .join("runtime")
+        .join("whisper-cpp");
+    if let Ok(raw) = fs::read_to_string(runtime_dir.join("runtime.json")) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(bp) = val.get("binaryPath").and_then(|v| v.as_str()) {
+                let p = PathBuf::from(bp);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    if let Some(found) = find_bin_recursive(&runtime_dir, whisper_cpp_bin_names(), 3) {
+        return Some(found);
+    }
+
+    let candidates: Vec<PathBuf> = if cfg!(target_os = "macos") {
+        vec![
+            PathBuf::from("/opt/homebrew/bin/whisper-cli"),
+            PathBuf::from("/usr/local/bin/whisper-cli"),
+            PathBuf::from("/opt/homebrew/bin/whisper-cpp"),
+            PathBuf::from("whisper-cli"),
+        ]
+    } else if cfg!(target_os = "windows") {
+        vec![PathBuf::from("whisper-cli.exe"), PathBuf::from("whisper-cli")]
+    } else {
+        vec![
+            PathBuf::from("/usr/local/bin/whisper-cli"),
+            PathBuf::from("/usr/bin/whisper-cli"),
+            PathBuf::from("whisper-cli"),
+        ]
+    };
+
+    for cand in candidates {
+        if cand.components().count() > 1 && !cand.is_file() {
+            continue;
+        }
+        let mut cmd = silent_cmd(&cand.to_string_lossy());
+        cmd.arg("--help").stdout(Stdio::null()).stderr(Stdio::null());
+        if let Ok(status) = cmd.status() {
+            if status.success() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+pub fn list_installed_whisper_cpp_models() -> Vec<(String, PathBuf)> {
+    let models_dir = crate::assets::pie_home_dir()
+        .join("local-ai")
+        .join("models")
+        .join("whisper");
+    let Ok(entries) = fs::read_dir(&models_dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let id = entry.file_name().to_string_lossy().to_string();
+            if let Ok(sub_entries) = fs::read_dir(&p) {
+                for sub in sub_entries.flatten() {
+                    let sp = sub.path();
+                    if sp.is_file()
+                        && sp
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.eq_ignore_ascii_case("bin"))
+                            .unwrap_or(false)
+                    {
+                        found.push((id, sp));
+                        break;
+                    }
+                }
+            }
+        } else if p.is_file()
+            && p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("bin"))
+                .unwrap_or(false)
+        {
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("whisper")
+                .to_string();
+            found.push((stem, p));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn read_configured_active_whisper_id() -> Option<String> {
+    let cfg_path = crate::assets::pie_home_dir()
+        .join("local-ai")
+        .join("config.json");
+    let raw = fs::read_to_string(cfg_path).ok()?;
+    let val = serde_json::from_str::<Value>(&raw).ok()?;
+    val.get("activeWhisperModelId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn resolve_whisper_cpp_model(preferred: Option<&str>) -> Option<(String, PathBuf)> {
+    let installed = list_installed_whisper_cpp_models();
+    if installed.is_empty() {
+        return None;
+    }
+    if let Some(pref) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
+        let pref_lc = pref.to_ascii_lowercase();
+        if let Some(exact) = installed
+            .iter()
+            .find(|(id, _)| id.eq_ignore_ascii_case(&pref_lc))
+        {
+            return Some(exact.clone());
+        }
+        if let Some(matched) = installed.iter().find(|(id, path)| {
+            id.to_ascii_lowercase().contains(&pref_lc)
+                || path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.to_ascii_lowercase().contains(&pref_lc))
+                    .unwrap_or(false)
+        }) {
+            return Some(matched.clone());
+        }
+    }
+    if let Some(active_id) = read_configured_active_whisper_id() {
+        if let Some(hit) = installed
+            .iter()
+            .find(|(id, _)| id.eq_ignore_ascii_case(&active_id))
+        {
+            return Some(hit.clone());
+        }
+    }
+    installed.into_iter().next()
+}
+
+fn try_run_whisper_cpp(
+    media_path: &str,
+    model_hint: Option<&str>,
+    language: Option<&str>,
+) -> Result<(String, Vec<TranscriptSegment>), String> {
+    let Some(bin) = resolve_whisper_cpp_path() else {
+        return Err("whisper-cli binary not found".to_string());
+    };
+    let Some((_model_id, model_path)) = resolve_whisper_cpp_model(model_hint) else {
+        return Err("no whisper.cpp .bin model installed".to_string());
+    };
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let work_dir = transcript_cache_dir().join(format!("wcpp-{}-{nonce}", std::process::id()));
+    fs::create_dir_all(&work_dir).map_err(|e| format!("create whisper.cpp temp dir failed: {e}"))?;
+    let wav_path = work_dir.join("audio_16k.wav");
+    let out_prefix = work_dir.join("result");
+
+    let mut ff = crate::ffmpeg::ffmpeg_command()?;
+    let ff_out = ff
+        .arg("-y")
+        .args(["-loglevel", "error", "-i", media_path, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+        .arg(&wav_path)
+        .output()
+        .map_err(|e| format!("ffmpeg audio extraction failed: {e}"))?;
+    if !ff_out.status.success() || !wav_path.is_file() {
+        let _ = fs::remove_dir_all(&work_dir);
+        return Err(format!(
+            "ffmpeg audio extraction failed: {}",
+            String::from_utf8_lossy(&ff_out.stderr).trim()
+        ));
+    }
+
+    let mut cmd = silent_cmd(&bin.to_string_lossy());
+    #[cfg(unix)]
+    if let Some(parent) = bin.parent().filter(|p| !p.as_os_str().is_empty()) {
+        #[cfg(target_os = "macos")]
+        let env_key = "DYLD_LIBRARY_PATH";
+        #[cfg(not(target_os = "macos"))]
+        let env_key = "LD_LIBRARY_PATH";
+        let prev = std::env::var(env_key).unwrap_or_default();
+        let next = if prev.is_empty() {
+            parent.to_string_lossy().to_string()
+        } else {
+            format!("{}:{prev}", parent.to_string_lossy())
+        };
+        cmd.env(env_key, next);
+    }
+
+    cmd.arg("-m")
+        .arg(&model_path)
+        .arg("-f")
+        .arg(&wav_path)
+        .arg("-ojf")
+        .arg("-of")
+        .arg(&out_prefix);
+
+    let clean_lang = language.filter(|l| !l.is_empty() && *l != "auto");
+    if let Some(lang) = clean_lang {
+        cmd.args(["-l", lang]);
+        if lang.eq_ignore_ascii_case("zh") {
+            cmd.args(["--prompt", "以下是简体中文口播内容。"]);
+        }
+    } else {
+        cmd.args(["-l", "auto"]);
+    }
+
+    let out = cmd.output();
+    let json_path = work_dir.join("result.json");
+    let res = match out {
+        Ok(o) if o.status.success() && json_path.is_file() => {
+            let raw = fs::read_to_string(&json_path)
+                .map_err(|e| format!("Failed to read whisper.cpp JSON: {e}"))?;
+            parse_whisper_json(&raw)
+        }
+        Ok(o) => {
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            Err(format!("whisper-cli failed: {}", stderr.trim()))
+        }
+        Err(e) => Err(format!("whisper-cli exec failed: {e}")),
+    };
+    let _ = fs::remove_dir_all(&work_dir);
+    res
 }
 
 fn try_run_faster_whisper_python(
@@ -568,16 +880,20 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
         }
     }
 
-    // 3. Try local ASR backends: faster-whisper (Python) -> openai-whisper CLI
-    let (engine, language, segments) = match try_run_faster_whisper_python(raw_path, model, lang_opt) {
-        Ok((lang, segs)) => ("faster-whisper".to_string(), lang, segs),
-        Err(fw_err) => match try_run_openai_whisper_cli(raw_path, model, lang_opt) {
-            Ok((lang, segs)) => ("openai-whisper".to_string(), lang, segs),
-            Err(ow_err) => {
-                return Err(format!(
-                    "No local ASR backend available (faster-whisper: {fw_err}; whisper CLI: {ow_err}). Install `pip install faster-whisper` for fast local transcription, or place a sibling `.srt`/`.vtt`/`.whisper.json` file next to the video (or pass `subtitlePath`)."
-                ));
-            }
+    // 3. Try local ASR backends: native whisper.cpp -> faster-whisper (Python) -> openai-whisper CLI
+    let requested_model = opts.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let (engine, language, segments) = match try_run_whisper_cpp(raw_path, requested_model, lang_opt) {
+        Ok((lang, segs)) => ("whisper.cpp".to_string(), lang, segs),
+        Err(cpp_err) => match try_run_faster_whisper_python(raw_path, model, lang_opt) {
+            Ok((lang, segs)) => ("faster-whisper".to_string(), lang, segs),
+            Err(fw_err) => match try_run_openai_whisper_cli(raw_path, model, lang_opt) {
+                Ok((lang, segs)) => ("openai-whisper".to_string(), lang, segs),
+                Err(ow_err) => {
+                    return Err(format!(
+                        "No local ASR backend available (whisper.cpp: {cpp_err}; faster-whisper: {fw_err}; whisper CLI: {ow_err}). Install native whisper.cpp + model in Plugins Hub (zero Python), or `pip install faster-whisper`, or place a sibling `.srt`/`.vtt`/`.whisper.json` next to the video."
+                    ));
+                }
+            },
         },
     };
 
@@ -609,9 +925,18 @@ pub struct AsrCapabilities {
     pub python_bin: Option<String>,
     pub faster_whisper_available: bool,
     pub whisper_cli_available: bool,
+    pub whisper_cpp_available: bool,
+    pub whisper_cpp_path: Option<String>,
+    pub whisper_cpp_models: Vec<String>,
+    pub active_whisper_cpp_model: Option<String>,
 }
 
 pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
+    let whisper_cpp_bin = resolve_whisper_cpp_path();
+    let installed_cpp_models = list_installed_whisper_cpp_models();
+    let active_cpp_model = resolve_whisper_cpp_model(None).map(|(id, _)| id);
+    let whisper_cpp_available = whisper_cpp_bin.is_some() && !installed_cpp_models.is_empty();
+
     let mut python_bin: Option<String> = None;
     let mut faster_whisper_available = false;
 
@@ -649,7 +974,9 @@ pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
         }
     }
 
-    let preferred_engine = if faster_whisper_available {
+    let preferred_engine = if whisper_cpp_available {
+        "whisper.cpp"
+    } else if faster_whisper_available {
         "faster-whisper"
     } else if whisper_cli_available {
         "whisper-cli"
@@ -659,11 +986,15 @@ pub fn probe_asr_capabilities_impl() -> AsrCapabilities {
     .to_string();
 
     AsrCapabilities {
-        available: faster_whisper_available || whisper_cli_available,
+        available: whisper_cpp_available || faster_whisper_available || whisper_cli_available,
         preferred_engine,
         python_bin,
         faster_whisper_available,
         whisper_cli_available,
+        whisper_cpp_available,
+        whisper_cpp_path: whisper_cpp_bin.map(|p| p.to_string_lossy().to_string()),
+        whisper_cpp_models: installed_cpp_models.into_iter().map(|(id, _)| id).collect(),
+        active_whisper_cpp_model: active_cpp_model,
     }
 }
 
@@ -746,5 +1077,35 @@ mod tests {
             let w = whisper_cli_candidates();
             assert!(w.iter().any(|b| b == "/opt/homebrew/bin/whisper"));
         }
+    }
+
+    #[test]
+    fn parses_whisper_cpp_ojf_json_with_tokens_and_filters_special_tokens() {
+        let raw = r#"{
+            "result": { "language": "zh" },
+            "transcription": [
+                {
+                    "offsets": { "from": 500, "to": 3200 },
+                    "text": " 大家好，这期视频聊聊剪辑 ",
+                    "tokens": [
+                        { "text": "[_BEG_]", "offsets": { "from": 500, "to": 500 } },
+                        { "text": " 大家好", "offsets": { "from": 520, "to": 1200 } },
+                        { "text": "，这期视频", "offsets": { "from": 1200, "to": 2400 } },
+                        { "text": "[_TT_120]", "offsets": { "from": 2400, "to": 2400 } },
+                        { "text": "聊聊剪辑", "offsets": { "from": 2450, "to": 3180 } }
+                    ]
+                }
+            ]
+        }"#;
+        let (lang, segs) = parse_whisper_json(raw).unwrap();
+        assert_eq!(lang, "zh");
+        assert_eq!(segs.len(), 1);
+        assert!((segs[0].start_sec - 0.5).abs() < 0.001);
+        assert!((segs[0].end_sec - 3.2).abs() < 0.001);
+        assert_eq!(segs[0].text, "大家好，这期视频聊聊剪辑");
+        let words = segs[0].words.as_ref().unwrap();
+        assert_eq!(words.len(), 3);
+        assert_eq!(words[0].text, "大家好");
+        assert_eq!(words[2].text, "聊聊剪辑");
     }
 }

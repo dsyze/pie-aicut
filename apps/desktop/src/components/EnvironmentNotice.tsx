@@ -50,6 +50,8 @@ export interface EnvironmentNoticeProps {
   resolvedSummary?: string | null;
   /** Called when user clicks a pill or inline "Details" button to open the modal */
   onOpenModal?: (issueId?: EnvironmentIssueId) => void;
+  /** Called to jump to Plugins Hub (e.g. to install built-in whisper.cpp) */
+  onOpenPlugins?: () => void;
   /** Called when closing the modal variant */
   onClose?: () => void;
   /** Compact density for pill / inline contexts */
@@ -447,6 +449,47 @@ export function EnvironmentNotice(props: EnvironmentNoticeProps) {
                           if (task.destPath) void revealInExplorer(task.destPath);
                         }}
                       />
+                    </div>
+                  </div>
+                )}
+
+              {/* Built-in One-Click whisper.cpp Installer Shortcut (Desktop Tauri only) */}
+              {inDesktop &&
+                activeIssue.id === "asr-missing" &&
+                props.onOpenPlugins && (
+                  <div
+                    data-testid="env-modal-asr-plugins-card"
+                    className="rounded-2xl border border-[#81c995]/30 bg-[#132119]/75 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#e3e3e3]">
+                          <Download className="h-3.5 w-3.5 text-[#81c995]" />
+                          <span>
+                            {t(
+                              "内置一键安装 whisper.cpp（免 Python）",
+                              "Built-in One-Click whisper.cpp (Zero Python)",
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[#9aa0a6]">
+                          {t(
+                            "前往「插件」中心安装原生 whisper.cpp 与量化 GGML 语音模型，无需配置 Python 环境。",
+                            "Open Plugins Hub to install native whisper.cpp and quantized GGML weights without Python setup.",
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          props.onClose?.();
+                          props.onOpenPlugins?.();
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#81c995] px-3.5 py-1.5 text-[11px] font-semibold text-[#0b2314] transition hover:brightness-105"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{t("前往插件安装", "Open Plugins Hub")}</span>
+                      </button>
                     </div>
                   </div>
                 )}

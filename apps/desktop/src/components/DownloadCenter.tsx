@@ -14,6 +14,7 @@ import {
   Puzzle,
   RefreshCw,
   RotateCw,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -68,6 +69,8 @@ function KindIcon(props: { kind: DownloadKind; className?: string }) {
       return <ArrowDownToLine className={cls} />;
     case "runtime-binary":
       return <Cpu className={cls} />;
+    case "model":
+      return <Sparkles className={cls} />;
     case "geopack":
       return <Globe className={cls} />;
     default:

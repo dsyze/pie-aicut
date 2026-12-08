@@ -356,7 +356,7 @@ export function TitleBar(props: TitleBarProps) {
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                <span>{t("复制提示词 · 粘贴给 AI Agent", "Copy Prompt · Paste to AI Agent")}</span>
+                <span>{t("复制连接说明文本 · 粘贴给 AI Agent", "Copy Connection Guide · Paste to AI Agent")}</span>
               </>
             )}
           </button>
