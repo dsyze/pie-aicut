@@ -23,6 +23,7 @@ import {
 import {
   formatBytes,
   isDownloadActive,
+  syncDownloadTask,
   useDownloadByKey,
 } from "../editor/download-manager";
 import {
@@ -62,10 +63,12 @@ import {
 import { DownloadActionButton } from "./DownloadCenter";
 
 export interface LocalAiPluginPanelProps {
+  statusFilter?: "all" | "installed" | "updatable";
   kindFilter: "all" | PluginKind;
   query: string;
   hubRuntime?: HubRuntimeInfoDto;
   onEnvironmentChanged?: () => void;
+  onSummaryChange?: (summary: { total: number; installed: number; visionInstalled: boolean; whisperInstalled: boolean }) => void;
 }
 
 interface PresetRowProps {
@@ -75,6 +78,7 @@ interface PresetRowProps {
   onSelectActive: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onDownloaded?: () => void;
+  onError?: (message: string) => void;
 }
 
 function LocalModelPresetRow({
@@ -84,6 +88,7 @@ function LocalModelPresetRow({
   onSelectActive,
   onDelete,
   onDownloaded,
+  onError,
 }: PresetRowProps) {
   const { t } = useI18n();
   const downloadKey = localAiModelDownloadKey(preset.category, preset.id);
@@ -143,7 +148,14 @@ function LocalModelPresetRow({
               disabled={busy}
               task={taskActive || taskFailedOrCancelled ? task : null}
               idleLabel={t("下载权重", "Download")}
-              onStart={() => localAiDownloadModel(preset.id)}
+              onStart={async () => {
+                try {
+                  const dto = await localAiDownloadModel(preset.id);
+                  syncDownloadTask(dto);
+                } catch (err) {
+                  onError?.(err instanceof Error ? err.message : String(err));
+                }
+              }}
             />
           ) : (
             <>
@@ -179,10 +191,12 @@ function LocalModelPresetRow({
 }
 
 export function LocalAiPluginPanel({
+  statusFilter = "all",
   kindFilter,
   query,
   hubRuntime,
   onEnvironmentChanged,
+  onSummaryChange,
 }: LocalAiPluginPanelProps) {
   const { locale, t } = useI18n();
   const inDesktop = isTauriRuntime();
@@ -269,7 +283,34 @@ export function LocalAiPluginPanel({
     };
   }, [inDesktop]);
 
-  if (!visibility.anyVisible) {
+  const visionInstalled = Boolean(
+    status?.vlmReadyForScan ||
+      status?.llamaServerAvailable ||
+      status?.vlmModels.some((m) => m.installed),
+  );
+  const whisperInstalled = Boolean(
+    status?.whisperReady ||
+      status?.whisperRuntimeAvailable ||
+      status?.whisperModels.some((m) => m.installed),
+  );
+
+  useEffect(() => {
+    onSummaryChange?.({
+      total: 2,
+      installed: (visionInstalled ? 1 : 0) + (whisperInstalled ? 1 : 0),
+      visionInstalled,
+      whisperInstalled,
+    });
+  }, [onSummaryChange, visionInstalled, whisperInstalled]);
+
+  const showVisionCard =
+    visibility.showVision &&
+    (statusFilter === "all" || (statusFilter === "installed" && visionInstalled));
+  const showWhisperCard =
+    visibility.showWhisper &&
+    (statusFilter === "all" || (statusFilter === "installed" && whisperInstalled));
+
+  if (!showVisionCard && !showWhisperCard) {
     return null;
   }
 
@@ -359,7 +400,7 @@ export function LocalAiPluginPanel({
       )}
 
       {/* Card A: Local Qwen2.5-VL + llama.cpp (No Ollama) */}
-      {visibility.showVision && (
+      {showVisionCard && (
         <section
           data-testid="local-ai-vision-card"
           className="rounded-2xl border border-[#a8c7fa]/25 bg-gradient-to-b from-[#1a202c]/85 to-[#17181b] p-4 shadow-[0_10px_30px_rgba(0,0,0,0.22)] space-y-3.5"
@@ -473,7 +514,15 @@ export function LocalAiPluginPanel({
                       disabled={busyKey !== null}
                       task={llamaActiveOrFailed ? llamaTask : null}
                       idleLabel={t("一键安装 llama.cpp 引擎", "Install llama.cpp")}
-                      onStart={() => localAiDownloadRuntime("llama-cpp")}
+                      onStart={async () => {
+                        setBannerError(null);
+                        try {
+                          const dto = await localAiDownloadRuntime("llama-cpp");
+                          syncDownloadTask(dto);
+                        } catch (err) {
+                          setBannerError(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
                     />
                   )}
 
@@ -568,6 +617,7 @@ export function LocalAiPluginPanel({
                         runMutation(`del-${id}`, () => localAiDeleteModel(id))
                       }
                       onDownloaded={() => void refreshStatus()}
+                      onError={(msg) => setBannerError(msg)}
                     />
                   ))}
                 </div>
@@ -878,7 +928,7 @@ export function LocalAiPluginPanel({
       )}
 
       {/* Card B: Built-in Zero-Python whisper.cpp ASR */}
-      {visibility.showWhisper && (
+      {showWhisperCard && (
         <section
           data-testid="local-ai-whisper-card"
           className="rounded-2xl border border-white/[0.08] bg-[#17181b] p-4 space-y-3"
@@ -939,7 +989,15 @@ export function LocalAiPluginPanel({
                         ? t("一键安装 whisper-cpp", "Install whisper-cpp")
                         : t("下载 whisper.cpp", "Download whisper.cpp")
                     }
-                    onStart={() => localAiDownloadRuntime("whisper-cpp")}
+                    onStart={async () => {
+                      setBannerError(null);
+                      try {
+                        const dto = await localAiDownloadRuntime("whisper-cpp");
+                        syncDownloadTask(dto);
+                      } catch (err) {
+                        setBannerError(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
                   />
                 )}
               </div>
@@ -968,6 +1026,7 @@ export function LocalAiPluginPanel({
                     void refreshStatus();
                     onEnvironmentChanged?.();
                   }}
+                  onError={(msg) => setBannerError(msg)}
                 />
               ))}
             </div>

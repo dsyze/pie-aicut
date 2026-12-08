@@ -179,7 +179,8 @@ const webRunners = new Map<
 let tasksState: DownloadTask[] = [];
 let popoverOpenState = false;
 let initializedState = false;
-let initPromise: Promise<() => void> | null = null;
+let initPromise: Promise<void> | null = null;
+let activeInitRefCount = 0;
 let unlistenTauriFn: (() => void) | null = null;
 let hasReceivedEvent = false;
 let webSeq = 1;
@@ -359,38 +360,53 @@ export function toggleDownloadPopover(): void {
 }
 
 export async function initDownloadManager(): Promise<() => void> {
-  if (initPromise) return initPromise;
+  activeInitRefCount += 1;
 
-  initPromise = (async () => {
-    if (isTauriRuntime()) {
-      unlistenTauriFn = await tauriListenDownloads((payload) => {
-        hasReceivedEvent = true;
-        if (Array.isArray(payload?.tasks)) {
-          applyTasks(payload.tasks);
+  if (!initPromise) {
+    initPromise = (async () => {
+      if (isTauriRuntime()) {
+        unlistenTauriFn = await tauriListenDownloads((payload) => {
+          hasReceivedEvent = true;
+          if (Array.isArray(payload?.tasks)) {
+            applyTasks(payload.tasks);
+          }
+        });
+        try {
+          const initial = await tauriListDownloads();
+          if (!hasReceivedEvent && Array.isArray(initial)) {
+            applyTasks(initial);
+          } else if (Array.isArray(initial) && initial.length > 0 && tasksState.length === 0) {
+            applyTasks(initial);
+          }
+        } catch {
+          // Ignore startup error if bridge not ready yet
         }
-      });
-      try {
-        const initial = await tauriListDownloads();
-        if (!hasReceivedEvent && Array.isArray(initial)) {
-          applyTasks(initial);
-        } else if (Array.isArray(initial) && initial.length > 0 && tasksState.length === 0) {
-          applyTasks(initial);
-        }
-      } catch {
-        // Ignore startup error if bridge not ready yet
       }
-    }
-    initializedState = true;
-    rebuildSnapshot();
-    return () => {
+      initializedState = true;
+      rebuildSnapshot();
+    })();
+  }
+
+  await initPromise;
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeInitRefCount = Math.max(0, activeInitRefCount - 1);
+    if (activeInitRefCount === 0) {
       if (unlistenTauriFn) {
         unlistenTauriFn();
         unlistenTauriFn = null;
       }
-    };
-  })();
+      initPromise = null;
+    }
+  };
+}
 
-  return initPromise;
+export function syncDownloadTask(task: DownloadTask): DownloadTask {
+  upsertTask(task);
+  return task;
 }
 
 export function waitForDownloadTask(taskId: string): Promise<DownloadTask> {

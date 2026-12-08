@@ -596,7 +596,11 @@ export function DownloadActionButton(props: DownloadActionButtonProps) {
           type="button"
           data-testid={props.testId}
           disabled={props.disabled}
-          onClick={() => void props.onStart()}
+          onClick={() => {
+            void Promise.resolve(props.onStart()).catch((err) => {
+              console.error("[DownloadActionButton] onStart failed:", err);
+            });
+          }}
           className={`inline-flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 text-[10px] font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc] disabled:opacity-60 ${props.className ?? ""}`}
         >
           <Download className="h-3 w-3" />

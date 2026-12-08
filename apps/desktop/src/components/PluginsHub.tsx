@@ -98,6 +98,12 @@ export function PluginsHub({
   const [statusFilter, setStatusFilter] = useState<"all" | "installed" | "updatable">("all");
   const [kindFilter, setKindFilter] = useState<"all" | PluginKind>("all");
   const [query, setQuery] = useState("");
+  const [localAiSummary, setLocalAiSummary] = useState({
+    total: 2,
+    installed: 0,
+    visionInstalled: false,
+    whisperInstalled: false,
+  });
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   // Offline archive import modal
@@ -532,13 +538,18 @@ export function PluginsHub({
         )}
 
         {/* Filters */}
+        {(() => {
+          const totalPluginCount = items.length + localAiSummary.total;
+          const installedPluginCount =
+            items.filter((i) => i.installed).length + localAiSummary.installed;
+          return (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#1b1c1e] p-1 text-xs">
               {(
                 [
-                  ["all", t(`全部 (${items.length})`, `All (${items.length})`)],
-                  ["installed", t(`已安装 (${items.filter((i) => i.installed).length})`, `Installed (${items.filter((i) => i.installed).length})`)],
+                  ["all", t(`全部 (${totalPluginCount})`, `All (${totalPluginCount})`)],
+                  ["installed", t(`已安装 (${installedPluginCount})`, `Installed (${installedPluginCount})`)],
                   ["updatable", t(`可更新 (${updatableCount})`, `Updates (${updatableCount})`)],
                 ] as const
               ).map(([id, label]) => (
@@ -585,39 +596,52 @@ export function PluginsHub({
             />
           </div>
         </div>
+          );
+        })()}
 
         <LocalAiPluginPanel
+          statusFilter={statusFilter}
           kindFilter={kindFilter}
           query={query}
           hubRuntime={hubRuntime}
           onEnvironmentChanged={onEnvironmentChanged}
+          onSummaryChange={setLocalAiSummary}
         />
 
         {/* Plugin Cards */}
-        {loading && items.length === 0 ? (
-          matchesLocalAiCards(kindFilter, query).anyVisible ? null : (
-            <div className="rounded-2xl border border-white/[0.07] bg-[#1b1c1e] p-10 text-center text-xs text-[#9aa0a6]">
-              {t("正在同步插件目录...", "Loading plugin catalog...")}
-            </div>
-          )
-        ) : filteredItems.length === 0 ? (
-          matchesLocalAiCards(kindFilter, query).anyVisible ? null : (
-            <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#1b1c1e]/60 p-10 text-center space-y-2">
-            <Puzzle className="mx-auto h-7 w-7 text-[#5f6368]" />
-            <div className="text-sm font-medium text-[#c4c7c5]">
-              {offline
-                ? t("离线模式下暂无已安装的插件", "No locally installed plugins in offline mode")
-                : t("暂无匹配的插件", "No plugins match the current filter")}
-            </div>
-            <p className="text-xs text-[#8e918f]">
-              {t(
-                "你可以通过「导入离线包」安装本地 .zip 或 .tar.gz 插件压缩包。",
-                "You can install a local .zip or .tar.gz plugin archive via Import Archive.",
-              )}
-            </p>
-            </div>
-          )
-        ) : (
+        {(() => {
+          const localMatch = matchesLocalAiCards(kindFilter, query);
+          const localVisible =
+            (localMatch.showVision &&
+              (statusFilter === "all" || (statusFilter === "installed" && localAiSummary.visionInstalled))) ||
+            (localMatch.showWhisper &&
+              (statusFilter === "all" || (statusFilter === "installed" && localAiSummary.whisperInstalled)));
+          if (loading && items.length === 0) {
+            return localVisible ? null : (
+              <div className="rounded-2xl border border-white/[0.07] bg-[#1b1c1e] p-10 text-center text-xs text-[#9aa0a6]">
+                {t("正在同步插件目录...", "Loading plugin catalog...")}
+              </div>
+            );
+          }
+          if (filteredItems.length === 0) {
+            return localVisible ? null : (
+              <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#1b1c1e]/60 p-10 text-center space-y-2">
+                <Puzzle className="mx-auto h-7 w-7 text-[#5f6368]" />
+                <div className="text-sm font-medium text-[#c4c7c5]">
+                  {offline
+                    ? t("离线模式下暂无已安装的插件", "No locally installed plugins in offline mode")
+                    : t("暂无匹配的插件", "No plugins match the current filter")}
+                </div>
+                <p className="text-xs text-[#8e918f]">
+                  {t(
+                    "你可以通过「导入离线包」安装本地 .zip 或 .tar.gz 插件压缩包。",
+                    "You can install a local .zip or .tar.gz plugin archive via Import Archive.",
+                  )}
+                </p>
+              </div>
+            );
+          }
+          return (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {filteredItems.map((item) => {
               const dlTask = tasks.find((tk) => tk.key === `plugin:${item.pluginId}`) ?? null;
@@ -829,7 +853,8 @@ export function PluginsHub({
               );
             })}
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Offline Archive Import Modal */}
