@@ -461,7 +461,7 @@ export function createDataExplainerProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-impact-andante/impact-andante.mp3",
+        file: "asset://official/bgm-km-impact-prelude/impact-prelude.mp3",
         loop: true,
         duckGain: 0.18,
         openGain: 0.45,
@@ -959,7 +959,7 @@ export function createVerticalKnowledgeProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-heroic-age/heroic-age.mp3",
+        file: "asset://official/bgm-km-impact-prelude/impact-prelude.mp3",
         loop: true,
         duckGain: 0.16,
         openGain: 0.42,
@@ -1248,7 +1248,7 @@ export function createCourseTutorialProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-impact-andante/impact-andante.mp3",
+        file: "asset://official/bgm-km-impact-prelude/impact-prelude.mp3",
         loop: true,
         duckGain: 0.15,
         openGain: 0.36,
@@ -1533,7 +1533,7 @@ export function createTalkingHeadProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-impact-andante/impact-andante.mp3",
+        file: "asset://official/bgm-km-impact-prelude/impact-prelude.mp3",
         loop: true,
         duckGain: 0.16,
         openGain: 0.4,
