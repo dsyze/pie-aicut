@@ -4,6 +4,7 @@
 
 ## 阅读顺序
 
+0. **[Authority.md](Authority.md)** — **本仓库单一权威文档索引**（文档层级、代码真源、跨仓库三端拓扑与文档同步纪律）。
 1. **[01-product-vision.md](01-product-vision.md)** — 产品起源、痛点拆解与生态边界。
 2. **[02-architecture.md](02-architecture.md)** — 总体系统架构、pnpm Monorepo 分包、Tauri v2 Rust 内核职责与性能预算。
 3. **[03-webgpu-rendering-engine.md](03-webgpu-rendering-engine.md)** — **渲染引擎设计**：Three.js `WebGPURenderer` + TSL 实时 DEM 3D 晕渲、Horizon AO 软阴影、2D↔2.5D 浮雕、动态疆域、行军箭头、地名避让与附图框。
@@ -16,7 +17,8 @@
 10. **[10-asset-management-system.md](10-asset-management-system.md)** — **统一资产管理、转场/特效管线与零服务器静态社区生态**：7 类资产 URI 规范、内置 7 转场 + 5 特效、项目素材与资产库边界、GitHub PR 驱动的零服务器静态社区索引。
 11. **[11-multimodal-agent-inspection.md](11-multimodal-agent-inspection.md)** — **多模态 Agent 审片协议与工作目录边界**：L0 无视觉布局报告、L1 单帧、L2 多帧拼图、L3 4D 短片 MP4、音频切片与结构化音频质检、临时目录自动清理与纯路径书签设计。
 12. **[12-official-presets.md](12-official-presets.md)** — **官方预设 Wave 1**：Theme Token 契约、7 个编辑动效组件、6 套主题、4 个场景模板与新增转场/特效。
-13. **[AGENT_API_CONTRACT.md](AGENT_API_CONTRACT.md)** — **运行时接口契约**（直接由运行中的 Pie AICut 通过 `GET /api/contract` 与 `GET /llms.txt` 实时下发，覆盖全部 17 项 MCP / REST 接口）。
+13. **[13-plugin-marketplace-and-recorder.md](13-plugin-marketplace-and-recorder.md)** — **插件市场、伴生进程运行时与录制导入闭环**：顶部 `项目 | 资产库 | 插件` 三段导航、Hub 目录与 SHA-256 校验安全解压、Rust 随机 Bearer Token 进程管控与 `recording_import_bundle` 导入链路。
+14. **[AGENT_API_CONTRACT.md](AGENT_API_CONTRACT.md)** — **运行时接口契约**（直接由运行中的 Pie AICut 通过 `GET /api/contract` 与 `GET /llms.txt` 实时下发，覆盖全部 26 项 MCP / REST 接口）。
 
 ## 核心设计红线
 
