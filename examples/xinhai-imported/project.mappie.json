@@ -7780,7 +7780,7 @@
   ],
   "audio": {
     "bgm": {
-      "file": "asset://official/media-xinhai-audio-pack/bgm-crusade.mp3",
+      "file": "asset://official/bgm-km-crusade-heavy-industry/crusade-heavy-industry.mp3",
       "loop": true,
       "duckGain": 0.16,
       "openGain": 0.42,

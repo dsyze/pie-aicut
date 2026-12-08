@@ -63,12 +63,12 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
   });
 
   it("validates general downloadable official catalog (SIL OFL fonts & CC-BY BGM) and isolated map-kit catalog", () => {
-    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(12);
+    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(13);
     const fonts = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "font");
     const media = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "media");
     const geopacks = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "geopack");
     expect(fonts).toHaveLength(6);
-    expect(media).toHaveLength(6);
+    expect(media).toHaveLength(7);
     expect(geopacks).toHaveLength(0);
     expect(MAP_KIT_ASSETS.length).toBeGreaterThanOrEqual(5);
     expect(MAP_KIT_ASSETS.some((a) => a.id === "geopack-china-cycles-8k")).toBe(true);

@@ -1210,4 +1210,29 @@ export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     installed: false,
     builtin: false,
   },
+  {
+    schemaVersion: 1,
+    id: "bgm-km-crusade-heavy-industry",
+    kind: "media",
+    name: "重工史诗 · Crusade - Heavy Industry",
+    version: "1.0.0",
+    description:
+      "厚重紧凑的工业管弦与推进鼓点（4:00），张力持久且不遮蔽人声，适合历史纪录片主线、战争推演、商业调查与长篇叙事铺底。",
+    author: "Kevin MacLeod (incompetech.com)",
+    license: "CC-BY-4.0",
+    attribution:
+      '"Crusade - Heavy Industry" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 License (http://creativecommons.org/licenses/by/4.0/)',
+    entry: "crusade-heavy-industry.mp3",
+    durationSec: 240.02,
+    sizeBytes: 4801434,
+    tags: ["bgm", "audio", "epic", "documentary", "history", "industrial", "tension", "cc-by"],
+    trustLevel: "data",
+    sha256: "2bc8c255ac99f33f2a93eb0aa4510fbf1219e7f2a6e431bd51f88e50f79aba3e",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/crusade-heavy-industry.mp3",
+    source: "official",
+    uri: "asset://official/bgm-km-crusade-heavy-industry",
+    installed: false,
+    builtin: false,
+  },
 ];
