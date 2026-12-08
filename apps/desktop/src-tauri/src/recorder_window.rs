@@ -1,3 +1,4 @@
+#[cfg(target_os = "windows")]
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{
@@ -6,6 +7,7 @@ use tauri::{
 };
 
 pub const RECORDER_BAR_LABEL: &str = "recorder-bar";
+#[allow(dead_code)]
 pub const RECORDER_HOTKEY_EVENT: &str = "pie-aicut://recorder-hotkey";
 pub const RECORDER_IMPORT_BUNDLE_EVENT: &str = "pie-aicut://recorder-import-bundle";
 pub const RECORDER_OPEN_PLUGINS_EVENT: &str = "pie-aicut://recorder-open-plugins";
@@ -272,6 +274,7 @@ pub async fn recorder_bar_open(app: AppHandle) -> Result<(), String> {
     .resizable(false)
     .shadow(false)
     .content_protected(true)
+    .visible_on_all_workspaces(true)
     .visible(true)
     .focused(true)
     .build()
@@ -474,9 +477,20 @@ fn pick_directory_blocking(initial_dir: Option<String>) -> Result<Option<String>
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = initial_dir;
+        let script = if let Some(dir) = initial_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir())
+        {
+            let escaped = dir.replace('\\', "\\\\").replace('"', "\\\"");
+            format!(
+                "POSIX path of (choose folder with prompt \"选择录制输出目录\" default location (POSIX file \"{escaped}\"))"
+            )
+        } else {
+            "POSIX path of (choose folder with prompt \"选择录制输出目录\")".to_string()
+        };
         let out = std::process::Command::new("osascript")
-            .args(["-e", "POSIX path of (choose folder with prompt \"选择录制输出目录\")"])
+            .args(["-e", &script])
             .output()
             .map_err(|e| format!("启动目录选择器失败: {e}"))?;
         if !out.status.success() {

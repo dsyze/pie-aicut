@@ -2502,6 +2502,7 @@ fn probe_total_ram_bytes() -> u64 {
     0
 }
 
+#[cfg(not(target_os = "macos"))]
 fn probe_nvidia_smi() -> Option<(String, u64)> {
     let mut cmd = Command::new("nvidia-smi");
     cmd.args([
