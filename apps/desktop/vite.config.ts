@@ -538,7 +538,7 @@ const MCP_TOOLS_SCHEMA = [
         source: {
           type: "string",
           enum: ["all", "builtin-dsp", "local-file"],
-          description: "Filter by built-in DSP presets or user-imported local audio SFX (default 'all')",
+          description: "Filter by built-in DSP presets or audio-file SFX ('local-file' = user imports + installed recorded SFX packs; default 'all')",
         },
         limit: { type: "number", minimum: 1, maximum: 200, default: 15 },
       },

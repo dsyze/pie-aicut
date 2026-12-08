@@ -489,6 +489,8 @@ export const SfxEventSchema = z.object({
   pitch: z.number().min(0.5).max(2).optional(),
   /** Optional custom duration override in seconds for built-in DSP sounds (0.04..4.0). */
   durationSec: z.number().min(0.04).max(4).optional(),
+  /** Optional fixed variant (1..3) for built-in DSP sounds; omitted = auto-rotate on repeated use. */
+  variant: z.number().int().min(1).max(3).optional(),
 });
 export type SfxEvent = z.infer<typeof SfxEventSchema>;
 

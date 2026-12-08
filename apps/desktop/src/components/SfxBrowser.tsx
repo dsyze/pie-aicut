@@ -389,7 +389,7 @@ export function SfxBrowser({ query, onQueryChange }: SfxBrowserProps) {
                 [
                   ["all", t("全部", "All")],
                   ["builtin-dsp", t("内置 DSP", "Built-in")],
-                  ["local-file", `${t("本地导入", "Local")} (${localSfx.length})`],
+                  ["local-file", `${t("音频文件", "Audio files")} (${localSfx.length})`],
                 ] as const
               ).map(([src, label]) => (
                 <button
@@ -636,7 +636,7 @@ export function SfxBrowser({ query, onQueryChange }: SfxBrowserProps) {
                 </span>
                 {selected.source === "local-file" && (
                   <span className="rounded-full bg-[#173024] px-2 py-0.5 text-[10px] font-medium text-[#81c995]">
-                    {t("本地导入", "Local")}
+                    {selected.origin === "local" ? t("本地导入", "Local") : t("音效包", "SFX pack")}
                   </span>
                 )}
                 <code className="rounded bg-[#131314] px-2 py-0.5 font-mono text-[11px] text-[#a8c7fa]">

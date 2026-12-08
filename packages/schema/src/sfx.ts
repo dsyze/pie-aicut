@@ -10,6 +10,12 @@ export type SfxCategory =
   | "comedy"
   | "foley";
 
+/**
+ * Number of deterministic variants per built-in DSP preset. Variant 0 is the canonical render;
+ * repeated uses of the same preset on a timeline rotate through variants to avoid machine-gun repetition.
+ */
+export const SFX_VARIANT_COUNT = 3;
+
 export type SfxSource = "builtin-dsp" | "local-file";
 
 export const SFX_CATEGORIES: readonly SfxCategory[] = [
@@ -54,7 +60,11 @@ export interface CustomSfxRecord {
   description: string;
   tags: readonly string[];
   license: string;
+  /** Attribution text required by the asset license (e.g. CC-BY), if any. */
+  attribution?: string;
   source: "local-file";
+  /** Where the audio file came from: user import, or a pack installed from the official / community registry. */
+  origin: "local" | "official" | "community";
   entry?: string;
   sizeBytes?: number;
 }
@@ -78,19 +88,24 @@ export interface SfxSearchResultItem {
   description: string;
   license: string;
   source: SfxSource;
+  origin?: "local" | "official" | "community";
+  attribution?: string;
   assetId?: string;
   entry?: string;
 }
 
+/**
+ * True for an installed audio-file SFX asset: a user import (`local`, tagged `local-sfx`) or a recorded
+ * sample from an official / community registry pack (tagged `sfx`/`local-sfx`, or carrying `sfxCategory`).
+ */
 export function isLocalSfxAssetRecord(asset: AssetRecord): boolean {
-  return (
-    asset.source === "local" &&
-    asset.kind === "media" &&
-    Boolean(asset.entry) &&
-    asset.tags.some((t) => t.toLowerCase() === "local-sfx")
-  );
+  if (asset.kind !== "media" || !asset.entry || asset.installed === false) return false;
+  const tags = asset.tags.map((t) => t.toLowerCase());
+  if (asset.source === "local") return tags.includes("local-sfx");
+  return tags.includes("sfx") || tags.includes("local-sfx") || Boolean(asset.sfxCategory);
 }
 
+/** Extract every installed audio-file SFX (user imports + registry packs) as searchable records. */
 export function extractLocalSfxRecords(assets: readonly AssetRecord[]): CustomSfxRecord[] {
   const out: CustomSfxRecord[] = [];
   for (const asset of assets) {
@@ -110,10 +125,12 @@ export function extractLocalSfxRecords(assets: readonly AssetRecord[]): CustomSf
       category,
       durationSec: asset.durationSec ?? 1.0,
       defaultVolume: asset.defaultVolume ?? 0.65,
-      description: asset.description || "本地导入音频音效",
+      description: asset.description || (asset.source === "local" ? "本地导入音频音效" : "音效包录音采样"),
       tags: asset.tags,
       license: asset.license || "User Local",
+      ...(asset.attribution ? { attribution: asset.attribution } : {}),
       source: "local-file",
+      origin: asset.source,
       entry: asset.entry,
       sizeBytes: asset.sizeBytes,
     });
@@ -1264,7 +1281,14 @@ export function searchSfx(opts: SfxSearchOptions = {}): {
       description: item.description,
       license: item.license,
       source: item.source,
-      ...(item.source === "local-file" ? { assetId: item.assetId, entry: item.entry } : {}),
+      ...(item.source === "local-file"
+        ? {
+            origin: item.origin,
+            assetId: item.assetId,
+            entry: item.entry,
+            ...(item.attribution ? { attribution: item.attribution } : {}),
+          }
+        : {}),
     })),
   };
 }

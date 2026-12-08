@@ -1550,10 +1550,11 @@ export async function executeAgentBridgeCommandAsync(
           ? params.source
           : undefined;
       const limit = typeof params.limit === "number" ? params.limit : undefined;
-      const localAssets = await host.listAssets({ kind: "media", source: "local" });
+      // User imports + installed official/community recorded SFX packs
+      const localAssets = await host.listAssets({ kind: "media" });
       const customSfx = extractLocalSfxRecords(localAssets);
       const res = searchSfx({ q, category, source, limit, customSfx });
-      const localSuffix = customSfx.length > 0 ? `，含 ${customSfx.length} 条本地音效` : "";
+      const localSuffix = customSfx.length > 0 ? `，含 ${customSfx.length} 条本地/音效包音频` : "";
       return {
         ok: true,
         data: res,

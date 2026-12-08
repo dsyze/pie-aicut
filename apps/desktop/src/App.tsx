@@ -357,24 +357,25 @@ async function resolveProjectAudioTracksWithSfx(
   const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
 
   const cues = collectProjectSfxCues(project);
-  const hasLocalSfxCue = cues.some((c) => !c.builtin && /^asset:\/\/local\//i.test(c.sfx));
+  const hasLocalSfxCue = cues.some((c) => !c.builtin && /^asset:\/\/(local|official|community)\//i.test(c.sfx));
   const localDurationMap = hasLocalSfxCue
     ? new Map((await listLocalSfxRecords()).map((s) => [s.id.toLowerCase(), s.durationSec]))
     : null;
   for (const cue of cues) {
     if (cue.builtin) {
-      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}`;
+      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}|v${cue.variant}`;
       let wavPath = materializedSfxWavCache.get(cacheKey);
       if (!wavPath) {
         const pcm = synthesizeSfxPcm(cue.sfx, {
           sampleRate: 48000,
           pitch: cue.pitch,
           durationSec: cue.durationSec,
+          variant: cue.variant,
         });
         if (pcm) {
           try {
             const b64 = encodePcmToWavBase64(pcm);
-            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}`, "wav", b64);
+            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}-v${cue.variant}`, "wav", b64);
             wavPath = written.filePath;
             materializedSfxWavCache.set(cacheKey, wavPath);
           } catch {
@@ -513,18 +514,19 @@ async function buildExportAudioMixConfig(
     if (cue.timeSec < s0 - 0.01 || cue.timeSec >= s1) continue;
     let file = "";
     if (cue.builtin) {
-      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}`;
+      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}|v${cue.variant}`;
       let wavPath = materializedSfxWavCache.get(cacheKey);
       if (!wavPath) {
         const pcm = synthesizeSfxPcm(cue.sfx, {
           sampleRate: 48000,
           pitch: cue.pitch,
           durationSec: cue.durationSec,
+          variant: cue.variant,
         });
         if (pcm) {
           try {
             const b64 = encodePcmToWavBase64(pcm);
-            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}`, "wav", b64);
+            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}-v${cue.variant}`, "wav", b64);
             wavPath = written.filePath;
             materializedSfxWavCache.set(cacheKey, wavPath);
           } catch {

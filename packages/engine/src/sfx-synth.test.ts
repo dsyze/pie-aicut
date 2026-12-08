@@ -12,6 +12,9 @@ import {
 import {
   encodePcmToWavBytes,
   getSfxWaveformPeaks,
+  measureSfxLoudness,
+  SFX_PEAK_CEILING,
+  SFX_TARGET_LOUDNESS_LUFS,
   synthesizeSfxPcm,
 } from "./sfx-synth.js";
 
@@ -57,7 +60,7 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
     expect(getSfxById("sfx://builtin/cinematic-braam")?.id).toBe("cinematic-braam");
   });
 
-  it("deterministically synthesizes unique, non-silent, click-free, peak-normalized stereo PCM & valid WAV for every preset", () => {
+  it("deterministically synthesizes unique, non-silent, click-free, loudness-normalized stereo PCM & valid WAV for every preset", () => {
     const fingerprints = new Set<string>();
     for (const preset of BUILTIN_SFX_CATALOG) {
       const pcm = synthesizeSfxPcm(preset.id, { sampleRate: 16000 });
@@ -75,8 +78,18 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
         rmsAcc += a * a;
       }
       expect(allFinite).toBe(true);
-      expect(peak).toBeGreaterThan(0.7);
-      expect(peak).toBeLessThanOrEqual(0.98);
+      expect(peak).toBeGreaterThan(0.1);
+      expect(peak).toBeLessThanOrEqual(SFX_PEAK_CEILING + 1e-6);
+
+      // Loudness-normalized: every preset within 4.5 dB below the target, never above it
+      const lufs = measureSfxLoudness(pcm!.left, pcm!.right, pcm!.sampleRate);
+      expect(lufs).toBeLessThanOrEqual(SFX_TARGET_LOUDNESS_LUFS + 0.5);
+      expect(lufs).toBeGreaterThan(SFX_TARGET_LOUDNESS_LUFS - 4.5);
+
+      // 20 Hz high-pass leaves no DC offset
+      let dc = 0;
+      for (let i = 0; i < pcm!.left.length; i++) dc += pcm!.left[i]! + pcm!.right[i]!;
+      expect(Math.abs(dc / (2 * pcm!.left.length))).toBeLessThan(0.005);
       expect(Math.sqrt(rmsAcc / pcm!.left.length)).toBeGreaterThan(0.02);
 
       // Verify each preset produces a distinct acoustic signature (no accidental fallback)
@@ -97,6 +110,20 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
     const peaks = getSfxWaveformPeaks("war-drum", 24);
     expect(peaks.length).toBe(24);
     expect(peaks.every((p) => p >= 0.05 && p <= 1)).toBe(true);
+
+    // Curated realistic presets are widened (L/R decorrelated) instead of near-mono
+    for (const widenedId of ["cash-register", "record-scratch", "tape-stop", "camera-shutter"]) {
+      const pcm = synthesizeSfxPcm(widenedId, { sampleRate: 16000 })!;
+      let lr = 0;
+      let ll = 0;
+      let rr = 0;
+      for (let i = 0; i < pcm.left.length; i++) {
+        lr += pcm.left[i]! * pcm.right[i]!;
+        ll += pcm.left[i]! ** 2;
+        rr += pcm.right[i]! ** 2;
+      }
+      expect(lr / Math.sqrt(ll * rr)).toBeLessThan(0.98);
+    }
 
     // Verify stereo room reverb decorrelates L/R reflections on spatial presets
     for (const spatialId of ["boom-hit", "gong-soft", "war-horn", "ding-bright"]) {
@@ -254,5 +281,82 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
     const transCue = cues.find((c) => c.origin === "transition")!;
     expect(transCue.sfx).toBe("whip-pan");
     expect(transCue.durationSec).toBeCloseTo(0.4, 2);
+  });
+
+  it("surfaces installed official/community recorded SFX packs in searchSfx with license & attribution", () => {
+    const pack: AssetRecord = {
+      schemaVersion: 1,
+      id: "sfx-applause-crowd",
+      kind: "media",
+      name: "观众掌声",
+      version: "1.0.0",
+      description: "真实录音：中型观众热烈掌声",
+      author: "Pie AICut",
+      license: "CC-BY-4.0",
+      attribution: "Applause by Someone (freesound.org/s/1), CC BY 4.0",
+      entry: "applause.ogg",
+      tags: ["sfx", "掌声", "applause", "crowd"],
+      trustLevel: "data",
+      sfxCategory: "comedy",
+      durationSec: 3.2,
+      source: "official",
+      uri: "asset://official/sfx-applause-crowd",
+      installed: true,
+      builtin: false,
+    };
+    const notSfx: AssetRecord = { ...pack, id: "bgm-x", uri: "asset://official/bgm-x", tags: ["bgm"], sfxCategory: undefined };
+    const notInstalled: AssetRecord = { ...pack, id: "sfx-y", uri: "asset://official/sfx-y", installed: false };
+    const records = extractLocalSfxRecords([pack, notSfx, notInstalled]);
+    expect(records.map((r) => r.id)).toEqual(["asset://official/sfx-applause-crowd"]);
+    expect(records[0]!.origin).toBe("official");
+
+    const res = searchSfx({ q: "掌声", customSfx: records, limit: 5 });
+    expect(res.sfx[0]?.id).toBe("asset://official/sfx-applause-crowd");
+    expect(res.sfx[0]?.origin).toBe("official");
+    expect(res.sfx[0]?.license).toBe("CC-BY-4.0");
+    expect(res.sfx[0]?.attribution).toContain("CC BY 4.0");
+  });
+
+  it("auto-rotates variants for repeated built-in presets and honours explicit variants", () => {
+    const base = createBlankStudioProject();
+    const s1 = base.scenes[0]!;
+    const project = {
+      ...base,
+      scenes: [
+        {
+          ...s1,
+          id: "S01",
+          sfxEvents: [
+            { id: "a", sfx: "pop-soft", at: { sec: 0.5 } },
+            { id: "b", sfx: "pop-soft", at: { sec: 1.0 } },
+            { id: "c", sfx: "pop-soft", at: { sec: 1.5 } },
+            { id: "d", sfx: "pop-soft", at: { sec: 2.0 } },
+            { id: "e", sfx: "pop-soft", at: { sec: 2.5 }, variant: 3 },
+            { id: "f", sfx: "ding-bright", at: { sec: 3.0 } },
+          ],
+        },
+      ],
+    };
+    const cues = collectProjectSfxCues(project);
+    expect(cues.map((c) => c.variant)).toEqual([0, 1, 2, 0, 2, 0]);
+
+    // Variant 0 is the canonical render; other variants are audibly distinct but equally loud
+    const canon = synthesizeSfxPcm("whoosh-soft", { sampleRate: 16000 })!;
+    const v0 = synthesizeSfxPcm("whoosh-soft", { sampleRate: 16000, variant: 0 })!;
+    expect(v0.left).toEqual(canon.left);
+    const lufs0 = measureSfxLoudness(canon.left, canon.right, canon.sampleRate);
+    for (const id of ["whoosh-soft", "pop-soft", "ding-bright"]) {
+      const a = synthesizeSfxPcm(id, { sampleRate: 16000, variant: 0 })!;
+      for (const v of [1, 2]) {
+        const b = synthesizeSfxPcm(id, { sampleRate: 16000, variant: v })!;
+        let diff = 0;
+        for (let i = 0; i < Math.min(a.left.length, b.left.length); i++) {
+          diff = Math.max(diff, Math.abs(a.left[i]! - b.left[i]!));
+        }
+        expect(diff).toBeGreaterThan(0.05);
+      }
+    }
+    const v2 = synthesizeSfxPcm("whoosh-soft", { sampleRate: 16000, variant: 2 })!;
+    expect(Math.abs(measureSfxLoudness(v2.left, v2.right, v2.sampleRate) - lufs0)).toBeLessThan(1);
   });
 });

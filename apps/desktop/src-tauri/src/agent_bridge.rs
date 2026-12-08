@@ -780,7 +780,7 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "sfx_search",
-            "description": "Search both the built-in 84 deterministic DSP sound effects (CC0-1.0) and user-imported local custom SFX (`asset://local/...`) by English or Chinese keywords, category, and source. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
+            "description": "Search both the built-in 84 deterministic DSP sound effects (CC0-1.0) and user-imported local custom SFX (`asset://local/...`) by English or Chinese keywords, category, and source. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!). Built-in SFX are loudness-normalized (-12 LUFS short-term) and auto-rotate 3 variants on repeated use; pin one with event `variant` (1..3).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

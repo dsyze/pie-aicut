@@ -1,5 +1,5 @@
 import type { CaptionCue, MappieProject, Scene, TimeAnchor } from "./index.js";
-import { getSfxById } from "./sfx.js";
+import { getSfxById, SFX_VARIANT_COUNT } from "./sfx.js";
 
 export interface AnchorResolution {
   sec: number;
@@ -105,6 +105,8 @@ export interface ResolvedSfxCue {
   volume: number;
   /** Optional pitch multiplier for built-in DSP sounds */
   pitch: number;
+  /** Built-in DSP variant index (0..SFX_VARIANT_COUNT-1); repeated presets rotate automatically. */
+  variant: number;
   origin: "event" | "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "transition";
 }
 
@@ -137,6 +139,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         durationSec: ev.durationSec ?? preset?.durationSec ?? 0.5,
         volume: ev.volume ?? preset?.defaultVolume ?? 0.55,
         pitch: ev.pitch ?? 1.0,
+        variant: ev.variant !== undefined ? ev.variant - 1 : -1,
         origin: "event",
       });
     }
@@ -155,6 +158,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         durationSec: preset?.durationSec ?? 0.35,
         volume: mc.sfxVolume ?? preset?.defaultVolume ?? 0.55,
         pitch: 1.0,
+        variant: -1,
         origin: "motion-card",
       });
     }
@@ -173,6 +177,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         durationSec: preset?.durationSec ?? 0.25,
         volume: st.sfxVolume ?? preset?.defaultVolume ?? 0.55,
         pitch: 1.0,
+        variant: -1,
         origin: "icon-sticker",
       });
     }
@@ -191,6 +196,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         durationSec: preset?.durationSec ?? 0.3,
         volume: vc.sfxVolume ?? preset?.defaultVolume ?? 0.55,
         pitch: 1.0,
+        variant: -1,
         origin: "video-clip",
       });
     }
@@ -207,6 +213,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         durationSec: preset?.durationSec ?? 0.3,
         volume: ic.sfxVolume ?? preset?.defaultVolume ?? 0.55,
         pitch: 1.0,
+        variant: -1,
         origin: "image-clip",
       });
     }
@@ -227,11 +234,24 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         durationSec: dur,
         volume: sc.transitionOut.sfxVolume ?? preset?.defaultVolume ?? 0.58,
         pitch: 1.0,
+        variant: -1,
         origin: "transition",
       });
     }
   }
 
   cues.sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id));
+
+  // Auto-rotate variants of repeated built-in presets in timeline order (explicit variants win)
+  const useCount = new Map<string, number>();
+  for (const cue of cues) {
+    if (!cue.builtin) {
+      cue.variant = 0;
+      continue;
+    }
+    const k = useCount.get(cue.sfx) ?? 0;
+    useCount.set(cue.sfx, k + 1);
+    if (cue.variant < 0) cue.variant = k % SFX_VARIANT_COUNT;
+  }
   return cues;
 }

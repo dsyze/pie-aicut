@@ -1,4 +1,4 @@
-import { getSfxById, type ResolvedSfxCue } from "@mappie/schema";
+import { getSfxById, SFX_VARIANT_COUNT, type ResolvedSfxCue } from "@mappie/schema";
 
 export interface SynthesizedSfxPcm {
   sampleRate: number;
@@ -11,6 +11,17 @@ export interface SynthesizeSfxOptions {
   sampleRate?: number;
   pitch?: number;
   durationSec?: number;
+  /** Variant index 0..SFX_VARIANT_COUNT-1 (0 = canonical render). */
+  variant?: number;
+}
+
+/** Per-variant pitch offset; variant 0 is untouched so existing renders stay identical. */
+const SFX_VARIANT_PITCH: readonly number[] = [1.0, 1.04, 0.955];
+
+function normalizeVariant(v: number | undefined): number {
+  if (v === undefined || !Number.isFinite(v)) return 0;
+  const r = Math.round(v) % SFX_VARIANT_COUNT;
+  return r < 0 ? r + SFX_VARIANT_COUNT : r;
 }
 
 /** Deterministic PRNG (Mulberry32) so preview and offline export are bit-identical. */
@@ -317,12 +328,14 @@ function renderRecipe(
   sr: number,
   dur: number,
   pitch: number,
+  variant = 0,
 ): { left: Float32Array; right: Float32Array } {
   const n = Math.max(64, Math.round(sr * dur));
   const left = new Float32Array(n);
   const right = new Float32Array(n);
-  const noiseL = new PinkNoise(hashSeed(`${id}:L`));
-  const noiseR = new PinkNoise(hashSeed(`${id}:R`));
+  const seedKey = variant > 0 ? `${id}:v${variant}` : id;
+  const noiseL = new PinkNoise(hashSeed(`${seedKey}:L`));
+  const noiseR = new PinkNoise(hashSeed(`${seedKey}:R`));
   const fltL = new SvFilter();
   const fltR = new SvFilter();
   const flt2L = new SvFilter();
@@ -1609,28 +1622,217 @@ function renderRecipe(
     applyStereoRoomReverb(left, right, sr, rev);
   }
 
-  // Click-free micro fade-in/out + consistent peak normalization (target 0.85)
+  // Mono-compatible M/S widening for curated realistic presets that render near-mono
+  const widen = STEREO_WIDEN_PROFILES[id];
+  if (widen !== undefined) {
+    applyStereoDecorrelation(left, right, sr, widen);
+  }
+
+  // 20 Hz high-pass: removes DC offset and inaudible sub-sonic energy that wastes headroom
+  applyHighPass(left, sr, 20);
+  applyHighPass(right, sr, 20);
+
+  // Click-free micro fade-in/out
   const fadeInN = Math.min(Math.round(sr * 0.002), Math.floor(n / 4));
   const fadeOutN = Math.min(Math.round(sr * 0.006), Math.floor(n / 3));
-  let peak = 0;
   for (let i = 0; i < n; i++) {
     let g = 1;
     if (i < fadeInN) g = i / Math.max(1, fadeInN);
     else if (i >= n - fadeOutN) g = (n - 1 - i) / Math.max(1, fadeOutN);
     left[i] = left[i]! * g;
     right[i] = right[i]! * g;
+  }
+
+  // Loudness normalization (K-weighted short-term loudness) with a -1 dBFS true-sample ceiling
+  normalizeSfxLoudness(left, right, sr);
+
+  return { left, right };
+}
+
+// ---------------------------------------------------------------------------
+// Mastering: high-pass, stereo decorrelation, loudness normalization
+// ---------------------------------------------------------------------------
+
+/** Target short-term loudness (LUFS, 200 ms window max) every built-in preset is normalized to. */
+export const SFX_TARGET_LOUDNESS_LUFS = -12;
+/** Sample-peak ceiling (-1 dBFS) that loudness gain may never push a preset past. */
+export const SFX_PEAK_CEILING = 0.891;
+/** Window for short-term loudness; short clicks are zero-padded to it (perceptual temporal integration). */
+const SFX_LOUDNESS_WINDOW_SEC = 0.2;
+
+interface BiquadCoeffs {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+}
+
+function runBiquad(x: Float32Array, c: BiquadCoeffs, out: Float32Array = x): Float32Array {
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const x0 = x[i]!;
+    const y0 = c.b0 * x0 + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+    out[i] = y0;
+  }
+  return out;
+}
+
+function highPassCoeffs(sr: number, f0: number, q: number): BiquadCoeffs {
+  const w = (TWO_PI * f0) / sr;
+  const cosw = Math.cos(w);
+  const alpha = Math.sin(w) / (2 * q);
+  const a0 = 1 + alpha;
+  return {
+    b0: (1 + cosw) / 2 / a0,
+    b1: -(1 + cosw) / a0,
+    b2: (1 + cosw) / 2 / a0,
+    a1: (-2 * cosw) / a0,
+    a2: (1 - alpha) / a0,
+  };
+}
+
+/** 2nd-order Butterworth high-pass, in place. */
+function applyHighPass(buf: Float32Array, sr: number, f0: number): void {
+  runBiquad(buf, highPassCoeffs(sr, f0, Math.SQRT1_2));
+}
+
+/** ITU-R BS.1770 K-weighting stage 1 (high-shelf) for an arbitrary sample rate. */
+function kShelfCoeffs(sr: number): BiquadCoeffs {
+  const f0 = 1681.974450955533;
+  const gainDb = 3.999843853973347;
+  const q = 0.7071752369554196;
+  const k = Math.tan((Math.PI * f0) / sr);
+  const vh = Math.pow(10, gainDb / 20);
+  const vb = Math.pow(vh, 0.4996667741545416);
+  const a0 = 1 + k / q + k * k;
+  return {
+    b0: (vh + (vb * k) / q + k * k) / a0,
+    b1: (2 * (k * k - vh)) / a0,
+    b2: (vh - (vb * k) / q + k * k) / a0,
+    a1: (2 * (k * k - 1)) / a0,
+    a2: (1 - k / q + k * k) / a0,
+  };
+}
+
+/**
+ * Max short-term loudness (LUFS) over a sliding 200 ms window, K-weighted per BS.1770.
+ * Clips shorter than the window are measured as if zero-padded to it.
+ */
+export function measureSfxLoudness(left: Float32Array, right: Float32Array, sr: number): number {
+  const n = left.length;
+  const shelf = kShelfCoeffs(sr);
+  const hp = highPassCoeffs(sr, 38.13547087602444, 0.5003270373238773);
+  const kl = runBiquad(runBiquad(left, shelf, new Float32Array(n)), hp);
+  const kr = runBiquad(runBiquad(right, shelf, new Float32Array(n)), hp);
+  const win = Math.max(1, Math.round(sr * SFX_LOUDNESS_WINDOW_SEC));
+  const prefix = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i]! + kl[i]! * kl[i]! + kr[i]! * kr[i]!;
+  let maxEnergy = 0;
+  if (n <= win) {
+    maxEnergy = prefix[n]!;
+  } else {
+    const hop = Math.max(1, Math.round(sr * 0.005));
+    for (let s = 0; s + win <= n; s += hop) {
+      const e = prefix[s + win]! - prefix[s]!;
+      if (e > maxEnergy) maxEnergy = e;
+    }
+    const tailE = prefix[n]! - prefix[n - win]!;
+    if (tailE > maxEnergy) maxEnergy = tailE;
+  }
+  const ms = maxEnergy / win;
+  return ms > 1e-12 ? -0.691 + 10 * Math.log10(ms) : -120;
+}
+
+function normalizeSfxLoudness(left: Float32Array, right: Float32Array, sr: number): void {
+  let peak = 0;
+  for (let i = 0; i < left.length; i++) {
     const a = Math.max(Math.abs(left[i]!), Math.abs(right[i]!));
     if (a > peak) peak = a;
   }
-  if (peak > 1e-5) {
-    const norm = 0.85 / peak;
+  if (peak <= 1e-5) return;
+  const loud = measureSfxLoudness(left, right, sr);
+  const loudGain = Math.pow(10, (SFX_TARGET_LOUDNESS_LUFS - loud) / 20);
+  const peakGain = SFX_PEAK_CEILING / peak;
+  if (loudGain <= peakGain) {
+    for (let i = 0; i < left.length; i++) {
+      left[i] = left[i]! * loudGain;
+      right[i] = right[i]! * loudGain;
+    }
+    return;
+  }
+  // Peak-limited transients (clicks, keystrokes, crackle): recover up to 4 dB of loudness with a
+  // tanh soft clipper instead of leaving them far below target. Output never exceeds the ceiling.
+  const drive = Math.min(loudGain, peakGain * SFX_MAX_TRANSIENT_DRIVE);
+  const c = SFX_PEAK_CEILING;
+  for (let i = 0; i < left.length; i++) {
+    left[i] = c * Math.tanh((left[i]! * drive) / c);
+    right[i] = c * Math.tanh((right[i]! * drive) / c);
+  }
+}
+
+/** Max extra gain (≈ +4 dB) a peak-limited transient preset may get through soft clipping. */
+const SFX_MAX_TRANSIENT_DRIVE = Math.pow(10, 4 / 20);
+
+/**
+ * Side-channel widening amount for realistic / foley presets whose recipes render near-mono.
+ * UI clicks and beeps stay mono-centred on purpose.
+ */
+const STEREO_WIDEN_PROFILES: Readonly<Record<string, number>> = {
+  "cash-register": 0.32,
+  "coin-clink": 0.3,
+  "stock-bell": 0.28,
+  "camera-shutter": 0.24,
+  "record-scratch": 0.26,
+  "tape-stop": 0.28,
+  "rewind-zip": 0.28,
+  "typewriter-return": 0.26,
+  "radio-tune": 0.3,
+  "wood-knock": 0.2,
+  "laser-sweep": 0.3,
+  "power-down": 0.28,
+  "phone-vibrate": 0.18,
+};
+
+/**
+ * Mono-compatible stereo decorrelation: adds a decorrelated (allpass-diffused, low-cut) copy of the
+ * mid signal to the side channel. L+R is unchanged, so mono fold-down is bit-for-bit the same.
+ */
+function applyStereoDecorrelation(left: Float32Array, right: Float32Array, sr: number, amount: number): void {
+  const n = left.length;
+  const d = new Float32Array(n);
+  for (let i = 0; i < n; i++) d[i] = (left[i]! + right[i]!) * 0.5;
+  for (const [delayMs, g] of [
+    [4.7, 0.62],
+    [7.9, -0.58],
+    [12.3, 0.55],
+  ] as const) {
+    const m = Math.max(1, Math.round((sr * delayMs) / 1000));
+    const buf = new Float32Array(m);
+    let idx = 0;
     for (let i = 0; i < n; i++) {
-      left[i] = clamp(left[i]! * norm, -0.98, 0.98);
-      right[i] = clamp(right[i]! * norm, -0.98, 0.98);
+      const delayed = buf[idx]!;
+      const x = d[i]!;
+      const y = -g * x + delayed;
+      buf[idx] = x + g * y;
+      d[i] = y;
+      idx = (idx + 1) % m;
     }
   }
-
-  return { left, right };
+  // Keep the low end centred: only widen above ~250 Hz
+  runBiquad(d, highPassCoeffs(sr, 250, Math.SQRT1_2));
+  for (let i = 0; i < n; i++) {
+    const s = d[i]! * amount;
+    left[i] = left[i]! + s;
+    right[i] = right[i]! - s;
+  }
 }
 
 const pcmCache = new Map<string, SynthesizedSfxPcm>();
@@ -1645,13 +1847,14 @@ export function synthesizeSfxPcm(
   const preset = getSfxById(sfxId);
   if (!preset) return null;
   const sr = opts.sampleRate ?? 48000;
-  const pitch = clamp(opts.pitch ?? 1.0, 0.5, 2.0);
+  const variant = normalizeVariant(opts.variant);
+  const pitch = clamp((opts.pitch ?? 1.0) * SFX_VARIANT_PITCH[variant]!, 0.5, 2.0);
   const dur = clamp(opts.durationSec ?? preset.durationSec, 0.04, 4.0);
-  const key = `${preset.id}|${sr}|${pitch.toFixed(3)}|${dur.toFixed(3)}`;
+  const key = `${preset.id}|${sr}|${pitch.toFixed(3)}|${dur.toFixed(3)}|v${variant}`;
   const cached = pcmCache.get(key);
   if (cached) return cached;
 
-  const { left, right } = renderRecipe(preset.id, sr, dur, pitch);
+  const { left, right } = renderRecipe(preset.id, sr, dur, pitch, variant);
   const result: SynthesizedSfxPcm = { sampleRate: sr, durationSec: dur, left, right };
   if (pcmCache.size < 256) pcmCache.set(key, result);
   return result;
@@ -1804,13 +2007,14 @@ export class SfxLivePlayer {
   private getBuffer(
     ctx: AudioContext,
     sfxId: string,
-    opts?: { pitch?: number; durationSec?: number },
+    opts?: { pitch?: number; durationSec?: number; variant?: number },
   ): AudioBuffer | null {
     const preset = getSfxById(sfxId);
     if (!preset) return null;
     const pitch = clamp(opts?.pitch ?? 1.0, 0.5, 2.0);
     const dur = clamp(opts?.durationSec ?? preset.durationSec, 0.04, 4.0);
-    const key = `${preset.id}|${ctx.sampleRate}|${pitch.toFixed(3)}|${dur.toFixed(3)}`;
+    const variant = normalizeVariant(opts?.variant);
+    const key = `${preset.id}|${ctx.sampleRate}|${pitch.toFixed(3)}|${dur.toFixed(3)}|v${variant}`;
     const cached = this.bufferCache.get(key);
     if (cached) return cached;
 
@@ -1818,6 +2022,7 @@ export class SfxLivePlayer {
       sampleRate: ctx.sampleRate,
       pitch,
       durationSec: dur,
+      variant,
     });
     if (!pcm) return null;
     const buf = ctx.createBuffer(2, pcm.left.length, pcm.sampleRate);
@@ -1940,7 +2145,7 @@ export class SfxLivePlayer {
   /** Play a single SFX immediately (used for Assets Hub audition & timeline cue trigger). */
   play(
     sfxId: string,
-    opts?: { volume?: number; pitch?: number; durationSec?: number },
+    opts?: { volume?: number; pitch?: number; durationSec?: number; variant?: number },
   ): boolean {
     const ctx = this.ensureContext();
     if (!ctx) return false;
@@ -1974,6 +2179,7 @@ export class SfxLivePlayer {
           volume: cue.volume,
           pitch: cue.pitch,
           durationSec: cue.durationSec,
+          variant: cue.variant,
         });
       } else {
         const url = this.externalUrlResolver(cue.sfx);
