@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   Info,
   RefreshCw,
@@ -15,13 +16,19 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import {
+  enqueueFfmpegDownload,
+  isDownloadActive,
+  useDownloadByKey,
+} from "../editor/download-manager";
 import type {
   EnvironmentIssue,
   EnvironmentIssueId,
   EnvironmentSeverity,
 } from "../editor/environment-issues";
 import { useI18n } from "../i18n";
-import { openExternalUrl } from "../tauri-bridge";
+import { isTauriRuntime, openExternalUrl, revealInExplorer } from "../tauri-bridge";
+import { DownloadActionButton } from "./DownloadCenter";
 
 export interface EnvironmentNoticeProps {
   /**
@@ -100,6 +107,8 @@ export function EnvironmentNotice(props: EnvironmentNoticeProps) {
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const inDesktop = isTauriRuntime();
+  const ffmpegTask = useDownloadByKey("runtime:ffmpeg");
 
   useEffect(() => {
     if (props.activeIssueId && props.issues.some((i) => i.id === props.activeIssueId)) {
@@ -202,6 +211,20 @@ export function EnvironmentNotice(props: EnvironmentNoticeProps) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {inDesktop && (active.id === "ffmpeg-missing" || active.id === "ffprobe-missing") && (
+              <DownloadActionButton
+                variant="pill"
+                testId="env-inline-download-ffmpeg"
+                task={
+                  ffmpegTask?.status === "completed" && !props.rechecking
+                    ? null
+                    : ffmpegTask
+                }
+                idleLabel={t("一键安装", "Install FFmpeg")}
+                onStart={() => enqueueFfmpegDownload()}
+              />
+            )}
+
             {active.aiPrompt && (
               <button
                 type="button"
@@ -379,6 +402,54 @@ export function EnvironmentNotice(props: EnvironmentNoticeProps) {
                   </div>
                 </div>
               </div>
+
+              {/* Built-in One-Click FFmpeg + FFprobe Downloader (Desktop Tauri only) */}
+              {inDesktop &&
+                (activeIssue.id === "ffmpeg-missing" ||
+                  activeIssue.id === "ffprobe-missing") && (
+                  <div
+                    data-testid="env-modal-ffmpeg-download-card"
+                    className="rounded-2xl border border-[#81c995]/30 bg-[#132119]/75 p-4"
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#e3e3e3]">
+                      <Download className="h-3.5 w-3.5 text-[#81c995]" />
+                      <span>
+                        {t(
+                          "内置一键下载 FFmpeg + FFprobe",
+                          "One-Click Built-in FFmpeg + FFprobe",
+                        )}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#9aa0a6]">
+                      {t(
+                        "自动下载并解压官方静态编译版至 Pie AICut 托管目录，完成后免重启自动刷新生效（无需手动配置 PATH）。",
+                        "Downloads & extracts official static builds into Pie AICut's managed bin directory — active immediately without restarting.",
+                      )}
+                    </p>
+                    <div className="mt-3">
+                      <DownloadActionButton
+                        variant="banner"
+                        testId="env-modal-download-ffmpeg"
+                        task={
+                          ffmpegTask?.status === "completed" &&
+                          !props.rechecking &&
+                          !isDownloadActive(ffmpegTask.status)
+                            ? null
+                            : ffmpegTask
+                        }
+                        idleLabel={t("一键下载并安装 FFmpeg", "Download & Install FFmpeg")}
+                        completedLabel={t(
+                          "已安装 FFmpeg，正在验证环境…",
+                          "FFmpeg installed — verifying…",
+                        )}
+                        onStart={() => enqueueFfmpegDownload()}
+                        onRevealCompleted={(task) => {
+                          if (task.destPath) void revealInExplorer(task.destPath);
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
 
               {/* Primary Focal Card: One-click Copy Prompt for Local AI Agent */}
               {activeIssue.aiPrompt && (

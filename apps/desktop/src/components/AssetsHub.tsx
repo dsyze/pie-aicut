@@ -11,7 +11,6 @@ import {
 import {
   Check,
   Copy,
-  Download,
   Eye,
   FolderPlus,
   Globe,
@@ -24,6 +23,7 @@ import {
 } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
 import { AssetPreviewModal } from "./AssetPreviewModal";
+import { DownloadActionButton } from "./DownloadCenter";
 import { SfxBrowser } from "./SfxBrowser";
 import { SvgIconsBrowser } from "./SvgIconsBrowser";
 import { useI18n } from "../i18n";
@@ -33,12 +33,18 @@ import {
   fetchRemoteRegistryAssets,
   filterAssets,
   getAssetsRootDir,
-  installAssetFromSource,
   listInstalledAssets,
   loadRegistries,
   removeCommunityRegistry,
+  startAssetDownload,
+  subscribeAssetsChanged,
   uninstallAsset,
 } from "../editor/asset-manager";
+import {
+  isDownloadActive,
+  useDownloadManagerState,
+  type DownloadTask,
+} from "../editor/download-manager";
 
 const KIND_TABS: Array<{ id: "all" | "icons" | "sfx" | "map-kit" | AssetKind; label: [string, string] }> = [
   { id: "all", label: ["全部通用", "All General"] },
@@ -118,12 +124,12 @@ export function AssetsHub() {
   const [copiedUri, setCopiedUri] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [syncingRegId, setSyncingRegId] = useState<string | null>(null);
-  const [installingUris, setInstallingUris] = useState<string[]>([]);
   const autoSyncedRef = useRef(hasAutoSyncedOfficial);
+  const { tasks: downloadTasks } = useDownloadManagerState();
 
   const [panelMode, setPanelMode] = useState<"none" | "registry" | "create">("none");
   const [hoveredUri, setHoveredUri] = useState<string | null>(null);
-  const [previewAsset, setPreviewAsset] = useState<AssetRecord | null>(null);
+  const [previewAssetUri, setPreviewAssetUri] = useState<string | null>(null);
 
   // Add community registry form
   const [regId, setRegId] = useState("");
@@ -178,6 +184,22 @@ export function AssetsHub() {
     });
   }, [refreshAll]);
 
+  useEffect(() => {
+    return subscribeAssetsChanged(() => {
+      void refreshAll();
+    });
+  }, [refreshAll]);
+
+  const downloadByUri = useMemo(() => {
+    const map = new Map<string, DownloadTask>();
+    for (const task of downloadTasks) {
+      if (task.kind === "asset" && !map.has(task.key)) {
+        map.set(task.key, task);
+      }
+    }
+    return map;
+  }, [downloadTasks]);
+
   const mergedAssets = useMemo(() => {
     const isMapKitItem = (a: AssetRecord): boolean =>
       a.registryId === "pie-map-kit" ||
@@ -226,6 +248,11 @@ export function AssetsHub() {
       query,
     });
   }, [installedAssets, remoteAssets, kindFilter, sourceFilter, query]);
+
+  const previewAsset = useMemo(
+    () => (previewAssetUri ? mergedAssets.find((a) => a.uri === previewAssetUri) ?? null : null),
+    [mergedAssets, previewAssetUri],
+  );
 
   const flashStatus = (msg: string) => {
     setStatusMsg(msg);
@@ -300,23 +327,10 @@ export function AssetsHub() {
   };
 
   const handleInstallRemote = async (record: AssetRecord) => {
-    setInstallingUris((prev) => (prev.includes(record.uri) ? prev : [...prev, record.uri]));
     try {
-      const parts = record.uri.replace(/^asset:\/\/(official|community)\//i, "").split("/");
-      const ns = record.source === "community" && parts.length >= 2 ? parts[0] : undefined;
-      await installAssetFromSource({
-        source: record.source === "official" ? "official" : "community",
-        namespace: ns,
-        manifest: record as unknown as Record<string, unknown>,
-        downloadUrl: record.downloadUrl,
-        sha256: record.sha256,
-      });
-      await refreshAll();
-      flashStatus(`已安装 ${record.uri}`);
+      await startAssetDownload(record);
     } catch (err) {
       flashStatus(`安装失败: ${String(err)}`);
-    } finally {
-      setInstallingUris((prev) => prev.filter((u) => u !== record.uri));
     }
   };
 
@@ -598,6 +612,8 @@ export function AssetsHub() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {mergedAssets.map((item, idx) => {
               const isHovered = hoveredUri === item.uri;
+              const dlTask = downloadByUri.get(item.uri) ?? null;
+              const dlActive = dlTask ? isDownloadActive(dlTask.status) : false;
               return (
                 <div
                   key={item.uri}
@@ -615,7 +631,7 @@ export function AssetsHub() {
                         ? setKindFilter("icons")
                         : item.id === "sfxpack-builtin-dsp"
                           ? setKindFilter("sfx")
-                          : setPreviewAsset(item)
+                          : setPreviewAssetUri(item.uri)
                     }
                     title={
                       item.id === "iconpack-builtin-svg"
@@ -633,6 +649,16 @@ export function AssetsHub() {
                       width={384}
                       height={216}
                     />
+                    {dlActive && (
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/[0.1]">
+                        <div
+                          className="h-full bg-[#a8c7fa] transition-[width] duration-150"
+                          style={{
+                            width: `${Math.max(8, Math.round((dlTask?.progress ?? 0.25) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    )}
                     <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5 text-[10px]">
                       <span className="rounded-full bg-[#131314]/85 px-2 py-0.5 font-medium text-[#e3e3e3] backdrop-blur-sm">
                         {t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}
@@ -697,7 +723,7 @@ export function AssetsHub() {
                                 ? setKindFilter("icons")
                                 : item.id === "sfxpack-builtin-dsp"
                                   ? setKindFilter("sfx")
-                                  : setPreviewAsset(item)
+                                  : setPreviewAssetUri(item.uri)
                             }
                             className="rounded-full bg-[#131314] px-2.5 py-0.5 text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
                           >
@@ -719,18 +745,12 @@ export function AssetsHub() {
                               <Trash2 className="h-3 w-3" /> {t("移除", "Remove")}
                             </button>
                           ) : (
-                            <button
-                              onClick={() => void handleInstallRemote(item)}
-                              disabled={installingUris.includes(item.uri)}
-                              className="flex items-center gap-1 rounded-full bg-[#a8c7fa] px-2.5 py-0.5 font-semibold text-[#062e6f] hover:bg-[#c2d9fc] disabled:opacity-60"
-                            >
-                              {installingUris.includes(item.uri) ? (
-                                <RefreshCw className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Download className="h-3 w-3" />
-                              )}
-                              {installingUris.includes(item.uri) ? t("下载中...", "Downloading...") : t("安装", "Install")}
-                            </button>
+                            <DownloadActionButton
+                              variant="pill"
+                              task={dlTask?.status === "completed" ? null : dlTask}
+                              idleLabel={t("安装", "Install")}
+                              onStart={() => handleInstallRemote(item)}
+                            />
                           )}
                         </div>
                       </div>
@@ -744,7 +764,7 @@ export function AssetsHub() {
       </div>
 
       {previewAsset && (
-        <AssetPreviewModal asset={previewAsset} onClose={() => setPreviewAsset(null)} />
+        <AssetPreviewModal asset={previewAsset} onClose={() => setPreviewAssetUri(null)} />
       )}
     </div>
   );

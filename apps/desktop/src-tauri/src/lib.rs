@@ -2,6 +2,7 @@ mod agent_bridge;
 mod assets;
 mod audio_mix;
 mod audio_qc;
+mod downloads;
 mod export;
 mod ffmpeg;
 mod inspect_media;
@@ -158,11 +159,46 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let dir = p.parent().unwrap_or(p);
+        let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
         std::process::Command::new("xdg-open")
             .arg(dir)
             .spawn()
             .map_err(|e| format!("Failed to open folder: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_local_path(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty path".into());
+    }
+    let p = std::path::Path::new(trimmed);
+    if !p.is_file() {
+        return Err(format!("File does not exist: {trimmed}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let win_path = trimmed.replace('/', "\\");
+        std::process::Command::new("explorer.exe")
+            .arg(&win_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {e}"))?;
     }
     Ok(())
 }
@@ -173,6 +209,7 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             setup_macos_menu(app)?;
+            downloads::init_download_manager(app.handle().clone());
             agent_bridge::start_agent_bridge(app.handle().clone());
             Ok(())
         })
@@ -183,6 +220,16 @@ pub fn run() {
             get_hub_runtime_info,
             open_external_url,
             reveal_in_explorer,
+            open_local_path,
+            downloads::downloads_list,
+            downloads::downloads_enqueue_asset,
+            downloads::downloads_enqueue_app_update,
+            downloads::downloads_enqueue_ffmpeg,
+            downloads::downloads_enqueue_file,
+            downloads::downloads_cancel,
+            downloads::downloads_retry,
+            downloads::downloads_remove,
+            downloads::downloads_clear_finished,
             ffmpeg::probe_ffmpeg,
             export::export_start,
             export::export_finish,

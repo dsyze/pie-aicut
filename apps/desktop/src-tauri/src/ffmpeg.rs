@@ -51,6 +51,47 @@ fn is_executable_ffmpeg(candidate: &PathBuf) -> bool {
         .unwrap_or(false)
 }
 
+pub fn ffmpeg_binary_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "ffmpeg.exe"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "ffmpeg"
+    }
+}
+
+/// App-managed binary directory scanned without requiring an app restart or PATH changes.
+pub fn app_managed_bin_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
+            let p = PathBuf::from(local_app);
+            if !p.as_os_str().is_empty() {
+                return p.join("pie-aicut").join("bin");
+            }
+        }
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            let p = PathBuf::from(home);
+            if !p.as_os_str().is_empty() {
+                return p.join(".pie-aicut").join("bin");
+            }
+        }
+        std::env::temp_dir().join("pie-aicut").join("bin")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let p = PathBuf::from(home);
+            if !p.as_os_str().is_empty() {
+                return p.join(".pie-aicut").join("bin");
+            }
+        }
+        std::env::temp_dir().join("pie-aicut").join("bin")
+    }
+}
+
 fn candidate_ffmpeg_paths() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
@@ -80,13 +121,14 @@ fn candidate_ffmpeg_paths() -> Vec<PathBuf> {
         }
     }
 
+    // App-managed binary cache (restart-free across all OSes)
+    candidates.push(app_managed_bin_dir().join(ffmpeg_binary_name()));
+
     // Windows common package manager & manual install locations
     #[cfg(target_os = "windows")]
     {
         if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
             let la = PathBuf::from(&local_app);
-            // App-managed binary cache
-            candidates.push(la.join("pie-aicut").join("bin").join("ffmpeg.exe"));
             // winget shim link
             candidates.push(la.join("Microsoft").join("WinGet").join("Links").join("ffmpeg.exe"));
             // Direct winget package directory fallback (Gyan.FFmpeg / BtbN.FFmpeg)
@@ -198,6 +240,7 @@ pub fn recommended_install_dirs() -> Vec<String> {
 
     #[cfg(target_os = "macos")]
     {
+        dirs.push(app_managed_bin_dir().to_string_lossy().to_string());
         dirs.push("/opt/homebrew/bin".to_string());
         dirs.push("/usr/local/bin".to_string());
         if let Some(home) = std::env::var_os("HOME") {
@@ -213,6 +256,7 @@ pub fn recommended_install_dirs() -> Vec<String> {
 
     #[cfg(target_os = "linux")]
     {
+        dirs.push(app_managed_bin_dir().to_string_lossy().to_string());
         dirs.push("/usr/local/bin".to_string());
         dirs.push("/usr/bin".to_string());
         if let Some(home) = std::env::var_os("HOME") {
@@ -284,7 +328,7 @@ pub fn ffmpeg_command() -> Result<Command, String> {
     Ok(build_command(&bin))
 }
 
-fn ffprobe_binary_name() -> &'static str {
+pub fn ffprobe_binary_name() -> &'static str {
     #[cfg(target_os = "windows")]
     {
         "ffprobe.exe"

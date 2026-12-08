@@ -30,9 +30,13 @@ import {
   isMacOS,
   isTauriRuntime,
   openExternalUrl,
+  openLocalPath,
+  revealInExplorer,
   type BridgeInfo,
   type HubRuntimeInfoDto,
 } from "../tauri-bridge";
+import { enqueueAppUpdateDownload, useDownloadByKey } from "../editor/download-manager";
+import { DownloadActionButton } from "./DownloadCenter";
 import { EnvironmentNotice } from "./EnvironmentNotice";
 import { PieLogo } from "./PieLogo";
 
@@ -89,8 +93,14 @@ export function AboutModal(props: AboutModalProps) {
 
   const effectiveOffline = isHubOfflineEffective(props.hubPrefs, props.hubRuntime.offlineEnv);
   const latest = props.hubBootstrap?.latest_release ?? null;
+  const updateTask = useDownloadByKey(latest ? `app-update:${latest.version}` : null);
   const hasUpdate = Boolean(props.hubBootstrap?.has_update && latest);
   const artifact = latest?.artifact;
+  const fallbackDownloadUrls = artifact
+    ? [artifact.primary_url, artifact.mirror_url].filter(
+        (u): u is string => Boolean(u && u.trim() && u !== artifact.preferred_url),
+      )
+    : [];
   const fallbackDownloadUrl =
     artifact && artifact.primary_url !== artifact.preferred_url
       ? artifact.primary_url
@@ -293,37 +303,102 @@ export function AboutModal(props: AboutModalProps) {
                     {latest.notes}
                   </p>
                 )}
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  {artifact?.preferred_url && (
-                    <button
-                      type="button"
-                      data-testid="btn-hub-download-preferred"
-                      onClick={() => void openExternalUrl(artifact.preferred_url)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#81c995] px-3 py-1 text-[11px] font-semibold text-[#0b2314] transition hover:brightness-105"
-                    >
-                      <Download className="h-3 w-3" />
-                      <span>{t("下载安装包", "Download Update")}</span>
-                    </button>
-                  )}
-                  {fallbackDownloadUrl && (
-                    <button
-                      type="button"
-                      onClick={() => void openExternalUrl(fallbackDownloadUrl)}
-                      className="inline-flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-[11px] text-[#d2d5d3] transition hover:bg-white/[0.1] hover:text-white"
-                    >
-                      <span>{fallbackDownloadLabel}</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </button>
-                  )}
-                  {latest.release_page_url && (
-                    <button
-                      type="button"
-                      onClick={() => void openExternalUrl(latest.release_page_url!)}
-                      className="inline-flex items-center gap-1 text-[11px] text-[#a8c7fa] hover:text-white"
-                    >
-                      <span>{t("更新日志", "Release Notes")}</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </button>
+                <div className="mt-2.5 space-y-2">
+                  {artifact?.preferred_url && isTauriRuntime() ? (
+                    <>
+                      <DownloadActionButton
+                        variant="banner"
+                        testId="btn-hub-download-preferred"
+                        task={updateTask}
+                        idleLabel={t("下载安装包", "Download Update")}
+                        idleHint={sizeLabel}
+                        completedLabel={t(
+                          `v${latest.version} 安装包已就绪`,
+                          `v${latest.version} installer ready`,
+                        )}
+                        openLabel={t("运行安装", "Install")}
+                        onStart={() =>
+                          enqueueAppUpdateDownload({
+                            version: latest.version,
+                            title: `Pie AICut v${latest.version}`,
+                            url: artifact.preferred_url,
+                            fallbackUrls: fallbackDownloadUrls,
+                            expectedSha256: artifact.sha256 ?? undefined,
+                            fileSize: artifact.file_size ?? undefined,
+                          })
+                        }
+                        onOpenCompleted={(task) => {
+                          if (task.openPath) void openLocalPath(task.openPath);
+                        }}
+                        onRevealCompleted={(task) => {
+                          if (task.destPath) void revealInExplorer(task.destPath);
+                        }}
+                      />
+                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(artifact.preferred_url)}
+                          className="inline-flex items-center gap-1 text-[#9aa0a6] transition hover:text-white"
+                        >
+                          <span>{t("浏览器下载", "Browser Download")}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                        {fallbackDownloadUrl && (
+                          <button
+                            type="button"
+                            onClick={() => void openExternalUrl(fallbackDownloadUrl)}
+                            className="inline-flex items-center gap-1 text-[#9aa0a6] transition hover:text-white"
+                          >
+                            <span>{fallbackDownloadLabel}</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </button>
+                        )}
+                        {latest.release_page_url && (
+                          <button
+                            type="button"
+                            onClick={() => void openExternalUrl(latest.release_page_url!)}
+                            className="inline-flex items-center gap-1 text-[#a8c7fa] hover:text-white"
+                          >
+                            <span>{t("更新日志", "Release Notes")}</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {artifact?.preferred_url && (
+                        <button
+                          type="button"
+                          data-testid="btn-hub-download-preferred"
+                          onClick={() => void openExternalUrl(artifact.preferred_url)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#81c995] px-3 py-1 text-[11px] font-semibold text-[#0b2314] transition hover:brightness-105"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>{t("下载安装包", "Download Update")}</span>
+                        </button>
+                      )}
+                      {fallbackDownloadUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(fallbackDownloadUrl)}
+                          className="inline-flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-[11px] text-[#d2d5d3] transition hover:bg-white/[0.1] hover:text-white"
+                        >
+                          <span>{fallbackDownloadLabel}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      )}
+                      {latest.release_page_url && (
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(latest.release_page_url!)}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#a8c7fa] hover:text-white"
+                        >
+                          <span>{t("更新日志", "Release Notes")}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

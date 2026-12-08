@@ -12,15 +12,21 @@ import {
 } from "@mappie/schema";
 import { ensureFontFaceLoaded, syncInstalledFontFaces } from "./font-loader";
 import {
+  enqueueAssetDownload,
+  onDownloadCompleted,
+  waitForDownloadTask,
+  type DownloadTask,
+} from "./download-manager";
+import {
   isTauriRuntime,
   tauriCreateLocalAsset,
   tauriDeleteInstalledAsset,
   tauriFetchRegistry,
   tauriGetAssetsRootDir,
-  tauriInstallRemoteAsset,
   tauriListRegistries,
   tauriSaveRegistries,
   tauriScanInstalledAssets,
+  type InstalledDiskAssetDto,
 } from "../tauri-bridge";
 
 const BROWSER_ASSETS_KEY = "pie-aicut:assets:installed:v1";
@@ -148,6 +154,7 @@ export async function fetchRemoteRegistryAssets(reg: RegistrySourceConfig): Prom
 }
 
 export async function listInstalledAssets(): Promise<AssetRecord[]> {
+  ensureAssetCompletionHook();
   const byUri = new Map<string, AssetRecord>();
   for (const item of BUILTIN_OFFICIAL_ASSETS) {
     byUri.set(item.uri, item);
@@ -235,6 +242,82 @@ export async function createLocalAsset(
   return record;
 }
 
+const assetsChangedListeners = new Set<() => void>();
+let assetCompletionHookAttached = false;
+
+export function subscribeAssetsChanged(listener: () => void): () => void {
+  assetsChangedListeners.add(listener);
+  return () => {
+    assetsChangedListeners.delete(listener);
+  };
+}
+
+function notifyAssetsChanged(): void {
+  for (const listener of assetsChangedListeners) {
+    try {
+      listener();
+    } catch {
+      // Isolate subscriber errors
+    }
+  }
+}
+
+function recordFromDiskAsset(
+  disk: InstalledDiskAssetDto,
+  fallbackSource: "official" | "community",
+): AssetRecord {
+  const parsed = AssetManifestSchema.parse(disk.manifest);
+  return {
+    ...parsed,
+    source:
+      disk.source === "official" || disk.source === "community" ? disk.source : fallbackSource,
+    uri: disk.uri,
+    installed: true,
+    builtin: false,
+    localPath: disk.localPath,
+  };
+}
+
+function ensureAssetCompletionHook(): void {
+  if (assetCompletionHookAttached) return;
+  assetCompletionHookAttached = true;
+  onDownloadCompleted((task) => {
+    if (task.kind !== "asset") return;
+    const disk = task.meta?.installedAsset as InstalledDiskAssetDto | undefined;
+    if (disk && disk.manifest) {
+      try {
+        const fallbackSource = disk.source === "official" ? "official" : "community";
+        const record = recordFromDiskAsset(disk, fallbackSource);
+        if (record.kind === "font") {
+          void ensureFontFaceLoaded(record);
+        }
+      } catch {
+        // Ignore malformed metadata
+      }
+    }
+    notifyAssetsChanged();
+  });
+}
+
+export async function startAssetDownload(record: AssetRecord): Promise<DownloadTask> {
+  ensureAssetCompletionHook();
+  const source = record.source === "official" ? "official" : "community";
+  const parts = record.uri.replace(/^asset:\/\/(official|community)\//i, "").split("/");
+  const namespace = source === "community" && parts.length >= 2 ? parts[0] : undefined;
+  const manifest = AssetManifestSchema.parse({
+    ...record,
+    schemaVersion: record.schemaVersion ?? 1,
+  });
+  return enqueueAssetDownload({
+    source,
+    namespace,
+    manifest: manifest as unknown as Record<string, unknown>,
+    downloadUrl: record.downloadUrl,
+    expectedSha256: record.sha256,
+    sizeHint: record.sizeBytes,
+  });
+}
+
 export async function installAssetFromSource(input: {
   source?: "official" | "community";
   namespace?: string;
@@ -242,40 +325,52 @@ export async function installAssetFromSource(input: {
   downloadUrl?: string;
   sha256?: string;
 }): Promise<AssetRecord> {
+  ensureAssetCompletionHook();
   const source = input.source === "official" ? "official" : "community";
   const manifest = AssetManifestSchema.parse({
     schemaVersion: 1,
     ...input.manifest,
   });
+  const resolvedUrl = input.downloadUrl ?? manifest.downloadUrl;
+  const resolvedSha = input.sha256 ?? manifest.sha256;
+  const hasHttpOrigin =
+    typeof window !== "undefined" && /^https?:/i.test(window.location?.protocol ?? "");
 
-  try {
-    const installed = await tauriInstallRemoteAsset({
-      source,
-      namespace: input.namespace,
-      manifest: manifest as unknown as Record<string, unknown>,
-      downloadUrl: input.downloadUrl ?? manifest.downloadUrl,
-      expectedSha256: input.sha256 ?? manifest.sha256,
-    });
-    const parsed = AssetManifestSchema.parse(installed.manifest);
-    const record: AssetRecord = {
-      ...parsed,
-      source,
-      uri: installed.uri,
-      installed: true,
-      builtin: false,
-      localPath: installed.localPath,
-    };
-    if (record.kind === "font") {
-      await ensureFontFaceLoaded(record);
-    }
-    return record;
-  } catch (err) {
-    if (isTauriRuntime()) {
-      throw err;
-    }
-    const hasBridge = typeof window !== "undefined" && /^https?:/i.test(window.location?.protocol ?? "");
-    if (hasBridge && (input.downloadUrl ?? manifest.downloadUrl)) {
-      throw err;
+  if (isTauriRuntime() || hasHttpOrigin) {
+    try {
+      const task = await enqueueAssetDownload({
+        source,
+        namespace: input.namespace,
+        manifest: manifest as unknown as Record<string, unknown>,
+        downloadUrl: resolvedUrl,
+        expectedSha256: resolvedSha,
+        sizeHint: manifest.sizeBytes,
+      });
+      const done = await waitForDownloadTask(task.id);
+      const disk = done.meta?.installedAsset as InstalledDiskAssetDto | undefined;
+      const record: AssetRecord = disk
+        ? recordFromDiskAsset(disk, source)
+        : {
+            ...manifest,
+            source,
+            uri: buildAssetUri(
+              source,
+              manifest.id,
+              source === "community" ? input.namespace : undefined,
+            ),
+            installed: true,
+            builtin: false,
+            localPath: done.destPath ?? undefined,
+          };
+      if (record.kind === "font") {
+        await ensureFontFaceLoaded(record);
+      }
+      notifyAssetsChanged();
+      return record;
+    } catch (err) {
+      if (isTauriRuntime() || (hasHttpOrigin && resolvedUrl)) {
+        throw err;
+      }
     }
   }
 
@@ -293,6 +388,7 @@ export async function installAssetFromSource(input: {
   if (record.kind === "font") {
     await syncInstalledFontFaces([record]);
   }
+  notifyAssetsChanged();
   return record;
 }
 
@@ -308,5 +404,6 @@ export async function uninstallAsset(record: AssetRecord): Promise<void> {
     const next = loadBrowserInstalledAssets().filter((r) => r.uri !== record.uri);
     saveBrowserInstalledAssets(next);
   }
+  notifyAssetsChanged();
   void listInstalledAssets();
 }

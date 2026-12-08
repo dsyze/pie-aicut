@@ -471,6 +471,14 @@ export async function revealInExplorer(path: string): Promise<boolean> {
   return true;
 }
 
+export async function openLocalPath(path: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  await invoke<void>("open_local_path", { path });
+  return true;
+}
+
 export async function ensureVideoProxy(sourcePath: string): Promise<ProxyResult> {
   if (isTauriRuntime()) {
     return invoke<ProxyResult>("ensure_video_proxy", { sourcePath });
@@ -826,4 +834,166 @@ export async function inspectProbeMedia(path: string): Promise<MediaProbeResultD
   });
   if (!resp.ok) throw new Error(`probe-media failed: ${await resp.text()}`);
   return resp.json();
+}
+
+export type DownloadKind =
+  | "asset"
+  | "app-update"
+  | "runtime-binary"
+  | "geopack"
+  | "model"
+  | "generic";
+
+export type DownloadStatus =
+  | "queued"
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface DownloadTaskDto {
+  id: string;
+  key: string;
+  kind: DownloadKind;
+  title: string;
+  subtitle?: string | null;
+  url: string;
+  activeUrl: string;
+  fallbackUrls: string[];
+  status: DownloadStatus;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  progress?: number | null;
+  speedBps: number;
+  etaSec?: number | null;
+  resumable: boolean;
+  attempt: number;
+  maxAttempts: number;
+  destPath?: string | null;
+  openPath?: string | null;
+  sha256?: string | null;
+  error?: string | null;
+  meta?: Record<string, unknown> | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  completedAtMs?: number | null;
+}
+
+export interface DownloadsUpdatedPayload {
+  tasks: DownloadTaskDto[];
+  changedId?: string | null;
+}
+
+export async function tauriListDownloads(): Promise<DownloadTaskDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DownloadTaskDto[]>("downloads_list");
+}
+
+export async function tauriListenDownloads(
+  handler: (payload: DownloadsUpdatedPayload) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<DownloadsUpdatedPayload>("pie-aicut://downloads-updated", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function tauriEnqueueAssetDownload(payload: {
+  source: "official" | "community";
+  namespace?: string;
+  manifest: Record<string, unknown>;
+  downloadUrl?: string;
+  fallbackUrls?: string[];
+  expectedSha256?: string;
+  sizeHint?: number;
+}): Promise<DownloadTaskDto> {
+  return invoke<DownloadTaskDto>("downloads_enqueue_asset", {
+    source: payload.source,
+    namespace: payload.namespace ?? null,
+    manifest: payload.manifest,
+    downloadUrl: payload.downloadUrl ?? null,
+    fallbackUrls: payload.fallbackUrls ?? null,
+    expectedSha256: payload.expectedSha256 ?? null,
+    sizeHint: payload.sizeHint ?? null,
+  });
+}
+
+export async function tauriEnqueueAppUpdateDownload(payload: {
+  version: string;
+  title?: string;
+  url: string;
+  fallbackUrls?: string[];
+  expectedSha256?: string;
+  fileSize?: number;
+  fileName?: string;
+}): Promise<DownloadTaskDto> {
+  return invoke<DownloadTaskDto>("downloads_enqueue_app_update", {
+    version: payload.version,
+    title: payload.title ?? null,
+    url: payload.url,
+    fallbackUrls: payload.fallbackUrls ?? null,
+    expectedSha256: payload.expectedSha256 ?? null,
+    fileSize: payload.fileSize ?? null,
+    fileName: payload.fileName ?? null,
+  });
+}
+
+export async function tauriEnqueueFfmpegDownload(payload?: {
+  title?: string;
+}): Promise<DownloadTaskDto> {
+  return invoke<DownloadTaskDto>("downloads_enqueue_ffmpeg", {
+    title: payload?.title ?? null,
+  });
+}
+
+export async function tauriEnqueueFileDownload(payload: {
+  key: string;
+  kind?: DownloadKind;
+  title: string;
+  subtitle?: string;
+  url: string;
+  fallbackUrls?: string[];
+  destDir?: string;
+  fileName?: string;
+  expectedSha256?: string;
+  sizeHint?: number;
+  extractZip?: boolean;
+}): Promise<DownloadTaskDto> {
+  return invoke<DownloadTaskDto>("downloads_enqueue_file", {
+    key: payload.key,
+    kind: payload.kind ?? null,
+    title: payload.title,
+    subtitle: payload.subtitle ?? null,
+    url: payload.url,
+    fallbackUrls: payload.fallbackUrls ?? null,
+    destDir: payload.destDir ?? null,
+    fileName: payload.fileName ?? null,
+    expectedSha256: payload.expectedSha256 ?? null,
+    sizeHint: payload.sizeHint ?? null,
+    extractZip: payload.extractZip ?? null,
+  });
+}
+
+export async function tauriCancelDownload(id: string): Promise<DownloadTaskDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DownloadTaskDto | null>("downloads_cancel", { id });
+}
+
+export async function tauriRetryDownload(id: string): Promise<DownloadTaskDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DownloadTaskDto | null>("downloads_retry", { id });
+}
+
+export async function tauriRemoveDownload(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("downloads_remove", { id });
+}
+
+export async function tauriClearFinishedDownloads(
+  includeFailed = false,
+): Promise<DownloadTaskDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DownloadTaskDto[]>("downloads_clear_finished", { includeFailed });
 }

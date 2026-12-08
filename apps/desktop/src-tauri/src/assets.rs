@@ -43,7 +43,41 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
-fn pie_home_dir() -> PathBuf {
+/// Streaming FIPS 180-4 SHA-256 hex digest over a file on disk, checking `cancel` between 64 KB chunks.
+pub fn sha256_file_hex(
+    path: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String, String> {
+    use sha2::Digest;
+    use std::io::Read;
+    use std::sync::atomic::Ordering;
+
+    let mut file =
+        fs::File::open(path).map_err(|e| format!("打开待校验文件失败: {e}"))?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("DOWNLOAD_CANCELLED".to_string());
+        }
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("读取待校验文件失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+pub(crate) fn pie_home_dir() -> PathBuf {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -51,7 +85,7 @@ fn pie_home_dir() -> PathBuf {
     home.join(".pie-aicut")
 }
 
-fn assets_root_in(base: &Path) -> PathBuf {
+pub(crate) fn assets_root_in(base: &Path) -> PathBuf {
     base.join("assets")
 }
 
@@ -491,6 +525,243 @@ pub fn extract_zip_to_dir(bytes: &[u8], target_dir: &Path) -> Result<usize, Stri
     Ok(extracted_files)
 }
 
+/// Disk-streaming ZIP extractor (STORE=0 and DEFLATE=8) that avoids loading large archives into memory.
+/// Supports optional flat filename allow-list (`only_filenames`), rejects path traversal, and enforces `max_extracted_bytes`.
+pub fn extract_zip_file_to_dir(
+    zip_path: &Path,
+    target_dir: &Path,
+    only_filenames: Option<&[&str]>,
+    max_extracted_bytes: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<PathBuf>, String> {
+    use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+    use std::sync::atomic::Ordering;
+
+    const EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+    const CD_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
+    const LFH_SIG: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err("DOWNLOAD_CANCELLED".to_string());
+    }
+
+    let mut file =
+        fs::File::open(zip_path).map_err(|e| format!("打开 ZIP 归档失败: {e}"))?;
+    let file_len = file
+        .metadata()
+        .map_err(|e| format!("读取 ZIP 文件大小失败: {e}"))?
+        .len();
+    if file_len < 22 {
+        return Err("无效的 ZIP 归档（文件过小）".to_string());
+    }
+
+    let tail_len = file_len.min(65_557);
+    let tail_start = file_len - tail_len;
+    file.seek(SeekFrom::Start(tail_start))
+        .map_err(|e| format!("定位 ZIP 尾部失败: {e}"))?;
+    let mut tail = vec![0u8; tail_len as usize];
+    file.read_exact(&mut tail)
+        .map_err(|e| format!("读取 ZIP 尾部失败: {e}"))?;
+
+    let mut eocd_exact = None;
+    let mut eocd_any = None;
+    for i in (0..=tail.len() - 22).rev() {
+        if tail[i..i + 4] == EOCD_SIG {
+            let comment_len = u16::from_le_bytes([tail[i + 20], tail[i + 21]]) as usize;
+            if i + 22 + comment_len == tail.len() {
+                eocd_exact = Some(i);
+                break;
+            }
+            if eocd_any.is_none() {
+                eocd_any = Some(i);
+            }
+        }
+    }
+    let eocd = eocd_exact
+        .or(eocd_any)
+        .ok_or_else(|| "无效的 ZIP 归档（未找到 EOCD）".to_string())?;
+
+    let entry_count_u16 = u16::from_le_bytes([tail[eocd + 10], tail[eocd + 11]]);
+    let cd_size_u32 = u32::from_le_bytes([
+        tail[eocd + 12],
+        tail[eocd + 13],
+        tail[eocd + 14],
+        tail[eocd + 15],
+    ]);
+    let cd_offset_u32 = u32::from_le_bytes([
+        tail[eocd + 16],
+        tail[eocd + 17],
+        tail[eocd + 18],
+        tail[eocd + 19],
+    ]);
+    if entry_count_u16 == 0xFFFF || cd_size_u32 == 0xFFFF_FFFF || cd_offset_u32 == 0xFFFF_FFFF {
+        return Err("不支持 ZIP64 归档或中央目录损坏".to_string());
+    }
+    let entry_count = entry_count_u16 as usize;
+    let cd_size = cd_size_u32 as usize;
+    let cd_offset = cd_offset_u32 as u64;
+    if cd_offset.saturating_add(cd_size as u64) > file_len {
+        return Err("无效的 ZIP 归档（中央目录越界）".to_string());
+    }
+
+    file.seek(SeekFrom::Start(cd_offset))
+        .map_err(|e| format!("定位 ZIP 中央目录失败: {e}"))?;
+    let mut cd_buf = vec![0u8; cd_size];
+    file.read_exact(&mut cd_buf)
+        .map_err(|e| format!("读取 ZIP 中央目录失败: {e}"))?;
+
+    fs::create_dir_all(target_dir).map_err(|e| format!("创建解压目录失败: {e}"))?;
+
+    let mut pos = 0usize;
+    let mut total_written = 0usize;
+    let mut extracted_paths = Vec::new();
+    let mut copy_buf = [0u8; 64 * 1024];
+
+    for _ in 0..entry_count {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("DOWNLOAD_CANCELLED".to_string());
+        }
+        if pos + 46 > cd_buf.len() || cd_buf[pos..pos + 4] != CD_SIG {
+            return Err("无效的 ZIP 中央目录条目".to_string());
+        }
+        let method = u16::from_le_bytes([cd_buf[pos + 10], cd_buf[pos + 11]]);
+        let comp_size_u32 = u32::from_le_bytes([
+            cd_buf[pos + 20],
+            cd_buf[pos + 21],
+            cd_buf[pos + 22],
+            cd_buf[pos + 23],
+        ]);
+        let name_len = u16::from_le_bytes([cd_buf[pos + 28], cd_buf[pos + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([cd_buf[pos + 30], cd_buf[pos + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([cd_buf[pos + 32], cd_buf[pos + 33]]) as usize;
+        let lfh_offset_u32 = u32::from_le_bytes([
+            cd_buf[pos + 42],
+            cd_buf[pos + 43],
+            cd_buf[pos + 44],
+            cd_buf[pos + 45],
+        ]);
+
+        if pos + 46 + name_len > cd_buf.len() {
+            return Err("ZIP 文件名越界".to_string());
+        }
+        let raw_name = std::str::from_utf8(&cd_buf[pos + 46..pos + 46 + name_len])
+            .map_err(|_| "ZIP 文件名非 UTF-8".to_string())?;
+        pos += 46 + name_len + extra_len + comment_len;
+
+        if comp_size_u32 == 0xFFFF_FFFF || lfh_offset_u32 == 0xFFFF_FFFF {
+            return Err(format!("不支持 ZIP64 条目: {raw_name}"));
+        }
+        let comp_size = comp_size_u32 as u64;
+        let lfh_offset = lfh_offset_u32 as u64;
+
+        if raw_name.ends_with('/') || raw_name.ends_with('\\') {
+            continue;
+        }
+        if raw_name.contains("..") {
+            return Err(format!("ZIP 包含非法路径条目: {raw_name}"));
+        }
+
+        let clean_name = raw_name.rsplit(['/', '\\']).next().unwrap_or(raw_name);
+        if let Some(allowed) = only_filenames {
+            if !allowed.iter().any(|name| clean_name.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+        }
+        if !is_safe_segment(clean_name) {
+            return Err(format!("ZIP 包含非法文件名条目: {raw_name}"));
+        }
+
+        if lfh_offset.saturating_add(30) > file_len {
+            return Err(format!("ZIP 条目头越界: {raw_name}"));
+        }
+        file.seek(SeekFrom::Start(lfh_offset))
+            .map_err(|e| format!("定位 ZIP 条目头失败: {e}"))?;
+        let mut lfh = [0u8; 30];
+        file.read_exact(&mut lfh)
+            .map_err(|e| format!("读取 ZIP 条目头失败: {e}"))?;
+        if lfh[0..4] != LFH_SIG {
+            return Err(format!("ZIP 条目头损坏: {raw_name}"));
+        }
+        let lfh_name_len = u16::from_le_bytes([lfh[26], lfh[27]]) as u64;
+        let lfh_extra_len = u16::from_le_bytes([lfh[28], lfh[29]]) as u64;
+        let data_start = lfh_offset + 30 + lfh_name_len + lfh_extra_len;
+        if data_start.saturating_add(comp_size) > file_len {
+            return Err(format!("ZIP 数据段越界: {raw_name}"));
+        }
+
+        file.seek(SeekFrom::Start(data_start))
+            .map_err(|e| format!("定位 ZIP 数据段失败: {e}"))?;
+
+        let out_path = target_dir.join(clean_name);
+        let out_file = fs::File::create(&out_path)
+            .map_err(|e| format!("创建解压文件 {clean_name} 失败: {e}"))?;
+        let mut writer = BufWriter::new(out_file);
+
+        let stream_res: Result<(), String> = match method {
+            0 => {
+                let mut bounded = (&mut file).take(comp_size);
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break Err("DOWNLOAD_CANCELLED".to_string());
+                    }
+                    let n = bounded
+                        .read(&mut copy_buf)
+                        .map_err(|e| format!("读取 ZIP 条目 {clean_name} 失败: {e}"))?;
+                    if n == 0 {
+                        break Ok(());
+                    }
+                    total_written = total_written.saturating_add(n);
+                    if total_written > max_extracted_bytes {
+                        break Err("ZIP 解压总大小超过安全上限".to_string());
+                    }
+                    writer
+                        .write_all(&copy_buf[..n])
+                        .map_err(|e| format!("写入解压文件 {clean_name} 失败: {e}"))?;
+                }
+            }
+            8 => {
+                let bounded = (&mut file).take(comp_size);
+                let mut dec = flate2::read::DeflateDecoder::new(bounded);
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break Err("DOWNLOAD_CANCELLED".to_string());
+                    }
+                    let n = dec
+                        .read(&mut copy_buf)
+                        .map_err(|e| format!("解压 ZIP 条目 {clean_name} 失败: {e}"))?;
+                    if n == 0 {
+                        break Ok(());
+                    }
+                    total_written = total_written.saturating_add(n);
+                    if total_written > max_extracted_bytes {
+                        break Err("ZIP 解压总大小超过安全上限".to_string());
+                    }
+                    writer
+                        .write_all(&copy_buf[..n])
+                        .map_err(|e| format!("写入解压文件 {clean_name} 失败: {e}"))?;
+                }
+            }
+            other => Err(format!("不支持的 ZIP 压缩方式 {other}: {clean_name}")),
+        };
+
+        if let Err(err) = stream_res {
+            drop(writer);
+            let _ = fs::remove_file(&out_path);
+            return Err(err);
+        }
+
+        writer
+            .flush()
+            .map_err(|e| format!("刷新解压文件 {clean_name} 失败: {e}"))?;
+        extracted_paths.push(out_path);
+    }
+
+    if extracted_paths.is_empty() {
+        return Err("ZIP 归档中没有可解压的有效文件".to_string());
+    }
+    Ok(extracted_paths)
+}
+
 #[tauri::command]
 pub async fn assets_install_remote(
     source: String,
@@ -707,6 +978,129 @@ mod tests {
             resolve_asset_uri_to_disk_path_in(&tmp, "asset://official/missing-id"),
             None
         );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    fn build_test_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        use flate2::write::DeflateEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let mut data = Vec::new();
+        let mut cd = Vec::new();
+
+        for (name, content, compress) in entries {
+            let lfh_offset = data.len() as u32;
+            let payload: Vec<u8> = if *compress {
+                let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+                enc.write_all(content).unwrap();
+                enc.finish().unwrap()
+            } else {
+                content.to_vec()
+            };
+            let method: u16 = if *compress { 8 } else { 0 };
+            let comp_size = payload.len() as u32;
+            let uncomp_size = content.len() as u32;
+            let name_bytes = name.as_bytes();
+            let name_len = name_bytes.len() as u16;
+
+            // Local file header
+            data.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
+            data.extend_from_slice(&20u16.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            data.extend_from_slice(&method.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            data.extend_from_slice(&0u32.to_le_bytes());
+            data.extend_from_slice(&comp_size.to_le_bytes());
+            data.extend_from_slice(&uncomp_size.to_le_bytes());
+            data.extend_from_slice(&name_len.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            data.extend_from_slice(name_bytes);
+            data.extend_from_slice(&payload);
+
+            // Central directory record
+            cd.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&method.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&comp_size.to_le_bytes());
+            cd.extend_from_slice(&uncomp_size.to_le_bytes());
+            cd.extend_from_slice(&name_len.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&lfh_offset.to_le_bytes());
+            cd.extend_from_slice(name_bytes);
+        }
+
+        let cd_offset = data.len() as u32;
+        let cd_size = cd.len() as u32;
+        data.extend_from_slice(&cd);
+
+        // EOCD
+        data.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        data.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        data.extend_from_slice(&cd_size.to_le_bytes());
+        data.extend_from_slice(&cd_offset.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn streams_sha256_and_extracts_zip_file_with_filters_and_safety() {
+        use std::sync::atomic::AtomicBool;
+
+        let tmp = std::env::temp_dir().join(format!("pie-aicut-stream-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let abc_path = tmp.join("abc.bin");
+        fs::write(&abc_path, b"abc").unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            sha256_file_hex(&abc_path, &cancel).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(sha256_file_hex(&abc_path, &cancel).unwrap_err(), "DOWNLOAD_CANCELLED");
+
+        let zip_bytes = build_test_zip(&[
+            ("pkg/bin/", b"", false),
+            ("pkg/bin/ffmpeg.exe", b"FFMPEG-BIN", true),
+            ("pkg/doc/readme with space.txt", b"ignored doc", false),
+        ]);
+        let zip_path = tmp.join("bundle.zip");
+        fs::write(&zip_path, &zip_bytes).unwrap();
+
+        let out_dir = tmp.join("out");
+        let cancel_ok = AtomicBool::new(false);
+        let extracted = extract_zip_file_to_dir(
+            &zip_path,
+            &out_dir,
+            Some(&["ffmpeg.exe"]),
+            1024 * 1024,
+            &cancel_ok,
+        )
+        .unwrap();
+        assert_eq!(extracted, vec![out_dir.join("ffmpeg.exe")]);
+        assert_eq!(fs::read(out_dir.join("ffmpeg.exe")).unwrap(), b"FFMPEG-BIN");
+        assert!(!out_dir.join("readme with space.txt").exists());
+
+        let evil_zip = build_test_zip(&[("pkg/../evil.txt", b"bad", false)]);
+        let evil_path = tmp.join("evil.zip");
+        fs::write(&evil_path, &evil_zip).unwrap();
+        assert!(extract_zip_file_to_dir(&evil_path, &out_dir, None, 1024 * 1024, &cancel_ok).is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

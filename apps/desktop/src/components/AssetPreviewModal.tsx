@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { AssetParamDef, AssetRecord } from "@mappie/schema";
 import { Check, Columns2, Copy, Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
+import { DownloadActionButton } from "./DownloadCenter";
+import { startAssetDownload } from "../editor/asset-manager";
+import { useDownloadByKey } from "../editor/download-manager";
 import { resolveAssetStoreUrl } from "../editor/font-loader";
 import { useI18n } from "../i18n";
 
@@ -256,6 +259,7 @@ function buildUsageSnippet(asset: AssetRecord, params: Record<string, unknown>):
 
 export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
   const { t } = useI18n();
+  const dlTask = useDownloadByKey(asset.uri);
   const [params, setParams] = useState<Record<string, unknown>>(() => buildInitialParams(asset));
   const [playing, setPlaying] = useState<boolean>(
     asset.kind === "transition" || asset.kind === "motion" || asset.kind === "effect",
@@ -334,14 +338,29 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
             </div>
             <p className="mt-0.5 truncate text-xs text-[#9aa0a6]">{asset.description}</p>
           </div>
-          <button
-            data-testid="btn-close-asset-preview"
-            onClick={onClose}
-            className="rounded-full p-2 text-[#9aa0a6] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
-            title={t("关闭预览 (Esc)", "Close preview (Esc)")}
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {!asset.builtin &&
+              (asset.installed ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#81c995]/30 bg-[#13291c] px-2.5 py-1 text-[10px] font-medium text-[#81c995]">
+                  <Check className="h-3 w-3" /> {t("已安装", "Installed")}
+                </span>
+              ) : asset.downloadUrl ? (
+                <DownloadActionButton
+                  variant="pill"
+                  task={dlTask?.status === "completed" ? null : dlTask}
+                  idleLabel={t("安装资产", "Install")}
+                  onStart={() => startAssetDownload(asset)}
+                />
+              ) : null)}
+            <button
+              data-testid="btn-close-asset-preview"
+              onClick={onClose}
+              className="rounded-full p-2 text-[#9aa0a6] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+              title={t("关闭预览 (Esc)", "Close preview (Esc)")}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

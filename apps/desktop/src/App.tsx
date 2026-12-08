@@ -35,6 +35,7 @@ import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBri
 import { useI18n } from "./i18n";
 import { AssetsHub } from "./components/AssetsHub";
 import { CoverExportModal } from "./components/CoverExportModal";
+import { DownloadManagerPopover } from "./components/DownloadCenter";
 import { EnvironmentNotice } from "./components/EnvironmentNotice";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { HubNoticeBanner } from "./components/HubNoticeBanner";
@@ -58,6 +59,7 @@ import {
   listInstalledAssets,
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
+import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
 import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
 import {
   collectEnvironmentIssues,
@@ -1675,6 +1677,35 @@ export default function App() {
       setEnvRechecking(false);
     }
   }, []);
+
+  useEffect(() => {
+    let cleanupListen: (() => void) | null = null;
+    let disposed = false;
+    void initDownloadManager().then((unlisten) => {
+      if (disposed) {
+        unlisten();
+      } else {
+        cleanupListen = unlisten;
+      }
+    });
+    const unsubCompleted = onDownloadCompleted((task) => {
+      if (task.kind === "runtime-binary" && task.key === "runtime:ffmpeg") {
+        void refreshEnvironment(true);
+      } else if (task.kind === "asset") {
+        const installed = task.meta?.installedAsset as { manifest?: { kind?: string } } | undefined;
+        if (installed?.manifest?.kind === "font") {
+          window.setTimeout(() => {
+            engineRef.current?.renderCurrent();
+          }, 150);
+        }
+      }
+    });
+    return () => {
+      disposed = true;
+      unsubCompleted();
+      if (cleanupListen) cleanupListen();
+    };
+  }, [refreshEnvironment]);
 
   // Milestone 6: Live Local Port Agent Bridge (Tauri native HTTP/MCP or Vite preview long-poll mirror)
   useEffect(() => {
@@ -3491,6 +3522,8 @@ export default function App() {
           onClose={() => setEnvModalOpen(false)}
         />
       )}
+
+      <DownloadManagerPopover />
     </div>
   );
 }
