@@ -47,6 +47,7 @@ export const AssetManifestSchema = z.object({
   previewUrl: z.string().optional(),
   sha256: z.string().optional(),
   downloadUrl: z.string().optional(),
+  fallbackUrls: z.array(z.string().url()).optional(),
   fontFamily: z.string().optional(),
   weightRange: z.string().optional(),
   durationSec: z.number().positive().optional(),
