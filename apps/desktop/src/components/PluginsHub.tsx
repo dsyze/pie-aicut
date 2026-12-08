@@ -30,6 +30,7 @@ import { formatBytes, useDownloadManagerState } from "../editor/download-manager
 import type { HubPreferences } from "../editor/hub-client";
 import { matchesLocalAiCards } from "../editor/local-ai";
 import {
+  getCachedPluginCatalog,
   installPluginFromCatalogItem,
   isValidNonZeroSha256,
   OFFICIAL_PLUGIN_FALLBACK_REGISTRY_URL,
@@ -43,7 +44,6 @@ import {
   pluginsGetRootDir,
   pluginsImportArchive,
   pluginsIpcCall,
-  pluginsListRegistries,
   pluginsSaveRegistries,
   pluginsStart,
   pluginsStop,
@@ -126,6 +126,8 @@ function shortPresetLabel(id: string): string {
   }
 }
 
+let cachedPluginsRootDir = "~/.pie-aicut/plugins";
+
 export function PluginsHub({
   hubPrefs,
   hubRuntime,
@@ -137,11 +139,12 @@ export function PluginsHub({
   const { tasks } = useDownloadManagerState();
   const localAi = useLocalAiPluginState(hubRuntime, onEnvironmentChanged);
 
-  const [items, setItems] = useState<PluginCatalogItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [offline, setOffline] = useState(false);
-  const [hubReachable, setHubReachable] = useState(true);
-  const [rootDir, setRootDir] = useState("~/.pie-aicut/plugins");
+  const initialCatalog = getCachedPluginCatalog();
+  const [items, setItems] = useState<PluginCatalogItem[]>(() => initialCatalog?.items ?? []);
+  const [loading, setLoading] = useState(() => !initialCatalog);
+  const [offline, setOffline] = useState(() => initialCatalog?.offline ?? false);
+  const [hubReachable, setHubReachable] = useState(() => initialCatalog?.hubReachable ?? true);
+  const [rootDir, setRootDir] = useState(() => cachedPluginsRootDir);
 
   const [statusFilter, setStatusFilter] = useState<"all" | "installed" | "updatable">("all");
   const [kindFilter, setKindFilter] = useState<"all" | PluginKind>("all");
@@ -155,7 +158,9 @@ export function PluginsHub({
 
   // Custom registries drawer
   const [registriesOpen, setRegistriesOpen] = useState(false);
-  const [registries, setRegistries] = useState<PluginRegistryConfig[]>([]);
+  const [registries, setRegistries] = useState<PluginRegistryConfig[]>(
+    () => initialCatalog?.registries ?? [],
+  );
   const [newRegName, setNewRegName] = useState("");
   const [newRegUrl, setNewRegUrl] = useState("");
 
@@ -188,9 +193,11 @@ export function PluginsHub({
 
   const refresh = useCallback(async () => {
     const seq = ++refreshSeqRef.current;
-    setLoading(true);
+    if (!getCachedPluginCatalog()) {
+      setLoading(true);
+    }
     try {
-      const [dir, res, regs] = await Promise.all([
+      const [dir, res] = await Promise.all([
         pluginsGetRootDir().catch(() => "~/.pie-aicut/plugins"),
         syncPluginCatalog({
           hubPrefs: hubPrefsRef.current,
@@ -201,14 +208,14 @@ export function PluginsHub({
           lang: locale === "zh" ? "zh-CN" : "en-US",
           apiBase: hubRuntime.apiBaseOverride,
         }),
-        pluginsListRegistries().catch(() => [] as PluginRegistryConfig[]),
       ]);
       if (!mountedRef.current || seq !== refreshSeqRef.current) return;
+      cachedPluginsRootDir = dir;
       setRootDir(dir);
       setItems(res.items);
       setOffline(res.offline);
       setHubReachable(res.hubReachable);
-      setRegistries(regs);
+      setRegistries(res.registries);
       onCatalogSyncedRef.current?.(res.items);
     } catch (err) {
       if (mountedRef.current && seq === refreshSeqRef.current) {
@@ -1341,11 +1348,7 @@ export function PluginsHub({
                 </div>
 
                 <div className="overflow-y-auto p-6">
-                  <LocalAiDetailBody
-                    kind={activeDetail.type}
-                    ctrl={localAi}
-                    onEnvironmentChanged={onEnvironmentChanged}
-                  />
+                  <LocalAiDetailBody kind={activeDetail.type} ctrl={localAi} />
                 </div>
               </>
             )}

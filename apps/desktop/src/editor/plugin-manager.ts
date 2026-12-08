@@ -508,6 +508,19 @@ export function mergePluginCatalog(params: {
   });
 }
 
+export interface CachedPluginCatalogSnapshot {
+  items: PluginCatalogItem[];
+  offline: boolean;
+  hubReachable: boolean;
+  registries: PluginRegistryConfig[];
+}
+
+let cachedPluginCatalog: CachedPluginCatalogSnapshot | null = null;
+
+export function getCachedPluginCatalog(): CachedPluginCatalogSnapshot | null {
+  return cachedPluginCatalog;
+}
+
 export async function syncPluginCatalog(params: {
   hubPrefs: HubPreferences;
   offlineEnv: boolean;
@@ -520,6 +533,7 @@ export async function syncPluginCatalog(params: {
   items: PluginCatalogItem[];
   offline: boolean;
   hubReachable: boolean;
+  registries: PluginRegistryConfig[];
 }> {
   const offline = isHubOfflineEffective(params.hubPrefs, params.offlineEnv);
   const installed = await pluginsListInstalled().catch(() => [] as InstalledDiskPluginDto[]);
@@ -533,7 +547,9 @@ export async function syncPluginCatalog(params: {
       os: params.os,
       arch: params.arch,
     });
-    return { items, offline: true, hubReachable: false };
+    const result = { items, offline: true, hubReachable: false, registries: [] as PluginRegistryConfig[] };
+    cachedPluginCatalog = result;
+    return result;
   }
 
   let bucket: number | undefined;
@@ -593,11 +609,14 @@ export async function syncPluginCatalog(params: {
     arch: params.arch,
   });
 
-  return {
+  const result = {
     items,
     offline: false,
     hubReachable: hubCatalog != null,
+    registries: userRegs,
   };
+  cachedPluginCatalog = result;
+  return result;
 }
 
 export async function installPluginFromCatalogItem(item: PluginCatalogItem): Promise<DownloadTask> {

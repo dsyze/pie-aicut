@@ -91,6 +91,8 @@ export interface LocalAiStateController {
   ttsInstalledBytes: number;
 }
 
+let cachedLocalAiStatus: LocalAiStatusDto | null = null;
+
 export function useLocalAiPluginState(
   hubRuntime?: HubRuntimeInfoDto,
   onEnvironmentChanged?: () => void,
@@ -99,29 +101,51 @@ export function useLocalAiPluginState(
   const isMac = (hubRuntime?.os ?? detectHostPlatform()) === "macos";
   const { tasks } = useDownloadManagerState();
 
-  const [status, setStatus] = useState<LocalAiStatusDto | null>(null);
+  const [status, setStatus] = useState<LocalAiStatusDto | null>(() => cachedLocalAiStatus);
   const [loading, setLoading] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
-  const llamaKey = localAiRuntimeDownloadKey("llama-cpp");
-  const whisperKey = localAiRuntimeDownloadKey("whisper-cpp");
-  const sherpaKey = localAiRuntimeDownloadKey("sherpa-onnx");
-  const llamaTask = tasks.find((t) => t.key === llamaKey) ?? null;
-  const whisperTask = tasks.find((t) => t.key === whisperKey) ?? null;
-  const sherpaTask = tasks.find((t) => t.key === sherpaKey) ?? null;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const refreshStatus = useCallback(async () => {
-    if (!isTauriRuntime()) return;
-    setLoading(true);
-    try {
-      const next = await localAiGetStatus();
-      if (next) setStatus(next);
-    } catch (err) {
-      setBannerError(String(err));
-    } finally {
-      setLoading(false);
+  // `local_ai_status` walks the whole local-AI directory tree, so never run two at once: callers
+  // that arrive mid-flight share the running probe and request exactly one trailing re-read.
+  const statusInFlightRef = useRef<Promise<void> | null>(null);
+  const statusRerunRef = useRef(false);
+  const refreshStatus = useCallback((): Promise<void> => {
+    if (!isTauriRuntime()) return Promise.resolve();
+    if (statusInFlightRef.current) {
+      statusRerunRef.current = true;
+      return statusInFlightRef.current;
     }
+    const run = (async () => {
+      setLoading(true);
+      try {
+        do {
+          statusRerunRef.current = false;
+          try {
+            const next = await localAiGetStatus();
+            if (next) {
+              cachedLocalAiStatus = next;
+              if (mountedRef.current) setStatus(next);
+            }
+          } catch (err) {
+            if (mountedRef.current) setBannerError(String(err));
+          }
+        } while (statusRerunRef.current && mountedRef.current);
+      } finally {
+        statusInFlightRef.current = null;
+        if (mountedRef.current) setLoading(false);
+      }
+    })();
+    statusInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
@@ -129,6 +153,8 @@ export function useLocalAiPluginState(
     void refreshStatus();
   }, [inDesktop, refreshStatus]);
 
+  // Runtime / model download completions are handled once, globally, by App's onDownloadCompleted
+  // listener which calls notifyLocalAiChanged(); don't re-detect them per panel or per preset row.
   useEffect(() => {
     return subscribeLocalAiChanged(() => {
       void refreshStatus();
@@ -137,29 +163,6 @@ export function useLocalAiPluginState(
 
   const onEnvChangedRef = useRef(onEnvironmentChanged);
   onEnvChangedRef.current = onEnvironmentChanged;
-  const handledCompletedTasksRef = useRef<Set<string> | null>(null);
-  if (handledCompletedTasksRef.current === null) {
-    // Seed with tasks already completed before mount so re-opening the Plugins tab never fires duplicate IPC probes
-    handledCompletedTasksRef.current = new Set(
-      [llamaTask, whisperTask, sherpaTask]
-        .filter((task): task is NonNullable<typeof task> => Boolean(task && task.status === "completed"))
-        .map((task) => `${task.id}:${task.updatedAtMs ?? ""}`),
-    );
-  }
-
-  const llamaDoneSig = llamaTask?.status === "completed" ? `${llamaTask.id}:${llamaTask.updatedAtMs ?? ""}` : "";
-  const whisperDoneSig = whisperTask?.status === "completed" ? `${whisperTask.id}:${whisperTask.updatedAtMs ?? ""}` : "";
-  const sherpaDoneSig = sherpaTask?.status === "completed" ? `${sherpaTask.id}:${sherpaTask.updatedAtMs ?? ""}` : "";
-
-  useEffect(() => {
-    const handled = handledCompletedTasksRef.current!;
-    const sigs = [llamaDoneSig, whisperDoneSig, sherpaDoneSig].filter(Boolean);
-    const hasNewCompletion = sigs.some((sig) => !handled.has(sig));
-    if (hasNewCompletion) {
-      for (const sig of sigs) handled.add(sig);
-      void refreshStatus();
-    }
-  }, [llamaDoneSig, refreshStatus, sherpaDoneSig, whisperDoneSig]);
 
   const runMutation = useCallback(
     async (key: string, fn: () => Promise<LocalAiStatusDto>, notifyEnv = false) => {
@@ -167,7 +170,10 @@ export function useLocalAiPluginState(
       setBannerError(null);
       try {
         const next = await fn();
+        cachedLocalAiStatus = next;
         setStatus(next);
+        // A status probe that started before this mutation would overwrite it with stale data.
+        if (statusInFlightRef.current) statusRerunRef.current = true;
         if (notifyEnv) onEnvChangedRef.current?.();
       } catch (err) {
         setBannerError(String(err));
@@ -269,17 +275,17 @@ interface PresetRowProps {
   busy: boolean;
   onSelectActive: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
-  onDownloaded?: () => void;
   onError?: (message: string) => void;
 }
 
+// Model download completion → status/environment refresh is handled once by App's global
+// onDownloadCompleted listener (notifyLocalAiChanged); rows only render task progress.
 function LocalModelPresetRow({
   preset,
   recommendedId,
   busy,
   onSelectActive,
   onDelete,
-  onDownloaded,
   onError,
 }: PresetRowProps) {
   const { t } = useI18n();
@@ -288,21 +294,6 @@ function LocalModelPresetRow({
   const taskActive = task ? isDownloadActive(task.status) : false;
   const taskFailedOrCancelled =
     task?.status === "failed" || task?.status === "cancelled";
-
-  const onDownloadedRef = useRef(onDownloaded);
-  onDownloadedRef.current = onDownloaded;
-  const initialDoneSig = task?.status === "completed" ? `${task.id}:${task.updatedAtMs ?? ""}` : null;
-  const handledCompletedIdRef = useRef<string | null>(initialDoneSig);
-
-  useEffect(() => {
-    if (task?.status === "completed") {
-      const sig = `${task.id}:${task.updatedAtMs ?? ""}`;
-      if (handledCompletedIdRef.current !== sig) {
-        handledCompletedIdRef.current = sig;
-        onDownloadedRef.current?.();
-      }
-    }
-  }, [task?.id, task?.status, task?.updatedAtMs]);
 
   const showDownloadAction = !preset.installed || taskActive || taskFailedOrCancelled;
   const isHardwareSweetSpot = preset.id === recommendedId;
@@ -448,13 +439,11 @@ function base64ToAudioObjectUrl(base64: string): string {
 export interface LocalAiDetailBodyProps {
   kind: "vision" | "whisper" | "tts";
   ctrl: LocalAiStateController;
-  onEnvironmentChanged?: () => void;
 }
 
 export function LocalAiDetailBody({
   kind,
   ctrl,
-  onEnvironmentChanged,
 }: LocalAiDetailBodyProps) {
   const { locale, t } = useI18n();
   const {
@@ -789,7 +778,6 @@ export function LocalAiDetailBody({
                 onDelete={(id) =>
                   runMutation(`del-${id}`, () => localAiDeleteModel(id))
                 }
-                onDownloaded={() => void refreshStatus()}
                 onError={(msg) => setBannerError(msg)}
               />
             ))}
@@ -1191,10 +1179,6 @@ export function LocalAiDetailBody({
                 onDelete={(id) =>
                   runMutation(`del-tts-${id}`, () => localAiDeleteModel(id), true)
                 }
-                onDownloaded={() => {
-                  void refreshStatus();
-                  onEnvironmentChanged?.();
-                }}
                 onError={(msg) => setBannerError(msg)}
               />
             ))}
@@ -1564,10 +1548,6 @@ export function LocalAiDetailBody({
               onDelete={(id) =>
                 runMutation(`del-w-${id}`, () => localAiDeleteModel(id), true)
               }
-              onDownloaded={() => {
-                void refreshStatus();
-                onEnvironmentChanged?.();
-              }}
               onError={(msg) => setBannerError(msg)}
             />
           ))}
