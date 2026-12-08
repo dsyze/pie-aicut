@@ -77,6 +77,12 @@ interface MinimalReviewTimelineProps {
 }
 
 const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
+const SCENE_TOP_ACCENTS = [
+  "bg-[#7baaf7]/70",
+  "bg-[#c58af9]/65",
+  "bg-[#78d9ec]/65",
+  "bg-[#81c995]/65",
+] as const;
 
 function pinColorByStatus(status: ReviewNoteStatus): string {
   if (status === "open") return "border-[#fdd663] bg-[#fdd663] text-[#1f1a0d]";
@@ -653,7 +659,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
         {audioLanesExpanded && (
           <div className="flex w-14 shrink-0 flex-col gap-1 py-0.5 text-[10px] font-medium text-[#8e918f]">
             <div className="h-3.5" aria-hidden="true" />
-            <div className="flex h-6 items-center">{t("画面轨", "Video")}</div>
+            <div className="flex h-7 items-center">{t("画面轨", "Video")}</div>
             {voicedSceneCount > 0 && (
               <div
                 className={`flex h-5 items-center gap-1 ${
@@ -759,55 +765,94 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
 
           {/* Time Ruler */}
           <div className="relative h-3.5 w-full overflow-hidden text-[9px] font-mono text-[#7c8086]">
-            {rulerTicks.map((tick) => (
-              <div
-                key={tick.timeSec}
-                style={{ left: `${tick.pct}%` }}
-                className="pointer-events-none absolute top-0 bottom-0 flex items-end"
-              >
-                <span className="h-1.5 w-px bg-white/[0.14]" />
-                <span className="-translate-x-1/2 pl-1 leading-none">{tick.label}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* Main Video / Scene Scrubber Track */}
-          <div className="relative h-6 w-full rounded-full border border-white/[0.08] bg-[#131314]">
-            {props.timeline.scenes.map((ts, idx) => {
-              const segStart = Math.max(ts.startSec, viewStartSec);
-              const segEnd = Math.min(ts.endSec, viewEndSec);
-              if (segEnd <= segStart) return null;
-              const leftPct = ((segStart - viewStartSec) / viewSpan) * 100;
-              const widthPct = Math.max(0.2, ((segEnd - segStart) / viewSpan) * 100);
-              const segWidthPx = (widthPct / 100) * trackWidthPx;
-              const isCurrent = ts.scene.id === props.activeTimedScene.scene.id;
-              const showSceneLabel = segWidthPx >= 56;
+            {rulerTicks.map((tick) => {
+              const alignCls =
+                tick.pct <= 3
+                  ? "translate-x-0 pl-0.5"
+                  : tick.pct >= 97
+                    ? "-translate-x-full pr-0.5"
+                    : "-translate-x-1/2 pl-1";
               return (
                 <div
-                  key={ts.scene.id}
-                  style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  className={`pointer-events-none absolute top-0 bottom-0 flex items-center overflow-hidden px-1.5 ${
-                    idx === 0 || ts.startSec <= viewStartSec + 0.001
-                      ? ""
-                      : "border-l border-white/[0.08]"
-                  } ${isCurrent ? "bg-white/[0.06]" : ""}`}
+                  key={tick.timeSec}
+                  style={{ left: `${tick.pct}%` }}
+                  className="pointer-events-none absolute top-0 bottom-0 flex items-end"
                 >
-                  {showSceneLabel && (
-                    <span className="truncate font-mono text-[9px] text-[#9aa0a6]/80">
-                      {ts.scene.title ? `${ts.scene.id} ${ts.scene.title}` : ts.scene.id}
-                    </span>
-                  )}
+                  <span className="h-1.5 w-px bg-white/[0.14]" />
+                  <span className={`${alignCls} leading-none`}>{tick.label}</span>
                 </div>
               );
             })}
+          </div>
 
-            {/* Gemini gradient progress bar */}
-            {fillWidthPct > 0 && (
-              <div
-                style={{ width: `${fillWidthPct}%` }}
-                className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-l-full bg-gradient-to-r from-[#4285f4]/40 via-[#9b72cb]/45 to-[#a8c7fa]/75"
-              />
-            )}
+          {/* Main Video / Scene Scrubber Track */}
+          <div className="relative h-7 w-full rounded-lg border border-white/[0.12] bg-[#0b0c0e]">
+            {/* Clipped inner layer for scene blocks & bottom progress bar so -top-2 flags are never clipped */}
+            <div className="relative h-full w-full overflow-hidden rounded-[7px]">
+              {props.timeline.scenes.map((ts, idx) => {
+                const segStart = Math.max(ts.startSec, viewStartSec);
+                const segEnd = Math.min(ts.endSec, viewEndSec);
+                if (segEnd <= segStart) return null;
+                const leftPct = ((segStart - viewStartSec) / viewSpan) * 100;
+                const widthPct = Math.max(0.25, ((segEnd - segStart) / viewSpan) * 100);
+                const segWidthPx = (widthPct / 100) * trackWidthPx;
+                const isCurrent = ts.scene.id === props.activeTimedScene.scene.id;
+                const isEven = idx % 2 === 0;
+                const showFullLabel = segWidthPx >= 76;
+                const showShortId = !showFullLabel && segWidthPx >= 26;
+                const topAccent = isCurrent
+                  ? "bg-[#a8c7fa] h-[2.5px]"
+                  : `${SCENE_TOP_ACCENTS[idx % SCENE_TOP_ACCENTS.length]} h-[1.5px] opacity-75`;
+
+                return (
+                  <div
+                    key={ts.scene.id}
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                    className="pointer-events-none absolute top-0 bottom-0 px-[1.5px] py-[1px]"
+                  >
+                    <div
+                      className={`relative flex h-full w-full items-center overflow-hidden rounded-[3px] transition-colors ${
+                        showFullLabel ? "px-1.5" : "justify-center px-0.5"
+                      } ${
+                        isCurrent
+                          ? "bg-[#193b61]/90 ring-1 ring-inset ring-[#a8c7fa]/80"
+                          : isEven
+                            ? "bg-[#181c24] ring-1 ring-inset ring-white/[0.06]"
+                            : "bg-[#2c3342] ring-1 ring-inset ring-white/[0.11]"
+                      }`}
+                    >
+                      <span className={`absolute top-0 right-0 left-0 ${topAccent}`} />
+                      {showFullLabel && (
+                        <span
+                          className={`truncate font-mono text-[10px] ${
+                            isCurrent ? "font-semibold text-[#e8f0fe]" : "font-medium text-[#d2d7e0]"
+                          }`}
+                        >
+                          {ts.scene.title ? `${ts.scene.id} ${ts.scene.title}` : ts.scene.id}
+                        </span>
+                      )}
+                      {showShortId && (
+                        <span
+                          className={`font-mono text-[8.5px] tracking-tighter ${
+                            isCurrent ? "font-bold text-[#e8f0fe]" : "text-[#c4cad4]"
+                          }`}
+                        >
+                          {ts.scene.id}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Bottom sleek progress bar so played scenes keep sharp segment borders */}
+              {fillWidthPct > 0 && (
+                <div
+                  style={{ width: `${fillWidthPct}%` }}
+                  className="pointer-events-none absolute bottom-0 left-0 z-[2] h-[3px] bg-gradient-to-r from-[#4285f4] via-[#9b72cb] to-[#a8c7fa]"
+                />
+              )}
+            </div>
 
             {/* Clustered 3-color review flag pins */}
             {noteClusters.map((cluster) => {
@@ -980,6 +1025,20 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
               )}
             </div>
           )}
+
+          {/* Cross-lane vertical scene cut markers across audio lanes */}
+          {audioLanesExpanded &&
+            props.timeline.scenes.slice(1).map((ts) => {
+              if (ts.startSec <= viewStartSec + 0.001 || ts.startSec >= viewEndSec - 0.001) return null;
+              const cutPct = ((ts.startSec - viewStartSec) / viewSpan) * 100;
+              return (
+                <div
+                  key={`cut-${ts.scene.id}`}
+                  style={{ left: `${cutPct}%` }}
+                  className="pointer-events-none absolute top-[46px] bottom-0 z-[5] w-px bg-white/[0.14]"
+                />
+              );
+            })}
 
           {/* Unified Full-Height Playhead Cursor across Ruler + Video + Audio Lanes */}
           {playheadVisible && (

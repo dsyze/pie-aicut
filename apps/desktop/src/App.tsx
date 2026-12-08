@@ -252,7 +252,9 @@ const ROUTE_KINDS: Array<Route["kind"]> = ["attack", "retreat", "dashed", "railw
 
 function loadReviewPanelWidth(): number {
   try {
-    const raw = Number(localStorage.getItem(REVIEW_PANEL_WIDTH_KEY));
+    const str = localStorage.getItem(REVIEW_PANEL_WIDTH_KEY);
+    if (str === null || str.trim() === "") return 352;
+    const raw = Number(str);
     if (Number.isFinite(raw) && raw >= 280 && raw <= 480) return Math.round(raw);
   } catch {
     // ignore
@@ -262,7 +264,9 @@ function loadReviewPanelWidth(): number {
 
 function loadMasterVolume(): number {
   try {
-    const raw = Number(localStorage.getItem(MASTER_VOLUME_KEY));
+    const str = localStorage.getItem(MASTER_VOLUME_KEY);
+    if (str === null || str.trim() === "") return 1;
+    const raw = Number(str);
     if (Number.isFinite(raw) && raw >= 0 && raw <= 1) return raw;
   } catch {
     // ignore
