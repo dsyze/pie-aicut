@@ -43,6 +43,7 @@ function resolveImageUrl(file: string, urlResolver: VideoUrlResolver): string {
 
 export class ImageLayerManager {
   private images = new Map<string, { img: HTMLImageElement; url: string }>();
+  private failedIds = new Set<string>();
 
   async preload(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
     if (typeof Image === "undefined") return;
@@ -54,6 +55,9 @@ export class ImageLayerManager {
     for (const id of this.images.keys()) {
       if (!activeIds.has(id)) this.images.delete(id);
     }
+    for (const id of this.failedIds) {
+      if (!activeIds.has(id)) this.failedIds.delete(id);
+    }
     if (clips.length === 0) return;
 
     await Promise.all(
@@ -63,6 +67,7 @@ export class ImageLayerManager {
             const url = resolveImageUrl(ic.file, urlResolver);
             const existing = this.images.get(ic.id);
             if (existing && existing.url === url && existing.img.complete && existing.img.naturalWidth > 0) {
+              this.failedIds.delete(ic.id);
               resolve();
               return;
             }
@@ -75,6 +80,10 @@ export class ImageLayerManager {
               if (typeof window !== "undefined") window.clearTimeout(timer);
               if (ok && img.naturalWidth > 0) {
                 this.images.set(ic.id, { img, url });
+                this.failedIds.delete(ic.id);
+              } else {
+                this.images.delete(ic.id);
+                this.failedIds.add(ic.id);
               }
               resolve();
             };
@@ -123,6 +132,7 @@ export class ImageLayerManager {
     const entry = this.images.get(clip.id);
     const img = entry?.img;
     const ready = Boolean(img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0);
+    const isMissing = !ready && this.failedIds.has(clip.id);
 
     drawFramedMediaSource(
       ctx,
@@ -148,6 +158,26 @@ export class ImageLayerManager {
         theme,
       },
       (lx, ly, lw, lh, scale) => {
+        if (isMissing) {
+          ctx.fillStyle = "#1d1314";
+          ctx.fillRect(lx, ly, lw, lh);
+          ctx.strokeStyle = "rgba(242, 139, 130, 0.55)";
+          ctx.lineWidth = Math.max(1.5, 2 * scale);
+          ctx.strokeRect(lx + 1, ly + 1, Math.max(0, lw - 2), Math.max(0, lh - 2));
+          ctx.font = `700 ${Math.round(13 * scale)}px monospace`;
+          ctx.fillStyle = "#f28b82";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(`MISSING IMAGE · ${clip.file}`, lx + 16 * scale, ly + 16 * scale, lw - 32 * scale);
+          ctx.font = `600 ${Math.round(18 * scale)}px ${SANS_FONT}`;
+          ctx.fillStyle = "#f6d6d3";
+          ctx.fillText("图片素材文件缺失", lx + 16 * scale, ly + 46 * scale, lw - 32 * scale);
+          ctx.font = `500 ${Math.round(13 * scale)}px ${SANS_FONT}`;
+          ctx.fillStyle = "#d9a6a1";
+          ctx.fillText("文件不存在或无法读取", lx + 16 * scale, ly + 78 * scale, lw - 32 * scale);
+          return;
+        }
+
         ctx.fillStyle = "#141923";
         ctx.fillRect(lx, ly, lw, lh);
         const grad = ctx.createLinearGradient(lx, ly, lx + lw, ly + lh);
@@ -181,5 +211,6 @@ export class ImageLayerManager {
 
   dispose(): void {
     this.images.clear();
+    this.failedIds.clear();
   }
 }

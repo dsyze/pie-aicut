@@ -1,6 +1,7 @@
+use crate::assets::{pie_home_dir, resolve_asset_uri_to_disk_path_in};
 use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Serialize)]
@@ -15,6 +16,161 @@ pub struct LoadedProjectBundle {
 pub struct WorkspaceSyncPaths {
     pub project_path: String,
     pub notes_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaFileCheckItem {
+    pub raw: String,
+    pub resolved_path: Option<String>,
+    pub exists: bool,
+}
+
+pub fn check_media_files_exist_in(base: &Path, paths: Vec<String>) -> Vec<MediaFileCheckItem> {
+    paths
+        .into_iter()
+        .map(|raw| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return MediaFileCheckItem {
+                    raw,
+                    resolved_path: None,
+                    exists: false,
+                };
+            }
+            if trimmed.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("asset://")) {
+                if let Some(disk_path) = resolve_asset_uri_to_disk_path_in(base, trimmed) {
+                    let exists = disk_path.is_file();
+                    return MediaFileCheckItem {
+                        raw,
+                        resolved_path: Some(disk_path.to_string_lossy().to_string()),
+                        exists,
+                    };
+                }
+                return MediaFileCheckItem {
+                    raw,
+                    resolved_path: None,
+                    exists: false,
+                };
+            }
+            let resolved = trimmed.to_string();
+            let exists = PathBuf::from(&resolved).is_file();
+            MediaFileCheckItem {
+                raw,
+                resolved_path: Some(resolved),
+                exists,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn check_media_files_exist(paths: Vec<String>) -> Vec<MediaFileCheckItem> {
+    check_media_files_exist_in(&pie_home_dir(), paths)
+}
+
+#[tauri::command]
+pub async fn pick_media_file(
+    initial_dir: Option<String>,
+    kind: Option<String>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || pick_media_file_blocking(initial_dir, kind))
+        .await
+        .map_err(|e| format!("打开文件选择器失败: {e}"))?
+}
+
+fn pick_media_file_blocking(
+    initial_dir: Option<String>,
+    kind: Option<String>,
+) -> Result<Option<String>, String> {
+    let resolved_init_dir = initial_dir.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let p = PathBuf::from(trimmed);
+        if p.is_dir() {
+            Some(p.to_string_lossy().to_string())
+        } else {
+            p.parent()
+                .filter(|parent| parent.is_dir())
+                .map(|parent| parent.to_string_lossy().to_string())
+        }
+    });
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let filter = match kind.as_deref() {
+            Some("video") => {
+                "视频文件 (*.mp4;*.mov;*.mkv;*.webm;*.avi)|*.mp4;*.mov;*.mkv;*.webm;*.avi|所有文件 (*.*)|*.*"
+            }
+            Some("audio") => {
+                "音频文件 (*.wav;*.mp3;*.m4a;*.ogg;*.flac;*.aac)|*.wav;*.mp3;*.m4a;*.ogg;*.flac;*.aac|所有文件 (*.*)|*.*"
+            }
+            Some("image") => {
+                "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif|所有文件 (*.*)|*.*"
+            }
+            _ => "所有文件 (*.*)|*.*",
+        };
+        let init_escaped = resolved_init_dir.unwrap_or_default().replace('\'', "''");
+        let filter_escaped = filter.replace('\'', "''");
+        let script = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Windows.Forms; \
+             $dlg = New-Object System.Windows.Forms.OpenFileDialog; \
+             $dlg.Title = '选择替换素材文件'; \
+             $dlg.Filter = '{filter_escaped}'; \
+             if ('{init_escaped}' -and (Test-Path -LiteralPath '{init_escaped}' -PathType Container)) {{ $dlg.InitialDirectory = '{init_escaped}' }}; \
+             if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($dlg.FileName) }}"
+        );
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("启动文件选择器失败: {e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(chosen));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (resolved_init_dir, kind);
+        let out = std::process::Command::new("osascript")
+            .args(["-e", "POSIX path of (choose file with prompt \"选择替换素材文件\")"])
+            .output()
+            .map_err(|e| format!("启动文件选择器失败: {e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(chosen));
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (resolved_init_dir, kind);
+        let out = std::process::Command::new("zenity")
+            .args(["--file-selection", "--title=选择替换素材文件"])
+            .output()
+            .map_err(|e| format!("启动文件选择器失败: {e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(chosen))
+    }
 }
 
 #[tauri::command]
@@ -132,5 +288,47 @@ mod tests {
         let mtime = get_file_mtime(existing.to_string_lossy().to_string()).unwrap();
         let _ = fs::remove_file(&existing);
         assert!(mtime > 0);
+    }
+
+    #[test]
+    fn checks_media_files_and_asset_uris_existence() {
+        let base = std::env::temp_dir().join(format!(
+            "mappie-media-check-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let local_asset_dir = base.join("assets").join("local").join("demo-voice");
+        fs::create_dir_all(&local_asset_dir).unwrap();
+
+        let existing_file = base.join("clip.mp4");
+        fs::write(&existing_file, b"mp4").unwrap();
+        let asset_file = local_asset_dir.join("line1.wav");
+        fs::write(&asset_file, b"riff").unwrap();
+        let missing_file = base.join("missing.wav");
+
+        let res = check_media_files_exist_in(
+            &base,
+            vec![
+                existing_file.to_string_lossy().to_string(),
+                missing_file.to_string_lossy().to_string(),
+                "asset://local/demo-voice/line1.wav".to_string(),
+                "asset://local/not-installed".to_string(),
+                "".to_string(),
+            ],
+        );
+
+        assert_eq!(res.len(), 5);
+        assert!(res[0].exists);
+        assert!(!res[1].exists);
+        assert!(res[2].exists);
+        assert_eq!(
+            res[2].resolved_path.as_deref(),
+            Some(asset_file.to_string_lossy().as_ref())
+        );
+        assert!(!res[3].exists);
+        assert_eq!(res[3].resolved_path, None);
+        assert!(!res[4].exists);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

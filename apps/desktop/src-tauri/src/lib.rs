@@ -303,6 +303,8 @@ pub fn run() {
             project_io::read_text_file,
             project_io::write_text_file,
             project_io::get_file_mtime,
+            project_io::check_media_files_exist,
+            project_io::pick_media_file,
             project_io::resolve_workspace_review_paths,
             project_io::load_xinhai_sample,
             agent_bridge::get_bridge_info,

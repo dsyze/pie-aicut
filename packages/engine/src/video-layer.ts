@@ -73,6 +73,7 @@ export class VideoLayerManager {
     { video: HTMLVideoElement; url: string; lastClipId?: string; pendingNotify?: () => void }
   >();
   private clipPoolKey = new Map<string, string>();
+  private failedPoolKeys = new Set<string>();
   private onFrameReady: (() => void) | null = null;
 
   private clearPendingNotify(entry: { video: HTMLVideoElement; pendingNotify?: () => void }): void {
@@ -94,19 +95,23 @@ export class VideoLayerManager {
   async preload(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
     if (typeof document === "undefined") return;
     const nextClipMap = new Map<string, string>();
-    const requiredPool = new Map<string, string>();
+    const requiredPool = new Map<string, { url: string; fallbackUrl?: string }>();
     for (const s of project.scenes) {
       // Pool HTMLVideoElements per unique URL slot within a scene so 60 sequential
       // talking-head jump cuts referencing the same 30-min MP4/proxy share ONE decoder!
       const urlCountInScene = new Map<string, number>();
       for (const vc of s.videoClips ?? []) {
         const url = resolveMediaUrl(vc.proxyFile || vc.file, urlResolver);
+        const fallbackUrl =
+          vc.proxyFile && vc.proxyFile !== vc.file
+            ? resolveMediaUrl(vc.file, urlResolver)
+            : undefined;
         const slot = urlCountInScene.get(url) ?? 0;
         urlCountInScene.set(url, slot + 1);
         const poolKey = `${url}#${slot}`;
         nextClipMap.set(vc.id, poolKey);
         if (!requiredPool.has(poolKey)) {
-          requiredPool.set(poolKey, url);
+          requiredPool.set(poolKey, { url, fallbackUrl });
         }
       }
     }
@@ -118,67 +123,86 @@ export class VideoLayerManager {
         this.mediaPool.delete(poolKey);
       }
     }
+    for (const key of this.failedPoolKeys) {
+      if (!requiredPool.has(key)) this.failedPoolKeys.delete(key);
+    }
     if (requiredPool.size === 0) return;
 
+    const loadVideoSrc = (poolKey: string, targetUrl: string) =>
+      new Promise<boolean>((resolve) => {
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        video.crossOrigin = "anonymous";
+
+        let settled = false;
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          video.removeEventListener("loadeddata", onLoaded);
+          video.removeEventListener("canplay", onLoaded);
+          video.removeEventListener("error", onError);
+        };
+        const onLoaded = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          this.mediaPool.set(poolKey, { video, url: targetUrl });
+          this.failedPoolKeys.delete(poolKey);
+          resolve(true);
+        };
+        const onError = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          teardownVideoElement(video);
+          resolve(false);
+        };
+        const timer = window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (video.readyState >= 2 && video.videoWidth > 0) {
+            this.mediaPool.set(poolKey, { video, url: targetUrl });
+            this.failedPoolKeys.delete(poolKey);
+            resolve(true);
+          } else {
+            teardownVideoElement(video);
+            resolve(false);
+          }
+        }, 8000);
+
+        video.addEventListener("loadeddata", onLoaded);
+        video.addEventListener("canplay", onLoaded);
+        video.addEventListener("error", onError);
+        video.src = targetUrl;
+      });
+
     await Promise.all(
-      Array.from(requiredPool.entries()).map(
-        ([poolKey, url]) =>
-          new Promise<void>((resolve) => {
-            const existing = this.mediaPool.get(poolKey);
-            if (existing && existing.url === url && existing.video.error == null && existing.video.readyState >= 2) {
-              resolve();
-              return;
-            }
-            if (existing) {
-              teardownVideoElement(existing.video);
-              this.mediaPool.delete(poolKey);
-            }
+      Array.from(requiredPool.entries()).map(async ([poolKey, spec]) => {
+        const existing = this.mediaPool.get(poolKey);
+        if (
+          existing &&
+          (existing.url === spec.url || existing.url === spec.fallbackUrl) &&
+          existing.video.error == null &&
+          existing.video.readyState >= 2
+        ) {
+          this.failedPoolKeys.delete(poolKey);
+          return;
+        }
+        if (existing) {
+          teardownVideoElement(existing.video);
+          this.mediaPool.delete(poolKey);
+        }
 
-            const video = document.createElement("video");
-            video.muted = true;
-            video.playsInline = true;
-            video.preload = "auto";
-            video.crossOrigin = "anonymous";
-
-            let settled = false;
-            const cleanup = () => {
-              window.clearTimeout(timer);
-              video.removeEventListener("loadeddata", onLoaded);
-              video.removeEventListener("canplay", onLoaded);
-              video.removeEventListener("error", onError);
-            };
-            const onLoaded = () => {
-              if (settled) return;
-              settled = true;
-              cleanup();
-              this.mediaPool.set(poolKey, { video, url });
-              resolve();
-            };
-            const onError = () => {
-              if (settled) return;
-              settled = true;
-              cleanup();
-              teardownVideoElement(video);
-              resolve();
-            };
-            const timer = window.setTimeout(() => {
-              if (settled) return;
-              settled = true;
-              cleanup();
-              if (video.readyState >= 2 && video.videoWidth > 0) {
-                this.mediaPool.set(poolKey, { video, url });
-              } else {
-                teardownVideoElement(video);
-              }
-              resolve();
-            }, 8000);
-
-            video.addEventListener("loadeddata", onLoaded);
-            video.addEventListener("canplay", onLoaded);
-            video.addEventListener("error", onError);
-            video.src = url;
-          }),
-      ),
+        let ok = await loadVideoSrc(poolKey, spec.url);
+        if (!ok && spec.fallbackUrl && spec.fallbackUrl !== spec.url) {
+          ok = await loadVideoSrc(poolKey, spec.fallbackUrl);
+        }
+        if (!ok) {
+          this.failedPoolKeys.add(poolKey);
+        }
+      }),
     );
   }
 
@@ -359,9 +383,11 @@ export class VideoLayerManager {
 
     if (pose.opacity <= 0.01) return null;
 
+    const poolKey = this.clipPoolKey.get(clip.id);
     const entry = this.getEntryForClip(clip.id);
     const video = entry?.video;
     const ready = Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
+    const isMissing = !ready && Boolean(poolKey && this.failedPoolKeys.has(poolKey));
     if (ready && video && entry) {
       const targetSec = clampVideoTargetSec(video, mediaTimeSec);
       if (video.paused && !video.seeking && Math.abs(video.currentTime - targetSec) > 0.04) {
@@ -406,6 +432,29 @@ export class VideoLayerManager {
         theme,
       },
       (lx, ly, lw, lh, scale) => {
+        if (isMissing) {
+          ctx.fillStyle = "#1d1314";
+          ctx.fillRect(lx, ly, lw, lh);
+          ctx.strokeStyle = "rgba(242, 139, 130, 0.55)";
+          ctx.lineWidth = Math.max(1.5, 2 * scale);
+          ctx.strokeRect(lx + 1, ly + 1, Math.max(0, lw - 2), Math.max(0, lh - 2));
+
+          ctx.font = `700 ${Math.round(13 * scale)}px monospace`;
+          ctx.fillStyle = "#f28b82";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(`MISSING VIDEO · ${clip.file}`, lx + 16 * scale, ly + 16 * scale, lw - 32 * scale);
+
+          ctx.font = `600 ${Math.round(18 * scale)}px ${SANS_FONT}`;
+          ctx.fillStyle = "#f6d6d3";
+          ctx.fillText("视频素材文件缺失", lx + 16 * scale, ly + 46 * scale, lw - 32 * scale);
+
+          ctx.font = `500 ${Math.round(13 * scale)}px ${SANS_FONT}`;
+          ctx.fillStyle = "#d9a6a1";
+          ctx.fillText("文件不存在或无法读取，请检查路径或重新定位", lx + 16 * scale, ly + 78 * scale, lw - 32 * scale);
+          return;
+        }
+
         ctx.fillStyle = "#101824";
         ctx.fillRect(lx, ly, lw, lh);
         const grad = ctx.createLinearGradient(lx, ly, lx + lw, ly + lh);
@@ -465,5 +514,6 @@ export class VideoLayerManager {
     }
     this.mediaPool.clear();
     this.clipPoolKey.clear();
+    this.failedPoolKeys.clear();
   }
 }

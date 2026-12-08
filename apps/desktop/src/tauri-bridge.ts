@@ -339,6 +339,28 @@ export async function getFileMtime(path: string): Promise<number> {
   return invoke<number>("get_file_mtime", { path });
 }
 
+export interface MediaFileCheckItemDto {
+  raw: string;
+  resolvedPath?: string | null;
+  exists: boolean;
+}
+
+export async function checkMediaFilesExist(paths: string[]): Promise<MediaFileCheckItemDto[]> {
+  if (!isTauriRuntime() || paths.length === 0) return [];
+  return invoke<MediaFileCheckItemDto[]>("check_media_files_exist", { paths });
+}
+
+export async function pickMediaFile(
+  initialDir?: string | null,
+  kind?: "video" | "audio" | "image" | string | null,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_media_file", {
+    initialDir: initialDir ?? null,
+    kind: kind ?? null,
+  });
+}
+
 export async function resolveWorkspaceReviewPaths(projectId: string): Promise<WorkspaceSyncPaths | null> {
   if (!isTauriRuntime()) return null;
   return invoke<WorkspaceSyncPaths>("resolve_workspace_review_paths", { projectId });

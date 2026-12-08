@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
 import {
   encodePcmToWavBase64,
   MapPieEngine,
@@ -41,6 +42,7 @@ import { FloatingToolbar } from "./components/FloatingToolbar";
 import { HubNoticeBanner } from "./components/HubNoticeBanner";
 import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
+import { MissingAssetsModal } from "./components/MissingAssetsModal";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
 import { ProjectHub } from "./components/ProjectHub";
 import { PluginsHub } from "./components/PluginsHub";
@@ -65,6 +67,12 @@ import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-pr
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
 import { notifyLocalAiChanged } from "./editor/local-ai";
 import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
+import {
+  buildMissingAssetsAiPrompt,
+  detectMissingProjectAssets,
+  replaceProjectAssetPath,
+  type MissingAssetEntry,
+} from "./editor/missing-assets";
 import {
   collectEnvironmentIssues,
   formatEnvironmentResolvedSummary,
@@ -168,6 +176,7 @@ import {
 } from "./editor/types";
 import {
   cancelExportSession,
+  checkMediaFilesExist,
   detectAudioSilences,
   detectHostPlatform,
   ensureVideoProxy,
@@ -193,6 +202,7 @@ import {
   mediaIndexVisual,
   mediaSynthesizeVoice,
   mixAudioAndMux,
+  pickMediaFile,
   pluginsListInstalled,
   pluginsRuntimeStatus,
   postExportFrame,
@@ -202,6 +212,7 @@ import {
   recorderBarOpen,
   resolveWorkspaceReviewPaths,
   respondToBridgeRequest,
+  revealInExplorer,
   signalExportFinish,
   startExportSession,
   transcribeMedia,
@@ -695,6 +706,14 @@ export default function App() {
   renderBackendRef.current = renderBackend;
   const [agentToast, setAgentToast] = useState<string | null>(null);
   const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
+  const [missingAssets, setMissingAssets] = useState<MissingAssetEntry[]>([]);
+  const [missingAssetsChecking, setMissingAssetsChecking] = useState(false);
+  const [missingAssetsModalOpen, setMissingAssetsModalOpen] = useState(false);
+  const [missingAssetsCollapsed, setMissingAssetsCollapsed] = useState(false);
+  const [copiedMissingPrompt, setCopiedMissingPrompt] = useState(false);
+  const mediaBaseUrlRef = useRef("");
+  const missingCheckSeqRef = useRef(0);
+  const prevMissingKeysRef = useRef<Set<string>>(new Set());
   const exportJobsRef = useRef<Map<string, ExportJobRecord>>(new Map());
   const latestExportJobIdRef = useRef<string | null>(null);
   const activeExportRef = useRef<{
@@ -852,6 +871,110 @@ export default function App() {
     [],
   );
 
+  const runMissingAssetsCheck = useCallback(
+    async (
+      targetProject: MappieProject,
+      projectFilePath?: string,
+      mediaBaseUrl = "",
+    ) => {
+      const seq = ++missingCheckSeqRef.current;
+      setMissingAssetsChecking(true);
+      try {
+        const nextMissing = await detectMissingProjectAssets(targetProject, {
+          projectFilePath,
+          mediaBaseUrl,
+          isTauri: isTauriRuntime(),
+          resolveAssetUrl: resolveAssetStoreUrl,
+          checkDiskFiles: isTauriRuntime() ? checkMediaFilesExist : undefined,
+        });
+        if (seq !== missingCheckSeqRef.current) return;
+        const nextKeys = new Set(nextMissing.map((item) => item.key));
+        const hasNewKey = nextMissing.some((item) => !prevMissingKeysRef.current.has(item.key));
+        prevMissingKeysRef.current = nextKeys;
+        setMissingAssets(nextMissing);
+        if (nextMissing.length === 0 || hasNewKey) {
+          setMissingAssetsCollapsed(false);
+        }
+      } catch {
+        // Ignore check errors cleanly without interrupting playback
+      } finally {
+        if (seq === missingCheckSeqRef.current) {
+          setMissingAssetsChecking(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const handleRecheckMissingAssets = useCallback(async () => {
+    const curProj = historyRef.current.present;
+    const filePath = syncPathsRef.current?.projectPath;
+    const base = mediaBaseUrlRef.current;
+    const resolver = buildProjectMediaResolver(filePath, base);
+    if (engineRef.current) {
+      await engineRef.current.preloadProjectMedia(curProj, resolver);
+      engineRef.current.renderAt(currentTimeRef.current);
+    }
+    audioPreviewRef.current?.prepareProject(curProj, resolver, true);
+    sharedSfxPlayer.setExternalUrlResolver(resolver);
+    sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(curProj));
+    await runMissingAssetsCheck(curProj, filePath, base);
+  }, [buildProjectMediaResolver, runMissingAssetsCheck]);
+
+  const handleRelinkMissingAsset = useCallback(
+    async (item: MissingAssetEntry) => {
+      const candidatePath =
+        item.resolvedPath ||
+        (item.checkMode === "disk" && !item.rawPath.startsWith("asset://")
+          ? item.checkTarget
+          : undefined) ||
+        syncPathsRef.current?.projectPath;
+      const filterKind =
+        item.kind === "video"
+          ? "video"
+          : item.kind === "voice" || item.kind === "bgm" || item.kind === "sfx"
+            ? "audio"
+            : "image";
+      const chosen = await pickMediaFile(candidatePath, filterKind);
+      if (!chosen) return;
+      const nextProject = replaceProjectAssetPath(
+        historyRef.current.present,
+        item.rawPath,
+        chosen,
+      );
+      if (nextProject === historyRef.current.present) return;
+      commitProject(nextProject);
+      const filePath = syncPathsRef.current?.projectPath;
+      const resolver = buildProjectMediaResolver(filePath, mediaBaseUrlRef.current);
+      if (engineRef.current) {
+        await engineRef.current.preloadProjectMedia(nextProject, resolver);
+        await engineRef.current.prepareVideosForTime(currentTimeRef.current);
+        engineRef.current.renderAt(currentTimeRef.current);
+      }
+      audioPreviewRef.current?.prepareProject(nextProject, resolver, true);
+      sharedSfxPlayer.setExternalUrlResolver(resolver);
+      sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(nextProject));
+      setHotReloadStatus(`已重新定位资产：${chosen}`);
+      await runMissingAssetsCheck(nextProject, filePath, mediaBaseUrlRef.current);
+    },
+    [buildProjectMediaResolver, commitProject, runMissingAssetsCheck],
+  );
+
+  const handleCopyMissingPrompt = useCallback(async () => {
+    const prompt = buildMissingAssetsAiPrompt(
+      historyRef.current.present,
+      missingAssets,
+      syncPathsRef.current?.projectPath,
+    );
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedMissingPrompt(true);
+      window.setTimeout(() => setCopiedMissingPrompt(false), 2600);
+    } catch {
+      setAgentToast("无法写入剪贴板，请手动复制文件路径");
+    }
+  }, [missingAssets]);
+
   const applyProjectToEngine = useCallback(
     async (
       nextProject: MappieProject,
@@ -990,6 +1113,12 @@ export default function App() {
         );
       }
       setReady(true);
+      mediaBaseUrlRef.current = mediaBaseUrl;
+      void runMissingAssetsCheck(
+        nextProject,
+        syncPathsRef.current?.projectPath ?? opts?.filePath,
+        mediaBaseUrl,
+      );
 
       // Auto-fetch any missing official downloadable assets referenced by this project
       // (e.g. official BGM tracks `bgm-km-*`, Xinhai voice pack, Cycles 8K basemap) in the background,
@@ -1042,6 +1171,9 @@ export default function App() {
                     mediaBaseUrl,
                     { recordRecent: false, filePath: opts?.filePath, skipAutoInstall: true },
                   );
+                } else {
+                  await engineRef.current?.preloadProjectMedia(historyRef.current.present, resolver);
+                  engineRef.current?.renderAt(currentTimeRef.current);
                 }
                 setHotReloadStatus(
                   missing.length === 1
@@ -1051,12 +1183,20 @@ export default function App() {
               }
             } catch {
               // Offline graceful fallback; user can install manually in Assets Hub
+            } finally {
+              if (historyRef.current.present.meta.id === projectId) {
+                void runMissingAssetsCheck(
+                  historyRef.current.present,
+                  syncPathsRef.current?.projectPath ?? opts?.filePath,
+                  mediaBaseUrl,
+                );
+              }
             }
           })();
         }
       }
     },
-    [buildProjectMediaResolver],
+    [buildProjectMediaResolver, runMissingAssetsCheck],
   );
 
   const openSampleTemplate = useCallback(
@@ -2536,6 +2676,18 @@ export default function App() {
     refreshEnvironment,
   ]);
 
+  useEffect(() => {
+    if (view !== "studio" || !ready) return;
+    const handle = window.setTimeout(() => {
+      void runMissingAssetsCheck(
+        project,
+        syncPathsRef.current?.projectPath,
+        mediaBaseUrlRef.current,
+      );
+    }, 500);
+    return () => window.clearTimeout(handle);
+  }, [project, ready, runMissingAssetsCheck, view]);
+
   // Global keyboard shortcuts (guarded against inputs/textareas)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -3618,6 +3770,43 @@ export default function App() {
               {agentToast}
             </div>
           )}
+
+          {ready && missingAssets.length > 0 && (
+            <div
+              data-testid="preview-missing-assets-pill"
+              className="absolute top-3.5 right-4 z-30 flex items-center gap-1 rounded-full border border-[#fdd663]/40 bg-[#2b220d]/95 text-xs text-[#fdd663] shadow-lg backdrop-blur"
+            >
+              <button
+                type="button"
+                onClick={() => setMissingAssetsModalOpen(true)}
+                title={
+                  missingAssetsCollapsed
+                    ? `缺失 ${missingAssets.length} 个工程资产，点击查看并定位`
+                    : "点击查看缺失资产列表并重新定位"
+                }
+                className="inline-flex items-center gap-1.5 py-1.5 pl-3 pr-2 font-medium transition hover:text-[#ffe699]"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {missingAssetsCollapsed ? (
+                  <span className="font-mono font-semibold">{missingAssets.length}</span>
+                ) : (
+                  <span>缺失 {missingAssets.length} 个资产</span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMissingAssetsCollapsed((v) => !v)}
+                aria-label={missingAssetsCollapsed ? "展开缺失资产提示" : "收起缺失资产提示"}
+                className="rounded-full p-1 pr-2 text-[#fdd663]/75 transition hover:text-[#ffe699]"
+              >
+                <ChevronRight
+                  className={`h-3.5 w-3.5 transition-transform ${
+                    missingAssetsCollapsed ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            </div>
+          )}
         </main>
 
         {workspaceMode === "review" && (
@@ -3857,6 +4046,32 @@ export default function App() {
       )}
 
       <DownloadManagerPopover />
+
+      <MissingAssetsModal
+        open={missingAssetsModalOpen}
+        projectTitle={project.meta.title}
+        projectFilePath={syncPathsRef.current?.projectPath}
+        missing={missingAssets}
+        checking={missingAssetsChecking}
+        inDesktop={isTauriRuntime()}
+        onClose={() => setMissingAssetsModalOpen(false)}
+        onRecheck={() => void handleRecheckMissingAssets()}
+        onRelink={handleRelinkMissingAsset}
+        onRevealParent={(p) => {
+          void revealInExplorer(p).then((ok) => {
+            if (!ok) setAgentToast(`目录不存在: ${p}`);
+          });
+        }}
+        onOpenAssetsHub={() => {
+          setMissingAssetsModalOpen(false);
+          setPlaying(false);
+          viewRef.current = "hub";
+          setView("hub");
+          setHubTab("assets");
+        }}
+        onCopyAiPrompt={() => void handleCopyMissingPrompt()}
+        copiedAiPrompt={copiedMissingPrompt}
+      />
 
       <RecorderDock
         open={recorderOpen}
