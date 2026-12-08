@@ -3,6 +3,10 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  FileAudio,
   FolderOpen,
   Globe,
   HardDriveUpload,
@@ -21,8 +25,9 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import { useDownloadManagerState } from "../editor/download-manager";
+import { formatBytes, useDownloadManagerState } from "../editor/download-manager";
 import type { HubPreferences } from "../editor/hub-client";
+import { matchesLocalAiCards } from "../editor/local-ai";
 import {
   installPluginFromCatalogItem,
   isValidNonZeroSha256,
@@ -47,8 +52,7 @@ import {
   type PluginRegistryConfig,
 } from "../tauri-bridge";
 import { DownloadActionButton } from "./DownloadCenter";
-import { LocalAiPluginPanel } from "./LocalAiPluginPanel";
-import { matchesLocalAiCards } from "../editor/local-ai";
+import { LocalAiDetailBody, useLocalAiPluginState } from "./LocalAiPluginPanel";
 
 interface PluginsHubProps {
   hubPrefs: HubPreferences;
@@ -58,11 +62,16 @@ interface PluginsHubProps {
   onEnvironmentChanged?: () => void;
 }
 
+type ActivePluginDetail =
+  | { type: "vision" }
+  | { type: "whisper" }
+  | { type: "external"; pluginId: string };
+
 const KIND_TABS: Array<{ id: "all" | PluginKind; label: [string, string] }> = [
-  { id: "all", label: ["全部类型", "All Kinds"] },
+  { id: "all", label: ["全部类型", "All"] },
   { id: "recorder", label: ["采集录制", "Recorder"] },
   { id: "asr", label: ["语音识别", "ASR"] },
-  { id: "vision", label: ["视觉增强", "Vision"] },
+  { id: "vision", label: ["视觉理解", "Vision"] },
   { id: "codec", label: ["编解码", "Codec"] },
   { id: "integration", label: ["生态集成", "Integration"] },
 ];
@@ -75,10 +84,40 @@ const PERM_LABELS: Record<string, [string, string]> = {
   input_monitoring: ["键鼠监听", "Input Monitoring"],
 };
 
-function formatBytesShort(bytes?: number | null): string | null {
-  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+const CAPABILITY_LABELS: Record<string, [string, string]> = {
+  "screen-capture-cursorless": ["无光标 4K 录屏", "Cursorless 4K Capture"],
+  "camera-independent-track": ["独立摄像头轨", "Dedicated Camera Track"],
+  "audio-split-mic-system": ["麦 / 系统音分轨", "Split Mic & System Audio"],
+  "telemetry-cursor-shape": ["光标形态追踪", "Cursor Shape Telemetry"],
+  "telemetry-hotkeys": ["快捷键打点", "Hotkey Captions"],
+  "crash-safe-mkv-remux": ["防崩溃无损拆封", "Crash-Safe Remux"],
+};
+
+const KIND_LABELS: Record<PluginKind, [string, string]> = {
+  recorder: ["采集录制", "Recorder"],
+  asr: ["语音识别", "ASR"],
+  vision: ["视觉理解", "Vision"],
+  codec: ["编解码", "Codec"],
+  integration: ["生态集成", "Integration"],
+};
+
+function shortPresetLabel(id: string): string {
+  switch (id) {
+    case "qwen2.5-vl-7b-q8":
+      return "Qwen2.5-VL 7B Q8";
+    case "qwen2.5-vl-7b-q4":
+      return "Qwen2.5-VL 7B Q4";
+    case "qwen2.5-vl-3b-q4":
+      return "Qwen2.5-VL 3B Q4";
+    case "whisper-large-v3-turbo-q5":
+      return "Large-v3 Turbo";
+    case "whisper-medium-q5":
+      return "Whisper Medium";
+    case "whisper-small-q5":
+      return "Whisper Small";
+    default:
+      return id;
+  }
 }
 
 export function PluginsHub({
@@ -90,6 +129,8 @@ export function PluginsHub({
 }: PluginsHubProps) {
   const { locale, t } = useI18n();
   const { tasks } = useDownloadManagerState();
+  const localAi = useLocalAiPluginState(hubRuntime, onEnvironmentChanged);
+
   const [items, setItems] = useState<PluginCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
@@ -99,12 +140,6 @@ export function PluginsHub({
   const [statusFilter, setStatusFilter] = useState<"all" | "installed" | "updatable">("all");
   const [kindFilter, setKindFilter] = useState<"all" | PluginKind>("all");
   const [query, setQuery] = useState("");
-  const [localAiSummary, setLocalAiSummary] = useState({
-    total: 2,
-    installed: 0,
-    visionInstalled: false,
-    whisperInstalled: false,
-  });
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   // Offline archive import modal
@@ -112,14 +147,15 @@ export function PluginsHub({
   const [importPath, setImportPath] = useState("");
   const [importing, setImporting] = useState(false);
 
-  // Custom registries modal
+  // Custom registries drawer
   const [registriesOpen, setRegistriesOpen] = useState(false);
   const [registries, setRegistries] = useState<PluginRegistryConfig[]>([]);
   const [newRegName, setNewRegName] = useState("");
   const [newRegUrl, setNewRegUrl] = useState("");
 
-  // Diagnostics / Detail modal
-  const [detailPluginId, setDetailPluginId] = useState<string | null>(null);
+  // Unified Plugin Detail Modal
+  const [activeDetail, setActiveDetail] = useState<ActivePluginDetail | null>(null);
+  const [diagOpen, setDiagOpen] = useState(false);
   const [healthProbe, setHealthProbe] = useState<Record<string, unknown> | null>(null);
   const [probingHealth, setProbingHealth] = useState(false);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
@@ -170,6 +206,16 @@ export function PluginsHub({
     });
   }, [refresh]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (importOpen) setImportOpen(false);
+      else if (activeDetail) setActiveDetail(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeDetail, importOpen]);
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter((item) => {
@@ -177,14 +223,20 @@ export function PluginsHub({
       if (statusFilter === "updatable" && !(item.installed && item.hasUpdate)) return false;
       if (kindFilter !== "all" && item.kind !== kindFilter) return false;
       if (q) {
+        const capLabels = item.capabilities.map((c) => {
+          const pair = CAPABILITY_LABELS[c];
+          return pair ? `${pair[0]} ${pair[1]}` : c;
+        });
         const haystack = [
           item.pluginId,
           item.name,
           item.nameEn,
           item.nameZh,
           item.summary,
+          item.description,
           item.author,
           ...item.capabilities,
+          ...capLabels,
         ]
           .join(" ")
           .toLowerCase();
@@ -194,15 +246,52 @@ export function PluginsHub({
     });
   }, [items, kindFilter, query, statusFilter]);
 
+  const localMatch = useMemo(() => matchesLocalAiCards(kindFilter, query), [kindFilter, query]);
+  const showVisionCard =
+    localMatch.showVision &&
+    (statusFilter === "all" || (statusFilter === "installed" && localAi.visionInstalled));
+  const showWhisperCard =
+    localMatch.showWhisper &&
+    (statusFilter === "all" || (statusFilter === "installed" && localAi.whisperInstalled));
+
   const detailItem = useMemo(
-    () => (detailPluginId ? items.find((i) => i.pluginId === detailPluginId) ?? null : null),
-    [detailPluginId, items],
+    () =>
+      activeDetail?.type === "external"
+        ? items.find((i) => i.pluginId === activeDetail.pluginId) ?? null
+        : null,
+    [activeDetail, items],
   );
 
   const updatableCount = useMemo(
     () => items.filter((i) => i.installed && i.hasUpdate).length,
     [items],
   );
+  const totalCount = items.length + 2;
+  const installedCount =
+    items.filter((i) => i.installed).length +
+    (localAi.visionInstalled ? 1 : 0) +
+    (localAi.whisperInstalled ? 1 : 0);
+
+  const probeHealthFor = async (pluginId: string) => {
+    setProbingHealth(true);
+    try {
+      const res = await pluginsIpcCall(pluginId, "GET", "/api/health");
+      setHealthProbe(res);
+    } catch {
+      setHealthProbe(null);
+    } finally {
+      setProbingHealth(false);
+    }
+  };
+
+  const openExternalDetail = (item: PluginCatalogItem) => {
+    setActiveDetail({ type: "external", pluginId: item.pluginId });
+    setDiagOpen(false);
+    setHealthProbe(null);
+    if (item.runtime?.running) {
+      void probeHealthFor(item.pluginId);
+    }
+  };
 
   const handleInstallOrUpdate = async (item: PluginCatalogItem) => {
     if (item.trustLevel === "community") {
@@ -227,6 +316,9 @@ export function PluginsHub({
       await pluginsStart(item.pluginId);
       showToast("ok", t(`${item.name} 伴侣进程已启动`, `${item.name} started`));
       await refresh();
+      if (activeDetail?.type === "external" && activeDetail.pluginId === item.pluginId) {
+        void probeHealthFor(item.pluginId);
+      }
     } catch (err) {
       showToast("err", err instanceof Error ? err.message : String(err));
     } finally {
@@ -239,6 +331,7 @@ export function PluginsHub({
     try {
       await pluginsStop(item.pluginId);
       showToast("ok", t(`${item.name} 已安全停止`, `${item.name} stopped`));
+      setHealthProbe(null);
       await refresh();
     } catch (err) {
       showToast("err", err instanceof Error ? err.message : String(err));
@@ -262,7 +355,9 @@ export function PluginsHub({
     try {
       await pluginsUninstall(item.pluginId);
       showToast("ok", t(`已卸载 ${item.name}`, `Uninstalled ${item.name}`));
-      if (detailPluginId === item.pluginId) setDetailPluginId(null);
+      if (activeDetail?.type === "external" && activeDetail.pluginId === item.pluginId) {
+        setActiveDetail(null);
+      }
       await refresh();
     } catch (err) {
       showToast("err", err instanceof Error ? err.message : String(err));
@@ -333,34 +428,80 @@ export function PluginsHub({
     await refresh();
   };
 
-  const openDetail = async (item: PluginCatalogItem) => {
-    setDetailPluginId(item.pluginId);
-    setHealthProbe(null);
-    if (item.runtime?.running) {
-      setProbingHealth(true);
-      try {
-        const res = await pluginsIpcCall(item.pluginId, "GET", "/api/health");
-        setHealthProbe(res);
-      } catch {
-        setHealthProbe(null);
-      } finally {
-        setProbingHealth(false);
-      }
+  const activeVlmModel = localAi.status?.vlmModels.find((m) => m.installed && m.active)
+    ?? localAi.status?.vlmModels.find((m) => m.installed);
+  const visionStatusPill = (() => {
+    if (localAi.visionActiveDownloads > 0) {
+      return {
+        label: t("下载中", "Downloading"),
+        cls: "border-[#a8c7fa]/35 bg-[#172336] text-[#a8c7fa]",
+      };
     }
-  };
+    if (localAi.status?.vlmRunning) {
+      return {
+        label: t("运行中", "Running"),
+        cls: "border-[#a8c7fa]/35 bg-[#172336] text-[#a8c7fa]",
+      };
+    }
+    if (localAi.visionReady) {
+      return {
+        label: t("已就绪", "Ready"),
+        cls: "border-white/[0.1] bg-[#131314] text-[#c4c7c5]",
+      };
+    }
+    if (localAi.visionInstalled) {
+      return {
+        label: t("待补全", "Incomplete"),
+        cls: "border-[#fdd663]/35 bg-[#2b220d] text-[#fdd663]",
+      };
+    }
+    return {
+      label: t("待配置", "Setup"),
+      cls: "border-white/[0.08] bg-[#131314] text-[#9aa0a6]",
+    };
+  })();
+
+  const whisperStatusPill = (() => {
+    if (localAi.whisperActiveDownloads > 0) {
+      return {
+        label: t("下载中", "Downloading"),
+        cls: "border-[#a8c7fa]/35 bg-[#172336] text-[#a8c7fa]",
+      };
+    }
+    if (localAi.whisperReady) {
+      return {
+        label: t("已就绪", "Ready"),
+        cls: "border-white/[0.1] bg-[#131314] text-[#c4c7c5]",
+      };
+    }
+    if (localAi.whisperInstalled) {
+      const missingEngine = !localAi.status?.whisperRuntimeAvailable;
+      return {
+        label: missingEngine ? t("缺引擎", "No Engine") : t("待下模型", "No Model"),
+        cls: "border-[#fdd663]/35 bg-[#2b220d] text-[#fdd663]",
+      };
+    }
+    return {
+      label: t("待配置", "Setup"),
+      cls: "border-white/[0.08] bg-[#131314] text-[#9aa0a6]",
+    };
+  })();
+
+  const visibleCardCount =
+    (showVisionCard ? 1 : 0) + (showWhisperCard ? 1 : 0) + filteredItems.length;
 
   return (
     <div
       data-testid="plugins-hub"
       className="flex flex-1 flex-col overflow-y-auto bg-[#131314] px-6 py-8 text-[#e3e3e3]"
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+        {/* Clean Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-2xl font-semibold tracking-tight text-[#e3e3e3]">
-                {t("插件市场与扩展", "Plugins Hub")}
+                {t("插件中心", "Plugins Hub")}
               </h1>
               {offline ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#fdd663]/35 bg-[#2b220d] px-2.5 py-0.5 text-[11px] font-medium text-[#fdd663]">
@@ -376,22 +517,11 @@ export function PluginsHub({
                 </span>
               )}
             </div>
-            <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#9aa0a6]">
-              <span>
-                {t(
-                  "按需下载原生伴侣进程与重型运行时（不膨胀主包），全量强校验 SHA-256，进程崩溃与权限隔离在",
-                  "On-demand native companions & runtimes verified by SHA-256, stored under",
-                )}
-              </span>
-              <button
-                type="button"
-                onClick={() => void revealInExplorer(rootDir)}
-                title={t("在文件管理器中打开插件目录", "Reveal plugins folder")}
-                className="inline-flex items-center gap-1 rounded bg-[#1e1f20] px-2 py-0.5 font-mono text-[11px] text-[#c4c7c5] hover:bg-[#282a2c] hover:text-white"
-              >
-                <FolderOpen className="h-3 w-3" />
-                {rootDir}
-              </button>
+            <p className="mt-1 text-xs text-[#9aa0a6]">
+              {t(
+                "按需安装扩展能力与本地 AI 模型，点击任意卡片可查看详情、配置模型与管理存储。",
+                "Install companion tools and local AI models on demand. Click any card for details and configuration.",
+              )}
             </p>
           </div>
 
@@ -419,7 +549,10 @@ export function PluginsHub({
             <button
               type="button"
               data-testid="btn-plugin-refresh"
-              onClick={() => void refresh()}
+              onClick={() => {
+                void refresh();
+                void localAi.refreshStatus();
+              }}
               disabled={loading}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#1e1f20] px-3.5 py-1.5 text-xs font-medium text-[#e3e3e3] transition hover:border-white/[0.2] hover:bg-[#282a2c] disabled:opacity-60"
             >
@@ -429,43 +562,43 @@ export function PluginsHub({
           </div>
         </div>
 
-        {toast && (
-          <div
-            className={`fixed right-6 bottom-6 z-50 max-w-md rounded-2xl border px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
-              toast.kind === "ok"
-                ? "border-white/[0.14] bg-[#1b2220]/95 text-[#d7ece0]"
-                : "border-[#f28b82]/45 bg-[#311817]/95 text-[#f6d6d3]"
-            }`}
-          >
-            {toast.text}
-          </div>
-        )}
-
         {/* Custom Registries Drawer */}
         {registriesOpen && (
           <div className="rounded-2xl border border-white/[0.1] bg-[#1b1c1e] p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-white">
-                  {t("插件索引源管理", "Plugin Registries")}
+                  {t("插件索引源与安装目录", "Plugin Registries & Storage")}
                 </h2>
-                <p className="text-[11px] text-[#9aa0a6] mt-0.5">
+                <p className="mt-0.5 text-[11px] text-[#9aa0a6]">
                   {t(
                     "默认优先使用 Pie AICut 官方源（自动镜像择优），断网或未配置时自动降级到 GitHub 静态索引。",
                     "Pie AICut Official is primary with static GitHub registry fallback.",
                   )}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setRegistriesOpen(false)}
-                className="rounded-full p-1 text-[#9aa0a6] hover:bg-white/[0.08] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {isTauriRuntime() && (
+                  <button
+                    type="button"
+                    onClick={() => void revealInExplorer(rootDir)}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#131314] px-3 py-1 text-[11px] text-[#c4c7c5] hover:text-white"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    {t("打开插件目录", "Open Folder")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRegistriesOpen(false)}
+                  className="rounded-full p-1 text-[#9aa0a6] hover:bg-white/[0.08] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="rounded-xl border border-white/[0.07] bg-[#131314] px-3.5 py-2.5 text-xs flex items-center justify-between">
+            <div className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#131314] px-3.5 py-2.5 text-xs">
               <div className="min-w-0">
                 <div className="font-medium text-[#e3e3e3]">{t("官方静态兜底索引", "Official Static Fallback")}</div>
                 <div className="truncate font-mono text-[10px] text-[#8e918f]">
@@ -539,29 +672,24 @@ export function PluginsHub({
         )}
 
         {/* Filters */}
-        {(() => {
-          const totalPluginCount = items.length + localAiSummary.total;
-          const installedPluginCount =
-            items.filter((i) => i.installed).length + localAiSummary.installed;
-          return (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#1b1c1e] p-1 text-xs">
               {(
                 [
-                  ["all", t(`全部 (${totalPluginCount})`, `All (${totalPluginCount})`)],
-                  ["installed", t(`已安装 (${installedPluginCount})`, `Installed (${installedPluginCount})`)],
-                  ["updatable", t(`可更新 (${updatableCount})`, `Updates (${updatableCount})`)],
+                  ["all", `${t("全部", "All")} (${totalCount})`],
+                  ["installed", `${t("已安装", "Installed")} (${installedCount})`],
+                  ["updatable", `${t("可更新", "Updates")} (${updatableCount})`],
                 ] as const
-              ).map(([id, label]) => (
+              ).map(([tab, label]) => (
                 <button
-                  key={id}
+                  key={tab}
                   type="button"
-                  onClick={() => setStatusFilter(id)}
+                  onClick={() => setStatusFilter(tab)}
                   className={`rounded-full px-3 py-1 text-xs transition ${
-                    statusFilter === id
+                    statusFilter === tab
                       ? "bg-[#a8c7fa] font-semibold text-[#062e6f]"
-                      : "text-[#c4c7c5] hover:text-white"
+                      : "text-[#9aa0a6] hover:text-white"
                   }`}
                 >
                   {label}
@@ -597,267 +725,306 @@ export function PluginsHub({
             />
           </div>
         </div>
-          );
-        })()}
 
-        <LocalAiPluginPanel
-          statusFilter={statusFilter}
-          kindFilter={kindFilter}
-          query={query}
-          hubRuntime={hubRuntime}
-          onEnvironmentChanged={onEnvironmentChanged}
-          onSummaryChange={setLocalAiSummary}
-        />
+        {/* Unified 3-Column Compact Thumbnail Grid */}
+        {loading && items.length === 0 && !showVisionCard && !showWhisperCard ? (
+          <div className="rounded-2xl border border-white/[0.07] bg-[#1b1c1e] p-10 text-center text-xs text-[#9aa0a6]">
+            {t("正在同步插件目录...", "Loading plugin catalog...")}
+          </div>
+        ) : visibleCardCount === 0 ? (
+          <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#1b1c1e]/60 p-10 text-center space-y-2">
+            <Puzzle className="mx-auto h-7 w-7 text-[#5f6368]" />
+            <div className="text-sm font-medium text-[#c4c7c5]">
+              {offline
+                ? t("离线模式下暂无匹配的已安装插件", "No matching locally installed plugins in offline mode")
+                : t("暂无匹配的插件", "No plugins match the current filter")}
+            </div>
+            <p className="text-xs text-[#8e918f]">
+              {t(
+                "你可以通过「导入离线包」安装本地 .zip 或 .tar.gz 插件压缩包。",
+                "You can install a local .zip or .tar.gz plugin archive via Import Archive.",
+              )}
+            </p>
+          </div>
+        ) : (
+          <div
+            data-testid="plugins-compact-grid"
+            className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            {/* Compact Card 1: Built-in Local Vision */}
+            {showVisionCard && (
+              <div
+                role="button"
+                tabIndex={0}
+                data-testid="local-ai-vision-card"
+                onClick={() => setActiveDetail({ type: "vision" })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActiveDetail({ type: "vision" });
+                  }
+                }}
+                className="group flex min-h-[168px] cursor-pointer flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#1b1c1e] p-4 transition hover:border-white/[0.18] hover:bg-[#1f2023]"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#172336] text-[#a8c7fa] ring-1 ring-[#a8c7fa]/20">
+                        <Eye className="h-4.5 w-4.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-[#f1f3f4]">
+                          {t("本地视觉理解", "Local Vision")}
+                        </h3>
+                        <div className="truncate text-[11px] text-[#8e918f]">
+                          {t("内置 · Qwen2.5-VL", "Built-in · Qwen2.5-VL")}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${visionStatusPill.cls}`}
+                    >
+                      {visionStatusPill.label}
+                    </span>
+                  </div>
 
-        {/* Plugin Cards */}
-        {(() => {
-          const localMatch = matchesLocalAiCards(kindFilter, query);
-          const localVisible =
-            (localMatch.showVision &&
-              (statusFilter === "all" || (statusFilter === "installed" && localAiSummary.visionInstalled))) ||
-            (localMatch.showWhisper &&
-              (statusFilter === "all" || (statusFilter === "installed" && localAiSummary.whisperInstalled)));
-          if (loading && items.length === 0) {
-            return localVisible ? null : (
-              <div className="rounded-2xl border border-white/[0.07] bg-[#1b1c1e] p-10 text-center text-xs text-[#9aa0a6]">
-                {t("正在同步插件目录...", "Loading plugin catalog...")}
-              </div>
-            );
-          }
-          if (filteredItems.length === 0) {
-            return localVisible ? null : (
-              <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#1b1c1e]/60 p-10 text-center space-y-2">
-                <Puzzle className="mx-auto h-7 w-7 text-[#5f6368]" />
-                <div className="text-sm font-medium text-[#c4c7c5]">
-                  {offline
-                    ? t("离线模式下暂无已安装的插件", "No locally installed plugins in offline mode")
-                    : t("暂无匹配的插件", "No plugins match the current filter")}
+                  <p className="line-clamp-2 text-xs leading-relaxed text-[#9aa0a6]">
+                    {t(
+                      "识别长口播无声屏幕演示、低头翻稿 NG 与画面 OCR，按需秒启并闲置卸载内存。",
+                      "Detects silent demos, NG retakes, and on-screen OCR. Lazy-loads GPU memory only while scanning.",
+                    )}
+                  </p>
                 </div>
-                <p className="text-xs text-[#8e918f]">
-                  {t(
-                    "你可以通过「导入离线包」安装本地 .zip 或 .tar.gz 插件压缩包。",
-                    "You can install a local .zip or .tar.gz plugin archive via Import Archive.",
-                  )}
-                </p>
+
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                  <span className="truncate text-[11px] text-[#8e918f]">
+                    {activeVlmModel
+                      ? `${shortPresetLabel(activeVlmModel.id)} · ${formatBytes(localAi.visionInstalledBytes)}`
+                      : `${t("推荐", "Rec")}: ${shortPresetLabel(localAi.recommendedVlmId)}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveDetail({ type: "vision" });
+                    }}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                      localAi.visionReady
+                        ? "border border-white/[0.12] bg-[#24262a] text-[#e3e3e3] hover:bg-[#2e3137]"
+                        : "bg-[#a8c7fa] font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
+                    }`}
+                  >
+                    {localAi.visionReady ? t("管理", "Manage") : t("去配置", "Configure")}
+                  </button>
+                </div>
               </div>
-            );
-          }
-          return (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            )}
+
+            {/* Compact Card 2: Built-in Native Whisper */}
+            {showWhisperCard && (
+              <div
+                role="button"
+                tabIndex={0}
+                data-testid="local-ai-whisper-card"
+                onClick={() => setActiveDetail({ type: "whisper" })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActiveDetail({ type: "whisper" });
+                  }
+                }}
+                className="group flex min-h-[168px] cursor-pointer flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#1b1c1e] p-4 transition hover:border-white/[0.18] hover:bg-[#1f2023]"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-[#d7dae0] ring-1 ring-white/[0.1]">
+                        <FileAudio className="h-4.5 w-4.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-[#f1f3f4]">
+                          {t("本地语音转写", "Speech-to-Text")}
+                        </h3>
+                        <div className="truncate text-[11px] text-[#8e918f]">
+                          {t("内置 · whisper.cpp", "Built-in · whisper.cpp")}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${whisperStatusPill.cls}`}
+                    >
+                      {whisperStatusPill.label}
+                    </span>
+                  </div>
+
+                  <p className="line-clamp-2 text-xs leading-relaxed text-[#9aa0a6]">
+                    {t(
+                      "免 Python 原生词级时间戳转写，中英文口播秒出文字稿并辅助精准去 NG。",
+                      "Zero-Python native speech recognition with word timestamps for fast talking-head cuts.",
+                    )}
+                  </p>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                  <span className="truncate text-[11px] text-[#8e918f]">
+                    {localAi.whisperInstalledBytes > 0
+                      ? `${t("已装权重", "Models")} · ${formatBytes(localAi.whisperInstalledBytes)}`
+                      : t("免 Python · 词级时间戳", "Zero Python · Timestamps")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveDetail({ type: "whisper" });
+                    }}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                      localAi.whisperReady
+                        ? "border border-white/[0.12] bg-[#24262a] text-[#e3e3e3] hover:bg-[#2e3137]"
+                        : "bg-[#a8c7fa] font-semibold text-[#062e6f] hover:bg-[#c2d9fc]"
+                    }`}
+                  >
+                    {localAi.whisperReady
+                      ? t("管理", "Manage")
+                      : localAi.whisperInstalled && !localAi.status?.whisperRuntimeAvailable
+                        ? t("补全引擎", "Get Engine")
+                        : t("去配置", "Configure")}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Compact Cards 3+: External Plugins */}
             {filteredItems.map((item) => {
               const dlTask = tasks.find((tk) => tk.key === `plugin:${item.pluginId}`) ?? null;
               const isRunning = Boolean(item.runtime?.running);
-              const sizeStr = formatBytesShort(item.artifact?.sizeBytes);
-              const perms = item.artifact?.requiredPermissions ?? [];
               const shaValid = item.artifact ? isValidNonZeroSha256(item.artifact.sha256) : false;
-              const busy = busyPluginId === item.pluginId;
+              const kindPair = KIND_LABELS[item.kind] ?? ["扩展", "Plugin"];
+              const verText = item.installedVersion || item.latestVersion;
+
+              const extStatus = item.installed
+                ? item.hasUpdate
+                  ? {
+                      label: t("有更新", "Update"),
+                      cls: "border-[#a8c7fa]/35 bg-[#172336] text-[#a8c7fa]",
+                    }
+                  : isRunning
+                    ? {
+                        label: t("运行中", "Active"),
+                        cls: "border-[#a8c7fa]/35 bg-[#172336] text-[#a8c7fa]",
+                      }
+                    : {
+                        label: t("已安装", "Installed"),
+                        cls: "border-white/[0.1] bg-[#131314] text-[#c4c7c5]",
+                      }
+                : {
+                    label: t("未安装", "Available"),
+                    cls: "border-white/[0.08] bg-[#131314] text-[#9aa0a6]",
+                  };
 
               return (
                 <div
                   key={item.pluginId}
+                  role="button"
+                  tabIndex={0}
                   data-testid={`plugin-card-${item.pluginId}`}
-                  className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#1b1c1e] p-5 transition hover:border-white/[0.16]"
+                  onClick={() => openExternalDetail(item)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openExternalDetail(item);
+                    }
+                  }}
+                  className="group flex min-h-[168px] cursor-pointer flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#1b1c1e] p-4 transition hover:border-white/[0.18] hover:bg-[#1f2023]"
                 >
-                  <div className="space-y-3">
-                    {/* Top Meta Row */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#172336] text-[#a8c7fa] ring-1 ring-[#a8c7fa]/20">
-                          {item.kind === "recorder" ? <Video className="h-5 w-5" /> : <Puzzle className="h-5 w-5" />}
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#172336] text-[#a8c7fa] ring-1 ring-[#a8c7fa]/20">
+                          {item.kind === "recorder" ? <Video className="h-4.5 w-4.5" /> : <Puzzle className="h-4.5 w-4.5" />}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <h3 className="truncate text-sm font-semibold text-[#f1f3f4]">{item.name}</h3>
+                          <div className="flex items-center gap-1.5">
+                            <h3 className="truncate text-sm font-semibold text-[#f1f3f4]">
+                              {item.name}
+                            </h3>
                             <TrustBadge trust={item.trustLevel} />
-                            {isRunning && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#1e1f20] px-2 py-0.5 font-mono text-[10px] font-medium text-[#c4c7c5]">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#a8c7fa]" />
-                                :{item.runtime?.port}
-                              </span>
-                            )}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#8e918f]">
-                            <span>{item.pluginId}</span>
-                            <span>·</span>
-                            <span>{item.license}</span>
-                            {sizeStr && (
-                              <>
-                                <span>·</span>
-                                <span>{sizeStr}</span>
-                              </>
-                            )}
+                          <div className="truncate text-[11px] text-[#8e918f]">
+                            {t(kindPair[0], kindPair[1])}
+                            {verText ? ` · v${verText}` : ""}
                           </div>
                         </div>
                       </div>
-
-                      <div className="flex shrink-0 flex-col items-end gap-1">
-                        {item.installed ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#131314] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#c4c7c5]">
-                            <CheckCircle2 className="h-3 w-3 text-[#9aa0a6]" />v{item.installedVersion}
-                          </span>
-                        ) : item.latestVersion ? (
-                          <span className="rounded-full border border-white/[0.1] bg-[#131314] px-2.5 py-0.5 font-mono text-[10px] text-[#c4c7c5]">
-                            v{item.latestVersion}
-                          </span>
-                        ) : (
-                          <span className="rounded-full border border-white/[0.08] bg-[#131314] px-2.5 py-0.5 text-[10px] text-[#8e918f]">
-                            {t("待发版", "Pending Release")}
-                          </span>
-                        )}
-                        {item.installed && item.hasUpdate && item.latestVersion && (
-                          <span className="font-mono text-[10px] text-[#a8c7fa]">
-                            → v{item.latestVersion}
-                          </span>
-                        )}
-                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${extStatus.cls}`}
+                      >
+                        {extStatus.label}
+                      </span>
                     </div>
 
-                    <p className="text-xs leading-relaxed text-[#b4b7bc]">{item.summary || item.description}</p>
-
-                    {/* Capabilities */}
-                    {item.capabilities.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {item.capabilities.slice(0, 5).map((cap) => (
-                          <span
-                            key={cap}
-                            className="rounded-md border border-white/[0.06] bg-[#131314] px-2 py-0.5 font-mono text-[10px] text-[#9aa0a6]"
-                          >
-                            {cap}
-                          </span>
-                        ))}
-                        {item.capabilities.length > 5 && (
-                          <span className="rounded-md bg-[#131314] px-2 py-0.5 font-mono text-[10px] text-[#8e918f]">
-                            +{item.capabilities.length - 5}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Required OS Permissions */}
-                    {perms.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#9aa0a6]">
-                        <Lock className="h-3 w-3 text-[#fdd663]" />
-                        <span>{t("需系统授权：", "Permissions:")}</span>
-                        {perms.map((p) => {
-                          const pair = PERM_LABELS[p];
-                          return (
-                            <span key={p} className="rounded bg-[#2b220d]/80 px-1.5 py-0.5 text-[#f7e7b4]">
-                              {pair ? t(pair[0], pair[1]) : p}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {!item.compatible && (
-                      <div className="flex items-center gap-1.5 rounded-xl border border-[#fdd663]/30 bg-[#2b220d]/70 px-3 py-1.5 text-[11px] text-[#f7e7b4]">
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        <span>
-                          {item.minAppVersion
-                            ? t(
-                                `需要 Pie AICut v${item.minAppVersion} 或更高版本（当前 v${hubRuntime.version}）`,
-                                `Requires Pie AICut v${item.minAppVersion}+ (current v${hubRuntime.version})`,
-                              )
-                            : t("暂不兼容当前客户端版本", "Incompatible with current app version")}
-                        </span>
-                      </div>
-                    )}
+                    <p className="line-clamp-2 text-xs leading-relaxed text-[#9aa0a6]">
+                      {item.summary || item.description}
+                    </p>
                   </div>
 
-                  {/* Bottom Actions */}
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                    <span className="truncate text-[11px] text-[#8e918f]">
+                      {!item.compatible
+                        ? t(`需 v${item.minAppVersion ?? "?"}+`, `Requires v${item.minAppVersion ?? "?"}+`)
+                        : item.installed && item.hasUpdate && item.latestVersion
+                          ? `v${item.installedVersion} → v${item.latestVersion}`
+                          : t("点击查看详情", "Click for details")}
+                    </span>
+
+                    <div
+                      className="shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {!item.installed ? (
                         item.artifact && item.latestVersion ? (
                           <DownloadActionButton
                             variant="pill"
                             testId={`btn-install-plugin-${item.pluginId}`}
                             task={dlTask}
-                            idleLabel={
-                              shaValid
-                                ? t(`安装 v${item.latestVersion}`, `Install v${item.latestVersion}`)
-                                : t("暂无可用校验包", "No Verified Build")
-                            }
+                            idleLabel={shaValid ? t("安装", "Install") : t("暂无安装包", "Unavailable")}
                             disabled={!item.compatible || !shaValid || offline}
                             onStart={() => handleInstallOrUpdate(item)}
                           />
                         ) : (
-                          <span className="text-[11px] text-[#8e918f]">
-                            {t("当前平台暂无构建产物（可手动导入离线包）", "No remote build for this OS")}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openExternalDetail(item)}
+                            className="rounded-full border border-white/[0.12] bg-[#24262a] px-3 py-1 text-[11px] font-medium text-[#e3e3e3] hover:bg-[#2e3137]"
+                          >
+                            {t("查看", "Details")}
+                          </button>
                         )
-                      ) : (
-                        <>
-                          {item.pluginId === "pie-recorder" && onOpenRecorder && (
-                            <button
-                              type="button"
-                              data-testid="btn-open-recorder-from-plugin"
-                              onClick={onOpenRecorder}
-                              className="inline-flex items-center gap-1 rounded-full bg-[#a8c7fa] px-3 py-1 text-[11px] font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
-                            >
-                              <Video className="h-3 w-3" />
-                              {t("打开录制浮条", "Open Recorder")}
-                            </button>
-                          )}
-                          {isTauriRuntime() && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void (isRunning ? handleStop(item) : handleStart(item))}
-                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-70 ${
-                                isRunning
-                                  ? "border border-[#f28b82]/40 bg-[#311817]/80 text-[#f28b82] hover:bg-[#3e1e1c]"
-                                  : "border border-white/[0.14] bg-[#202226] text-[#e3e3e3] hover:bg-[#2a2d33]"
-                              }`}
-                            >
-                              {busy ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : isRunning ? (
-                                <Square className="h-3 w-3" />
-                              ) : (
-                                <Play className="h-3 w-3" />
-                              )}
-                              {busy
-                                ? isRunning
-                                  ? t("停止中...", "Stopping...")
-                                  : t("启动中...", "Starting...")
-                                : isRunning
-                                  ? t("停止进程", "Stop")
-                                  : t("启动服务", "Start")}
-                            </button>
-                          )}
-                          {item.hasUpdate && item.artifact && item.latestVersion && (
-                            <DownloadActionButton
-                              variant="pill"
-                              testId={`btn-update-plugin-${item.pluginId}`}
-                              task={dlTask}
-                              idleLabel={t(`更新至 v${item.latestVersion}`, `Update v${item.latestVersion}`)}
-                              disabled={!item.compatible || !shaValid || offline}
-                              onStart={() => handleInstallOrUpdate(item)}
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void openDetail(item)}
-                        className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#131314] px-2.5 py-1 text-[11px] text-[#c4c7c5] transition hover:border-white/[0.2] hover:text-white"
-                      >
-                        <Activity className="h-3 w-3" />
-                        {t("详情与诊断", "Details")}
-                      </button>
-                      {item.installed && isTauriRuntime() && (
+                      ) : item.pluginId === "pie-recorder" && onOpenRecorder ? (
                         <button
                           type="button"
-                          disabled={busy}
-                          onClick={() => void handleUninstall(item)}
-                          title={t("卸载插件", "Uninstall")}
-                          className="rounded-full border border-white/[0.08] bg-[#131314] p-1.5 text-[#9aa0a6] transition hover:border-[#f28b82]/40 hover:text-[#f28b82]"
+                          data-testid="btn-open-recorder-from-plugin"
+                          onClick={onOpenRecorder}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#a8c7fa] px-3 py-1 text-[11px] font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Video className="h-3 w-3" />
+                          {t("打开录制器", "Open Recorder")}
+                        </button>
+                      ) : item.hasUpdate && item.artifact && item.latestVersion ? (
+                        <DownloadActionButton
+                          variant="pill"
+                          testId={`btn-update-plugin-${item.pluginId}`}
+                          task={dlTask}
+                          idleLabel={t("更新", "Update")}
+                          disabled={!item.compatible || !shaValid || offline}
+                          onStart={() => handleInstallOrUpdate(item)}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openExternalDetail(item)}
+                          className="rounded-full border border-white/[0.12] bg-[#24262a] px-3 py-1 text-[11px] font-medium text-[#e3e3e3] hover:bg-[#2e3137]"
+                        >
+                          {t("管理", "Manage")}
                         </button>
                       )}
                     </div>
@@ -866,14 +1033,17 @@ export function PluginsHub({
               );
             })}
           </div>
-          );
-        })()}
+        )}
       </div>
 
       {/* Offline Archive Import Modal */}
       {importOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setImportOpen(false)}
+        >
           <form
+            onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleImportSubmit(e)}
             className="w-full max-w-lg rounded-3xl border border-white/[0.12] bg-[#1a1b1d] p-6 space-y-4 shadow-2xl"
           >
@@ -926,76 +1096,379 @@ export function PluginsHub({
         </div>
       )}
 
-      {/* Plugin Details & Diagnostics Modal */}
-      {detailItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-white/[0.12] bg-[#1a1b1d] p-6 space-y-4 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-semibold text-white">{detailItem.name}</h3>
-                  <TrustBadge trust={detailItem.trustLevel} />
-                </div>
-                <div className="mt-1 font-mono text-xs text-[#8e918f]">
-                  {detailItem.pluginId} · {detailItem.author} · {detailItem.license}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailPluginId(null)}
-                className="rounded-full p-1 text-[#9aa0a6] hover:bg-white/[0.08] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      {/* Unified Plugin Detail Modal */}
+      {activeDetail && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setActiveDetail(null)}
+        >
+          <div
+            data-testid="plugin-detail-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/[0.12] bg-[#1a1b1d] shadow-2xl"
+          >
+            {/* Modal Header for Vision / Whisper */}
+            {(activeDetail.type === "vision" || activeDetail.type === "whisper") && (
+              <>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] px-6 py-4">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#172336] text-[#a8c7fa]">
+                      {activeDetail.type === "vision" ? (
+                        <Eye className="h-5 w-5" />
+                      ) : (
+                        <FileAudio className="h-5 w-5" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-white">
+                          {activeDetail.type === "vision"
+                            ? t("本地视觉内容理解（Qwen2.5-VL + llama.cpp）", "Local Vision Indexer (Qwen2.5-VL + llama.cpp)")
+                            : t("本地原生语音转写（whisper.cpp · 免 Python）", "Native Speech-to-Text (whisper.cpp)")}
+                        </h3>
+                        <span className="rounded-full border border-white/[0.1] bg-[#202226] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
+                          {t("内置插件", "Built-in")}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-[#9aa0a6]">
+                        {activeDetail.type === "vision"
+                          ? t(
+                              "识别长口播无声演示防误剪、低头翻稿 NG 与录屏 OCR；按需自动拉起推理，闲置自动卸载释放内存。",
+                              "Detects silent screen demos, NG retakes, and on-screen OCR. Auto-starts and unloads GPU memory when idle.",
+                            )
+                          : t(
+                              "一键拉取官方静态二进制与 GGML 量化权重，免装 Python 即可生成词级时间戳字幕。",
+                              "Downloads native whisper.cpp binaries and GGML models for word-level transcription without Python.",
+                            )}
+                      </p>
+                    </div>
+                  </div>
 
-            <p className="text-xs leading-relaxed text-[#c4c7c5]">{detailItem.description}</p>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {localAi.inDesktop && localAi.status?.storageDir && (
+                      <button
+                        type="button"
+                        onClick={() => void revealInExplorer(localAi.status!.storageDir)}
+                        className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#202226] px-2.5 py-1 text-[11px] text-[#c4c7c5] hover:text-white"
+                      >
+                        <FolderOpen className="h-3 w-3" />
+                        <span>
+                          {t("权重目录", "Models Dir")} ({formatBytes(localAi.status.diskUsageBytes)})
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void localAi.refreshStatus()}
+                      className="rounded-full border border-white/[0.1] bg-[#202226] p-1.5 text-[#c4c7c5] hover:text-white"
+                      title={t("刷新状态", "Refresh")}
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${localAi.loading ? "animate-spin" : ""}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveDetail(null)}
+                      className="rounded-full p-1.5 text-[#9aa0a6] hover:bg-white/[0.08] hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
 
-            {detailItem.releaseNotes && (
-              <div className="rounded-2xl border border-white/[0.08] bg-[#131314] p-3.5 text-xs space-y-1">
-                <div className="font-medium text-[#e3e3e3]">{t("版本说明", "Release Notes")}</div>
-                <div className="whitespace-pre-wrap text-[#9aa0a6]">{detailItem.releaseNotes}</div>
-              </div>
+                <div className="overflow-y-auto p-6">
+                  <LocalAiDetailBody
+                    kind={activeDetail.type}
+                    ctrl={localAi}
+                    onEnvironmentChanged={onEnvironmentChanged}
+                  />
+                </div>
+              </>
             )}
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#131314] p-3.5 text-xs space-y-1.5 font-mono">
-              <div className="text-[11px] font-sans font-medium text-[#e3e3e3]">
-                {t("安装与校验状态", "Installation & Integrity")}
-              </div>
-              <div className="text-[#9aa0a6]">
-                {t("状态：", "Status: ")}{detailItem.installed ? `Installed v${detailItem.installedVersion}` : "Not installed"}
-              </div>
-              {detailItem.localPath && (
-                <div className="truncate text-[#9aa0a6]">Path: {detailItem.localPath}</div>
-              )}
-              {detailItem.artifact?.sha256 && (
-                <div className="truncate text-[#9aa0a6]">SHA-256: {detailItem.artifact.sha256}</div>
-              )}
-              {detailItem.artifact?.preferredUrl && (
-                <div className="truncate text-[#9aa0a6]">URL: {detailItem.artifact.preferredUrl}</div>
-              )}
-            </div>
+            {/* Modal Header & Body for External Plugins */}
+            {activeDetail.type === "external" && detailItem && (() => {
+              const dlTask = tasks.find((tk) => tk.key === `plugin:${detailItem.pluginId}`) ?? null;
+              const isRunning = Boolean(detailItem.runtime?.running);
+              const busy = busyPluginId === detailItem.pluginId;
+              const shaValid = detailItem.artifact
+                ? isValidNonZeroSha256(detailItem.artifact.sha256)
+                : false;
+              const perms = detailItem.artifact?.requiredPermissions ?? [];
+              const verText = detailItem.installedVersion || detailItem.latestVersion;
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#131314] p-3.5 text-xs space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-[#e3e3e3]">
-                  {t("伴侣进程健康探活", "Companion Health Probe")}
-                </span>
-                <span className={detailItem.runtime?.running ? "text-[#81c995]" : "text-[#8e918f]"}>
-                  {detailItem.runtime?.running
-                    ? `Running (PID ${detailItem.runtime.pid} · :${detailItem.runtime.port})`
-                    : t("未运行", "Stopped")}
-                </span>
-              </div>
-              {probingHealth ? (
-                <div className="text-[#8e918f]">{t("正在探测 /api/health ...", "Probing /api/health...")}</div>
-              ) : healthProbe ? (
-                <pre className="max-h-48 overflow-auto rounded-xl bg-[#0f1012] p-2.5 font-mono text-[11px] text-[#a8dab5]">
-                  {JSON.stringify(healthProbe, null, 2)}
-                </pre>
-              ) : null}
-            </div>
+              return (
+                <>
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] px-6 py-4">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#172336] text-[#a8c7fa]">
+                        {detailItem.kind === "recorder" ? (
+                          <Video className="h-5 w-5" />
+                        ) : (
+                          <Puzzle className="h-5 w-5" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-semibold text-white">{detailItem.name}</h3>
+                          <TrustBadge trust={detailItem.trustLevel} />
+                          {verText && (
+                            <span className="rounded-full border border-white/[0.1] bg-[#131314] px-2 py-0.5 font-mono text-[10px] text-[#c4c7c5]">
+                              v{verText}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-[#9aa0a6]">
+                          {detailItem.summary || detailItem.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {!detailItem.installed ? (
+                        detailItem.artifact && detailItem.latestVersion ? (
+                          <DownloadActionButton
+                            variant="pill"
+                            task={dlTask}
+                            idleLabel={
+                              shaValid
+                                ? t(`安装 v${detailItem.latestVersion}`, `Install v${detailItem.latestVersion}`)
+                                : t("暂无可用安装包", "No Verified Build")
+                            }
+                            disabled={!detailItem.compatible || !shaValid || offline}
+                            onStart={() => handleInstallOrUpdate(detailItem)}
+                          />
+                        ) : null
+                      ) : (
+                        <>
+                          {detailItem.pluginId === "pie-recorder" && onOpenRecorder && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveDetail(null);
+                                onOpenRecorder();
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#a8c7fa] px-3.5 py-1.5 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
+                            >
+                              <Video className="h-3.5 w-3.5" />
+                              {t("打开录制器", "Open Recorder")}
+                            </button>
+                          )}
+                          {detailItem.hasUpdate && detailItem.artifact && detailItem.latestVersion && (
+                            <DownloadActionButton
+                              variant="pill"
+                              task={dlTask}
+                              idleLabel={t(`更新至 v${detailItem.latestVersion}`, `Update v${detailItem.latestVersion}`)}
+                              disabled={!detailItem.compatible || !shaValid || offline}
+                              onStart={() => handleInstallOrUpdate(detailItem)}
+                            />
+                          )}
+                          {detailItem.localPath && isTauriRuntime() && (
+                            <button
+                              type="button"
+                              onClick={() => void revealInExplorer(detailItem.localPath!)}
+                              title={t("打开安装目录", "Open Install Folder")}
+                              className="rounded-full border border-white/[0.1] bg-[#202226] p-1.5 text-[#c4c7c5] hover:text-white"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {isTauriRuntime() && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleUninstall(detailItem)}
+                              title={t("卸载插件", "Uninstall")}
+                              className="rounded-full border border-white/[0.1] bg-[#202226] p-1.5 text-[#9aa0a6] hover:border-[#f28b82]/40 hover:text-[#f28b82]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveDetail(null)}
+                        className="rounded-full p-1.5 text-[#9aa0a6] hover:bg-white/[0.08] hover:text-white"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="overflow-y-auto p-6 space-y-4">
+                    {!detailItem.compatible && (
+                      <div className="flex items-center gap-2 rounded-xl border border-[#fdd663]/30 bg-[#2b220d]/70 px-3.5 py-2.5 text-xs text-[#f7e7b4]">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>
+                          {detailItem.minAppVersion
+                            ? t(
+                                `需要 Pie AICut v${detailItem.minAppVersion} 或更高版本（当前 v${hubRuntime.version}）`,
+                                `Requires Pie AICut v${detailItem.minAppVersion}+ (current v${hubRuntime.version})`,
+                              )
+                            : t("暂不兼容当前客户端版本", "Incompatible with current app version")}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Detailed description */}
+                    {detailItem.description && detailItem.description !== detailItem.summary && (
+                      <p className="text-xs leading-relaxed text-[#c4c7c5]">{detailItem.description}</p>
+                    )}
+
+                    {/* Human-friendly capabilities */}
+                    {detailItem.capabilities.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-medium text-[#9aa0a6]">
+                          {t("核心能力", "Capabilities")}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {detailItem.capabilities.map((cap) => {
+                            const pair = CAPABILITY_LABELS[cap];
+                            return (
+                              <span
+                                key={cap}
+                                className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#131314] px-2.5 py-1 text-[11px] text-[#d7dae0]"
+                              >
+                                <CheckCircle2 className="h-3 w-3 text-[#a8c7fa]" />
+                                {pair ? t(pair[0], pair[1]) : cap}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Required OS permissions */}
+                    {perms.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.08] bg-[#131314] px-3.5 py-2.5 text-xs">
+                        <Lock className="h-3.5 w-3.5 text-[#fdd663]" />
+                        <span className="text-[#c4c7c5]">{t("需要系统权限：", "OS Permissions:")}</span>
+                        {perms.map((p) => {
+                          const pair = PERM_LABELS[p];
+                          return (
+                            <span
+                              key={p}
+                              className="rounded-full bg-[#2b220d] px-2.5 py-0.5 text-[11px] text-[#f7e7b4]"
+                            >
+                              {pair ? t(pair[0], pair[1]) : p}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {detailItem.releaseNotes && (
+                      <div className="rounded-2xl border border-white/[0.08] bg-[#131314] p-3.5 text-xs space-y-1">
+                        <div className="font-medium text-[#e3e3e3]">{t("版本说明", "Release Notes")}</div>
+                        <div className="whitespace-pre-wrap text-[#9aa0a6]">{detailItem.releaseNotes}</div>
+                      </div>
+                    )}
+
+                    {/* Collapsible Companion Process & Diagnostics (Advanced) */}
+                    <div className="rounded-2xl border border-white/[0.08] bg-[#131314]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !diagOpen;
+                          setDiagOpen(next);
+                          if (next && detailItem.runtime?.running && !healthProbe) {
+                            void probeHealthFor(detailItem.pluginId);
+                          }
+                        }}
+                        className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#c4c7c5] hover:text-white"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Activity className="h-3.5 w-3.5 text-[#9aa0a6]" />
+                          <span>{t("后台进程与诊断（高级）", "Companion Process & Diagnostics")}</span>
+                          {isRunning && (
+                            <span className="rounded-full bg-[#172336] px-2 py-0.5 font-mono text-[10px] text-[#a8c7fa]">
+                              :{detailItem.runtime?.port}
+                            </span>
+                          )}
+                        </span>
+                        {diagOpen ? (
+                          <ChevronDown className="h-4 w-4 text-[#9aa0a6]" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 text-[#9aa0a6]" />
+                        )}
+                      </button>
+
+                      {diagOpen && (
+                        <div className="space-y-3 border-t border-white/[0.06] px-4 py-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[#9aa0a6]">
+                              {isRunning
+                                ? `Running (PID ${detailItem.runtime?.pid ?? "?"} · :${detailItem.runtime?.port ?? "?"})`
+                                : t("后台进程未运行（打开录制器时会自动唤醒）", "Stopped (auto-starts when needed)")}
+                            </span>
+                            {detailItem.installed && isTauriRuntime() && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void (isRunning ? handleStop(detailItem) : handleStart(detailItem))}
+                                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-70 ${
+                                  isRunning
+                                    ? "border border-[#f28b82]/40 bg-[#311817]/80 text-[#f28b82] hover:bg-[#3e1e1c]"
+                                    : "border border-white/[0.14] bg-[#202226] text-[#e3e3e3] hover:bg-[#2a2d33]"
+                                }`}
+                              >
+                                {busy ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : isRunning ? (
+                                  <Square className="h-3 w-3" />
+                                ) : (
+                                  <Play className="h-3 w-3" />
+                                )}
+                                {busy
+                                  ? isRunning
+                                    ? t("停止中...", "Stopping...")
+                                    : t("启动中...", "Starting...")
+                                  : isRunning
+                                    ? t("停止后台进程", "Stop Process")
+                                    : t("手动启动进程", "Start Process")}
+                              </button>
+                            )}
+                          </div>
+
+                          {probingHealth ? (
+                            <div className="text-[#8e918f]">{t("正在探测 /api/health ...", "Probing /api/health...")}</div>
+                          ) : healthProbe ? (
+                            <pre className="max-h-40 overflow-auto rounded-xl bg-[#0e0f11] p-2.5 font-mono text-[11px] text-[#c4c7c5]">
+                              {JSON.stringify(healthProbe, null, 2)}
+                            </pre>
+                          ) : null}
+
+                          <div className="space-y-1 border-t border-white/[0.06] pt-2.5 font-mono text-[11px] text-[#8e918f]">
+                            <div>ID: {detailItem.pluginId} · Author: {detailItem.author} · {detailItem.license}</div>
+                            {detailItem.localPath && <div className="truncate">Path: {detailItem.localPath}</div>}
+                            {detailItem.artifact?.sha256 && (
+                              <div className="truncate">SHA-256: {detailItem.artifact.sha256}</div>
+                            )}
+                            {detailItem.artifact?.preferredUrl && (
+                              <div className="truncate">URL: {detailItem.artifact.preferredUrl}</div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
+        </div>
+      )}
+
+      {/* Floating Toast */}
+      {toast && (
+        <div
+          className={`fixed right-6 bottom-6 z-50 max-w-md rounded-2xl border px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
+            toast.kind === "ok"
+              ? "border-white/[0.14] bg-[#1b2220]/95 text-[#d7ece0]"
+              : "border-[#f28b82]/45 bg-[#311817]/95 text-[#f6d6d3]"
+          }`}
+        >
+          {toast.text}
         </div>
       )}
     </div>
@@ -1006,20 +1479,20 @@ function TrustBadge({ trust }: { trust: string }) {
   const { t } = useI18n();
   if (trust === "official") {
     return (
-      <span className="rounded-full bg-[#172336] px-2 py-0.5 text-[10px] font-medium text-[#a8c7fa]">
+      <span className="shrink-0 rounded-full bg-[#172336] px-2 py-0.5 text-[10px] font-medium text-[#a8c7fa]">
         {t("官方", "Official")}
       </span>
     );
   }
   if (trust === "verified") {
     return (
-      <span className="rounded-full bg-[#202226] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
-        {t("认证", "Verified")}
+      <span className="shrink-0 rounded-full border border-white/[0.1] bg-[#202226] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
+        {t("已验证", "Verified")}
       </span>
     );
   }
   return (
-    <span className="rounded-full bg-[#282a2c] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
+    <span className="shrink-0 rounded-full bg-[#282a2c] px-2 py-0.5 text-[10px] text-[#c4c7c5]">
       {t("社区", "Community")}
     </span>
   );
