@@ -16,6 +16,13 @@ body,
   font-family: "Google Sans", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 }
 
+html.recorder-bar-mode,
+html.recorder-bar-mode body,
+html.recorder-bar-mode #root {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
 .gemini-gradient-text {
   background: linear-gradient(74deg, #4285f4 0%, #9b72cb 36%, #d96570 68%, #a8c7fa 100%);
   -webkit-background-clip: text;

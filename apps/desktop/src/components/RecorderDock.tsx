@@ -156,7 +156,7 @@ export function RecorderDock({
         pluginsListInstalled(),
         pluginsDefaultRecordingDir(),
       ]);
-      if (!outputRoot) setOutputRoot(defDir);
+      setOutputRoot((prev) => prev || defDir);
       const found = list.find((p) => p.pluginId === "pie-recorder");
       if (!found || !found.entrypointExists) {
         setInstalled(false);
@@ -177,7 +177,7 @@ export function RecorderDock({
     } finally {
       setStarting(false);
     }
-  }, [loadDevices, outputRoot]);
+  }, [loadDevices]);
 
   useEffect(() => {
     if (!open) return;

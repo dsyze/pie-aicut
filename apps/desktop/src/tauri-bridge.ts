@@ -1200,6 +1200,73 @@ export async function listenRecordingHandoff(
   );
 }
 
+// ── Independent Floating Recorder Bar Window ──────────────────────────────────
+
+export type RecorderHotkeyAction = "toggle-record" | "toggle-pause" | "add-marker";
+
+export async function recorderBarOpen(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("recorder_bar_open");
+}
+
+export async function recorderBarClose(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("recorder_bar_close");
+}
+
+export async function recorderBarResize(width: number, height: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("recorder_bar_resize", { width, height });
+}
+
+export async function recorderBarMinimizeMain(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("recorder_bar_minimize_main");
+}
+
+export async function recorderBarRestoreMain(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("recorder_bar_restore_main");
+}
+
+export async function recorderBarRequestImport(bundlePath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("recorder_bar_request_import", { bundlePath });
+}
+
+export async function recorderBarOpenPlugins(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("recorder_bar_open_plugins");
+}
+
+export async function pickDirectory(initialDir?: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_directory", { initialDir: initialDir ?? null });
+}
+
+export async function listenRecorderHotkey(
+  handler: (action: RecorderHotkeyAction) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ action?: RecorderHotkeyAction }>("pie-aicut://recorder-hotkey", (e) => {
+    if (e.payload?.action) handler(e.payload.action);
+  });
+}
+
+export async function listenRecorderImportBundle(
+  handler: (bundlePath: string) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ bundlePath?: string }>("pie-aicut://recorder-import-bundle", (e) => {
+    if (e.payload?.bundlePath) handler(e.payload.bundlePath);
+  });
+}
+
+export async function listenRecorderOpenPlugins(handler: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("pie-aicut://recorder-open-plugins", () => handler());
+}
+
 // ── Local Media Intelligence (llama.cpp VLM + whisper.cpp ASR) ────────────────
 
 export interface LocalAiConfig {

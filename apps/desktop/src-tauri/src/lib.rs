@@ -10,6 +10,7 @@ mod local_ai;
 mod media_proxy;
 mod plugins;
 mod project_io;
+mod recorder_window;
 mod tiles;
 mod transcribe;
 
@@ -245,6 +246,14 @@ pub fn run() {
             plugins::plugins_stop,
             plugins::plugins_runtime_status,
             plugins::plugins_ipc_call,
+            recorder_window::recorder_bar_open,
+            recorder_window::recorder_bar_close,
+            recorder_window::recorder_bar_resize,
+            recorder_window::recorder_bar_minimize_main,
+            recorder_window::recorder_bar_restore_main,
+            recorder_window::recorder_bar_request_import,
+            recorder_window::recorder_bar_open_plugins,
+            recorder_window::pick_directory,
             ffmpeg::probe_ffmpeg,
             export::export_start,
             export::export_finish,
@@ -290,6 +299,7 @@ pub fn run() {
         .expect("error while building Pie AICut")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                recorder_window::stop_global_hotkeys();
                 local_ai::stop_vlm_server();
                 plugins::shutdown_all_plugins();
             }

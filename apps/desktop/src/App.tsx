@@ -183,6 +183,8 @@ import {
   isMacOS,
   isTauriRuntime,
   listenBridgeRequests,
+  listenRecorderImportBundle,
+  listenRecorderOpenPlugins,
   listenRecordingHandoff,
   loadXinhaiFromHost,
   mediaAnalyzeTalkingHead,
@@ -194,6 +196,7 @@ import {
   probeAsr,
   probeFfmpeg,
   readTextFile,
+  recorderBarOpen,
   resolveWorkspaceReviewPaths,
   respondToBridgeRequest,
   signalExportFinish,
@@ -2960,18 +2963,31 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [hubPrefs, hubRuntime, hubRuntimeLoaded, locale, runHubBootstrap]);
 
-  // Listen to native Tauri recording handoffs & keep plugin running indicator fresh
+  // Listen to native Tauri recording handoffs & floating recorder bar commands
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let unlistenHandoff: (() => void) | null = null;
+    let unlistenBarImport: (() => void) | null = null;
+    let unlistenBarPlugins: (() => void) | null = null;
     void listenRecordingHandoff((payload) => {
       const bp = payload.bundlePath || payload.bundleDir;
       if (bp) {
         setPendingHandoffBundlePath(bp);
-        setRecorderOpen(true);
       }
     }).then((fn) => {
       unlistenHandoff = fn;
+    });
+    void listenRecorderImportBundle((bundlePath) => {
+      void importRecordingBundleRef.current({ bundlePath, openInStudio: true });
+    }).then((fn) => {
+      unlistenBarImport = fn;
+    });
+    void listenRecorderOpenPlugins(() => {
+      viewRef.current = "hub";
+      setView("hub");
+      setHubTab("plugins");
+    }).then((fn) => {
+      unlistenBarPlugins = fn;
     });
     const pollId = window.setInterval(() => {
       void pluginsRuntimeStatus().then((list) => {
@@ -2980,6 +2996,8 @@ export default function App() {
     }, 4000);
     return () => {
       unlistenHandoff?.();
+      unlistenBarImport?.();
+      unlistenBarPlugins?.();
       window.clearInterval(pollId);
     };
   }, []);
@@ -3126,7 +3144,16 @@ export default function App() {
           recheckingEnv={envRechecking}
           onRecheckEnv={() => void refreshEnvironment(true)}
           onOpenEnvModal={openEnvModal}
-          onOpenRecorder={() => setRecorderOpen(true)}
+          onOpenRecorder={() => {
+            if (isTauriRuntime()) {
+              void recorderBarOpen().catch((err) => {
+                setAgentToast(err instanceof Error ? err.message : String(err));
+                setRecorderOpen(true);
+              });
+            } else {
+              setRecorderOpen(true);
+            }
+          }}
         />
       )}
 
@@ -3136,7 +3163,16 @@ export default function App() {
         <PluginsHub
           hubPrefs={hubPrefs}
           hubRuntime={hubRuntime}
-          onOpenRecorder={() => setRecorderOpen(true)}
+          onOpenRecorder={() => {
+            if (isTauriRuntime()) {
+              void recorderBarOpen().catch((err) => {
+                setAgentToast(err instanceof Error ? err.message : String(err));
+                setRecorderOpen(true);
+              });
+            } else {
+              setRecorderOpen(true);
+            }
+          }}
           onEnvironmentChanged={() => void refreshEnvironment(true)}
           onCatalogSynced={(list: PluginCatalogItem[]) => {
             setPluginUpdateCount(list.filter((i) => i.installed && i.hasUpdate).length);

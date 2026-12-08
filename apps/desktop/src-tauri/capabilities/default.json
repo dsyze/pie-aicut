@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for Pie AICut main window",
-  "windows": ["main"],
+  "description": "Default capability for Pie AICut main and floating recorder windows",
+  "windows": ["main", "recorder-bar"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",
