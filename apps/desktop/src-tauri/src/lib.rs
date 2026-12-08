@@ -270,6 +270,7 @@ pub fn run() {
             plugins::plugins_stop,
             plugins::plugins_runtime_status,
             plugins::plugins_ipc_call,
+            plugins::plugins_list_agent_tools,
             recorder_window::recorder_bar_open,
             recorder_window::recorder_bar_close,
             recorder_window::recorder_bar_resize,

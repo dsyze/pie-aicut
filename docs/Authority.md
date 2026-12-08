@@ -31,6 +31,7 @@
 | **Agent-Native NLE 与多模态审片** | [09-agent-native-nle-architecture.md](09-agent-native-nle-architecture.md) / [11-multimodal-agent-inspection.md](11-multimodal-agent-inspection.md) | `apps/desktop/src/editor/agent-bridge.ts`、`inspect_media.rs` | Agent 与剪辑链路开发者 |
 | **资产管理与官方预设** | [10-asset-management-system.md](10-asset-management-system.md) / [12-official-presets.md](12-official-presets.md) | `apps/desktop/src-tauri/src/assets.rs`、`packages/schema/src/presets.ts` | 资产与动效预设开发者 |
 | **插件市场、伴生进程运行时与录制导入** | [13-plugin-marketplace-and-recorder.md](13-plugin-marketplace-and-recorder.md) | `apps/desktop/src-tauri/src/plugins.rs`、`downloads.rs`、`plugin-manager.ts`、`recording-bundle.ts` | 插件集成与客户端开发者 |
+| **社区插件 SDK 与动态 MCP 工具协议** | [14-community-plugin-sdk.md](14-community-plugin-sdk.md) | `templates/plugin-starter/**`、`tools/pie-plugin-cli.mjs`、`plugins.rs`、`agent_bridge.rs` | 社区插件开发者 |
 
 ---
 

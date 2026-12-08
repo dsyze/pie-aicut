@@ -135,6 +135,8 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/export/cancel",
             "POST /api/recordings/handoff",
             "POST /api/recordings/import",
+            "GET /api/plugins/tools",
+            "POST /api/plugins/:pluginId/tools/:toolName",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -152,10 +154,22 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
         for stream_res in listener.incoming() {
             let Ok(stream) = stream_res else { break };
             let app_clone = app.clone();
+            let app_for_plugins = app.clone();
             thread::spawn(move || {
-                serve_connection(stream, move |command, params| {
-                    dispatch_to_frontend(&app_clone, command, params)
-                });
+                serve_connection_with_plugins(
+                    stream,
+                    move |command, params| dispatch_to_frontend(&app_clone, command, params),
+                    || crate::plugins::list_exposed_agent_tools_in(&crate::assets::pie_home_dir()),
+                    move |target, explicit_tool, args| {
+                        crate::plugins::invoke_plugin_agent_tool_in(
+                            Some(app_for_plugins.clone()),
+                            &crate::assets::pie_home_dir(),
+                            target,
+                            explicit_tool,
+                            args,
+                        )
+                    },
+                );
             });
         }
     });
@@ -251,9 +265,28 @@ pub fn agent_bridge_respond(
     Ok(())
 }
 
-pub fn serve_connection<F>(mut stream: TcpStream, dispatch: F)
+#[allow(dead_code)]
+pub fn serve_connection<F>(stream: TcpStream, dispatch: F)
 where
     F: Fn(&str, Value) -> BridgeReply,
+{
+    serve_connection_with_plugins(
+        stream,
+        dispatch,
+        Vec::new,
+        |_, _, _| Err("Plugin dynamic tools unavailable in standalone test mode".into()),
+    );
+}
+
+pub fn serve_connection_with_plugins<F, L, I>(
+    mut stream: TcpStream,
+    dispatch: F,
+    list_plugin_tools: L,
+    invoke_plugin_tool: I,
+) where
+    F: Fn(&str, Value) -> BridgeReply,
+    L: Fn() -> Vec<crate::plugins::PluginAgentTool>,
+    I: Fn(&str, Option<&str>, Value) -> Result<Value, String>,
 {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let Ok(cloned) = stream.try_clone() else { return };
@@ -307,7 +340,14 @@ where
         return;
     }
 
-    let out = handle_http_request(method, path_and_query, &body, &dispatch);
+    let out = handle_http_request_with_plugins(
+        method,
+        path_and_query,
+        &body,
+        &dispatch,
+        &list_plugin_tools,
+        &invoke_plugin_tool,
+    );
     let _ = write_http_response(&mut stream, out);
     let _ = stream.shutdown(std::net::Shutdown::Write);
 }
@@ -978,6 +1018,7 @@ pub fn mcp_tools_schema() -> Value {
     ])
 }
 
+#[allow(dead_code)]
 pub fn handle_http_request<F>(
     method: &str,
     path_and_query: &str,
@@ -986,6 +1027,29 @@ pub fn handle_http_request<F>(
 ) -> HttpOut
 where
     F: Fn(&str, Value) -> BridgeReply,
+{
+    handle_http_request_with_plugins(
+        method,
+        path_and_query,
+        body,
+        dispatch,
+        &Vec::new,
+        &|_, _, _| Err("Plugin dynamic tools unavailable".into()),
+    )
+}
+
+pub fn handle_http_request_with_plugins<F, L, I>(
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+    dispatch: &F,
+    list_plugin_tools: &L,
+    invoke_plugin_tool: &I,
+) -> HttpOut
+where
+    F: Fn(&str, Value) -> BridgeReply,
+    L: Fn() -> Vec<crate::plugins::PluginAgentTool>,
+    I: Fn(&str, Option<&str>, Value) -> Result<Value, String>,
 {
     if method.eq_ignore_ascii_case("OPTIONS") {
         return HttpOut {
@@ -1048,13 +1112,24 @@ where
             );
         }
         if rpc_method == "tools/list" {
+            let mut tools = mcp_tools_schema()
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            for pt in list_plugin_tools() {
+                tools.push(json!({
+                    "name": pt.mcp_name,
+                    "description": format!("[Plugin: {}] {}", pt.plugin_id, pt.description),
+                    "inputSchema": pt.input_schema,
+                }));
+            }
             return json_out(
                 200,
                 "OK",
                 json!({
                     "jsonrpc": "2.0",
                     "id": rpc_id,
-                    "result": { "tools": mcp_tools_schema() }
+                    "result": { "tools": tools }
                 }),
             );
         }
@@ -1064,6 +1139,70 @@ where
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if tool_name.starts_with("plugin__") {
+                return match invoke_plugin_tool(tool_name, None, args) {
+                    Err(err_msg) => json_out(
+                        200,
+                        "OK",
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": rpc_id,
+                            "result": {
+                                "isError": true,
+                                "content": [{ "type": "text", "text": err_msg }]
+                            }
+                        }),
+                    ),
+                    Ok(val) => {
+                        if val.get("content").and_then(|v| v.as_array()).is_some() {
+                            return json_out(
+                                200,
+                                "OK",
+                                json!({
+                                    "jsonrpc": "2.0",
+                                    "id": rpc_id,
+                                    "result": { "content": val["content"] }
+                                }),
+                            );
+                        }
+                        if let Some(img_b64) = val.get("imageBase64").and_then(|v| v.as_str()) {
+                            let mime = val
+                                .get("mimeType")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("image/png");
+                            let mut meta = val.clone();
+                            if let Some(obj) = meta.as_object_mut() {
+                                obj.remove("imageBase64");
+                            }
+                            return json_out(
+                                200,
+                                "OK",
+                                json!({
+                                    "jsonrpc": "2.0",
+                                    "id": rpc_id,
+                                    "result": {
+                                        "content": [
+                                            { "type": "image", "data": img_b64, "mimeType": mime },
+                                            { "type": "text", "text": serde_json::to_string_pretty(&meta).unwrap_or_default() }
+                                        ]
+                                    }
+                                }),
+                            );
+                        }
+                        json_out(
+                            200,
+                            "OK",
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": rpc_id,
+                                "result": {
+                                    "content": [{ "type": "text", "text": serde_json::to_string_pretty(&val).unwrap_or_default() }]
+                                }
+                            }),
+                        )
+                    }
+                };
+            }
             let reply = dispatch(tool_name, args);
             if !reply.ok {
                 return json_out(
@@ -1644,6 +1783,45 @@ where
         return rest_reply(dispatch("recording_import_bundle", params));
     }
 
+    if method.eq_ignore_ascii_case("GET") && path == "/api/plugins/tools" {
+        let tools = list_plugin_tools();
+        return json_out(
+            200,
+            "OK",
+            json!({
+                "ok": true,
+                "count": tools.len(),
+                "tools": tools
+            }),
+        );
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path.starts_with("/api/plugins/") {
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        if parts.len() == 5
+            && parts[0] == "api"
+            && parts[1] == "plugins"
+            && parts[3] == "tools"
+            && crate::assets::is_safe_segment(parts[2])
+            && !parts[4].is_empty()
+            && !parts[4].contains("..")
+        {
+            let params = if body.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            };
+            return match invoke_plugin_tool(parts[2], Some(parts[4]), params) {
+                Ok(val) => json_out(200, "OK", val),
+                Err(err_msg) => json_out(
+                    400,
+                    "Bad Request",
+                    json!({ "ok": false, "error": err_msg }),
+                ),
+            };
+        }
+    }
+
     json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
 }
 
@@ -2035,5 +2213,97 @@ mod tests {
         assert!(resp2.contains("r-001"));
 
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn exposes_and_invokes_dynamic_plugin_tools_via_mcp_and_rest() {
+        let noop = |_cmd: &str, _p: Value| BridgeReply {
+            ok: true,
+            data: json!({ "ok": true }),
+            error: None,
+        };
+        let list_plugins = || {
+            vec![crate::plugins::PluginAgentTool {
+                plugin_id: "beat-lab".to_string(),
+                name: "analyze_beats".to_string(),
+                mcp_name: "plugin__beat_lab__analyze_beats".to_string(),
+                description: "Detect audio beat timestamps".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }),
+                endpoint: None,
+                method: "POST".to_string(),
+                timeout_secs: 60,
+                source: "live".to_string(),
+                running: true,
+            }]
+        };
+        let invoke_plugin = |target: &str, explicit: Option<&str>, args: Value| -> Result<Value, String> {
+            match explicit {
+                None => {
+                    assert_eq!(target, "plugin__beat_lab__analyze_beats");
+                    Ok(json!({ "ok": true, "bpm": 124, "path": args["path"] }))
+                }
+                Some(tname) => {
+                    assert_eq!(target, "beat-lab");
+                    assert_eq!(tname, "analyze_beats");
+                    Ok(json!({ "ok": true, "bpm": 124, "via": "rest" }))
+                }
+            }
+        };
+
+        let list_out = handle_http_request_with_plugins(
+            "POST",
+            "/mcp",
+            br#"{"jsonrpc":"2.0","id":11,"method":"tools/list"}"#,
+            &noop,
+            &list_plugins,
+            &invoke_plugin,
+        );
+        assert_eq!(list_out.status_code, 200);
+        let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
+        let tools = list_val["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 31);
+        assert!(tools.iter().any(|t| t["name"] == "plugin__beat_lab__analyze_beats"));
+
+        let call_out = handle_http_request_with_plugins(
+            "POST",
+            "/mcp",
+            br#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"plugin__beat_lab__analyze_beats","arguments":{"path":"bgm.wav"}}}"#,
+            &noop,
+            &list_plugins,
+            &invoke_plugin,
+        );
+        assert_eq!(call_out.status_code, 200);
+        let call_val: Value = serde_json::from_slice(&call_out.body).unwrap();
+        let text = call_val["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("\"bpm\": 124"));
+        assert!(text.contains("bgm.wav"));
+
+        let rest_list = handle_http_request_with_plugins(
+            "GET",
+            "/api/plugins/tools",
+            b"",
+            &noop,
+            &list_plugins,
+            &invoke_plugin,
+        );
+        assert_eq!(rest_list.status_code, 200);
+        let rest_list_val: Value = serde_json::from_slice(&rest_list.body).unwrap();
+        assert_eq!(rest_list_val["count"], 1);
+
+        let rest_call = handle_http_request_with_plugins(
+            "POST",
+            "/api/plugins/beat-lab/tools/analyze_beats",
+            br#"{"path":"bgm.wav"}"#,
+            &noop,
+            &list_plugins,
+            &invoke_plugin,
+        );
+        assert_eq!(rest_call.status_code, 200);
+        let rest_call_val: Value = serde_json::from_slice(&rest_call.body).unwrap();
+        assert_eq!(rest_call_val["via"], "rest");
     }
 }

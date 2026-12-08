@@ -34,6 +34,21 @@ pub struct PluginRegistryConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PluginAgentTool {
+    pub plugin_id: String,
+    pub name: String,
+    pub mcp_name: String,
+    pub description: String,
+    pub input_schema: Value,
+    pub endpoint: Option<String>,
+    pub method: String,
+    pub timeout_secs: u64,
+    pub source: String,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginRuntimeStatus {
     pub plugin_id: String,
     pub running: bool,
@@ -44,6 +59,8 @@ pub struct PluginRuntimeStatus {
     pub obs_version: Option<String>,
     pub started_at_ms: Option<u64>,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub agent_tools: Vec<PluginAgentTool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +91,8 @@ pub struct InstalledDiskPlugin {
     pub entrypoint_exists: bool,
     pub manifest: Value,
     pub runtime: PluginRuntimeStatus,
+    #[serde(default)]
+    pub agent_tools: Vec<PluginAgentTool>,
 }
 
 struct RunningPlugin {
@@ -86,6 +105,7 @@ struct RunningPlugin {
     state: String,
     obs_version: Option<String>,
     last_error: Option<String>,
+    discovered_tools: Vec<PluginAgentTool>,
     stop_flag: Arc<AtomicBool>,
 }
 
@@ -760,6 +780,147 @@ pub fn extract_tar_bz2_file_to_dir(
     extract_tar_reader_to_dir(bz, target_dir, max_extracted_bytes, cancel)
 }
 
+fn is_valid_tool_name(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed.len() > 48 {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
+pub fn build_plugin_mcp_tool_name(plugin_id: &str, tool_name: &str) -> Option<String> {
+    if !is_safe_segment(plugin_id) || !is_valid_tool_name(tool_name) {
+        return None;
+    }
+    let norm_id: String = plugin_id
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c == '-' { '_' } else { c })
+        .collect();
+    Some(format!("plugin__{norm_id}__{}", tool_name.trim()))
+}
+
+fn sanitize_plugin_tool_endpoint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with("/api/")
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+pub fn parse_agent_tools_from_value(
+    plugin_id: &str,
+    raw: &Value,
+    source: &str,
+    running: bool,
+) -> Vec<PluginAgentTool> {
+    let Some(items) = raw
+        .as_array()
+        .or_else(|| raw.get("tools").and_then(|v| v.as_array()))
+    else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in items {
+        let Some(name_raw) = item.get("name").and_then(|v| v.as_str()).map(str::trim) else {
+            continue;
+        };
+        let Some(mcp_name) = build_plugin_mcp_tool_name(plugin_id, name_raw) else {
+            continue;
+        };
+
+        let endpoint = match item.get("endpoint") {
+            Some(Value::String(s)) if !s.trim().is_empty() => {
+                let Some(safe_ep) = sanitize_plugin_tool_endpoint(s) else {
+                    continue;
+                };
+                Some(safe_ep)
+            }
+            Some(Value::Null) | None => None,
+            Some(_) => continue,
+        };
+
+        if !seen.insert(mcp_name.clone()) {
+            continue;
+        }
+
+        let description = item
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("Invoke {name_raw} on plugin {plugin_id}"));
+
+        let input_schema = match item.get("inputSchema") {
+            Some(schema) if schema.is_object() => schema.clone(),
+            _ => json!({ "type": "object", "properties": {} }),
+        };
+
+        let method = match item.get("method").and_then(|v| v.as_str()) {
+            Some(m) if m.trim().eq_ignore_ascii_case("GET") => "GET".to_string(),
+            _ => "POST".to_string(),
+        };
+
+        let timeout_secs = item
+            .get("timeoutSecs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(60)
+            .clamp(5, 300);
+
+        out.push(PluginAgentTool {
+            plugin_id: plugin_id.to_string(),
+            name: name_raw.to_string(),
+            mcp_name,
+            description,
+            input_schema,
+            endpoint,
+            method,
+            timeout_secs,
+            source: source.to_string(),
+            running,
+        });
+    }
+    out
+}
+
+fn merge_plugin_agent_tools(
+    plugin_id: &str,
+    manifest: &Value,
+    live: Option<&[PluginAgentTool]>,
+    running: bool,
+) -> Vec<PluginAgentTool> {
+    let manifest_tools = manifest
+        .get("agentTools")
+        .map(|v| parse_agent_tools_from_value(plugin_id, v, "manifest", running))
+        .unwrap_or_default();
+
+    let mut by_mcp: HashMap<String, PluginAgentTool> = HashMap::new();
+    for tool in manifest_tools {
+        by_mcp.insert(tool.mcp_name.clone(), tool);
+    }
+    if let Some(live_tools) = live {
+        for tool in live_tools {
+            by_mcp.insert(tool.mcp_name.clone(), tool.clone());
+        }
+    }
+    let mut merged: Vec<PluginAgentTool> = by_mcp.into_values().collect();
+    merged.sort_by(|a, b| a.mcp_name.cmp(&b.mcp_name));
+    merged
+}
+
 fn resolve_entrypoint_from_manifest(manifest: &Value) -> Result<PathBuf, String> {
     if let Some(ep) = manifest.get("entrypoint").and_then(|v| v.as_str()) {
         if let Some(rel) = sanitize_relative_path(ep)? {
@@ -770,6 +931,17 @@ fn resolve_entrypoint_from_manifest(manifest: &Value) -> Result<PathBuf, String>
         for alias in current_platform_aliases() {
             if let Some(ep) = platforms
                 .get(alias)
+                .and_then(|p| p.get("entrypoint"))
+                .and_then(|v| v.as_str())
+            {
+                if let Some(rel) = sanitize_relative_path(ep)? {
+                    return Ok(rel);
+                }
+            }
+        }
+        for fallback_key in ["any", "noarch"] {
+            if let Some(ep) = platforms
+                .get(fallback_key)
                 .and_then(|p| p.get("entrypoint"))
                 .and_then(|v| v.as_str())
             {
@@ -793,6 +965,134 @@ fn resolve_entrypoint_from_manifest(manifest: &Value) -> Result<PathBuf, String>
         }
     }
     Err("插件清单缺少适用于当前操作系统的 entrypoint 声明".to_string())
+}
+
+fn resolve_runtime_hint_from_manifest(manifest: &Value) -> Option<String> {
+    if let Some(platforms) = manifest.get("platforms").and_then(|v| v.as_object()) {
+        for alias in current_platform_aliases() {
+            if let Some(rt) = platforms
+                .get(alias)
+                .and_then(|p| p.get("runtime"))
+                .and_then(|v| v.as_str())
+            {
+                let trimmed = rt.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_ascii_lowercase());
+                }
+            }
+        }
+        for fallback_key in ["any", "noarch"] {
+            if let Some(rt) = platforms
+                .get(fallback_key)
+                .and_then(|p| p.get("runtime"))
+                .and_then(|v| v.as_str())
+            {
+                let trimmed = rt.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_ascii_lowercase());
+                }
+            }
+        }
+        if platforms.len() == 1 {
+            if let Some(rt) = platforms
+                .values()
+                .next()
+                .and_then(|p| p.get("runtime"))
+                .and_then(|v| v.as_str())
+            {
+                let trimmed = rt.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    manifest
+        .get("runtime")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+fn probe_program_available(bin: &str, check_arg: &str) -> bool {
+    let mut cmd = Command::new(bin);
+    cmd.arg(check_arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.status().map(|st| st.success()).unwrap_or(false)
+}
+
+fn build_plugin_command(entry_path: &Path, runtime_hint: Option<&str>) -> Command {
+    let ext = entry_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let hint = runtime_hint.unwrap_or("").trim().to_ascii_lowercase();
+
+    if hint == "node" || matches!(ext.as_str(), "mjs" | "js" | "cjs") {
+        let mut cmd = Command::new("node");
+        cmd.arg(entry_path);
+        return cmd;
+    }
+
+    if hint == "python" || ext == "py" {
+        #[cfg(target_os = "windows")]
+        {
+            if probe_program_available("python", "--version") {
+                let mut cmd = Command::new("python");
+                cmd.arg(entry_path);
+                return cmd;
+            }
+            if probe_program_available("python3", "--version") {
+                let mut cmd = Command::new("python3");
+                cmd.arg(entry_path);
+                return cmd;
+            }
+            if probe_program_available("py", "-3") {
+                let mut cmd = Command::new("py");
+                cmd.arg("-3").arg(entry_path);
+                return cmd;
+            }
+            let mut cmd = Command::new("python");
+            cmd.arg(entry_path);
+            return cmd;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let bin = if probe_program_available("python3", "--version") {
+                "python3"
+            } else {
+                "python"
+            };
+            let mut cmd = Command::new(bin);
+            cmd.arg(entry_path);
+            return cmd;
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    if matches!(ext.as_str(), "cmd" | "bat") {
+        let mut cmd = Command::new("cmd.exe");
+        cmd.args(["/C", &entry_path.to_string_lossy()]);
+        return cmd;
+    }
+
+    #[cfg(unix)]
+    if ext == "sh" {
+        let mut cmd = Command::new("sh");
+        cmd.arg(entry_path);
+        return cmd;
+    }
+
+    Command::new(entry_path)
 }
 
 fn maybe_unwrap_single_top_dir(staging_dir: &Path, expected_rel: &Path) -> Result<(), String> {
@@ -953,6 +1253,12 @@ pub fn install_plugin_archive_into_dir_in(
 
     let final_entry = target_dir.join(&entrypoint_rel);
     let runtime = get_runtime_status_for(plugin_id);
+    let agent_tools = merge_plugin_agent_tools(
+        plugin_id,
+        manifest,
+        Some(&runtime.agent_tools),
+        runtime.running,
+    );
     Ok(InstalledDiskPlugin {
         plugin_id: plugin_id.to_string(),
         version: meta.version,
@@ -966,6 +1272,7 @@ pub fn install_plugin_archive_into_dir_in(
         entrypoint_exists: final_entry.is_file(),
         manifest: manifest.clone(),
         runtime,
+        agent_tools,
     })
 }
 
@@ -1001,6 +1308,12 @@ pub fn list_installed_plugins_in(base_dir: &Path) -> Result<Vec<InstalledDiskPlu
                 .unwrap_or_else(|| PathBuf::from(&meta.entrypoint));
             let entry_abs = path.join(&entry_rel);
             let runtime = get_runtime_status_for(&meta.plugin_id);
+            let agent_tools = merge_plugin_agent_tools(
+                &meta.plugin_id,
+                &meta.manifest,
+                Some(&runtime.agent_tools),
+                runtime.running,
+            );
             out.push(InstalledDiskPlugin {
                 plugin_id: meta.plugin_id,
                 version: meta.version,
@@ -1014,6 +1327,7 @@ pub fn list_installed_plugins_in(base_dir: &Path) -> Result<Vec<InstalledDiskPlu
                 entrypoint_exists: entry_abs.is_file(),
                 manifest: meta.manifest,
                 runtime,
+                agent_tools,
             });
         } else if plugin_json_path.is_file() {
             let Ok(raw) = fs::read_to_string(&plugin_json_path) else {
@@ -1035,6 +1349,12 @@ pub fn list_installed_plugins_in(base_dir: &Path) -> Result<Vec<InstalledDiskPlu
             let entry_rel = resolve_entrypoint_from_manifest(&manifest).unwrap_or_default();
             let entry_abs = path.join(&entry_rel);
             let runtime = get_runtime_status_for(&plugin_id);
+            let agent_tools = merge_plugin_agent_tools(
+                &plugin_id,
+                &manifest,
+                Some(&runtime.agent_tools),
+                runtime.running,
+            );
             out.push(InstalledDiskPlugin {
                 plugin_id,
                 version,
@@ -1048,6 +1368,7 @@ pub fn list_installed_plugins_in(base_dir: &Path) -> Result<Vec<InstalledDiskPlu
                 entrypoint_exists: !entry_rel.as_os_str().is_empty() && entry_abs.is_file(),
                 manifest,
                 runtime,
+                agent_tools,
             });
         }
     }
@@ -1226,6 +1547,7 @@ fn default_status(plugin_id: &str) -> PluginRuntimeStatus {
         obs_version: None,
         started_at_ms: None,
         last_error: None,
+        agent_tools: Vec::new(),
     }
 }
 
@@ -1264,6 +1586,7 @@ pub fn get_runtime_status_for(plugin_id: &str) -> PluginRuntimeStatus {
         obs_version: entry.obs_version.clone(),
         started_at_ms: Some(entry.started_at_ms),
         last_error: entry.last_error.clone(),
+        agent_tools: entry.discovered_tools.clone(),
     }
 }
 
@@ -1287,6 +1610,7 @@ pub fn list_all_runtime_statuses() -> Vec<PluginRuntimeStatus> {
                 obs_version: entry.obs_version.clone(),
                 started_at_ms: Some(entry.started_at_ms),
                 last_error: entry.last_error.clone(),
+                agent_tools: entry.discovered_tools.clone(),
             });
         }
     }
@@ -1548,28 +1872,48 @@ pub async fn plugins_uninstall(plugin_id: String) -> Result<(), String> {
         .map_err(|e| format!("卸载插件线程异常: {e}"))?
 }
 
-fn plugin_start_lock() -> &'static tauri::async_runtime::Mutex<()> {
-    static LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+fn plugin_start_sync_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
-#[tauri::command]
-pub async fn plugins_start(app: AppHandle, plugin_id: String) -> Result<PluginRuntimeStatus, String> {
-    if !is_safe_segment(&plugin_id) {
+fn probe_plugin_live_tools(plugin_id: &str, port: u16, token: &str) -> Vec<PluginAgentTool> {
+    let url = format!("http://127.0.0.1:{port}/api/tools");
+    let auth = format!("Bearer {token}");
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_millis(800))
+        .timeout(Duration::from_secs(2))
+        .build();
+    let Ok(resp) = agent.get(&url).set("Authorization", &auth).call() else {
+        return Vec::new();
+    };
+    let Ok(txt) = resp.into_string() else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&txt) else {
+        return Vec::new();
+    };
+    parse_agent_tools_from_value(plugin_id, &val, "live", true)
+}
+
+pub fn start_plugin_blocking<R: tauri::Runtime>(
+    app: Option<AppHandle<R>>,
+    base_dir: &Path,
+    plugin_id: &str,
+) -> Result<PluginRuntimeStatus, String> {
+    if !is_safe_segment(plugin_id) {
         return Err(format!("非法的插件 ID: {plugin_id}"));
     }
-    // Serialize plugin startup so concurrent callers (e.g. "Start" + "Open Recorder"
-    // or React StrictMode double-effects) never spawn duplicate processes on the same port
-    // with mismatched bearer tokens.
-    let _start_guard = plugin_start_lock().lock().await;
+    let _start_guard = plugin_start_sync_lock()
+        .lock()
+        .map_err(|_| "plugin startup lock poisoned".to_string())?;
 
-    let existing = get_runtime_status_for(&plugin_id);
+    let existing = get_runtime_status_for(plugin_id);
     if existing.running {
         return Ok(existing);
     }
 
-    let base_dir = pie_home_dir();
-    let installed_list = list_installed_plugins_in(&base_dir)?;
+    let installed_list = list_installed_plugins_in(base_dir)?;
     let plugin = installed_list
         .into_iter()
         .find(|p| p.plugin_id == plugin_id)
@@ -1590,122 +1934,249 @@ pub async fn plugins_start(app: AppHandle, plugin_id: String) -> Result<PluginRu
     let bridge_file = base_dir.join("bridge.json");
     let runtime_root = PathBuf::from(&plugin.local_path);
     let entry_path = PathBuf::from(&plugin.entrypoint_path);
+    let runtime_hint = resolve_runtime_hint_from_manifest(&plugin.manifest);
 
-    let pid_copy = plugin_id.clone();
-    let token_clone = token.clone();
-    let app_clone = app.clone();
+    let mut cmd = build_plugin_command(&entry_path, runtime_hint.as_deref());
+    cmd.arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--token")
+        .arg(&token)
+        .arg("--parent-pid")
+        .arg(parent_pid.to_string())
+        .arg("--bridge-file")
+        .arg(&bridge_file)
+        .arg("--runtime-root")
+        .arg(&runtime_root)
+        .current_dir(&runtime_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
 
-    let status = tauri::async_runtime::spawn_blocking(move || -> Result<PluginRuntimeStatus, String> {
-        let mut cmd = Command::new(&entry_path);
-        cmd.arg("--host")
-            .arg("127.0.0.1")
-            .arg("--port")
-            .arg(port.to_string())
-            .arg("--token")
-            .arg(&token_clone)
-            .arg("--parent-pid")
-            .arg(parent_pid.to_string())
-            .arg("--bridge-file")
-            .arg(&bridge_file)
-            .arg("--runtime-root")
-            .arg(&runtime_root)
-            .current_dir(&runtime_root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
 
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("启动插件进程 {plugin_id} 失败: {e}"))?;
+    let pid = child.id();
+
+    let health_url = format!("http://127.0.0.1:{port}/api/health");
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_millis(500))
+        .timeout(Duration::from_millis(800))
+        .build();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut ready_health: Option<Value> = None;
+
+    while Instant::now() < deadline {
+        if let Ok(Some(exit_st)) = child.try_wait() {
+            return Err(format!("插件进程启动后提前退出 ({exit_st})"));
         }
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("启动插件进程 {pid_copy} 失败: {e}"))?;
-        let pid = child.id();
-
-        let health_url = format!("http://127.0.0.1:{port}/api/health");
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_millis(500))
-            .timeout(Duration::from_millis(800))
-            .build();
-        let deadline = Instant::now() + Duration::from_secs(45);
-        let mut ready_health: Option<Value> = None;
-
-        while Instant::now() < deadline {
-            if let Ok(Some(exit_st)) = child.try_wait() {
-                return Err(format!("插件进程启动后提前退出 ({exit_st})"));
-            }
-            if let Ok(resp) = agent.get(&health_url).call() {
-                if let Ok(txt) = resp.into_string() {
-                    if let Ok(val) = serde_json::from_str::<Value>(&txt) {
-                        ready_health = Some(val);
-                        break;
-                    }
+        if let Ok(resp) = agent.get(&health_url).call() {
+            if let Ok(txt) = resp.into_string() {
+                if let Ok(val) = serde_json::from_str::<Value>(&txt) {
+                    ready_health = Some(val);
+                    break;
                 }
             }
-            thread::sleep(Duration::from_millis(120));
         }
+        thread::sleep(Duration::from_millis(120));
+    }
 
-        let Some(health_json) = ready_health else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("等待插件 {pid_copy} 健康检查超时 (45s)"));
-        };
+    let Some(health_json) = ready_health else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("等待插件 {plugin_id} 健康检查超时 (45s)"));
+    };
 
-        let obs_version = health_json
-            .get("obsVersion")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let state = health_json
-            .get("state")
-            .and_then(|v| v.as_str())
-            .unwrap_or("idle")
-            .to_string();
-        let started_at_ms = now_ms();
-        let stop_flag = Arc::new(AtomicBool::new(false));
+    let obs_version = health_json
+        .get("obsVersion")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let state = health_json
+        .get("state")
+        .and_then(|v| v.as_str())
+        .unwrap_or("idle")
+        .to_string();
+    let started_at_ms = now_ms();
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let discovered_tools = probe_plugin_live_tools(plugin_id, port, &token);
+    let merged_tools =
+        merge_plugin_agent_tools(plugin_id, &plugin.manifest, Some(&discovered_tools), true);
 
-        {
-            let mut guard = runtime_map()
-                .lock()
-                .map_err(|_| "runtime state lock poisoned".to_string())?;
-            guard.insert(
-                pid_copy.clone(),
-                RunningPlugin {
-                    plugin_id: pid_copy.clone(),
-                    child,
-                    pid,
-                    port,
-                    token: token_clone.clone(),
-                    started_at_ms,
-                    state: state.clone(),
-                    obs_version: obs_version.clone(),
-                    last_error: None,
-                    stop_flag: Arc::clone(&stop_flag),
-                },
-            );
-        }
+    {
+        let mut guard = runtime_map()
+            .lock()
+            .map_err(|_| "runtime state lock poisoned".to_string())?;
+        guard.insert(
+            plugin_id.to_string(),
+            RunningPlugin {
+                plugin_id: plugin_id.to_string(),
+                child,
+                pid,
+                port,
+                token: token.clone(),
+                started_at_ms,
+                state: state.clone(),
+                obs_version: obs_version.clone(),
+                last_error: None,
+                discovered_tools,
+                stop_flag: Arc::clone(&stop_flag),
+            },
+        );
+    }
 
-        spawn_sse_status_listener(app_clone, pid_copy.clone(), port, token_clone, stop_flag);
+    if let Some(app_handle) = app {
+        spawn_sse_status_listener(
+            app_handle,
+            plugin_id.to_string(),
+            port,
+            token,
+            stop_flag,
+        );
+    }
 
-        Ok(PluginRuntimeStatus {
-            plugin_id: pid_copy,
-            running: true,
-            pid: Some(pid),
-            port: Some(port),
-            url: Some(format!("http://127.0.0.1:{port}")),
-            state: Some(state),
-            obs_version,
-            started_at_ms: Some(started_at_ms),
-            last_error: None,
-        })
+    Ok(PluginRuntimeStatus {
+        plugin_id: plugin_id.to_string(),
+        running: true,
+        pid: Some(pid),
+        port: Some(port),
+        url: Some(format!("http://127.0.0.1:{port}")),
+        state: Some(state),
+        obs_version,
+        started_at_ms: Some(started_at_ms),
+        last_error: None,
+        agent_tools: merged_tools,
+    })
+}
+
+#[tauri::command]
+pub async fn plugins_start(app: AppHandle, plugin_id: String) -> Result<PluginRuntimeStatus, String> {
+    if !is_safe_segment(&plugin_id) {
+        return Err(format!("非法的插件 ID: {plugin_id}"));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        start_plugin_blocking(Some(app), &pie_home_dir(), &plugin_id)
     })
     .await
-    .map_err(|e| format!("启动插件线程异常: {e}"))??;
+    .map_err(|e| format!("启动插件线程异常: {e}"))?
+}
 
-    Ok(status)
+pub fn list_exposed_agent_tools_in(base_dir: &Path) -> Vec<PluginAgentTool> {
+    let mut by_mcp: HashMap<String, PluginAgentTool> = HashMap::new();
+    if let Ok(plugins) = list_installed_plugins_in(base_dir) {
+        for plugin in plugins {
+            for tool in plugin.agent_tools {
+                by_mcp.insert(tool.mcp_name.clone(), tool);
+            }
+        }
+    }
+    let mut out: Vec<PluginAgentTool> = by_mcp.into_values().collect();
+    out.sort_by(|a, b| a.mcp_name.cmp(&b.mcp_name));
+    out
+}
+
+pub fn invoke_plugin_agent_tool_in<R: tauri::Runtime>(
+    app: Option<AppHandle<R>>,
+    base_dir: &Path,
+    target: &str,
+    explicit_tool_name: Option<&str>,
+    args: Value,
+) -> Result<Value, String> {
+    let find_tool = |tools: Vec<PluginAgentTool>| -> Option<PluginAgentTool> {
+        match explicit_tool_name {
+            Some(tname) => tools
+                .into_iter()
+                .find(|t| t.plugin_id == target && t.name == tname),
+            None => tools.into_iter().find(|t| t.mcp_name == target),
+        }
+    };
+
+    let mut matched = find_tool(list_exposed_agent_tools_in(base_dir)).ok_or_else(|| {
+        match explicit_tool_name {
+            Some(tname) => format!("未找到插件工具: {target}/{tname}"),
+            None => format!("未找到插件 MCP 工具: {target}"),
+        }
+    })?;
+
+    if !get_runtime_status_for(&matched.plugin_id).running {
+        start_plugin_blocking(app, base_dir, &matched.plugin_id)?;
+        if let Some(updated) = find_tool(list_exposed_agent_tools_in(base_dir)) {
+            matched = updated;
+        }
+    }
+
+    let (port, token) = {
+        let mut guard = runtime_map()
+            .lock()
+            .map_err(|_| "runtime state lock poisoned".to_string())?;
+        let entry = guard
+            .get_mut(&matched.plugin_id)
+            .ok_or_else(|| format!("插件进程未运行: {}", matched.plugin_id))?;
+        if !refresh_exit_state(entry) {
+            guard.remove(&matched.plugin_id);
+            return Err(format!("插件进程已退出: {}", matched.plugin_id));
+        }
+        (entry.port, entry.token.clone())
+    };
+
+    let endpoint = matched
+        .endpoint
+        .clone()
+        .unwrap_or_else(|| "/api/tools/call".to_string());
+    let url = format!("http://127.0.0.1:{port}{endpoint}");
+    let auth = format!("Bearer {token}");
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(matched.timeout_secs))
+        .build();
+
+    let resp_res = if matched.endpoint.is_some() && matched.method.eq_ignore_ascii_case("GET") {
+        agent.get(&url).set("Authorization", &auth).call()
+    } else {
+        let payload = if matched.endpoint.is_some() {
+            args
+        } else {
+            json!({
+                "name": matched.name,
+                "arguments": args,
+            })
+        };
+        let body_str = serde_json::to_string(&payload)
+            .map_err(|e| format!("序列化插件工具参数失败: {e}"))?;
+        agent
+            .post(&url)
+            .set("Authorization", &auth)
+            .set("Content-Type", "application/json")
+            .send_string(&body_str)
+    };
+
+    let resp = match resp_res {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, err_resp)) => {
+            let text = err_resp.into_string().unwrap_or_default();
+            return Err(format!("插件工具返回 HTTP {code}: {text}"));
+        }
+        Err(e) => return Err(format!("调用插件工具失败: {e}")),
+    };
+    let text = resp
+        .into_string()
+        .map_err(|e| format!("读取插件工具响应失败: {e}"))?;
+    serde_json::from_str::<Value>(&text)
+        .map_err(|e| format!("解析插件工具 JSON 响应失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn plugins_list_agent_tools() -> Vec<PluginAgentTool> {
+    tauri::async_runtime::spawn_blocking(|| list_exposed_agent_tools_in(&pie_home_dir()))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1993,6 +2464,190 @@ mod tests {
         uninstall_plugin_in(&base_home, "demo-plugin").unwrap();
         assert!(list_installed_plugins_in(&base_home).unwrap().is_empty());
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_and_namespaces_plugin_agent_tools() {
+        let raw = json!({
+            "tools": [
+                {
+                    "name": "analyze_beats",
+                    "description": "Detect audio beat timestamps",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "path": { "type": "string" } },
+                        "required": ["path"]
+                    },
+                    "timeoutSecs": 90
+                },
+                {
+                    "name": "bad tool name!",
+                    "description": "Should be ignored"
+                },
+                {
+                    "name": "unsafe_ep",
+                    "endpoint": "/etc/passwd",
+                    "description": "Unsafe path traversal/non-api endpoint should be skipped"
+                },
+                {
+                    "name": "custom_ep",
+                    "endpoint": "/api/beats/custom",
+                    "method": "GET"
+                }
+            ]
+        });
+
+        let parsed = parse_agent_tools_from_value("beat-lab", &raw, "live", true);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].mcp_name, "plugin__beat_lab__analyze_beats");
+        assert_eq!(parsed[0].method, "POST");
+        assert_eq!(parsed[0].timeout_secs, 90);
+        assert_eq!(parsed[1].mcp_name, "plugin__beat_lab__custom_ep");
+        assert_eq!(parsed[1].endpoint.as_deref(), Some("/api/beats/custom"));
+        assert_eq!(parsed[1].method, "GET");
+
+        let manifest = json!({
+            "agentTools": [
+                { "name": "analyze_beats", "description": "Old manifest description" },
+                { "name": "export_markers", "description": "Manifest-only tool" }
+            ]
+        });
+        let merged = merge_plugin_agent_tools("beat-lab", &manifest, Some(&parsed), true);
+        assert_eq!(merged.len(), 3);
+        let overridden = merged.iter().find(|t| t.name == "analyze_beats").unwrap();
+        assert_eq!(overridden.source, "live");
+        assert_eq!(overridden.description, "Detect audio beat timestamps");
+        assert!(merged.iter().any(|t| t.mcp_name == "plugin__beat_lab__export_markers"));
+    }
+
+    #[test]
+    fn invokes_running_plugin_agent_tool_over_authenticated_loopback_ipc() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = "test-secret-token-123".to_string();
+        let expected_auth = format!("Bearer {token}");
+
+        let srv_handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).unwrap();
+            assert!(req_line.starts_with("POST /api/tools/call"));
+
+            let mut content_len = 0usize;
+            let mut got_auth = String::new();
+            let mut header = String::new();
+            while reader.read_line(&mut header).unwrap() > 0 {
+                let t = header.trim_end_matches(&['\r', '\n'][..]);
+                if t.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = t.split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    } else if k.trim().eq_ignore_ascii_case("authorization") {
+                        got_auth = v.trim().to_string();
+                    }
+                }
+                header.clear();
+            }
+            assert_eq!(got_auth, expected_auth);
+
+            let mut body_buf = vec![0u8; content_len];
+            reader.read_exact(&mut body_buf).unwrap();
+            let payload: Value = serde_json::from_slice(&body_buf).unwrap();
+            assert_eq!(payload["name"], "ping_echo");
+            assert_eq!(payload["arguments"]["msg"], "hello");
+
+            let resp_json = json!({ "ok": true, "echo": "hello" }).to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_json.len(),
+                resp_json
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let plugin_id = format!("ipc-test-{}", std::process::id());
+        let tmp = std::env::temp_dir().join(format!("pie-ipc-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let plugin_dir = plugins_root_in(&tmp).join(&plugin_id);
+        fs::create_dir_all(&plugin_dir).unwrap();
+        let entry_file = plugin_dir.join("server.mjs");
+        fs::write(&entry_file, "console.log('stub')").unwrap();
+        let pj = json!({
+            "schemaVersion": 1,
+            "id": plugin_id,
+            "name": "IPC Test",
+            "version": "0.1.0",
+            "platforms": { "any": { "entrypoint": "server.mjs", "runtime": "node" } },
+            "agentTools": [{ "name": "ping_echo", "description": "Echo tool" }]
+        });
+        fs::write(plugin_dir.join("plugin.json"), pj.to_string()).unwrap();
+
+        // Keep an idle dummy child process via ping/cmd/sleep? Instead spawn current test binary or echo?
+        // Actually `Command::new("node")` might fail if node isn't used — instead use `powershell` / `sleep` cross-platform!
+        let mut child_cmd = if cfg!(target_os = "windows") {
+            let mut c = Command::new("cmd.exe");
+            c.args(["/C", "ping", "-n", "10", "127.0.0.1"]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x0800_0000);
+            }
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("5");
+            c
+        };
+        let child = child_cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+
+        {
+            let mut guard = runtime_map().lock().unwrap();
+            guard.insert(
+                plugin_id.clone(),
+                RunningPlugin {
+                    plugin_id: plugin_id.clone(),
+                    child,
+                    pid,
+                    port,
+                    token,
+                    started_at_ms: now_ms(),
+                    state: "idle".to_string(),
+                    obs_version: None,
+                    last_error: None,
+                    discovered_tools: Vec::new(),
+                    stop_flag: Arc::new(AtomicBool::new(false)),
+                },
+            );
+        }
+
+        let mcp_name = build_plugin_mcp_tool_name(&plugin_id, "ping_echo").unwrap();
+        let out = invoke_plugin_agent_tool_in::<tauri::Wry>(
+            None,
+            &tmp,
+            &mcp_name,
+            None,
+            json!({ "msg": "hello" }),
+        )
+        .unwrap();
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["echo"], "hello");
+
+        if let Some(mut entry) = runtime_map().lock().unwrap().remove(&plugin_id) {
+            let _ = entry.child.kill();
+            let _ = entry.child.wait();
+        }
+        srv_handle.join().unwrap();
         let _ = fs::remove_dir_all(&tmp);
     }
 }

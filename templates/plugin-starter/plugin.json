@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "hello-community-plugin",
+  "name": "Community Starter Plugin",
+  "nameZh": "社区插件开发示例",
+  "description": "Zero-dependency Pie AICut companion plugin template exposing dynamic MCP/REST AI Agent tools.",
+  "version": "0.1.0",
+  "kind": "integration",
+  "trustLevel": "community",
+  "author": "Pie AICut Community",
+  "license": "MIT",
+  "minPieAicutVersion": "0.1.0",
+  "capabilities": ["agent-mcp-tools"],
+  "protocol": {
+    "transport": "http-json+sse",
+    "apiVersion": "1.0",
+    "defaultPort": 17440
+  },
+  "platforms": {
+    "any": {
+      "entrypoint": "server.mjs",
+      "runtime": "node",
+      "archiveFormat": "zip"
+    }
+  },
+  "agentTools": [
+    {
+      "name": "echo_script_stats",
+      "description": "Analyze a narration script: counts Chinese characters, English words, sentences, and estimates spoken duration in seconds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Narration script text to inspect"
+          },
+          "charsPerSec": {
+            "type": "number",
+            "default": 4.2,
+            "description": "Estimated Chinese speaking speed (characters per second)"
+          }
+        },
+        "required": ["text"]
+      },
+      "timeoutSecs": 30
+    },
+    {
+      "name": "generate_chapter_markers",
+      "description": "Format scene timestamps into YouTube/Bilibili MM:SS chapter markers for video descriptions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segments": {
+            "type": "array",
+            "description": "Ordered list of { title, startSec } chapter items",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": { "type": "string" },
+                "startSec": { "type": "number" }
+              },
+              "required": ["title", "startSec"]
+            }
+          }
+        },
+        "required": ["segments"]
+      },
+      "timeoutSecs": 30
+    }
+  ]
+}

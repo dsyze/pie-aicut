@@ -18,6 +18,7 @@ import {
   pluginsListInstalled,
   pluginsListRegistries,
   type InstalledDiskPluginDto,
+  type PluginAgentToolDto,
   type PluginRegistryConfig,
   type PluginRuntimeStatusDto,
 } from "../tauri-bridge";
@@ -75,7 +76,73 @@ export interface PluginCatalogItem {
   hasUpdate: boolean;
   artifact: PluginArtifactView | null;
   runtime: PluginRuntimeStatusDto | null;
+  agentTools: PluginAgentToolDto[];
   rawManifest: Record<string, unknown>;
+}
+
+export function extractManifestAgentTools(
+  pluginId: string,
+  manifest: Record<string, unknown>,
+  running = false,
+): PluginAgentToolDto[] {
+  const rawList = Array.isArray(manifest.agentTools)
+    ? manifest.agentTools
+    : Array.isArray((manifest.agentTools as { tools?: unknown[] } | undefined)?.tools)
+      ? (manifest.agentTools as { tools: unknown[] }).tools
+      : [];
+  const normId = pluginId.trim().toLowerCase().replace(/-/g, "_");
+  const seen = new Set<string>();
+  const out: PluginAgentToolDto[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const rawName = typeof rec.name === "string" ? rec.name.trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(rawName)) continue;
+
+    let endpoint: string | null = null;
+    if (typeof rec.endpoint === "string" && rec.endpoint.trim()) {
+      const ep = rec.endpoint.trim();
+      if (!ep.startsWith("/api/") || ep.includes("..") || ep.includes("\\") || /\s/.test(ep)) {
+        continue;
+      }
+      endpoint = ep;
+    }
+
+    const mcpName = `plugin__${normId}__${rawName}`;
+    if (seen.has(mcpName)) continue;
+    seen.add(mcpName);
+
+    const method =
+      typeof rec.method === "string" && rec.method.trim().toUpperCase() === "GET"
+        ? "GET"
+        : "POST";
+    const timeoutSecs =
+      typeof rec.timeoutSecs === "number" && Number.isFinite(rec.timeoutSecs)
+        ? Math.max(5, Math.min(300, Math.round(rec.timeoutSecs)))
+        : 60;
+    const inputSchema =
+      rec.inputSchema && typeof rec.inputSchema === "object" && !Array.isArray(rec.inputSchema)
+        ? (rec.inputSchema as Record<string, unknown>)
+        : { type: "object", properties: {} };
+
+    out.push({
+      pluginId,
+      name: rawName,
+      mcpName,
+      description:
+        typeof rec.description === "string" && rec.description.trim()
+          ? rec.description.trim()
+          : `Invoke ${rawName} on plugin ${pluginId}`,
+      inputSchema,
+      endpoint,
+      method,
+      timeoutSecs,
+      source: "manifest",
+      running,
+    });
+  }
+  return out;
 }
 
 const ZERO_SHA256 = "0".repeat(64);
@@ -261,7 +328,7 @@ function pickManifestPlatformArtifact(
   const platObj = platforms as Record<string, Record<string, unknown>>;
 
   let matchedKey: string | null = null;
-  for (const alias of aliases) {
+  for (const alias of [...aliases, "any", "noarch"]) {
     if (platObj[alias]) {
       matchedKey = alias;
       break;
@@ -389,6 +456,10 @@ export function mergePluginCatalog(params: {
         hasUpdate: hasPluginUpdate(inst?.version, latestVersion),
         artifact: art,
         runtime: inst?.runtime ?? null,
+        agentTools:
+          inst?.agentTools && inst.agentTools.length > 0
+            ? inst.agentTools
+            : extractManifestAgentTools(item.plugin_id, rawManifest, Boolean(inst?.runtime?.running)),
         rawManifest,
       });
     }
@@ -452,6 +523,10 @@ export function mergePluginCatalog(params: {
         hasUpdate: hasPluginUpdate(inst?.version, latestVersion),
         artifact: art,
         runtime: inst?.runtime ?? null,
+        agentTools:
+          inst?.agentTools && inst.agentTools.length > 0
+            ? inst.agentTools
+            : extractManifestAgentTools(id, raw, Boolean(inst?.runtime?.running)),
         rawManifest: raw,
       });
     }
@@ -497,6 +572,10 @@ export function mergePluginCatalog(params: {
       hasUpdate: false,
       artifact: null,
       runtime: inst.runtime ?? null,
+      agentTools:
+        inst.agentTools && inst.agentTools.length > 0
+          ? inst.agentTools
+          : extractManifestAgentTools(inst.pluginId, m, Boolean(inst.runtime?.running)),
       rawManifest: m,
     });
   }

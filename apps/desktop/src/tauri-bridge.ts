@@ -1067,6 +1067,19 @@ export interface PluginRegistryConfig {
   enabled: boolean;
 }
 
+export interface PluginAgentToolDto {
+  pluginId: string;
+  name: string;
+  mcpName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  endpoint?: string | null;
+  method: string;
+  timeoutSecs: number;
+  source: string;
+  running: boolean;
+}
+
 export interface PluginRuntimeStatusDto {
   pluginId: string;
   running: boolean;
@@ -1077,6 +1090,7 @@ export interface PluginRuntimeStatusDto {
   obsVersion?: string | null;
   startedAtMs?: number | null;
   lastError?: string | null;
+  agentTools?: PluginAgentToolDto[];
 }
 
 export interface InstalledDiskPluginDto {
@@ -1092,6 +1106,7 @@ export interface InstalledDiskPluginDto {
   entrypointExists: boolean;
   manifest: Record<string, unknown>;
   runtime: PluginRuntimeStatusDto;
+  agentTools?: PluginAgentToolDto[];
 }
 
 export interface RecorderStatusEventPayload {
@@ -1220,6 +1235,11 @@ export async function pluginsIpcCall<T = Record<string, unknown>>(
     path,
     body: body ?? null,
   });
+}
+
+export async function pluginsListAgentTools(): Promise<PluginAgentToolDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PluginAgentToolDto[]>("plugins_list_agent_tools");
 }
 
 export async function listenRecorderStatus(

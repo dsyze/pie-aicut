@@ -33,10 +33,18 @@
   - `plugins_stop`：优雅终止运行中的插件进程（并在 `lib.rs` 的 `tauri::RunEvent::Exit` 钩子中兜底清理，防止孤儿进程）。
   - `plugins_runtime_status`：查询插件运行态、端口与健康状态。
   - `plugins_ipc_call`：由 Rust 侧注入 Bearer Token 转发 `/api/*` 请求至伴生进程，同时桥接 SSE 状态流与停录完成事件给前端（`RecorderDock.tsx`）。
+  - `plugins_list_agent_tools`：聚合所有已安装插件在 `plugin.json` 声明或运行中 `/api/tools` 上报的 AI Agent 工具清单。
 
 ---
 
-## 4. 录制包停录交接与 AI 自动初剪入口
+## 4. 插件动态暴露给 AI Agent & 社区开发脚手架
+
+- 通过 `manifest.agentTools` 或伴生进程 `GET /api/tools`，插件可将任意媒体处理工具以 `plugin__<plugin_id>__<tool>` 自动注入全局 MCP `tools/list` 与 REST `/api/plugins/:id/tools/:tool`，支持**按需自动拉起**（详见 [14-community-plugin-sdk.md](14-community-plugin-sdk.md)）。
+- 仓库内置 `templates/plugin-starter/`（Node.js / Python 3）及 `tools/pie-plugin-cli.mjs`（`pnpm plugin:init` / `plugin:verify` / `plugin:pack`）。
+
+---
+
+## 5. 录制包停录交接与 AI 自动初剪入口
 
 录制完成后，伴生进程产出的 `bundle.json` + 媒体轨 + `events.jsonl` 仍保留在用户项目工作目录中（遵循零拷贝原则）：
 

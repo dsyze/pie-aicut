@@ -200,4 +200,95 @@ describe("plugin-manager", () => {
     expect(res.items[0]!.latestVersion).toBe("0.2.0");
     expect(res.items[0]!.hasUpdate).toBe(true);
   });
+
+  it("supports cross-platform 'any' artifacts and propagates plugin agentTools into catalog items", () => {
+    const items = mergePluginCatalog({
+      installed: [
+        {
+          pluginId: "community-local-tts",
+          version: "0.1.0",
+          sha256: "",
+          entrypoint: "server.mjs",
+          source: "local",
+          trustLevel: "community",
+          installedAtMs: 0,
+          localPath: "/tmp/community-local-tts",
+          entrypointPath: "/tmp/community-local-tts/server.mjs",
+          entrypointExists: true,
+          manifest: {
+            id: "community-local-tts",
+            name: "Community Local TTS",
+            version: "0.1.0",
+            platforms: { any: { entrypoint: "server.mjs", runtime: "node" } },
+            agentTools: [
+              {
+                name: "speak_custom",
+                description: "Custom community voiceover tool",
+                inputSchema: { type: "object", properties: { text: { type: "string" } } },
+              },
+            ],
+          },
+          runtime: { pluginId: "community-local-tts", running: true, port: 17441 },
+          agentTools: [
+            {
+              pluginId: "community-local-tts",
+              name: "speak_custom",
+              mcpName: "plugin__community_local_tts__speak_custom",
+              description: "Live discovered description",
+              inputSchema: { type: "object", properties: { text: { type: "string" } } },
+              method: "POST",
+              timeoutSecs: 60,
+              source: "live",
+              running: true,
+            },
+          ],
+        },
+      ],
+      hubCatalog: null,
+      remoteRegistries: [
+        {
+          source: "community",
+          doc: {
+            plugins: [
+              {
+                id: "community-beats",
+                name: "Beat Analyzer",
+                version: "1.0.0",
+                kind: "integration",
+                platforms: {
+                  any: {
+                    entrypoint: "server.mjs",
+                    archiveUrl: "https://example.com/community-beats.zip",
+                    sha256: "d".repeat(64),
+                    sizeBytes: 2048,
+                  },
+                },
+                agentTools: [
+                  {
+                    name: "analyze_beats",
+                    description: "Analyze BPM and beat drops",
+                    inputSchema: { type: "object", properties: { path: { type: "string" } } },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      appVersion: "0.5.0",
+      os: "macos",
+      arch: "aarch64",
+    });
+
+    const localItem = items.find((i) => i.pluginId === "community-local-tts")!;
+    expect(localItem.agentTools).toHaveLength(1);
+    expect(localItem.agentTools[0]!.mcpName).toBe("plugin__community_local_tts__speak_custom");
+    expect(localItem.agentTools[0]!.source).toBe("live");
+
+    const remoteAnyItem = items.find((i) => i.pluginId === "community-beats")!;
+    expect(remoteAnyItem.artifact?.target).toBe("any");
+    expect(remoteAnyItem.artifact?.preferredUrl).toBe("https://example.com/community-beats.zip");
+    expect(remoteAnyItem.agentTools).toHaveLength(1);
+    expect(remoteAnyItem.agentTools[0]!.mcpName).toBe("plugin__community_beats__analyze_beats");
+  });
 });

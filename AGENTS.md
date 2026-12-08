@@ -6,13 +6,13 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认本地地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **双协议入口**：
-  - MCP JSON-RPC 2.0：`POST <url>/mcp`（26 项工具）
-  - REST API：`<url>/api/*`
+  - MCP JSON-RPC 2.0：`POST <url>/mcp`（30 项核心工具 + 已安装伴生插件动态注册的 `plugin__*` 扩展工具）
+  - REST API：`<url>/api/*`（含 `/api/plugins/tools` 动态插件工具发现）
 
 ## 2. 接口契约（操作前请先读）
 - 运行时自描述端点（永远与当前运行版本严格一致）：`GET <url>/api/contract`（或 `GET <url>/llms.txt`）
 - 仓库权威文档总索引：[docs/Authority.md](docs/Authority.md)
-- 仓库源码文档：[docs/AGENT_API_CONTRACT.md](docs/AGENT_API_CONTRACT.md) 与 [docs/11-multimodal-agent-inspection.md](docs/11-multimodal-agent-inspection.md)
+- 仓库源码文档：[docs/AGENT_API_CONTRACT.md](docs/AGENT_API_CONTRACT.md)、[docs/11-multimodal-agent-inspection.md](docs/11-multimodal-agent-inspection.md) 与 [docs/14-community-plugin-sdk.md](docs/14-community-plugin-sdk.md)
 
 ## 3. 工作目录归属与多模态处理流程
 1. **素材与工程留在你的工作目录**：直接用 `project_open_file(path)` 打开外部 `.mappie.json`，Pie AICut 绝不拷贝囤积项目媒体；剪辑实拍 MP4 前可先调 `media_probe(path)` 探测时长、宽高与音轨。

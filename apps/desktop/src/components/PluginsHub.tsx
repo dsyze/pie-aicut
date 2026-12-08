@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Eye,
   FileAudio,
   FolderOpen,
@@ -19,6 +21,7 @@ import {
   Search,
   ShieldCheck,
   Square,
+  Terminal,
   Trash2,
   Video,
   Volume2,
@@ -41,6 +44,7 @@ import {
 } from "../editor/plugin-manager";
 import {
   isTauriRuntime,
+  pickMediaFile,
   pluginsGetRootDir,
   pluginsImportArchive,
   pluginsIpcCall,
@@ -170,6 +174,16 @@ export function PluginsHub({
   const [healthProbe, setHealthProbe] = useState<Record<string, unknown> | null>(null);
   const [probingHealth, setProbingHealth] = useState(false);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
+  const [copiedMcpName, setCopiedMcpName] = useState<string | null>(null);
+
+  const handleCopyMcpName = (mcpName: string) => {
+    void navigator.clipboard.writeText(mcpName).then(() => {
+      setCopiedMcpName(mcpName);
+      window.setTimeout(() => {
+        setCopiedMcpName((cur) => (cur === mcpName ? null : cur));
+      }, 2000);
+    }).catch(() => {});
+  };
 
   const showToast = useCallback((kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
@@ -1110,9 +1124,17 @@ export function PluginsHub({
                             </h3>
                             <TrustBadge trust={item.trustLevel} />
                           </div>
-                          <div className="truncate text-[11px] text-[#8e918f]">
-                            {t(kindPair[0], kindPair[1])}
-                            {verText ? ` · v${verText}` : ""}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#8e918f]">
+                            <span className="truncate">
+                              {t(kindPair[0], kindPair[1])}
+                              {verText ? ` · v${verText}` : ""}
+                            </span>
+                            {item.agentTools.length > 0 && (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.08] bg-[#131314] px-1.5 py-0.5 text-[10px] text-[#c4c7c5]">
+                                <Terminal className="h-2.5 w-2.5 text-[#a8c7fa]" />
+                                {t(`AI 工具 ×${item.agentTools.length}`, `Agent ×${item.agentTools.length}`)}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1226,17 +1248,32 @@ export function PluginsHub({
                 "Enter the full path to a local .zip or .tar.gz plugin archive containing plugin.json.",
               )}
             </p>
-            <input
-              value={importPath}
-              onChange={(e) => setImportPath(e.target.value)}
-              placeholder={
-                hubRuntime.os === "windows"
-                  ? "D:\\Downloads\\pie-recorder-windows-x64.zip"
-                  : "/Users/name/Downloads/pie-recorder-macos-arm64.tar.gz"
-              }
-              required
-              className="w-full rounded-xl border border-white/[0.12] bg-[#131314] px-3.5 py-2 text-xs font-mono text-white focus:border-[#a8c7fa]/60 focus:outline-none"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                value={importPath}
+                onChange={(e) => setImportPath(e.target.value)}
+                placeholder={
+                  hubRuntime.os === "windows"
+                    ? "D:\\Downloads\\pie-recorder-windows-x64.zip"
+                    : "/Users/name/Downloads/pie-recorder-macos-arm64.tar.gz"
+                }
+                required
+                className="min-w-0 flex-1 rounded-xl border border-white/[0.12] bg-[#131314] px-3.5 py-2 text-xs font-mono text-white focus:border-[#a8c7fa]/60 focus:outline-none"
+              />
+              {isTauriRuntime() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void pickMediaFile(null, "archive").then((chosen) => {
+                      if (chosen) setImportPath(chosen);
+                    });
+                  }}
+                  className="shrink-0 rounded-xl border border-white/[0.12] bg-[#202226] px-3 py-2 text-xs text-[#e3e3e3] transition hover:bg-[#2a2d33]"
+                >
+                  {t("浏览...", "Browse...")}
+                </button>
+              )}
+            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1522,6 +1559,65 @@ export function PluginsHub({
                             </span>
                           );
                         })}
+                      </div>
+                    )}
+
+                    {detailItem.agentTools.length > 0 && (
+                      <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-[#131416] p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e3e3e3]">
+                            <Terminal className="h-3.5 w-3.5 text-[#a8c7fa]" />
+                            <span>
+                              {t(
+                                `暴露给 AI Agent 的 MCP 工具（${detailItem.agentTools.length} 项）`,
+                                `MCP Tools Exposed to AI Agents (${detailItem.agentTools.length})`,
+                              )}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-[#8e918f]">
+                            {t("AI 调用时若插件未启动将自动按需拉起", "Auto-starts plugin on demand when invoked")}
+                          </span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {detailItem.agentTools.map((tool) => {
+                            const isCopied = copiedMcpName === tool.mcpName;
+                            return (
+                              <div
+                                key={tool.mcpName}
+                                className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#1b1c1e]/80 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <code className="font-mono text-[11px] font-semibold text-[#a8c7fa]">
+                                      {tool.mcpName}
+                                    </code>
+                                    <span className="rounded-full border border-white/[0.08] bg-[#131314] px-1.5 py-0.5 text-[10px] text-[#c4c7c5]">
+                                      {tool.source === "live" ? t("实时探测", "Live") : t("清单声明", "Manifest")}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-[#9aa0a6]">{tool.description}</p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyMcpName(tool.mcpName)}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#202226] px-2.5 py-1 text-[10px] text-[#c4c7c5] hover:text-white"
+                                >
+                                  {isCopied ? (
+                                    <>
+                                      <Check className="h-3 w-3 text-[#a8c7fa]" />
+                                      <span>{t("已复制", "Copied")}</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-3 w-3" />
+                                      <span>{t("复制名", "Copy")}</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
 
