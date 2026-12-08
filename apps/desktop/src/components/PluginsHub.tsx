@@ -360,8 +360,8 @@ export function PluginsHub({
                   <WifiOff className="h-3 w-3" /> {t("严格离线模式", "Offline Mode")}
                 </span>
               ) : hubReachable ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#81c995]/30 bg-[#13291c] px-2.5 py-0.5 text-[11px] font-medium text-[#81c995]">
-                  <ShieldCheck className="h-3 w-3" /> {t("DeskFamiliar Hub 官方信道", "DeskFamiliar Hub")}
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#1e1f20] px-2.5 py-0.5 text-[11px] font-medium text-[#9aa0a6]">
+                  <ShieldCheck className="h-3 w-3 text-[#9aa0a6]" /> {t("Pie AICut 官方源", "Pie AICut Official")}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#a8c7fa]/30 bg-[#172336] px-2.5 py-0.5 text-[11px] font-medium text-[#a8c7fa]">
@@ -444,8 +444,8 @@ export function PluginsHub({
                 </h2>
                 <p className="text-[11px] text-[#9aa0a6] mt-0.5">
                   {t(
-                    "默认优先使用 DeskFamiliar Hub（自动国内镜像择优），断网或未配置时自动降级到 GitHub 官方静态索引。",
-                    "DeskFamiliar Hub is primary with static GitHub registry fallback.",
+                    "默认优先使用 Pie AICut 官方源（自动镜像择优），断网或未配置时自动降级到 GitHub 静态索引。",
+                    "Pie AICut Official is primary with static GitHub registry fallback.",
                   )}
                 </p>
               </div>
@@ -465,7 +465,7 @@ export function PluginsHub({
                   {OFFICIAL_PLUGIN_FALLBACK_REGISTRY_URL}
                 </div>
               </div>
-              <span className="rounded-full bg-[#13291c] px-2 py-0.5 text-[10px] text-[#81c995]">
+              <span className="rounded-full bg-[#202226] px-2 py-0.5 text-[10px] text-[#9aa0a6]">
                 {t("内置只读", "Built-in")}
               </span>
             </div>
@@ -645,8 +645,8 @@ export function PluginsHub({
                             <h3 className="truncate text-sm font-semibold text-[#f1f3f4]">{item.name}</h3>
                             <TrustBadge trust={item.trustLevel} />
                             {isRunning && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#13291c] px-2 py-0.5 font-mono text-[10px] font-medium text-[#81c995]">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#81c995]" />
+                              <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#1e1f20] px-2 py-0.5 font-mono text-[10px] font-medium text-[#c4c7c5]">
+                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#a8c7fa]" />
                                 :{item.runtime?.port}
                               </span>
                             )}
@@ -667,8 +667,8 @@ export function PluginsHub({
 
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         {item.installed ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[#81c995]/30 bg-[#13291c]/90 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#81c995]">
-                            <CheckCircle2 className="h-3 w-3" />v{item.installedVersion}
+                          <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#131314] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#c4c7c5]">
+                            <CheckCircle2 className="h-3 w-3 text-[#9aa0a6]" />v{item.installedVersion}
                           </span>
                         ) : item.latestVersion ? (
                           <span className="rounded-full border border-white/[0.1] bg-[#131314] px-2.5 py-0.5 font-mono text-[10px] text-[#c4c7c5]">
@@ -975,7 +975,7 @@ function TrustBadge({ trust }: { trust: string }) {
   }
   if (trust === "verified") {
     return (
-      <span className="rounded-full bg-[#13291c] px-2 py-0.5 text-[10px] font-medium text-[#81c995]">
+      <span className="rounded-full bg-[#202226] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
         {t("认证", "Verified")}
       </span>
     );

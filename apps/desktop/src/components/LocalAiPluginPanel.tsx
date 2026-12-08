@@ -114,7 +114,7 @@ function LocalModelPresetRow({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-semibold text-[#f1f3f4]">{preset.name}</span>
             {isHardwareSweetSpot && (
-              <span className="rounded-full border border-[#81c995]/35 bg-[#13291c] px-2 py-0.5 text-[10px] font-medium text-[#81c995]">
+              <span className="rounded-full border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
                 {t("本机推荐", "Recommended")}
               </span>
             )}
@@ -156,8 +156,8 @@ function LocalModelPresetRow({
                   {t("设为默认", "Use")}
                 </button>
               )}
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#81c995]/30 bg-[#13291c] px-2 py-0.5 text-[10px] font-medium text-[#81c995]">
-                <CheckCircle2 className="h-2.5 w-2.5" />
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#c4c7c5]">
+                <CheckCircle2 className="h-2.5 w-2.5 text-[#9aa0a6]" />
                 {t("已安装", "Installed")}
               </span>
               <button
@@ -372,7 +372,7 @@ export function LocalAiPluginPanel({
                     "Built-in Local Vision Indexer (Qwen2.5-VL + llama.cpp)",
                   )}
                 </h3>
-                <span className="rounded-full border border-[#81c995]/30 bg-[#13291c] px-2 py-0.5 text-[10px] font-medium text-[#81c995]">
+                <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#9aa0a6]">
                   {t("免 Ollama · 懒加载 Metal GPU", "No Ollama · Lazy Metal GPU")}
                 </span>
               </div>
@@ -426,7 +426,7 @@ export function LocalAiPluginPanel({
                   <span
                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
                       status?.llamaServerAvailable
-                        ? "border-[#81c995]/30 bg-[#13291c] text-[#81c995]"
+                        ? "border-white/[0.1] bg-white/[0.04] text-[#c4c7c5]"
                         : "border-[#fdd663]/35 bg-[#2b220d] text-[#fdd663]"
                     }`}
                   >
@@ -869,12 +869,12 @@ export function LocalAiPluginPanel({
       {visibility.showWhisper && (
         <section
           data-testid="local-ai-whisper-card"
-          className="rounded-2xl border border-[#81c995]/25 bg-gradient-to-b from-[#17221d]/75 to-[#17181b] p-4 space-y-3"
+          className="rounded-2xl border border-white/[0.08] bg-[#17181b] p-4 space-y-3"
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[#81c995]/15 text-[#81c995]">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-white/[0.06] text-[#c4c7c5]">
                   <FileAudio className="h-4 w-4" />
                 </span>
                 <h3 className="text-sm font-semibold text-[#f1f3f4]">
@@ -883,7 +883,7 @@ export function LocalAiPluginPanel({
                     "Built-in Native Speech-to-Text (whisper.cpp · Zero Python)",
                   )}
                 </h3>
-                <span className="rounded-full border border-[#81c995]/30 bg-[#13291c] px-2 py-0.5 text-[10px] font-medium text-[#81c995]">
+                <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#9aa0a6]">
                   {t("Metal / CPU 原生词级时间戳", "Native Word Timestamps")}
                 </span>
               </div>
@@ -905,7 +905,7 @@ export function LocalAiPluginPanel({
                 <span
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
                     status?.whisperRuntimeAvailable
-                      ? "border-[#81c995]/30 bg-[#13291c] text-[#81c995]"
+                      ? "border-white/[0.1] bg-white/[0.04] text-[#c4c7c5]"
                       : "border-[#fdd663]/35 bg-[#2b220d] text-[#fdd663]"
                   }`}
                 >
