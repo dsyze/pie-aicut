@@ -70,14 +70,16 @@ describe("RecorderCapsuleBar helpers", () => {
     });
   });
 
-  it("expands floating window height only when a popover or error is visible", () => {
-    const idleCompact = computeCapsuleWindowSize("idle", null, false);
-    const idlePopover = computeCapsuleWindowSize("idle", "mic", false);
-    const idleSettings = computeCapsuleWindowSize("idle", "settings", false);
-    const recordingPill = computeCapsuleWindowSize("recording", null, false);
-    const readyCard = computeCapsuleWindowSize("ready", null, false);
+  it("expands floating window height only when a popover, preview, or error is visible", () => {
+    const idleCompact = computeCapsuleWindowSize("idle", null, false, false);
+    const idleWithPreview = computeCapsuleWindowSize("idle", null, false, true);
+    const idlePopover = computeCapsuleWindowSize("idle", "mic", false, false);
+    const idleSettings = computeCapsuleWindowSize("idle", "settings", false, false);
+    const recordingPill = computeCapsuleWindowSize("recording", null, false, false);
+    const readyCard = computeCapsuleWindowSize("ready", null, false, false);
 
     expect(idleCompact.height).toBeLessThan(100);
+    expect(idleWithPreview.height).toBeGreaterThan(200);
     expect(idlePopover.height).toBeGreaterThan(250);
     expect(idleSettings.height).toBeGreaterThan(idlePopover.height);
     expect(recordingPill.width).toBeLessThan(idleCompact.width);

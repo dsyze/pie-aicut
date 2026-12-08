@@ -142,27 +142,51 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
         return Err("Empty path".into());
     }
     let p = std::path::Path::new(trimmed);
-    if !p.exists() {
+    let target = if p.exists() {
+        p.to_path_buf()
+    } else if let Some(parent) = p.parent().filter(|par| par.exists()) {
+        parent.to_path_buf()
+    } else {
         return Err(format!("Path does not exist: {trimmed}"));
-    }
+    };
     #[cfg(target_os = "windows")]
     {
-        let win_path = trimmed.replace('/', "\\");
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{win_path}"))
-            .spawn()
+        use std::os::windows::process::CommandExt;
+        let mut win_path = target.to_string_lossy().replace('/', "\\");
+        if let Some(stripped) = win_path.strip_prefix(r"\\?\") {
+            win_path = stripped.to_string();
+        }
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if target.is_dir() {
+            cmd.arg(&win_path);
+        } else {
+            // explorer.exe rejects `"/select,C:\path with spaces"` (which Rust's `.arg()` produces
+            // when a single arg contains spaces). Passing `/select,"<path>"` via `raw_arg` ensures
+            // Explorer opens the exact folder and highlights the file instead of falling back to Documents.
+            let safe_path = win_path.replace('"', "");
+            cmd.raw_arg(format!("/select,\"{safe_path}\""));
+        }
+        cmd.spawn()
             .map_err(|e| format!("Failed to reveal in Explorer: {e}"))?;
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
-            .args(["-R", trimmed])
-            .spawn()
+        let mut cmd = std::process::Command::new("open");
+        if target.is_dir() {
+            cmd.arg(&target);
+        } else {
+            cmd.args(["-R"]).arg(&target);
+        }
+        cmd.spawn()
             .map_err(|e| format!("Failed to reveal in Finder: {e}"))?;
     }
     #[cfg(target_os = "linux")]
     {
-        let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
+        let dir = if target.is_dir() {
+            target.as_path()
+        } else {
+            target.parent().unwrap_or(target.as_path())
+        };
         std::process::Command::new("xdg-open")
             .arg(dir)
             .spawn()

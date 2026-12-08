@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Bookmark,
   Camera,
@@ -6,6 +7,9 @@ import {
   Check,
   CheckCircle2,
   ChevronUp,
+  Eye,
+  EyeOff,
+  FlipHorizontal2,
   FolderOpen,
   GripVertical,
   Loader2,
@@ -72,6 +76,7 @@ export interface RecorderPrefs {
   autoMinimizeMain: boolean;
   stripCursor: boolean;
   fps: 30 | 60;
+  cameraEnabled: boolean;
   micEnabled: boolean;
   sysAudioEnabled: boolean;
   cameraMirrored: boolean;
@@ -85,6 +90,7 @@ const DEFAULT_PREFS: RecorderPrefs = {
   autoMinimizeMain: true,
   stripCursor: true,
   fps: 60,
+  cameraEnabled: true,
   micEnabled: true,
   sysAudioEnabled: true,
   cameraMirrored: true,
@@ -101,6 +107,7 @@ function loadSavedPrefs(): RecorderPrefs {
       autoMinimizeMain: typeof parsed.autoMinimizeMain === "boolean" ? parsed.autoMinimizeMain : DEFAULT_PREFS.autoMinimizeMain,
       stripCursor: typeof parsed.stripCursor === "boolean" ? parsed.stripCursor : DEFAULT_PREFS.stripCursor,
       fps: parsed.fps === 30 ? 30 : 60,
+      cameraEnabled: typeof parsed.cameraEnabled === "boolean" ? parsed.cameraEnabled : DEFAULT_PREFS.cameraEnabled,
       micEnabled: typeof parsed.micEnabled === "boolean" ? parsed.micEnabled : DEFAULT_PREFS.micEnabled,
       sysAudioEnabled: typeof parsed.sysAudioEnabled === "boolean" ? parsed.sysAudioEnabled : DEFAULT_PREFS.sysAudioEnabled,
       cameraMirrored: typeof parsed.cameraMirrored === "boolean" ? parsed.cameraMirrored : DEFAULT_PREFS.cameraMirrored,
@@ -145,19 +152,21 @@ export function computeCapsuleWindowSize(
   phase: CapsulePhase,
   popover: ActivePopover,
   hasError: boolean,
+  showCameraPreview = false,
 ): { width: number; height: number } {
-  const errExtra = hasError ? 46 : 0;
-  if (phase === "booting") return { width: 420, height: 78 + errExtra };
+  const errExtra = hasError ? 44 : 0;
+  if (phase === "booting") return { width: 420, height: 80 + errExtra };
   if (phase === "uninstalled") return { width: 460, height: 84 + errExtra };
-  if (phase === "countdown") return { width: 350, height: 82 };
+  if (phase === "countdown") return { width: 356, height: 84 };
   if (phase === "recording" || phase === "paused" || phase === "stopping") {
-    return { width: 472, height: 76 + errExtra };
+    return { width: 492, height: 78 + errExtra };
   }
-  if (phase === "ready") return { width: 492, height: 156 + errExtra };
+  if (phase === "ready") return { width: 496, height: 158 + errExtra };
   // Idle capsule
-  if (popover === "settings") return { width: 660, height: 420 };
-  if (popover) return { width: 660, height: 320 };
-  return { width: 660, height: 84 + errExtra };
+  if (popover === "settings") return { width: 668, height: 424 };
+  if (popover) return { width: 668, height: 324 };
+  if (showCameraPreview) return { width: 668, height: 226 + errExtra };
+  return { width: 668, height: 84 + errExtra };
 }
 
 export function buildRecordingStartPayload(args: {
@@ -248,11 +257,31 @@ export function RecorderCapsuleBar() {
   const [sysAudio, setSysAudio] = useState<RecorderDeviceItem[]>([]);
 
   const [selectedDisplay, setSelectedDisplay] = useState("DISPLAY1");
-  const [cameraEnabled, setCameraEnabled] = useState(false);
   const [selectedCamera, setSelectedCamera] = useState("");
   const [selectedMic, setSelectedMic] = useState("default");
   const [selectedSysAudio, setSelectedSysAudio] = useState("default");
   const [refreshingDevices, setRefreshingDevices] = useState(false);
+
+  const cameraEnabled = prefs.cameraEnabled && cameras.length > 0;
+  const setCameraEnabled = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setPrefs((prev) => {
+        const val = typeof next === "function" ? next(prev.cameraEnabled) : next;
+        const updated = { ...prev, cameraEnabled: val };
+        savePrefs(updated);
+        return updated;
+      });
+    },
+    [],
+  );
+
+  const handleDragMouseDown = useCallback((e: ReactMouseEvent) => {
+    if (e.button !== 0 || !isTauriRuntime()) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, select, textarea, a, label")) return;
+    e.preventDefault();
+    void getCurrentWindow().startDragging().catch(() => undefined);
+  }, []);
 
   const [countdownNum, setCountdownNum] = useState(3);
   const countdownTimerRef = useRef<number | null>(null);
@@ -267,8 +296,16 @@ export function RecorderCapsuleBar() {
   const [previewMicLevelPct, setPreviewMicLevelPct] = useState(0);
   const previewCleanupRef = useRef<(() => void) | null>(null);
 
+  const [cameraPreviewCollapsed, setCameraPreviewCollapsed] = useState(false);
+  const [cameraPreviewReady, setCameraPreviewReady] = useState(false);
+  const [cameraPreviewError, setCameraPreviewError] = useState<string | null>(null);
+  const camVideoRef = useRef<HTMLVideoElement | null>(null);
+  const camPreviewCleanupRef = useRef<(() => void) | null>(null);
+
   const [readyBundlePath, setReadyBundlePath] = useState<string | null>(null);
   const [finalDurationSec, setFinalDurationSec] = useState(0);
+
+  const showCameraPreview = phase === "idle" && !popover && cameraEnabled && !cameraPreviewCollapsed;
 
   const updatePrefs = useCallback((patch: Partial<RecorderPrefs>) => {
     setPrefs((prev) => {
@@ -285,6 +322,99 @@ export function RecorderCapsuleBar() {
     }
     setPreviewMicLevelPct(0);
   }, []);
+
+  const stopCameraPreview = useCallback(() => {
+    if (camPreviewCleanupRef.current) {
+      camPreviewCleanupRef.current();
+      camPreviewCleanupRef.current = null;
+    }
+    if (camVideoRef.current) {
+      camVideoRef.current.srcObject = null;
+    }
+    setCameraPreviewReady(false);
+  }, []);
+
+  // Pre-recording live webcam preview via WebView MediaDevices.
+  // Released cleanly before OBS DirectShow capture starts so Windows UVC cameras never contend.
+  const selectedCameraLabel = cameras.find((c) => c.id === selectedCamera)?.name ?? "";
+  useEffect(() => {
+    if (
+      !showCameraPreview ||
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      stopCameraPreview();
+      return;
+    }
+
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      stream?.getTracks().forEach((tr) => tr.stop());
+      stream = null;
+      if (camVideoRef.current) {
+        camVideoRef.current.srcObject = null;
+      }
+      setCameraPreviewReady(false);
+    };
+    camPreviewCleanupRef.current = cleanup;
+    setCameraPreviewError(null);
+
+    void (async () => {
+      try {
+        let videoConstraint: MediaTrackConstraints | boolean = {
+          width: { ideal: 640 },
+          height: { ideal: 360 },
+          frameRate: { ideal: 30 },
+        };
+        if (selectedCameraLabel && navigator.mediaDevices.enumerateDevices) {
+          const mediaDevs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+          const targetLc = selectedCameraLabel.toLowerCase();
+          const matched = mediaDevs.find(
+            (d) =>
+              d.kind === "videoinput" &&
+              d.label &&
+              (d.label.toLowerCase() === targetLc ||
+                d.label.toLowerCase().includes(targetLc) ||
+                targetLc.includes(d.label.toLowerCase())),
+          );
+          if (matched?.deviceId) {
+            videoConstraint = {
+              deviceId: { exact: matched.deviceId },
+              width: { ideal: 640 },
+              height: { ideal: 360 },
+              frameRate: { ideal: 30 },
+            };
+          }
+        }
+        const s = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraint,
+          audio: false,
+        });
+        if (cancelled) {
+          s.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
+        stream = s;
+        if (camVideoRef.current) {
+          camVideoRef.current.srcObject = s;
+          await camVideoRef.current.play().catch(() => undefined);
+        }
+        if (!cancelled) {
+          setCameraPreviewReady(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setCameraPreviewReady(false);
+          setCameraPreviewError(t("预览未开启（录制时仍正常采集）", "Preview unavailable"));
+        }
+      }
+    })();
+
+    return cleanup;
+  }, [selectedCameraLabel, showCameraPreview, stopCameraPreview, t]);
 
   // Pre-recording live microphone meter via Web Audio API (released cleanly before OBS capture starts).
   useEffect(() => {
@@ -370,7 +500,6 @@ export function RecorderCapsuleBar() {
         );
       } else {
         setSelectedCamera("");
-        setCameraEnabled(false);
       }
       if (ms.length > 0) {
         setSelectedMic((prev) =>
@@ -429,11 +558,11 @@ export function RecorderCapsuleBar() {
     void bootstrap();
   }, [bootstrap]);
 
-  // Dynamically resize floating window to fit current capsule/popover without blocking desktop clicks.
+  // Dynamically resize floating window to fit current capsule/popover/camera preview without blocking desktop clicks.
   useEffect(() => {
-    const { width, height } = computeCapsuleWindowSize(phase, popover, Boolean(error));
+    const { width, height } = computeCapsuleWindowSize(phase, popover, Boolean(error), showCameraPreview);
     void recorderBarResize(width, height).catch(() => undefined);
-  }, [phase, popover, error]);
+  }, [phase, popover, error, showCameraPreview]);
 
   // Listen to live recorder SSE status & recording-ready events.
   useEffect(() => {
@@ -476,10 +605,13 @@ export function RecorderCapsuleBar() {
   const startRecordingNow = useCallback(async () => {
     clearCountdownTimer();
     stopMicPreview();
+    stopCameraPreview();
     setPopover(null);
     setError(null);
     setReadyBundlePath(null);
     setMarkerCount(0);
+    // Give Windows DirectShow / UVC driver a brief moment to release the preview handle before OBS opens it.
+    await new Promise((resolve) => window.setTimeout(resolve, 140));
     try {
       const payload = buildRecordingStartPayload({
         outputRoot: prefs.outputRoot,
@@ -518,12 +650,14 @@ export function RecorderCapsuleBar() {
     selectedDisplay,
     selectedMic,
     selectedSysAudio,
+    stopCameraPreview,
     stopMicPreview,
   ]);
 
   const triggerRecordFlow = useCallback(() => {
     setError(null);
     setPopover(null);
+    stopCameraPreview();
     if (prefs.autoMinimizeMain) {
       void recorderBarMinimizeMain().catch(() => undefined);
     }
@@ -545,7 +679,7 @@ export function RecorderCapsuleBar() {
         setCountdownNum(remaining);
       }
     }, 1000);
-  }, [clearCountdownTimer, prefs.autoMinimizeMain, prefs.countdownEnabled, startRecordingNow, stopMicPreview]);
+  }, [clearCountdownTimer, prefs.autoMinimizeMain, prefs.countdownEnabled, startRecordingNow, stopCameraPreview, stopMicPreview]);
 
   const cancelCountdown = useCallback(() => {
     clearCountdownTimer();
@@ -655,10 +789,11 @@ export function RecorderCapsuleBar() {
   useEffect(() => {
     return () => {
       clearCountdownTimer();
+      stopCameraPreview();
       stopMicPreview();
       if (markerFlashTimerRef.current != null) window.clearTimeout(markerFlashTimerRef.current);
     };
-  }, [clearCountdownTimer, stopMicPreview]);
+  }, [clearCountdownTimer, stopCameraPreview, stopMicPreview]);
 
   const handlePickOutputDir = async () => {
     try {
@@ -683,10 +818,67 @@ export function RecorderCapsuleBar() {
   };
 
   return (
-    <div className="flex h-full w-full flex-col justify-end bg-transparent p-2.5 select-none">
+    <div className="flex h-full w-full flex-col items-center justify-end bg-transparent p-3 select-none">
+      {/* Live Camera Preview Bubble (Idle state when camera is enabled & no popover open) */}
+      {showCameraPreview && (
+        <div
+          onMouseDown={handleDragMouseDown}
+          className="group relative mb-2.5 h-[128px] w-[228px] cursor-grab overflow-hidden rounded-2xl border border-white/[0.16] bg-[#121316] shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing"
+        >
+          <video
+            ref={camVideoRef}
+            autoPlay
+            muted
+            playsInline
+            className={`h-full w-full object-cover ${prefs.cameraMirrored ? "-scale-x-100" : ""}`}
+          />
+          {!cameraPreviewReady && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[#121316] text-[11px] text-[#9aa0a6]">
+              {cameraPreviewError ? (
+                <>
+                  <Camera className="h-4 w-4 text-[#8e918f]" />
+                  <span>{cameraPreviewError}</span>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin text-[#a8c7fa]" />
+                  <span>{t("正在开启镜头预览...", "Starting preview...")}</span>
+                </>
+              )}
+            </div>
+          )}
+          {/* Top-left live tag */}
+          <div className="pointer-events-none absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#81c995]" />
+            <span>{shortenDeviceName(activeCameraName, 16)}</span>
+          </div>
+          {/* Hover quick actions: Mirror & Hide Preview */}
+          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+            <button
+              type="button"
+              onClick={() => updatePrefs({ cameraMirrored: !prefs.cameraMirrored })}
+              title={t("镜像翻转", "Toggle mirror")}
+              className={`rounded-full p-1 transition ${
+                prefs.cameraMirrored ? "bg-[#a8c7fa] text-[#062e6f]" : "bg-black/65 text-white hover:bg-black/85"
+              }`}
+            >
+              <FlipHorizontal2 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraPreviewCollapsed(true)}
+              title={t("收起预览（仍会录制摄像头）", "Hide preview (still records)")}
+              className="rounded-full bg-black/65 p-1 text-white transition hover:bg-black/85"
+            >
+              <EyeOff className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Upward Popover Panel (Idle state only) */}
       {phase === "idle" && popover && (
-        <div className="mb-2 w-full rounded-2xl border border-white/[0.12] bg-[#16171a]/96 p-3 text-xs text-[#e3e3e3] shadow-[0_18px_48px_rgba(0,0,0,0.65)] backdrop-blur-xl">
+        <div className="mb-2 w-full rounded-2xl border border-white/[0.14] bg-[#16171b] p-3 text-xs text-[#e3e3e3] shadow-[0_6px_16px_rgba(0,0,0,0.45)]">
           <div className="mb-2 flex items-center justify-between border-b border-white/[0.07] pb-2">
             <span className="font-medium text-white">
               {popover === "display" && t("选择录制屏幕", "Select Display")}
@@ -788,14 +980,24 @@ export function RecorderCapsuleBar() {
                 })}
               </div>
               {cameras.length > 0 && (
-                <label className="flex items-center justify-between border-t border-white/[0.07] pt-2 text-[11px] text-[#b4b7bc]">
-                  <span>{t("摄像头画面水平镜像", "Mirror webcam horizontally")}</span>
-                  <input
-                    type="checkbox"
-                    checked={prefs.cameraMirrored}
-                    onChange={(e) => updatePrefs({ cameraMirrored: e.target.checked })}
-                  />
-                </label>
+                <div className="space-y-1.5 border-t border-white/[0.07] pt-2 text-[11px] text-[#b4b7bc]">
+                  <label className="flex items-center justify-between">
+                    <span>{t("摄像头画面水平镜像", "Mirror webcam horizontally")}</span>
+                    <input
+                      type="checkbox"
+                      checked={prefs.cameraMirrored}
+                      onChange={(e) => updatePrefs({ cameraMirrored: e.target.checked })}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between">
+                    <span>{t("录前显示实时镜头预览", "Show live camera preview")}</span>
+                    <input
+                      type="checkbox"
+                      checked={!cameraPreviewCollapsed}
+                      onChange={(e) => setCameraPreviewCollapsed(!e.target.checked)}
+                    />
+                  </label>
+                </div>
               )}
             </div>
           )}
@@ -971,7 +1173,7 @@ export function RecorderCapsuleBar() {
 
       {/* Compact inline error banner */}
       {error && (
-        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-full border border-[#f28b82]/45 bg-[#2d1615]/95 px-3.5 py-1.5 text-[11px] text-[#f6d6d3] shadow-lg backdrop-blur-md">
+        <div className="mb-1.5 flex w-full items-center justify-between gap-2 rounded-full border border-[#f28b82]/45 bg-[#2d1615] px-3.5 py-1.5 text-[11px] text-[#f6d6d3] shadow-[0_3px_10px_rgba(0,0,0,0.4)]">
           <span className="truncate">{error}</span>
           <button
             type="button"
@@ -986,10 +1188,10 @@ export function RecorderCapsuleBar() {
       {/* Main Floating Capsule */}
       {phase === "booting" && (
         <div
-          data-tauri-drag-region
-          className="flex h-14 w-full items-center justify-between rounded-full border border-white/[0.14] bg-[#18191d]/95 px-4 text-xs text-[#e3e3e3] shadow-[0_14px_40px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+          onMouseDown={handleDragMouseDown}
+          className="flex h-14 w-full cursor-grab items-center justify-between rounded-full border border-white/[0.15] bg-[#16171b] px-4 text-xs text-[#e3e3e3] shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing"
         >
-          <div data-tauri-drag-region className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5">
             <Loader2 className="h-4 w-4 animate-spin text-[#a8c7fa]" />
             <span>{t("正在唤醒录屏引擎...", "Waking up Pie Recorder...")}</span>
           </div>
@@ -1006,10 +1208,10 @@ export function RecorderCapsuleBar() {
 
       {phase === "uninstalled" && (
         <div
-          data-tauri-drag-region
-          className="flex h-14 w-full items-center justify-between gap-3 rounded-full border border-white/[0.14] bg-[#18191d]/95 px-4 text-xs text-[#e3e3e3] shadow-[0_14px_40px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+          onMouseDown={handleDragMouseDown}
+          className="flex h-14 w-full cursor-grab items-center justify-between gap-3 rounded-full border border-white/[0.15] bg-[#16171b] px-4 text-xs text-[#e3e3e3] shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing"
         >
-          <span data-tauri-drag-region className="truncate text-[#c4c7c5]">
+          <span className="truncate text-[#c4c7c5]">
             {t("尚未安装 Pie Recorder 录屏扩展", "Pie Recorder plugin is not installed")}
           </span>
           <div className="flex items-center gap-1.5">
@@ -1034,10 +1236,10 @@ export function RecorderCapsuleBar() {
 
       {phase === "countdown" && (
         <div
-          data-tauri-drag-region
-          className="flex h-14 w-full items-center justify-between rounded-full border border-[#ea4335]/40 bg-[#1c1517]/96 px-4 text-xs text-white shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-xl"
+          onMouseDown={handleDragMouseDown}
+          className="flex h-14 w-full cursor-grab items-center justify-between rounded-full border border-[#ea4335]/45 bg-[#1c1517] px-4 text-xs text-white shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing"
         >
-          <div data-tauri-drag-region className="flex items-center gap-3">
+          <div className="flex items-center gap-3">
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#ea4335] font-mono text-base font-bold text-white shadow-inner">
               {countdownNum}
             </span>
@@ -1067,11 +1269,11 @@ export function RecorderCapsuleBar() {
 
       {(phase === "recording" || phase === "paused" || phase === "stopping") && (
         <div
-          data-tauri-drag-region
-          className="flex h-13 w-full items-center justify-between gap-2 rounded-full border border-white/[0.15] bg-[#16171b]/96 px-3 text-xs text-white shadow-[0_16px_44px_rgba(0,0,0,0.75)] backdrop-blur-xl"
+          onMouseDown={handleDragMouseDown}
+          className="flex h-13 w-full cursor-grab items-center justify-between gap-2 rounded-full border border-white/[0.15] bg-[#16171b] px-3 text-xs text-white shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing"
         >
-          <div data-tauri-drag-region className="flex items-center gap-2">
-            <GripVertical data-tauri-drag-region className="h-3.5 w-3.5 cursor-grab text-[#6e7278]" />
+          <div className="flex items-center gap-2">
+            <GripVertical className="pointer-events-none h-3.5 w-3.5 text-[#6e7278]" />
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 phase === "paused"
@@ -1084,6 +1286,14 @@ export function RecorderCapsuleBar() {
             <span className="font-mono text-sm font-semibold tabular-nums tracking-tight">
               {phase === "stopping" ? t("保存中…", "Saving…") : formatCapsuleTimer(elapsedSec)}
             </span>
+            {cameraEnabled && (
+              <span
+                title={t("独立摄像头轨正在录制", "Camera track recording")}
+                className="inline-flex items-center rounded-full bg-[#a8c7fa]/15 px-1.5 py-0.5 text-[#a8c7fa]"
+              >
+                <Camera className="h-3 w-3" />
+              </span>
+            )}
             <div className="ml-1 flex items-center gap-1.5 rounded-full bg-white/[0.05] px-2 py-1">
               <Mic className={`h-3 w-3 ${prefs.micEnabled ? "text-[#81c995]" : "text-[#5f6368]"}`} />
               <MiniAudioBars levelPct={dbToPercent(micPeakDb)} active={prefs.micEnabled && phase === "recording"} colorClass="bg-[#81c995]" />
@@ -1132,9 +1342,12 @@ export function RecorderCapsuleBar() {
       )}
 
       {phase === "ready" && readyBundlePath && (
-        <div className="w-full rounded-3xl border border-white/[0.14] bg-[#16181c]/96 p-3.5 text-xs text-white shadow-[0_18px_48px_rgba(0,0,0,0.75)] backdrop-blur-xl">
-          <div data-tauri-drag-region className="flex items-center justify-between gap-2">
-            <div data-tauri-drag-region className="flex items-center gap-2">
+        <div className="w-full rounded-3xl border border-white/[0.15] bg-[#16171b] p-3.5 text-xs text-white shadow-[0_6px_16px_rgba(0,0,0,0.45)]">
+          <div
+            onMouseDown={handleDragMouseDown}
+            className="flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing"
+          >
+            <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#81c995]" />
               <span className="font-semibold">
                 {t("录制完成", "Recording Saved")} · {formatCapsuleTimer(finalDurationSec || elapsedSec)}
@@ -1184,12 +1397,12 @@ export function RecorderCapsuleBar() {
 
       {phase === "idle" && (
         <div
-          data-tauri-drag-region
-          className="flex h-14 w-full items-center justify-between gap-1.5 rounded-full border border-white/[0.14] bg-[#18191d]/96 px-2.5 text-xs text-[#e3e3e3] shadow-[0_16px_44px_rgba(0,0,0,0.75)] backdrop-blur-xl"
+          onMouseDown={handleDragMouseDown}
+          className="flex h-14 w-full cursor-grab items-center justify-between gap-1.5 rounded-full border border-white/[0.15] bg-[#16171b] px-2.5 text-xs text-[#e3e3e3] shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing"
         >
           {/* Left drag handle */}
-          <div data-tauri-drag-region className="flex items-center pl-1 pr-0.5">
-            <GripVertical data-tauri-drag-region className="h-4 w-4 cursor-grab text-[#6e7278]" />
+          <div className="flex h-full items-center pl-1.5 pr-1">
+            <GripVertical className="pointer-events-none h-4 w-4 text-[#8e918f]" />
           </div>
 
           {/* Display Selector */}
@@ -1238,6 +1451,16 @@ export function RecorderCapsuleBar() {
                 {!hasCamera ? t("无镜头", "No Cam") : cameraEnabled ? t("镜头", "Cam") : t("关", "Off")}
               </span>
             </button>
+            {hasCamera && cameraEnabled && cameraPreviewCollapsed && (
+              <button
+                type="button"
+                onClick={() => setCameraPreviewCollapsed(false)}
+                className="h-full px-1 text-[#8e918f] hover:text-[#a8c7fa]"
+                title={t("显示实时镜头预览", "Show camera preview")}
+              >
+                <Eye className="h-3 w-3" />
+              </button>
+            )}
             {hasCamera && (
               <button
                 type="button"

@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    window::Color, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size,
+    WebviewUrl, WebviewWindowBuilder,
+};
 
 pub const RECORDER_BAR_LABEL: &str = "recorder-bar";
 pub const RECORDER_HOTKEY_EVENT: &str = "pie-aicut://recorder-hotkey";
@@ -189,11 +192,54 @@ fn update_anchor_from_window(win: &tauri::WebviewWindow) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn clear_windows_dwm_frame(win: &tauri::WebviewWindow) {
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    if let Ok(hwnd) = win.hwnd() {
+        let raw = hwnd.0 as isize;
+        let corner = DWMWCP_DONOTROUND;
+        let no_border = DWMWA_COLOR_NONE;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                raw,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const u32 as *const std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                raw,
+                DWMWA_BORDER_COLOR,
+                &no_border as *const u32 as *const std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn clear_windows_dwm_frame(_win: &tauri::WebviewWindow) {}
+
 #[tauri::command]
-pub fn recorder_bar_open(app: AppHandle) -> Result<(), String> {
+pub async fn recorder_bar_open(app: AppHandle) -> Result<(), String> {
     win_hotkeys::start(app.clone());
 
     if let Some(existing) = app.get_webview_window(RECORDER_BAR_LABEL) {
+        clear_windows_dwm_frame(&existing);
+        let _ = existing.set_background_color(Some(Color(0, 0, 0, 0)));
         let _ = existing.set_content_protected(true);
         let _ = existing.set_always_on_top(true);
         let _ = existing.unminimize();
@@ -220,6 +266,7 @@ pub fn recorder_bar_open(app: AppHandle) -> Result<(), String> {
     .position(init_x, init_y)
     .decorations(false)
     .transparent(true)
+    .background_color(Color(0, 0, 0, 0))
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(false)
@@ -230,12 +277,13 @@ pub fn recorder_bar_open(app: AppHandle) -> Result<(), String> {
     .build()
     .map_err(|e| format!("创建独立录制悬浮条窗口失败: {e}"))?;
 
+    clear_windows_dwm_frame(&win);
     let _ = win.set_content_protected(true);
     Ok(())
 }
 
 #[tauri::command]
-pub fn recorder_bar_close(app: AppHandle) -> Result<(), String> {
+pub async fn recorder_bar_close(app: AppHandle) -> Result<(), String> {
     win_hotkeys::stop();
     if let Some(win) = app.get_webview_window(RECORDER_BAR_LABEL) {
         let _ = win.close();
@@ -244,7 +292,7 @@ pub fn recorder_bar_close(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn recorder_bar_resize(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+pub async fn recorder_bar_resize(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     let Some(win) = app.get_webview_window(RECORDER_BAR_LABEL) else {
         return Ok(());
     };
@@ -268,7 +316,7 @@ pub fn recorder_bar_resize(app: AppHandle, width: f64, height: f64) -> Result<()
 }
 
 #[tauri::command]
-pub fn recorder_bar_minimize_main(app: AppHandle) -> Result<(), String> {
+pub async fn recorder_bar_minimize_main(app: AppHandle) -> Result<(), String> {
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.minimize();
     }
@@ -276,7 +324,7 @@ pub fn recorder_bar_minimize_main(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn recorder_bar_restore_main(app: AppHandle) -> Result<(), String> {
+pub async fn recorder_bar_restore_main(app: AppHandle) -> Result<(), String> {
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
         let _ = main_win.show();
@@ -286,7 +334,7 @@ pub fn recorder_bar_restore_main(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn recorder_bar_request_import(app: AppHandle, bundle_path: String) -> Result<(), String> {
+pub async fn recorder_bar_request_import(app: AppHandle, bundle_path: String) -> Result<(), String> {
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
         let _ = main_win.show();
@@ -304,7 +352,7 @@ pub fn recorder_bar_request_import(app: AppHandle, bundle_path: String) -> Resul
 }
 
 #[tauri::command]
-pub fn recorder_bar_open_plugins(app: AppHandle) -> Result<(), String> {
+pub async fn recorder_bar_open_plugins(app: AppHandle) -> Result<(), String> {
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
         let _ = main_win.show();
