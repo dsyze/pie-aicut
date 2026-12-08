@@ -7,6 +7,8 @@ import {
   OFFICIAL_TEMPLATE_FACTORIES,
   OFFICIAL_THEME_TOKENS,
   createProjectFromTemplate,
+  getIconById,
+  getSfxById,
   parseAssetUri,
   resolveThemeTokens,
   upcastV1ToV2,
@@ -73,6 +75,22 @@ describe("official presets wave 1 — templates", () => {
       for (const uri of collectAssetUris(reparsed)) {
         expect(parseAssetUri(uri), `bad uri ${uri}`).not.toBeNull();
         expect(builtinByUri.has(uri), `${id} references unknown asset ${uri}`).toBe(true);
+      }
+      for (const sc of reparsed.scenes) {
+        if (sc.transitionOut?.sfx) {
+          expect(getSfxById(sc.transitionOut.sfx), `${id}/${sc.id} unknown transition sfx`).not.toBeNull();
+        }
+        for (const ev of sc.sfxEvents ?? []) {
+          expect(getSfxById(ev.sfx), `${id}/${sc.id} unknown sfxEvent ${ev.sfx}`).not.toBeNull();
+        }
+        for (const mc of sc.motionCards ?? []) {
+          if (mc.icon) expect(getIconById(mc.icon), `${id}/${sc.id} unknown card icon ${mc.icon}`).not.toBeNull();
+          if (mc.sfx) expect(getSfxById(mc.sfx), `${id}/${sc.id} unknown card sfx ${mc.sfx}`).not.toBeNull();
+        }
+        for (const st of sc.iconStickers ?? []) {
+          expect(getIconById(st.icon), `${id}/${sc.id} unknown sticker icon ${st.icon}`).not.toBeNull();
+          if (st.sfx) expect(getSfxById(st.sfx), `${id}/${sc.id} unknown sticker sfx ${st.sfx}`).not.toBeNull();
+        }
       }
     });
   }

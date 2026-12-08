@@ -226,9 +226,26 @@ export function createAiScienceDemoProject(): MappieProject {
         visiblePlaces: [],
         transitionOut: {
           asset: "asset://official/transition-crossfade",
-          durationSec: 0.38,
+          durationSec: 0.36,
+          sfx: "whoosh-fast",
           params: {},
         },
+        iconStickers: [
+          {
+            id: "ic_sci_brain",
+            icon: "brain-circuit",
+            x: 0.88,
+            y: 0.16,
+            size: 0.075,
+            color: "#86d0c2",
+            bgColor: "theme-surface",
+            bgShape: "circle",
+            animation: "float",
+            sfx: "glint-sparkle",
+            from: { pct: 0.08 },
+            to: { pct: 0.96 },
+          },
+        ],
         motionCards: [
           {
             id: "mc_hero",
@@ -238,6 +255,7 @@ export function createAiScienceDemoProject(): MappieProject {
             anchor: "top-left",
             accentColor: "#e8c87a",
             backdropDim: 0.45,
+            sfx: "reveal-shimmer",
             from: { pct: 0.0 },
             to: { pct: 0.35 },
           },
@@ -255,6 +273,7 @@ export function createAiScienceDemoProject(): MappieProject {
             anchor: "center",
             accentColor: "#86d0c2",
             backdropDim: 0.58,
+            sfx: "pop-soft",
             from: { pct: 0.32 },
             to: { pct: 0.98 },
           },
@@ -280,11 +299,31 @@ export function createAiScienceDemoProject(): MappieProject {
           { at: { pct: 1 }, center: [116.4, 35.5], widthKm: 2400, pitchDeg: 14, ease: "easeInOutCubic" },
         ],
         visiblePlaces: [],
+        sfxEvents: [
+          { id: "sfx_sci_bar", sfx: "chart-rise", at: { sec: 1.8 }, volume: 0.55 },
+          { id: "sfx_sci_pen", sfx: "marker-swipe", at: { sec: 1.0 }, volume: 0.6 },
+        ],
         transitionOut: {
           asset: "asset://official/transition-wipe-left",
-          durationSec: 0.38,
+          durationSec: 0.36,
+          sfx: "whip-pan",
           params: { accentColor: "#a8c7fa" },
         },
+        iconStickers: [
+          {
+            id: "ic_sci_bolt",
+            icon: "solid-bolt",
+            x: 0.89,
+            y: 0.15,
+            size: 0.07,
+            color: "#e8c87a",
+            bgColor: "theme-surface",
+            bgShape: "circle",
+            animation: "pulse",
+            from: { pct: 0.18 },
+            to: { pct: 0.98 },
+          },
+        ],
         motionCards: [
           {
             id: "mc_formula",
@@ -300,6 +339,7 @@ export function createAiScienceDemoProject(): MappieProject {
             anchor: "top-left",
             accentColor: "#e8c87a",
             backdropDim: 0.62,
+            sfx: "data-blip",
             from: { pct: 0.05 },
             to: { pct: 1.0 },
           },
@@ -340,6 +380,24 @@ export function createAiScienceDemoProject(): MappieProject {
           { at: { pct: 1 }, center: [118.0, 32.0], widthKm: 1800, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
         visiblePlaces: [],
+        sfxEvents: [
+          { id: "sfx_sci_done", sfx: "success-chord", at: { sec: 3.4 }, volume: 0.55 },
+        ],
+        iconStickers: [
+          {
+            id: "ic_sci_cpu",
+            icon: "cpu",
+            x: 0.89,
+            y: 0.15,
+            size: 0.072,
+            color: "#86d0c2",
+            bgColor: "theme-surface",
+            bgShape: "rounded",
+            animation: "pop",
+            from: { pct: 0.1 },
+            to: { pct: 0.96 },
+          },
+        ],
         motionCards: [
           {
             id: "mc_code",
@@ -355,7 +413,19 @@ export function createAiScienceDemoProject(): MappieProject {
             anchor: "top-left",
             accentColor: "#86d0c2",
             backdropDim: 0.56,
+            sfx: "typewriter-key",
             from: { pct: 0.04 },
+            to: { pct: 0.96 },
+          },
+          {
+            id: "mc_run_keys",
+            template: "keystroke-badge",
+            kicker: "WebGPU Bench",
+            title: "运行张量算子基准",
+            items: [{ label: "Ctrl" }, { label: "Enter" }],
+            anchor: "lower-third",
+            sfx: "click-crisp",
+            from: { sec: 2.8 },
             to: { pct: 0.96 },
           },
         ],
@@ -373,7 +443,17 @@ export function createAiScienceDemoProject(): MappieProject {
         ],
       },
     ],
-    audio: { targetLufs: -14.0, truePeakDb: -1.5 },
+    audio: {
+      bgm: {
+        file: "asset://official/bgm-km-impact-andante",
+        loop: true,
+        duckGain: 0.16,
+        openGain: 0.4,
+        fadeSec: 0.7,
+      },
+      targetLufs: -14.0,
+      truePeakDb: -1.5,
+    },
   });
 }
 
