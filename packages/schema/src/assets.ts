@@ -736,9 +736,9 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
     official(
       "media",
       "sfxpack-builtin-dsp",
-      "内置确定性音效库 (42 组 DSP SFX)",
-      "包含 42 组覆盖转场、动效 UI、提示强调、纪录片历史与财经数据的 CC0-1.0 程序化合成音效，零体积膨胀且预览与导出一致。AI 请调用 sfx_search / GET /api/sfx 检索后填入卡片/贴纸/转场 `sfx` 或场景 `sfxEvents`（支持字幕关键词对齐）。",
-      ["sfx", "audio", "sound", "whoosh", "pop", "drum", "cc0", "dsp"],
+      "内置确定性音效库 (84 组 DSP SFX)",
+      "包含 84 组覆盖转场、动效 UI、提示强调、纪录片历史、财经数据、科技故障、口播综艺与拟音质感的 CC0-1.0 程序化合成音效，零体积膨胀且预览与导出一致。AI 请调用 sfx_search / GET /api/sfx 检索后填入卡片/贴纸/转场 `sfx` 或场景 `sfxEvents`（支持字幕关键词对齐）。",
+      ["sfx", "audio", "sound", "whoosh", "pop", "drum", "glitch", "comedy", "foley", "cc0", "dsp"],
     ),
   ];
 }

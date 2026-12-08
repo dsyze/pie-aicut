@@ -563,12 +563,787 @@ function renderRecipe(
         (Math.sin(ph2) * 0.65 + Math.sin(ph3) * 0.2) * e2;
       setStereo(i, sig, sig);
     }
-  } else {
-    // data-blip & safe fallback
+  } else if (id === "cinematic-braam") {
+    const base = 55 * pitch; // A1
+    const detunes = [1.0, 1.006, 0.994, 2.0, 2.008, 3.0];
+    const phases = detunes.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const env = smoothEnv(u, 0.08, 1.45);
+      const cutoff = (180 + 1050 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.65)), 1.3)) * pitch;
+      let rawL = 0;
+      let rawR = 0;
+      for (let k = 0; k < detunes.length; k++) {
+        const f = base * detunes[k]! * (1 + 0.006 * Math.sin(t * (3.1 + k * 0.7)));
+        phases[k] = (phases[k]! + f / sr) % 1;
+        // Sawtooth brass wave
+        const saw = phases[k]! * 2 - 1;
+        const w = k < 3 ? 0.42 : k < 5 ? 0.28 : 0.16;
+        rawL += saw * w * (k % 2 === 0 ? 1 : 0.78);
+        rawR += saw * w * (k % 2 === 0 ? 0.78 : 1);
+      }
+      const bL = fltL.process(rawL, cutoff, 1.7, sr, "lp");
+      const bR = fltR.process(rawR, cutoff * 1.04, 1.7, sr, "lp");
+      ph1 += (TWO_PI * base) / sr;
+      const sub = Math.sin(ph1) * 0.55;
+      const punch = Math.exp(-t * 24) * noiseL.pink() * 0.45;
+      setStereo(i, Math.tanh((bL + sub) * 1.35) * env + punch, Math.tanh((bR + sub) * 1.35) * env + punch);
+    }
+  } else if (id === "flash-hit") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const subF = (175 * Math.exp(-t * 22) + 46) * pitch;
+      ph1 += (TWO_PI * subF) / sr;
+      ph2 += (TWO_PI * 3320 * pitch) / sr;
+      ph3 += (TWO_PI * 4980 * pitch) / sr;
+      const thump = Math.sin(ph1) * Math.exp(-t * 8.5) * 0.95;
+      const flashN = fltL.process(noiseL.white(), (4200 * Math.exp(-t * 5) + 900) * pitch, 1.1, sr, "hp") * Math.exp(-t * 11);
+      const flashNR = fltR.process(noiseR.white(), (4400 * Math.exp(-t * 5) + 900) * pitch, 1.1, sr, "hp") * Math.exp(-t * 11);
+      const glint = (Math.sin(ph2) * 0.3 + Math.sin(ph3) * 0.18) * Math.exp(-t * 14);
+      const atk = clamp(u / 0.015, 0, 1);
+      setStereo(i, Math.tanh((thump + flashN * 0.85 + glint) * atk * 1.1), Math.tanh((thump + flashNR * 0.85 + glint) * atk * 1.1));
+    }
+  } else if (id === "air-brake") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      // Pressurized release hiss cutting off abruptly with a valve clunk near 76%
+      const hissEnv = u < 0.78 ? clamp(u / 0.05, 0, 1) * (1 - u * 0.45) : Math.max(0, 1 - (u - 0.78) / 0.12);
+      const cutoff = (3600 * Math.exp(-u * 1.9) + 650) * pitch;
+      const sL = fltL.process(noiseL.white() * 0.75 + noiseL.pink() * 0.35, cutoff, 1.8, sr, "bp") * hissEnv;
+      const sR = fltR.process(noiseR.white() * 0.75 + noiseR.pink() * 0.35, cutoff * 1.04, 1.8, sr, "bp") * hissEnv;
+      const tStop = t - dur * 0.72;
+      const valve =
+        tStop >= 0
+          ? Math.sin((ph1 += (TWO_PI * (140 * Math.exp(-tStop * 35) + 65) * pitch) / sr)) * Math.exp(-tStop * 36) * 0.85
+          : 0;
+      setStereo(i, sL * 0.75 + valve, sR * 0.75 + valve);
+    }
+  } else if (id === "portal-warp") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const env = smoothEnv(u, 0.46, 1.6);
+      const arc = Math.sin(u * Math.PI);
+      const f = (190 + 1350 * Math.pow(arc, 1.4)) * pitch;
+      const mod = Math.sin(t * 28 * pitch) * 0.45;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 1.503) / sr;
+      const toneL = Math.sin(ph1 + mod) * 0.5 + Math.sin(ph2 - mod) * 0.3;
+      const toneR = Math.sin(ph1 - mod) * 0.5 + Math.sin(ph2 + mod) * 0.3;
+      const vortexL = fltL.process(noiseL.pink(), (360 + 3200 * arc) * pitch, 2.8, sr, "bp");
+      const vortexR = fltR.process(noiseR.pink(), (380 + 3350 * arc) * pitch, 2.8, sr, "bp");
+      const pan = 0.5 + 0.42 * Math.sin(u * TWO_PI * 1.5);
+      setStereo(i, (toneL * 0.65 + vortexL * 0.7) * env * (1.2 - pan * 0.5), (toneR * 0.65 + vortexR * 0.7) * env * (0.7 + pan * 0.5));
+    }
+  } else if (id === "mouse-double-click") {
+    const clicks = [0.0, 0.082];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let sig = 0;
+      const wn = fltL.process(noiseL.white(), 3400 * pitch, 1.6, sr, "bp");
+      ph1 += (TWO_PI * 2150 * pitch) / sr;
+      ph2 += (TWO_PI * 3100 * pitch) / sr;
+      for (let k = 0; k < clicks.length; k++) {
+        const dt = t - clicks[k]!;
+        if (dt < 0) continue;
+        // Down switch + subtle micro up-release 16ms later
+        const down = Math.exp(-dt * 190);
+        const dtUp = dt - 0.016;
+        const up = dtUp >= 0 ? Math.exp(-dtUp * 210) * 0.52 : 0;
+        const gain = k === 0 ? 0.92 : 1.05;
+        sig += ((Math.sin(ph1) * 0.45 + wn * 0.85) * down + (Math.sin(ph2) * 0.4 + wn * 0.65) * up) * gain;
+      }
+      setStereo(i, sig, sig);
+    }
+  } else if (id === "drawer-whoosh") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const slideEnv = smoothEnv(Math.min(1, u / 0.86), 0.25, 1.5);
+      const cutoff = (520 + 1350 * Math.sin(Math.min(1, u / 0.86) * Math.PI)) * pitch;
+      const sL = fltL.process(noiseL.pink(), cutoff, 1.9, sr, "bp") * slideEnv * 0.8;
+      const sR = fltR.process(noiseR.pink(), cutoff * 1.04, 1.9, sr, "bp") * slideEnv * 0.8;
+      // Cushioned wooden stop thump near end
+      const tEnd = t - dur * 0.78;
+      let thud = 0;
+      if (tEnd >= 0) {
+        ph1 += (TWO_PI * (165 * Math.exp(-tEnd * 35) + 88) * pitch) / sr;
+        thud = Math.sin(ph1) * Math.exp(-tEnd * 38) * 0.65;
+      }
+      setStereo(i, sL + thud, sR + thud);
+    }
+  } else if (id === "level-up") {
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+    const phases = notes.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let l = 0;
+      let r = 0;
+      for (let k = 0; k < notes.length; k++) {
+        const dt = t - k * 0.058;
+        if (dt < 0) continue;
+        const f = notes[k]! * pitch;
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * f) / sr;
+        const dec = k === notes.length - 1 ? 4.2 : 9.0;
+        const env = clamp(dt / 0.004, 0, 1) * Math.exp(-dt * dec);
+        const v = (Math.sin(phases[k]!) * 0.7 + Math.sin(phases[k]! * 2) * 0.25 + Math.sin(phases[k]! * 3) * 0.1 * Math.exp(-dt * 12)) * env;
+        const pan = k / (notes.length - 1);
+        l += v * (0.85 - 0.3 * pan);
+        r += v * (0.55 + 0.3 * pan);
+      }
+      setStereo(i, l * 0.55, r * 0.55);
+    }
+  } else if (id === "mystery-chord") {
+    // Dark diminished 7th chord (D3, F3, Ab3, B3) with eerie beating
+    const freqs = [146.83, 174.61, 207.65, 246.94, 294.5];
+    const phases = freqs.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const env = smoothEnv(u, 0.22, 1.5);
+      let l = 0;
+      let r = 0;
+      for (let k = 0; k < freqs.length; k++) {
+        const vib = 1 + 0.004 * Math.sin(t * (2.2 + k * 0.6));
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * freqs[k]! * pitch * vib) / sr;
+        const w = k === 0 ? 0.5 : 0.32;
+        const v = (Math.sin(phases[k]!) + 0.22 * Math.sin(phases[k]! * 2)) * w;
+        l += v * (k % 2 === 0 ? 1 : 0.62);
+        r += v * (k % 2 === 0 ? 0.62 : 1);
+      }
+      const air = fltL.process(noiseL.pink(), (340 + 280 * Math.sin(u * Math.PI)) * pitch, 2.0, sr, "bp") * 0.25;
+      setStereo(i, (l * 0.45 + air) * env, (r * 0.45 + air) * env);
+    }
+  } else if (id === "war-horn") {
+    const base = 110 * pitch; // A2 ancient war horn
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const env = smoothEnv(u, 0.16, 1.35);
+      // Slight pitch scoop up into target + subtle heroic vibrato
+      const pitchEnv = 1 - 0.045 * Math.exp(-t * 9) + 0.006 * Math.sin(t * 5.2 * TWO_PI) * clamp(u * 2, 0, 1);
+      const f = base * pitchEnv;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 2.0) / sr;
+      ph3 += (TWO_PI * f * 3.0) / sr;
+      ph4 += (TWO_PI * f * 4.0) / sr;
+      const brassRaw =
+        Math.sin(ph1) * 0.85 +
+        Math.sin(ph2) * 0.58 +
+        Math.sin(ph3) * 0.38 +
+        Math.sin(ph4) * 0.22 +
+        Math.sin(ph1 * 5) * 0.12;
+      const cutoff = (320 + 780 * Math.sin(u * Math.PI)) * pitch;
+      const bodyL = fltL.process(Math.tanh(brassRaw * 1.15), cutoff, 1.6, sr, "lp");
+      const bodyR = fltR.process(Math.tanh(brassRaw * 1.15), cutoff * 1.05, 1.6, sr, "lp");
+      const breath = flt2L.process(noiseL.pink(), 550 * pitch, 1.3, sr, "bp") * 0.18;
+      setStereo(i, (bodyL + breath) * env, (bodyR + breath) * env);
+    }
+  } else if (id === "scroll-unroll") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const env = smoothEnv(u, 0.14, 1.35);
+      // Parchment fluttering friction modulation
+      const flutter = 0.62 + 0.38 * Math.sin(u * 44) * Math.sin(u * 13);
+      const cutoff = (1650 + 1850 * Math.pow(u, 0.7)) * pitch;
+      const paperL = fltL.process(noiseL.white() * 0.65 + noiseL.pink() * 0.35, cutoff, 2.1, sr, "bp");
+      const paperR = fltR.process(noiseR.white() * 0.65 + noiseR.pink() * 0.35, cutoff * 1.06, 2.1, sr, "bp");
+      // Subtle wooden roller stop at 82%
+      const tRoll = t - dur * 0.8;
+      let wood = 0;
+      if (tRoll >= 0) {
+        ph1 += (TWO_PI * 240 * pitch) / sr;
+        wood = Math.sin(ph1) * Math.exp(-tRoll * 32) * 0.48;
+      }
+      setStereo(i, paperL * env * flutter + wood, paperR * env * flutter + wood * 0.94);
+    }
+  } else if (id === "typewriter-return") {
+    const bellF = 2480 * pitch;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      // Crisp carriage bell at t=0
+      ph1 += (TWO_PI * bellF) / sr;
+      ph2 += (TWO_PI * bellF * 2.02) / sr;
+      ph3 += (TWO_PI * bellF * 2.91) / sr;
+      const bellAtk = clamp(t / 0.002, 0, 1);
+      const bell =
+        bellAtk *
+        (Math.sin(ph1) * Math.exp(-t * 6.5) * 0.75 +
+          Math.sin(ph2) * Math.exp(-t * 11) * 0.3 +
+          Math.sin(ph3) * Math.exp(-t * 15) * 0.18);
+      // Ratcheting mechanical carriage zip from 0.13s to 0.42s
+      let zip = 0;
+      const tz = t - 0.13;
+      if (tz >= 0 && tz < 0.28) {
+        const uz = tz / 0.28;
+        const ratchet = Math.pow(Math.abs(Math.sin(tz * 68 * Math.PI)), 2.5);
+        const zEnv = smoothEnv(uz, 0.18, 1.5);
+        zip = fltL.process(noiseL.white(), (2100 + 900 * uz) * pitch, 2.0, sr, "bp") * zEnv * (0.45 + 0.55 * ratchet) * 0.85;
+      }
+      // Final carriage lock clack at 0.39s
+      const tl = t - 0.39;
+      const clack = tl >= 0 ? flt2L.process(noiseR.white(), 1400 * pitch, 1.4, sr, "bp") * Math.exp(-tl * 85) * 0.7 : 0;
+      setStereo(i, bell * 0.8 + zip + clack, bell * 0.8 + zip * 0.92 + clack);
+    }
+  } else if (id === "radio-tune") {
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      const env = smoothEnv(u, 0.1, 1.4);
+      // Sweeping shortwave heterodyne whistle across 2 stations
+      const carrier =
+        (650 + 2100 * Math.abs(Math.sin(u * Math.PI * 2.35 + 0.3)) + 320 * Math.sin(u * 29)) * pitch;
+      ph1 += (TWO_PI * carrier) / sr;
+      const whistleEnv = Math.pow(Math.max(0, Math.sin(u * Math.PI * 3.1)), 2);
+      const whistle = Math.sin(ph1) * whistleEnv * 0.48;
+      const staticN = fltL.process(noiseL.white(), (1400 + 1400 * Math.sin(u * 17)) * pitch, 1.3, sr, "bp");
+      const crackle = Math.abs(noiseR.white()) > 0.96 ? noiseR.white() * 0.9 : 0;
+      const band = flt2L.process(whistle + staticN * 0.72 + crackle * 0.45, 2200 * pitch, 0.9, sr, "lp");
+      setStereo(i, band * env, band * env * 0.95);
+    }
+  } else if (id === "cash-register") {
+    const f1 = 2093.0 * pitch; // C7
+    const f2 = 2637.02 * pitch; // E7
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      // Mechanical key + drawer pop (0..0.11s)
+      const mech = t < 0.14 ? fltL.process(noiseL.white(), 1900 * pitch, 1.6, sr, "bp") * Math.exp(-t * 38) * 0.85 : 0;
+      ph3 += (TWO_PI * 320 * pitch) / sr;
+      const clunk = Math.sin(ph3) * Math.exp(-t * 42) * 0.55;
+      // Iconic "cha-ching" dual metallic bell at 0.09s and 0.15s
+      let bell = 0;
+      const t1 = t - 0.085;
+      if (t1 >= 0) {
+        ph1 += (TWO_PI * f1) / sr;
+        bell += (Math.sin(ph1) * 0.65 + Math.sin(ph1 * 2.41) * 0.25) * clamp(t1 / 0.002, 0, 1) * Math.exp(-t1 * 8.5);
+      }
+      const t2 = t - 0.155;
+      if (t2 >= 0) {
+        ph2 += (TWO_PI * f2) / sr;
+        bell += (Math.sin(ph2) * 0.72 + Math.sin(ph2 * 2.38) * 0.28) * clamp(t2 / 0.002, 0, 1) * Math.exp(-t2 * 5.8);
+      }
+      setStereo(i, mech + clunk + bell * 0.85, mech * 0.9 + clunk + bell * 0.85);
+    }
+  } else if (id === "stock-bell") {
+    // Rapid metallic clapper strikes (NYSE opening bell)
+    const strikes = [0.0, 0.072, 0.144, 0.216, 0.288, 0.36];
+    const base = 1318.5 * pitch; // E6
+    const ratios = [1.0, 1.98, 2.74, 3.62];
+    const phases = ratios.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let envSum = 0;
+      for (const st of strikes) {
+        const dt = t - st;
+        if (dt >= 0) envSum += clamp(dt / 0.002, 0, 1) * Math.exp(-dt * 5.4) * 0.45;
+      }
+      let s = 0;
+      for (let k = 0; k < ratios.length; k++) {
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * base * ratios[k]!) / sr;
+        s += Math.sin(phases[k]!) * (1 / (1 + k * 0.65));
+      }
+      const sig = Math.tanh(s * envSum * 0.65);
+      setStereo(i, sig, sig * 0.97);
+    }
+  } else if (id === "bar-grow") {
+    const notes = [523.25, 587.33, 659.25, 783.99, 880.0]; // C5 D5 E5 G5 A5 pentatonic
+    const step = dur / (notes.length + 0.8);
+    const phases = notes.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let l = 0;
+      let r = 0;
+      for (let k = 0; k < notes.length; k++) {
+        const dt = t - k * step;
+        if (dt < 0) continue;
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * notes[k]! * pitch) / sr;
+        const env = clamp(dt / 0.004, 0, 1) * Math.exp(-dt * 14);
+        const v = (Math.sin(phases[k]!) * 0.8 + Math.sin(phases[k]! * 2) * 0.2) * env;
+        const pan = k / (notes.length - 1);
+        l += v * (0.85 - 0.3 * pan);
+        r += v * (0.55 + 0.3 * pan);
+      }
+      setStereo(i, l * 0.65, r * 0.65);
+    }
+  } else if (id === "scan-complete") {
+    const pips = [1100, 1380, 1650, 1980];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let sig = 0;
+      if (t < 0.22) {
+        const idx = Math.min(pips.length - 1, Math.floor(t / 0.052));
+        const localT = t - idx * 0.052;
+        ph1 += (TWO_PI * pips[idx]! * pitch) / sr;
+        const pEnv = clamp(localT / 0.003, 0, 1) * Math.exp(-localT * 42);
+        sig += Math.sin(ph1) * pEnv * 0.65;
+      }
+      const tc = t - 0.22;
+      if (tc >= 0) {
+        ph2 += (TWO_PI * 1046.5 * pitch) / sr;
+        ph3 += (TWO_PI * 1567.98 * pitch) / sr;
+        const cEnv = clamp(tc / 0.004, 0, 1) * Math.exp(-tc * 11);
+        sig += (Math.sin(ph2) * 0.55 + Math.sin(ph3) * 0.45) * cEnv;
+      }
+      setStereo(i, sig, sig);
+    }
+  }
+  // ---- TECH & GLITCH ----
+  else if (id === "glitch-zap") {
+    let heldL = 0;
+    let heldR = 0;
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      const seg = Math.floor(u * 9);
+      const jumpF = ((seg % 3 === 0 ? 480 : seg % 3 === 1 ? 1420 : 860) + (seg * 137) % 600) * pitch;
+      ph1 += (TWO_PI * jumpF) / sr;
+      ph2 += (TWO_PI * jumpF * 2.73) / sr;
+      const fm = Math.sin(ph1 + Math.sin(ph2) * 2.4);
+      const crushStride = seg % 2 === 0 ? 6 : 14;
+      if (i % crushStride === 0) {
+        heldL = Math.round((fm * 0.7 + noiseL.white() * 0.45) * 5) / 5;
+        heldR = Math.round((fm * 0.7 + noiseR.white() * 0.45) * 5) / 5;
+      }
+      const gate = seg === 3 || seg === 6 ? 0.15 : 1.0;
+      const env = smoothEnv(u, 0.04, 1.3) * gate;
+      setStereo(i, fltL.process(heldL, 4800 * pitch, 1.2, sr, "lp") * env, fltR.process(heldR, 4800 * pitch, 1.2, sr, "lp") * env);
+    }
+  } else if (id === "static-burst") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const gate = u > 0.34 && u < 0.41 ? 0.12 : 1.0;
+      const env = smoothEnv(u, 0.05, 1.1) * gate;
+      const hum = 0.8 + 0.2 * Math.sin(TWO_PI * 120 * t);
+      const nL = fltL.process(noiseL.white(), (2600 + 1200 * Math.sin(u * 23)) * pitch, 0.9, sr, "bp");
+      const nR = fltR.process(noiseR.white(), (2750 + 1200 * Math.cos(u * 23)) * pitch, 0.9, sr, "bp");
+      setStereo(i, nL * env * hum, nR * env * hum);
+    }
+  } else if (id === "tape-stop") {
+    // Rich chord decelerating from 1.0x speed down to 0.08x
+    const chord = [220, 277.18, 329.63, 440]; // A major
+    const phases = chord.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      const speed = Math.max(0.06, Math.pow(1 - u, 1.85));
+      const env = u < 0.88 ? 1.0 : (1 - u) / 0.12;
+      let raw = 0;
+      for (let k = 0; k < chord.length; k++) {
+        phases[k] = (phases[k]! + (chord[k]! * pitch * speed) / sr) % 1;
+        // Warm triangle/saw hybrid
+        const s = Math.sin(phases[k]! * TWO_PI) * 0.65 + (phases[k]! * 2 - 1) * 0.28;
+        raw += s * 0.3;
+      }
+      const cutoff = (320 + 2600 * speed) * pitch;
+      const outL = fltL.process(raw, cutoff, 1.2, sr, "lp");
+      const outR = fltR.process(raw, cutoff * 1.03, 1.2, sr, "lp");
+      const hiss = noiseL.pink() * 0.08 * speed;
+      setStereo(i, (outL + hiss) * env, (outR + hiss) * env);
+    }
+  } else if (id === "rewind-zip") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const speed = 0.25 + 2.4 * Math.pow(u, 1.6);
+      const env = smoothEnv(u, 0.12, 1.15);
+      // Rapid tape chatter chunks pitched up as tape accelerates
+      const f = (320 + 1900 * Math.pow(u, 1.45)) * pitch;
+      const mod = Math.sin(t * 95 * speed) * 2.2;
+      ph1 += (TWO_PI * f) / sr;
+      const chatter = Math.sin(ph1 + mod) * 0.55;
+      const hiss = fltL.process(noiseL.white(), (900 + 4200 * u) * pitch, 2.0, sr, "bp") * 0.55;
+      setStereo(i, (chatter + hiss) * env, (chatter * 0.94 + hiss) * env);
+    }
+  } else if (id === "cyber-scan") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const env = smoothEnv(u, 0.18, 1.5);
+      const sweep = 0.5 - 0.5 * Math.cos(u * TWO_PI);
+      const f = (460 + 1380 * sweep) * pitch;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 1.505) / sr;
+      const ringL = 0.65 + 0.35 * Math.sin(TWO_PI * 26 * t);
+      const ringR = 0.65 + 0.35 * Math.cos(TWO_PI * 26 * t);
+      const sL = (Math.sin(ph1) * 0.6 + Math.sin(ph2) * 0.35) * ringL;
+      const sR = (Math.sin(ph1 + 0.35) * 0.6 + Math.sin(ph2 - 0.25) * 0.35) * ringR;
+      const air = fltL.process(noiseL.pink(), (1100 + 2600 * sweep) * pitch, 2.4, sr, "bp") * 0.22;
+      setStereo(i, (sL + air) * env, (sR + air) * env);
+    }
+  } else if (id === "laser-sweep") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const f = (3900 * Math.exp(-u * 3.1) + 210) * pitch;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 2.0) / sr;
+      const env = smoothEnv(u, 0.04, 1.65);
+      const beam = Math.sin(ph1 + Math.sin(ph2) * 0.75) * 0.85;
+      const zap = fltL.process(noiseL.white(), f * 1.4, 2.2, sr, "bp") * Math.exp(-t * 18) * 0.45;
+      setStereo(i, (beam + zap) * env, (beam + zap * 0.9) * env);
+    }
+  } else if (id === "power-up") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const curve = Math.pow(u, 1.75);
+      const f = (95 + 1060 * curve) * pitch;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 1.5) / sr;
+      ph3 += (TWO_PI * f * 2.0) / sr;
+      const bodyEnv = u < 0.84 ? Math.pow(u / 0.84, 0.8) : Math.exp(-(u - 0.84) * 18);
+      const body = (Math.sin(ph1) * 0.55 + Math.sin(ph2) * 0.28 + Math.sin(ph3) * 0.18) * bodyEnv;
+      const air = fltL.process(noiseL.pink(), (280 + 3800 * curve) * pitch, 2.1, sr, "bp") * bodyEnv * 0.45;
+      // Crisp ready ping at 82%
+      const tp = t - dur * 0.8;
+      let ping = 0;
+      if (tp >= 0) {
+        ph4 += (TWO_PI * 1318.5 * pitch) / sr;
+        ping = Math.sin(ph4) * clamp(tp / 0.003, 0, 1) * Math.exp(-tp * 14) * 0.65;
+      }
+      setStereo(i, body + air + ping, body + air * 0.95 + ping);
+    }
+  } else if (id === "power-down") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const f = (920 * Math.pow(1 - u, 2.1) + 44) * pitch;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 1.5) / sr;
+      const click = Math.exp(-t * 140) * noiseL.white() * 0.55;
+      const env = smoothEnv(u, 0.03, 1.35);
+      const raw = Math.sin(ph1) * 0.65 + Math.sin(ph2) * 0.3;
+      const out = fltL.process(raw, (180 + 2200 * (1 - u)) * pitch, 1.3, sr, "lp") * env;
+      setStereo(i, out + click, out + click * 0.9);
+    }
+  } else if (id === "signal-lock") {
+    const tones = [880, 1396.9, 1174.7, 1760, 2093];
+    const step = 0.048;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const idx = Math.min(tones.length - 1, Math.floor(t / step));
+      const localT = t - idx * step;
+      const isLast = idx === tones.length - 1;
+      ph1 += (TWO_PI * tones[idx]! * pitch) / sr;
+      const env = isLast
+        ? clamp(localT / 0.003, 0, 1) * Math.exp(-localT * 10)
+        : clamp(localT / 0.002, 0, 1) * (localT < step * 0.85 ? 1 : 0.1);
+      const sig = (Math.sin(ph1) * 0.78 + Math.sin(ph1 * 2) * 0.16) * env;
+      setStereo(i, sig, sig);
+    }
+  }
+  // ---- COMEDY & VLOG ----
+  else if (id === "record-scratch") {
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      // Classic DJ zig-zag scratch speed curve: forward-fast -> reverse-fast -> abrupt brake
+      const speed =
+        u < 0.35
+          ? 2.8 * Math.sin((u / 0.35) * Math.PI)
+          : u < 0.72
+            ? -3.2 * Math.sin(((u - 0.35) / 0.37) * Math.PI)
+            : 1.6 * (1 - (u - 0.72) / 0.28);
+      const f = (380 + Math.abs(speed) * 440) * pitch;
+      ph1 += (TWO_PI * f * Math.sign(speed || 1)) / sr;
+      ph2 += (TWO_PI * f * 2.13 * Math.sign(speed || 1)) / sr;
+      const groove = Math.tanh((Math.sin(ph1) + 0.55 * Math.sin(ph2)) * 1.45);
+      const grit = flt2L.process(noiseL.white(), 2400 * pitch, 1.5, sr, "bp") * 0.28;
+      const env = smoothEnv(u, 0.05, 1.4);
+      const out = fltL.process(groove + grit, (750 + Math.abs(speed) * 1100) * pitch, 2.2, sr, "bp") * env;
+      setStereo(i, out, out * 0.96);
+    }
+  } else if (id === "question-boing") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      // Playful spring pitch rise with comical wobble
+      const wobble = 1 + 0.12 * Math.sin(t * 21 * TWO_PI) * Math.exp(-t * 3.5);
+      const f = (195 + 390 * Math.pow(u, 0.65)) * wobble * pitch;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 2.0) / sr;
+      ph3 += (TWO_PI * f * 3.0) / sr;
+      const raw = Math.sin(ph1) * 0.7 + Math.sin(ph2) * 0.35 + Math.sin(ph3) * 0.2;
+      const out = fltL.process(raw, (650 + 1200 * u) * pitch, 2.4, sr, "bp") + Math.sin(ph1) * 0.45;
+      const env = smoothEnv(u, 0.05, 1.55);
+      setStereo(i, out * env, out * env);
+    }
+  } else if (id === "sad-slide") {
+    // Comical descending muted-trombone "wah-waaah"
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      let f: number;
+      let segEnv: number;
+      if (u < 0.34) {
+        const uu = u / 0.34;
+        f = (392 - 22 * uu) * pitch; // G4 -> F#4
+        segEnv = smoothEnv(uu, 0.12, 1.4);
+      } else {
+        const uu = (u - 0.34) / 0.66;
+        const vib = 1 + 0.022 * Math.sin(t * 7.5 * TWO_PI) * uu;
+        f = (349.23 - 92 * Math.pow(uu, 1.2)) * vib * pitch; // F4 sliding down
+        segEnv = smoothEnv(uu, 0.08, 1.4);
+      }
+      ph1 = (ph1 + f / sr) % 1;
+      const saw = ph1 * 2 - 1;
+      const brass = fltL.process(saw, (540 + 420 * segEnv) * pitch, 2.6, sr, "bp") + Math.sin(ph1 * TWO_PI) * 0.45;
+      setStereo(i, brass * segEnv, brass * segEnv);
+    }
+  } else if (id === "countdown-beep" || id === "countdown-go") {
+    const isGo = id === "countdown-go";
+    const f0 = (isGo ? 1760 : 880) * pitch;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      ph1 += (TWO_PI * f0) / sr;
+      ph2 += (TWO_PI * f0 * (isGo ? 0.75 : 2.0)) / sr;
+      const env = isGo ? smoothEnv(u, 0.03, 1.45) : clamp(t / 0.003, 0, 1) * Math.exp(-t * 16);
+      const sig = (Math.sin(ph1) * 0.78 + Math.sin(ph2) * (isGo ? 0.32 : 0.18)) * env;
+      setStereo(i, sig, sig);
+    }
+  } else if (id === "wood-knock") {
+    // Clear double hollow wood knock ("knock-knock!")
+    const hits = [0.0, 0.135];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let sig = 0;
+      for (let k = 0; k < hits.length; k++) {
+        const dt = t - hits[k]!;
+        if (dt < 0) continue;
+        const f1 = (k === 0 ? 310 : 345) * pitch;
+        const f2 = (k === 0 ? 740 : 810) * pitch;
+        const body = Math.sin(TWO_PI * f1 * dt) * Math.exp(-dt * 42) * 0.85 + Math.sin(TWO_PI * f2 * dt) * Math.exp(-dt * 68) * 0.45;
+        const tap = fltL.process(noiseL.white(), 1500 * pitch, 1.8, sr, "bp") * Math.exp(-dt * 120) * 0.65;
+        sig += (body + tap) * (k === 0 ? 0.92 : 1.0);
+      }
+      setStereo(i, sig, sig);
+    }
+  } else if (id === "heartbeat-thump") {
+    // Realistic "lub-dub" double heartbeat
+    const beats = [
+      { t0: 0.02, fStart: 92, fEnd: 46, amp: 1.0, dec: 12 },
+      { t0: 0.22, fStart: 108, fEnd: 54, amp: 0.8, dec: 15 },
+    ];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let sig = 0;
+      for (const b of beats) {
+        const dt = t - b.t0;
+        if (dt < 0) continue;
+        const f = (b.fEnd + (b.fStart - b.fEnd) * Math.exp(-dt * 24)) * pitch;
+        const thump = Math.sin(TWO_PI * f * dt) * clamp(dt / 0.012, 0, 1) * Math.exp(-dt * b.dec);
+        const muffle = fltL.process(noiseL.pink(), 130 * pitch, 0.9, sr, "lp") * Math.exp(-dt * 18) * 0.35;
+        sig += Math.tanh((thump * 1.25 + muffle) * b.amp);
+      }
+      setStereo(i, sig, sig);
+    }
+  } else if (id === "correct-dingdong") {
+    // Quiz show "ding-dong!" (C6 -> E6 bright glockenspiel)
+    const notes = [1046.5, 1318.51];
+    const starts = [0.0, 0.14];
+    const phases = [0, 0];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let l = 0;
+      let r = 0;
+      for (let k = 0; k < 2; k++) {
+        const dt = t - starts[k]!;
+        if (dt < 0) continue;
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * notes[k]! * pitch) / sr;
+        const env = clamp(dt / 0.003, 0, 1) * Math.exp(-dt * (k === 0 ? 7.5 : 5.2));
+        const v = (Math.sin(phases[k]!) * 0.72 + Math.sin(phases[k]! * 2) * 0.24 + Math.sin(phases[k]! * 3.01) * 0.12 * Math.exp(-dt * 14)) * env;
+        l += v * (k === 0 ? 0.95 : 0.78);
+        r += v * (k === 0 ? 0.78 : 0.95);
+      }
+      setStereo(i, l * 0.75, r * 0.75);
+    }
+  } else if (id === "rimshot-punch") {
+    // Classic comedy "ba-dum-tss!"
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let l = 0;
+      let r = 0;
+      // 1) "Ba" snare rim at 0.00s
+      if (t < 0.14) {
+        const snare = Math.sin(TWO_PI * 220 * pitch * t) * Math.exp(-t * 36) * 0.65;
+        const crack = fltL.process(noiseL.white(), 2400 * pitch, 1.3, sr, "bp") * Math.exp(-t * 48) * 0.8;
+        l += snare + crack;
+        r += snare + crack;
+      }
+      // 2) "Dum" mid tom at 0.115s
+      const tTom = t - 0.115;
+      if (tTom >= 0 && tTom < 0.22) {
+        const fTom = (190 * Math.exp(-tTom * 18) + 105) * pitch;
+        ph1 += (TWO_PI * fTom) / sr;
+        const tom = Math.sin(ph1) * Math.exp(-tTom * 16) * 0.95;
+        l += tom;
+        r += tom;
+      }
+      // 3) "Tss!" splash cymbal at 0.235s
+      const tCym = t - 0.235;
+      if (tCym >= 0) {
+        const cEnv = clamp(tCym / 0.004, 0, 1) * Math.exp(-tCym * 7.2);
+        const cL = flt2L.process(noiseL.white(), 5600 * pitch, 0.9, sr, "hp") * cEnv * 0.75;
+        const cR = flt2R.process(noiseR.white(), 5900 * pitch, 0.9, sr, "hp") * cEnv * 0.75;
+        l += cL;
+        r += cR;
+      }
+      setStereo(i, l, r);
+    }
+  }
+  // ---- FOLEY & TEXTURE ----
+  else if (id === "water-drop") {
+    // Minnaert resonant bubble upward chirp
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const f = (480 + 1320 * Math.pow(u, 0.75)) * pitch;
+      ph1 += (TWO_PI * f) / sr;
+      const env = clamp(t / 0.006, 0, 1) * Math.exp(-t * 22);
+      const plop = Math.sin(ph1) * env;
+      // Subtle micro surface splash right at impact
+      const splash = fltL.process(noiseL.white(), 3200 * pitch, 2.0, sr, "bp") * Math.exp(-t * 95) * 0.22;
+      setStereo(i, plop + splash, plop + splash * 0.92);
+    }
+  } else if (id === "fire-whoosh") {
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      const env = smoothEnv(u, 0.28, 1.55);
+      const roarL = fltL.process(noiseL.pink(), (170 + 780 * Math.sin(u * Math.PI)) * pitch, 1.1, sr, "bp");
+      const roarR = fltR.process(noiseR.pink(), (190 + 820 * Math.sin(u * Math.PI)) * pitch, 1.1, sr, "bp");
+      // Deterministic sparse flame crackles
+      const wL = noiseL.white();
+      const wR = noiseR.white();
+      const crackL = Math.abs(wL) > 0.975 ? flt2L.process(wL, 3800 * pitch, 1.2, sr, "hp") * 1.4 : 0;
+      const crackR = Math.abs(wR) > 0.975 ? flt2R.process(wR, 4100 * pitch, 1.2, sr, "hp") * 1.4 : 0;
+      setStereo(i, (roarL * 1.1 + crackL) * env, (roarR * 1.1 + crackR) * env);
+    }
+  } else if (id === "thunder-rumble") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      // Multi-peaked rolling thunder envelope
+      const roll =
+        0.55 +
+        0.28 * Math.sin(u * Math.PI * 5.2) +
+        0.2 * Math.sin(u * Math.PI * 11.7 + 0.8);
+      const env = smoothEnv(u, 0.08, 1.45) * Math.max(0.25, roll);
+      const lowL = fltL.process(noiseL.pink(), (145 * Math.exp(-u * 1.1) + 58) * pitch, 0.9, sr, "lp");
+      const lowR = fltR.process(noiseR.pink(), (155 * Math.exp(-u * 1.1) + 58) * pitch, 0.9, sr, "lp");
+      const crack = Math.exp(-t * 9.5) * flt2L.process(noiseL.white(), 620 * pitch, 1.0, sr, "bp") * 0.45;
+      setStereo(i, Math.tanh((lowL * 2.2 + crack) * env), Math.tanh((lowR * 2.2 + crack * 0.9) * env));
+    }
+  } else if (id === "sword-unsheathe") {
+    // Sweeping cold metallic resonant friction ("shing!")
+    const modes = [1680, 2810, 4260, 6180];
+    const phases = modes.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = i / n;
+      const env = smoothEnv(u, 0.24, 1.8);
+      const scrapeL = fltL.process(noiseL.white(), (1800 + 3800 * u) * pitch, 3.2, sr, "bp");
+      const scrapeR = fltR.process(noiseR.white(), (1920 + 3800 * u) * pitch, 3.2, sr, "bp");
+      let ring = 0;
+      for (let k = 0; k < modes.length; k++) {
+        const f = modes[k]! * (0.94 + 0.1 * u) * pitch;
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * f) / sr;
+        ring += Math.sin(phases[k]!) * (0.35 / (k + 1)) * Math.exp(-Math.max(0, t - 0.08) * (3.2 + k * 1.1));
+      }
+      setStereo(i, (scrapeL * 0.72 + ring * 0.85) * env, (scrapeR * 0.72 + ring * 0.85) * env);
+    }
+  } else if (id === "arrow-fly") {
+    // High-speed Doppler feathered arrow pass (stereo L -> R)
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      const env = smoothEnv(u, 0.32, 1.8);
+      const doppler = (3100 * Math.exp(-u * 2.1) + 620) * pitch;
+      const flutter = 0.8 + 0.2 * Math.sin(u * 62);
+      const airL = fltL.process(noiseL.white() * 0.6 + noiseL.pink() * 0.4, doppler, 2.8, sr, "bp");
+      const airR = fltR.process(noiseR.white() * 0.6 + noiseR.pink() * 0.4, doppler * 1.03, 2.8, sr, "bp");
+      ph1 += (TWO_PI * doppler * 0.48) / sr;
+      const whistle = Math.sin(ph1) * 0.22 * Math.sin(u * Math.PI);
+      const pan = clamp((u - 0.08) / 0.84, 0, 1);
+      const gL = Math.cos(pan * Math.PI * 0.5);
+      const gR = Math.sin(pan * Math.PI * 0.5);
+      setStereo(i, (airL + whistle) * env * flutter * (0.35 + 0.9 * gL), (airR + whistle) * env * flutter * (0.35 + 0.9 * gR));
+    }
+  } else if (id === "book-close") {
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      // Quick page air-puff (0..0.045s) followed by heavy hardcover slap at 0.035s
+      const puff = t < 0.06 ? flt2L.process(noiseL.pink(), 1400 * pitch, 1.4, sr, "bp") * smoothEnv(t / 0.06, 0.4, 1.5) * 0.45 : 0;
+      const ts = t - 0.032;
+      let slam = 0;
+      if (ts >= 0) {
+        const f = (135 * Math.exp(-ts * 32) + 54) * pitch;
+        ph1 += (TWO_PI * f) / sr;
+        const thud = Math.sin(ph1) * Math.exp(-ts * 22) * 1.05;
+        const slap = fltL.process(noiseL.white(), 980 * pitch, 0.9, sr, "lp") * Math.exp(-ts * 65) * 0.85;
+        slam = Math.tanh((thud + slap) * clamp(ts / 0.002, 0, 1));
+      }
+      setStereo(i, puff + slam, puff + slam * 0.96);
+    }
+  } else if (id === "keyboard-burst") {
+    // 4-keystroke natural mechanical typing burst
+    const keys = [
+      { t0: 0.0, pitchMul: 1.0 },
+      { t0: 0.102, pitchMul: 1.08 },
+      { t0: 0.192, pitchMul: 0.95 },
+      { t0: 0.304, pitchMul: 1.04 },
+    ];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let sigL = 0;
+      let sigR = 0;
+      const wnL = fltL.process(noiseL.white(), 2900 * pitch, 1.7, sr, "bp");
+      const wnR = fltR.process(noiseR.white(), 3100 * pitch, 1.7, sr, "bp");
+      for (let k = 0; k < keys.length; k++) {
+        const dt = t - keys[k]!.t0;
+        if (dt < 0 || dt > 0.09) continue;
+        const pm = keys[k]!.pitchMul * pitch;
+        const click = Math.exp(-dt * 155);
+        const bottom = Math.sin(TWO_PI * (340 * Math.exp(-dt * 45) + 190) * pm * dt) * Math.exp(-dt * 52) * 0.55;
+        const clack = Math.sin(TWO_PI * 3350 * pm * dt) * click * 0.25;
+        const pan = 0.4 + 0.2 * (k % 2);
+        sigL += (wnL * click * 0.85 + bottom + clack) * (1.2 - pan);
+        sigR += (wnR * click * 0.85 + bottom + clack) * (0.4 + pan);
+      }
+      setStereo(i, sigL, sigR);
+    }
+  } else if (id === "phone-vibrate") {
+    // Realistic dual-pulse haptic motor buzz (0..0.165s and 0.235..0.405s)
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const p1 = t < 0.165 ? smoothEnv(t / 0.165, 0.1, 1.1) : 0;
+      const t2 = t - 0.235;
+      const p2 = t2 >= 0 && t2 < 0.17 ? smoothEnv(t2 / 0.17, 0.1, 1.1) : 0;
+      const env = p1 + p2;
+      const f = 152 * pitch;
+      ph1 += (TWO_PI * f) / sr;
+      ph2 += (TWO_PI * f * 2.0) / sr;
+      ph3 += (TWO_PI * f * 3.0) / sr;
+      const buzz = Math.sin(ph1) * 0.72 + Math.sin(ph2) * 0.34 + Math.sin(ph3) * 0.18;
+      const rattle = fltL.process(noiseL.pink(), 520 * pitch, 1.5, sr, "bp") * 0.24;
+      const out = Math.tanh((buzz + rattle) * 1.15) * env;
+      setStereo(i, out, out * 0.96);
+    }
+  } else if (id === "data-blip") {
     const f = 987.77 * pitch;
     for (let i = 0; i < n; i++) {
       const u = i / n;
       ph1 += (TWO_PI * (f + 220 * u * pitch)) / sr;
+      const env = smoothEnv(u, 0.1, 2.2);
+      const sig = Math.sin(ph1) * env;
+      setStereo(i, sig, sig);
+    }
+  } else {
+    // Safe fallback for any unknown custom id
+    const f = 880 * pitch;
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      ph1 += (TWO_PI * f) / sr;
       const env = smoothEnv(u, 0.1, 2.2);
       const sig = Math.sin(ph1) * env;
       setStereo(i, sig, sig);

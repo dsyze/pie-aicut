@@ -1,4 +1,12 @@
-export type SfxCategory = "transition" | "ui" | "accent" | "documentary" | "data";
+export type SfxCategory =
+  | "transition"
+  | "ui"
+  | "accent"
+  | "documentary"
+  | "data"
+  | "glitch"
+  | "comedy"
+  | "foley";
 
 export interface SfxPresetRecord {
   id: string;
@@ -33,11 +41,11 @@ export interface SfxSearchResultItem {
 }
 
 /**
- * 42 deterministic procedural DSP sound effects shipped with Pie AICut.
+ * 84 deterministic procedural DSP sound effects shipped with Pie AICut.
  * Zero binary bloat, CC0-1.0 license, identical PCM output in Web Audio preview and FFmpeg export.
  */
 export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
-  // ---- Transition (10) ----
+  // ---- Transition (14) ----
   {
     id: "whoosh-soft",
     name: "柔顺转场风声",
@@ -158,8 +166,56 @@ export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
     license: "CC0-1.0",
     source: "builtin-dsp",
   },
+  {
+    id: "cinematic-braam",
+    name: "电影铜管低鸣",
+    nameEn: "Cinematic Braam",
+    category: "transition",
+    durationSec: 1.35,
+    defaultVolume: 0.72,
+    description: "史诗预告片级低频铜管轰鸣，适合宏大开篇、大事件降临与终局揭晓。",
+    tags: ["铜管", "史诗", "预告片", "电影", "低频", "震撼", "转场", "braam", "brass", "epic", "trailer", "cinematic"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "flash-hit",
+    name: "闪白冲击",
+    nameEn: "Flash Transition Hit",
+    category: "transition",
+    durationSec: 0.42,
+    defaultVolume: 0.68,
+    description: "明亮闪光瞬态叠加紧凑低频重击，适合闪白转场与高能节拍卡点。",
+    tags: ["闪白", "冲击", "卡点", "转场", "高能", "flash", "hit", "impact", "stinger", "cut"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "air-brake",
+    name: "气动急刹",
+    nameEn: "Air Brake Stop",
+    category: "transition",
+    durationSec: 0.38,
+    defaultVolume: 0.6,
+    description: "干脆利落的泄压骤停气流声，适合画面急停、节奏刹车与突发转折。",
+    tags: ["急刹", "刹车", "停顿", "泄压", "转场", "brake", "stop", "halt", "hiss", "air"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "portal-warp",
+    name: "空间跃迁",
+    nameEn: "Portal Warp",
+    category: "transition",
+    durationSec: 0.62,
+    defaultVolume: 0.6,
+    description: "立体声相位螺旋扫频穿梭音，适合时空穿越、跨维度切场与科幻转场。",
+    tags: ["跃迁", "穿梭", "科幻", "空间", "穿越", "转场", "portal", "warp", "scifi", "teleport", "swoosh"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
 
-  // ---- UI & Motion (11) ----
+  // ---- UI & Motion (13) ----
   {
     id: "pop-soft",
     name: "柔和弹出",
@@ -292,8 +348,32 @@ export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
     license: "CC0-1.0",
     source: "builtin-dsp",
   },
+  {
+    id: "mouse-double-click",
+    name: "鼠标双击",
+    nameEn: "Mouse Double Click",
+    category: "ui",
+    durationSec: 0.18,
+    defaultVolume: 0.58,
+    description: "清脆干练的微动开关双击声，适合录屏教程、点击演示与局部推镜。",
+    tags: ["鼠标", "双击", "点击", "录屏", "教程", "交互", "mouse", "double", "click", "tutorial", "screen"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "drawer-whoosh",
+    name: "抽屉弹出",
+    nameEn: "Drawer Slide Out",
+    category: "ui",
+    durationSec: 0.24,
+    defaultVolume: 0.52,
+    description: "轻盈带阻尼收尾的抽屉滑出声，适合侧边注释卡、代码抽屉与目录展开。",
+    tags: ["抽屉", "弹出", "侧边栏", "展开", "面板", "drawer", "slide", "open", "sidebar", "ui"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
 
-  // ---- Accent & Notification (10) ----
+  // ---- Accent & Notification (12) ----
   {
     id: "ding-bright",
     name: "清亮提示叮",
@@ -414,8 +494,32 @@ export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
     license: "CC0-1.0",
     source: "builtin-dsp",
   },
+  {
+    id: "level-up",
+    name: "进阶升级",
+    nameEn: "Level Up Fanfare",
+    category: "accent",
+    durationSec: 0.62,
+    defaultVolume: 0.54,
+    description: "明快上扬的四音阶跃升和弦，适合技能升级、阶段突破与教程通关。",
+    tags: ["升级", "突破", "进阶", "通关", "成就", "level", "up", "fanfare", "achievement", "upgrade"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "mystery-chord",
+    name: "悬疑暗涌",
+    nameEn: "Mystery Suspense Chord",
+    category: "accent",
+    durationSec: 1.15,
+    defaultVolume: 0.54,
+    description: "低沉微失谐减七和弦悬疑音，适合抛出谜题、背后真相与悬念留白。",
+    tags: ["悬疑", "神秘", "悬念", "真相", "谜题", "暗涌", "mystery", "suspense", "eerie", "chord", "tension"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
 
-  // ---- Documentary & History (7) ----
+  // ---- Documentary & History (11) ----
   {
     id: "war-drum",
     name: "战鼓重击",
@@ -500,8 +604,56 @@ export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
     license: "CC0-1.0",
     source: "builtin-dsp",
   },
+  {
+    id: "war-horn",
+    name: "古战号角",
+    nameEn: "Ancient War Horn",
+    category: "documentary",
+    durationSec: 1.35,
+    defaultVolume: 0.66,
+    description: "苍凉厚重的低沉牛角/青铜号角长鸣，适合大军出征、疆域扩张与史诗叙事。",
+    tags: ["号角", "战争", "古风", "史诗", "历史", "出征", "horn", "war", "battle", "epic", "ancient"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "scroll-unroll",
+    name: "卷轴展开",
+    nameEn: "Scroll Unroll",
+    category: "documentary",
+    durationSec: 0.44,
+    defaultVolume: 0.55,
+    description: "宣纸与羊皮卷轴舒展沙沙声，适合古地图铺开、历史年表与典籍引用。",
+    tags: ["卷轴", "展开", "古地图", "宣纸", "历史", "典籍", "scroll", "unroll", "parchment", "map", "paper"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "typewriter-return",
+    name: "打字机回车叮",
+    nameEn: "Typewriter Carriage Return",
+    category: "documentary",
+    durationSec: 0.46,
+    defaultVolume: 0.56,
+    description: "机械打字机清脆铃响叠加滑轨归位，适合档案定格、标题换行与年代落版。",
+    tags: ["打字机", "回车", "叮", "档案", "记者", "复古", "typewriter", "carriage", "return", "bell", "vintage"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "radio-tune",
+    name: "老收音机调频",
+    nameEn: "Vintage Radio Tuning",
+    category: "documentary",
+    durationSec: 0.58,
+    defaultVolume: 0.54,
+    description: "短波电台调谐外差啸叫与微弱静电底噪，适合近代史广播、时代切换与回忆闪回。",
+    tags: ["收音机", "电台", "调频", "广播", "复古", "近代史", "radio", "tune", "static", "vintage", "broadcast"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
 
-  // ---- Data & Finance (4) ----
+  // ---- Data & Finance (8) ----
   {
     id: "chart-rise",
     name: "曲线上扬",
@@ -547,6 +699,372 @@ export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
     defaultVolume: 0.5,
     description: "干净克制的数字遥测微鸣，适合 AI 科普参数、指标与算法节点。",
     tags: ["数据", "科技", "AI", "算法", "参数", "data", "blip", "tech", "telemetry"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "cash-register",
+    name: "收银成交叮当",
+    nameEn: "Cash Register Cha-Ching",
+    category: "data",
+    durationSec: 0.52,
+    defaultVolume: 0.58,
+    description: "机械钱箱弹出叠加清脆双铜铃，适合成交额、商业变现、营收大涨与赚钱场景。",
+    tags: ["收银机", "叮当", "成交", "营收", "赚钱", "财经", "利润", "cash", "register", "chaching", "money", "sale"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "stock-bell",
+    name: "交易所开市钟",
+    nameEn: "Market Opening Bell",
+    category: "data",
+    durationSec: 0.95,
+    defaultVolume: 0.56,
+    description: "连续急促的金属敲击开市钟声，适合 IPO 上市、股市开盘与重大财经里程碑。",
+    tags: ["开市", "敲钟", "股市", "上市", "IPO", "财经", "金融", "stock", "market", "bell", "trading", "finance"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "bar-grow",
+    name: "柱状图升起",
+    nameEn: "Bar Chart Grow",
+    category: "data",
+    durationSec: 0.36,
+    defaultVolume: 0.52,
+    description: "阶梯式明快攀升音色，适合柱状图/进度条逐格拉升与多指标对比。",
+    tags: ["柱状图", "进度条", "上升", "增长", "数据", "图表", "bar", "chart", "grow", "progress", "metric"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "scan-complete",
+    name: "数据扫描完成",
+    nameEn: "Data Scan Complete",
+    category: "data",
+    durationSec: 0.42,
+    defaultVolume: 0.52,
+    description: "高频快速遥测扫描后落定柔和确认音，适合 AI 分析出结果、指标汇总与评测完成。",
+    tags: ["扫描", "完成", "诊断", "分析", "数据", "AI", "scan", "complete", "telemetry", "verify", "result"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+
+  // ---- Tech & Glitch (9) ----
+  {
+    id: "glitch-zap",
+    name: "数字毛刺脉冲",
+    nameEn: "Digital Glitch Zap",
+    category: "glitch",
+    durationSec: 0.22,
+    defaultVolume: 0.6,
+    description: "比特撕裂与高频电弧脉冲，完美匹配 transition-glitch 故障转场与画面干扰。",
+    tags: ["故障", "毛刺", "赛博", "电流", "科技", "转场", "glitch", "zap", "cyber", "bitcrush", "error"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "static-burst",
+    name: "电视雪花噪波",
+    nameEn: "Static Noise Burst",
+    category: "glitch",
+    durationSec: 0.28,
+    defaultVolume: 0.56,
+    description: "短促粗粝的电视雪花与信号断层噪波，适合监控切镜、信号中断与 VHS 风格。",
+    tags: ["雪花", "噪波", "信号", "监控", "干扰", "故障", "static", "noise", "burst", "tv", "vhs", "glitch"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "tape-stop",
+    name: "磁带降速急停",
+    nameEn: "Tape Stop Slowdown",
+    category: "glitch",
+    durationSec: 0.55,
+    defaultVolume: 0.62,
+    description: "模拟磁带失速降调骤停，适合剧情急刹车、打断节奏与复古卡带效果。",
+    tags: ["磁带", "急停", "降速", "卡带", "打断", "转折", "tape", "stop", "slowdown", "vinyl", "brake"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "rewind-zip",
+    name: "高速倒带",
+    nameEn: "Fast Rewind Zip",
+    category: "glitch",
+    durationSec: 0.38,
+    defaultVolume: 0.58,
+    description: "音高急速倒卷上扬的磁带快倒声，适合“回到刚才”、时间倒流与复盘回溯。",
+    tags: ["倒带", "快倒", "回溯", "时间倒流", "复古", "rewind", "zip", "reverse", "tape", "flashback"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "cyber-scan",
+    name: "全息扫描",
+    nameEn: "Cyber Hologram Scan",
+    category: "glitch",
+    durationSec: 0.52,
+    defaultVolume: 0.54,
+    description: "带未来感调制的光束扫描音，适合 HUD 识别框、代码审查与科技产品特写。",
+    tags: ["全息", "扫描", "科幻", "赛博", "科技", "HUD", "cyber", "scan", "hologram", "scifi", "tech"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "laser-sweep",
+    name: "激光掠过",
+    nameEn: "Laser Beam Sweep",
+    category: "glitch",
+    durationSec: 0.3,
+    defaultVolume: 0.56,
+    description: "锋利高速下行激光扫频声，适合光效划过、科技感分割线与高能切换。",
+    tags: ["激光", "射线", "科幻", "光束", "科技", "laser", "beam", "sweep", "scifi", "zap"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "power-up",
+    name: "系统启动充能",
+    nameEn: "System Power Up",
+    category: "glitch",
+    durationSec: 0.65,
+    defaultVolume: 0.58,
+    description: "电容充能与涡轮升频启动音，适合设备开机、AI 唤醒与项目上线。",
+    tags: ["开机", "启动", "充能", "唤醒", "系统", "AI", "power", "up", "boot", "charge", "startup"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "power-down",
+    name: "系统断电关机",
+    nameEn: "System Power Down",
+    category: "glitch",
+    durationSec: 0.6,
+    defaultVolume: 0.58,
+    description: "频率下坠熄灭的断电音，适合系统宕机、停服下线与关机收尾。",
+    tags: ["关机", "断电", "宕机", "下线", "熄灭", "系统", "power", "down", "shutdown", "off", "fail"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "signal-lock",
+    name: "加密信号接通",
+    nameEn: "Encrypted Signal Lock",
+    category: "glitch",
+    durationSec: 0.34,
+    defaultVolume: 0.52,
+    description: "快速多音数字握手接通音，适合网络连通、卫星同步与终端上线。",
+    tags: ["信号", "接通", "握手", "加密", "网络", "终端", "signal", "lock", "connect", "handshake", "modem"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+
+  // ---- Comedy & Vlog (9) ----
+  {
+    id: "record-scratch",
+    name: "黑胶刮盘打断",
+    nameEn: "Vinyl Record Scratch",
+    category: "comedy",
+    durationSec: 0.34,
+    defaultVolume: 0.64,
+    description: "经典 DJ 搓盘急停声，适合口播吐槽、反转打断与“等等不对！”名场面。",
+    tags: ["黑胶", "刮盘", "搓盘", "打断", "吐槽", "反转", "口播", "综艺", "record", "scratch", "vinyl", "comedy", "pause"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "question-boing",
+    name: "问号弹跳",
+    nameEn: "Question Boing",
+    category: "comedy",
+    durationSec: 0.36,
+    defaultVolume: 0.56,
+    description: "Q 弹诙谐的弹簧上扬音，适合弹幕问号、疑惑吐槽与趣味科普小梗。",
+    tags: ["问号", "疑惑", "弹跳", "弹簧", "搞笑", "综艺", "口播", "question", "boing", "huh", "spring", "comedy"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "sad-slide",
+    name: "冷场悲伤滑音",
+    nameEn: "Sad Slide Down",
+    category: "comedy",
+    durationSec: 0.72,
+    defaultVolume: 0.56,
+    description: "戏谑的下行悲伤滑音（铜管滑音风），适合翻车现场、尴尬冷场与失败吐槽。",
+    tags: ["冷场", "尴尬", "悲伤", "翻车", "搞笑", "失败", "口播", "sad", "trombone", "slide", "fail", "comedy", "wah"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "countdown-beep",
+    name: "倒计时滴声",
+    nameEn: "Countdown Beep",
+    category: "comedy",
+    durationSec: 0.16,
+    defaultVolume: 0.56,
+    description: "清晰有力的倒计时单音（连打 3 次再接 countdown-go），适合 3-2-1 倒数与限时挑战。",
+    tags: ["倒计时", "滴", "起跑", "限时", "挑战", "口播", "countdown", "beep", "timer", "ready", "race"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "countdown-go",
+    name: "倒计时发令音",
+    nameEn: "Countdown Go!",
+    category: "comedy",
+    durationSec: 0.42,
+    defaultVolume: 0.58,
+    description: "高八度明亮起跑发令长音，与 countdown-beep 配套完成 3-2-1-GO 开场。",
+    tags: ["倒计时", "开始", "发令", "起跑", "GO", "开场", "countdown", "go", "start", "race", "horn"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "wood-knock",
+    name: "敲黑板重点",
+    nameEn: "Chalkboard Wood Knock",
+    category: "comedy",
+    durationSec: 0.28,
+    defaultVolume: 0.64,
+    description: "清晰干脆的木质“咚咚”双敲声，适合口播“敲黑板！划重点！”与提醒注意。",
+    tags: ["敲黑板", "木头", "敲门", "重点", "注意", "口播", "课程", "knock", "wood", "chalkboard", "attention", "tap"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "heartbeat-thump",
+    name: "悬疑心跳",
+    nameEn: "Heartbeat Thump",
+    category: "comedy",
+    durationSec: 0.68,
+    defaultVolume: 0.7,
+    description: "深沉真实的“扑通-扑通”双搏心跳，适合紧张抉择、公布结果与悬疑铺垫。",
+    tags: ["心跳", "紧张", "悬疑", "扑通", "情绪", "heartbeat", "thump", "pulse", "nervous", "suspense"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "correct-dingdong",
+    name: "答对叮咚",
+    nameEn: "Quiz Correct Ding-Dong",
+    category: "comedy",
+    durationSec: 0.52,
+    defaultVolume: 0.56,
+    description: "综艺感清亮大三度“叮咚”正答提示音，适合答题揭晓、知识互动与正确示范。",
+    tags: ["答对", "叮咚", "正确", "答题", "综艺", "口播", "科普", "correct", "dingdong", "quiz", "right", "answer"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "rimshot-punch",
+    name: "抖包袱鼓点",
+    nameEn: "Comedy Rimshot",
+    category: "comedy",
+    durationSec: 0.58,
+    defaultVolume: 0.6,
+    description: "经典“咚-哒-呲”综艺抖包袱鼓点，适合口播幽默收尾、冷笑话与趣味反差。",
+    tags: ["抖包袱", "鼓点", "冷笑话", "综艺", "幽默", "搞笑", "口播", "rimshot", "badumtss", "joke", "comedy", "drum"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+
+  // ---- Foley & Texture (8) ----
+  {
+    id: "water-drop",
+    name: "清澈水滴",
+    nameEn: "Water Drop Plop",
+    category: "foley",
+    durationSec: 0.2,
+    defaultVolume: 0.58,
+    description: "物理共鸣腔频率上扬的晶莹水滴声，适合自然科普、极简点缀与灵动转场。",
+    tags: ["水滴", "滴水", "自然", "清澈", "拟音", "water", "drop", "plop", "drip", "nature", "foley"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "fire-whoosh",
+    name: "烈焰呼啸",
+    nameEn: "Fire Flame Whoosh",
+    category: "foley",
+    durationSec: 0.62,
+    defaultVolume: 0.64,
+    description: "炽热低频气流叠加噼啪火花爆裂声，适合高燃开场、能量爆发与热点爆款。",
+    tags: ["火焰", "烈焰", "火球", "高燃", "呼啸", "拟音", "fire", "flame", "whoosh", "burn", "hot", "foley"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "thunder-rumble",
+    name: "远雷低鸣",
+    nameEn: "Distant Thunder Rumble",
+    category: "foley",
+    durationSec: 1.45,
+    defaultVolume: 0.68,
+    description: "深沉翻滚的远雷低频余震，适合风云突变、危机预警与厚重氛围铺底。",
+    tags: ["雷声", "打雷", "暴雨", "风暴", "自然", "震撼", "拟音", "thunder", "rumble", "storm", "weather", "foley"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "sword-unsheathe",
+    name: "利刃出鞘",
+    nameEn: "Sword Unsheathe",
+    category: "foley",
+    durationSec: 0.48,
+    defaultVolume: 0.58,
+    description: "冷冽高频金属刮擦泛音，适合历史交锋、商战对决与硬核亮剑时刻。",
+    tags: ["拔剑", "出鞘", "金属", "兵器", "对决", "亮剑", "拟音", "sword", "unsheathe", "blade", "metal", "shing", "foley"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "arrow-fly",
+    name: "箭矢破空",
+    nameEn: "Arrow Fly By",
+    category: "foley",
+    durationSec: 0.3,
+    defaultVolume: 0.6,
+    description: "立体声高速尾羽破风掠过声，适合地图进攻箭头、路线飞射与精准出击。",
+    tags: ["箭矢", "射箭", "破空", "箭头", "飞行", "战争", "拟音", "arrow", "fly", "bow", "whoosh", "projectile", "foley"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "book-close",
+    name: "书本合上",
+    nameEn: "Book Close Thud",
+    category: "foley",
+    durationSec: 0.24,
+    defaultVolume: 0.62,
+    description: "厚重书页与硬壳封面合拢闷响，适合章节收官、书评总结与论文结语。",
+    tags: ["合书", "书本", "收官", "总结", "论文", "拟音", "book", "close", "thud", "slam", "editorial", "foley"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "keyboard-burst",
+    name: "机械键盘连敲",
+    nameEn: "Mechanical Keyboard Burst",
+    category: "foley",
+    durationSec: 0.46,
+    defaultVolume: 0.56,
+    description: "节奏利落的四连击机械轴敲击声，适合写代码、命令行输入与搜索演示。",
+    tags: ["键盘", "打字", "机械键盘", "代码", "编程", "拟音", "keyboard", "typing", "burst", "mechanical", "code", "foley"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "phone-vibrate",
+    name: "手机消息震动",
+    nameEn: "Phone Vibrate Buzz",
+    category: "foley",
+    durationSec: 0.44,
+    defaultVolume: 0.56,
+    description: "贴近真实的双段马达低频嗡鸣，适合手机消息卡片弹出、通知提醒与突发新闻。",
+    tags: ["手机", "震动", "通知", "消息", "弹窗", "拟音", "phone", "vibrate", "buzz", "notification", "mobile", "foley"],
     license: "CC0-1.0",
     source: "builtin-dsp",
   },
@@ -596,21 +1114,24 @@ export function searchSfx(opts: SfxSearchOptions = {}): {
   categories: Array<{ category: SfxCategory; count: number }>;
   sfx: SfxSearchResultItem[];
 } {
-  const limit = Math.max(1, Math.min(50, Math.round(opts.limit ?? 15)));
+  const limit = Math.max(1, Math.min(200, Math.round(opts.limit ?? 15)));
   const catFilter = opts.category?.trim().toLowerCase() || "";
   const rawQ = opts.q?.trim().toLowerCase() ?? "";
   const tokens = rawQ ? rawQ.split(/[\s,，、/|]+/).filter(Boolean) : [];
 
-  const scored: Array<{ item: SfxPresetRecord; score: number }> = [];
+  const scored: Array<{ item: SfxPresetRecord; score: number; idx: number }> = [];
 
-  for (const item of BUILTIN_SFX_CATALOG) {
+  for (let idx = 0; idx < BUILTIN_SFX_CATALOG.length; idx++) {
+    const item = BUILTIN_SFX_CATALOG[idx]!;
     if (catFilter && item.category !== catFilter) continue;
     if (tokens.length === 0) {
-      scored.push({ item, score: 10 });
+      scored.push({ item, score: 10, idx });
       continue;
     }
 
-    const hay = `${item.id} ${item.name} ${item.nameEn} ${item.description} ${item.tags.join(" ")}`.toLowerCase();
+    const nameLower = item.name.toLowerCase();
+    const nameEnLower = item.nameEn.toLowerCase();
+    const hay = `${item.id} ${nameLower} ${nameEnLower} ${item.description.toLowerCase()} ${item.tags.join(" ").toLowerCase()}`;
     let score = 0;
     if (item.id === rawQ) score += 200;
     else if (item.id.includes(rawQ)) score += 90;
@@ -620,16 +1141,19 @@ export function searchSfx(opts: SfxSearchOptions = {}): {
       else if (item.id.includes(tok)) score += 65;
       else if (item.tags.some((t) => t.toLowerCase() === tok)) score += 80;
       else if (item.tags.some((t) => t.toLowerCase().includes(tok))) score += 50;
-      else if (item.name.toLowerCase().includes(tok) || item.nameEn.toLowerCase().includes(tok)) score += 45;
+      else if (nameLower.includes(tok) || nameEnLower.includes(tok)) score += 45;
       else if (hay.includes(tok)) score += 25;
+
+      // Additive boost when the keyword also appears directly in the display name
+      if (nameLower.includes(tok) || nameEnLower.includes(tok)) score += 15;
     }
 
     if (score > 0) {
-      scored.push({ item, score });
+      scored.push({ item, score, idx });
     }
   }
 
-  scored.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id));
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
 
   return {
     totalCatalog: BUILTIN_SFX_CATALOG.length,

@@ -16,9 +16,21 @@ const CATEGORY_LABELS: Record<SfxCategory, [string, string]> = {
   accent: ["强调提示", "Accents"],
   documentary: ["纪录片历史", "Documentary"],
   data: ["财经数据", "Data & Finance"],
+  glitch: ["科技故障", "Tech & Glitch"],
+  comedy: ["口播综艺", "Comedy & Vlog"],
+  foley: ["拟音质感", "Foley & Texture"],
 };
 
-const CATEGORY_ORDER: SfxCategory[] = ["transition", "ui", "accent", "documentary", "data"];
+const CATEGORY_ORDER: SfxCategory[] = [
+  "transition",
+  "ui",
+  "accent",
+  "documentary",
+  "data",
+  "glitch",
+  "comedy",
+  "foley",
+];
 
 function WaveformBars({
   sfxId,
@@ -67,7 +79,7 @@ export function SfxBrowser({ query, onQueryChange }: SfxBrowserProps) {
     const res = searchSfx({
       q: query,
       category: category === "all" ? undefined : category,
-      limit: 50,
+      limit: 200,
     });
     const byId = new Map(BUILTIN_SFX_CATALOG.map((s) => [s.id, s]));
     return res.sfx.map((s) => byId.get(s.id)!).filter(Boolean);
@@ -135,7 +147,7 @@ export function SfxBrowser({ query, onQueryChange }: SfxBrowserProps) {
               data-testid="sfx-search-input"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder={t("搜音效：转场 / 弹出 / 盖章 / whoosh...", "Search SFX: whoosh / pop / drum...")}
+              placeholder={t("搜音效：转场 / 故障 / 敲黑板 / 拔剑 / whoosh...", "Search SFX: whoosh / glitch / knock / sword...")}
               className="w-64 rounded-full border border-white/[0.08] bg-[#131314] py-1.5 pr-7 pl-8 text-xs text-[#e3e3e3] placeholder-[#6e7275] outline-none focus:border-[#a8c7fa]"
             />
             {query && (
@@ -268,7 +280,7 @@ export function SfxBrowser({ query, onQueryChange }: SfxBrowserProps) {
       {/* Waveform Cards Grid */}
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-white/[0.06] bg-[#1e1f20] p-10 text-center text-xs text-[#8e918f]">
-          {t("没有匹配的音效，试试搜：转场、弹出、荧光笔、战鼓、whoosh、pop。", "No matching SFX. Try: whoosh, pop, drum, chime, chart.")}
+          {t("没有匹配的音效，试试搜：转场、弹出、故障、敲黑板、拔剑、whoosh、glitch。", "No matching SFX. Try: whoosh, pop, glitch, knock, sword, chime.")}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

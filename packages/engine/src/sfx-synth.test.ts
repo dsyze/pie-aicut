@@ -14,10 +14,24 @@ import {
 } from "./sfx-synth.js";
 
 describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
-  it("ships 42 unique CC0-1.0 SFX presets with bilingual search", () => {
-    expect(getSfxCount()).toBe(42);
+  it("ships 84 unique CC0-1.0 SFX presets across 8 categories with bilingual search", () => {
+    expect(getSfxCount()).toBe(84);
     const ids = BUILTIN_SFX_CATALOG.map((s) => s.id);
-    expect(new Set(ids).size).toBe(42);
+    expect(new Set(ids).size).toBe(84);
+
+    const all = searchSfx({ limit: 200 });
+    expect(all.totalCatalog).toBe(84);
+    expect(all.sfx.length).toBe(84);
+    expect(all.categories.map((c) => c.category).sort()).toEqual([
+      "accent",
+      "comedy",
+      "data",
+      "documentary",
+      "foley",
+      "glitch",
+      "transition",
+      "ui",
+    ]);
 
     const zhWhoosh = searchSfx({ q: "转场", limit: 10 });
     expect(zhWhoosh.sfx.some((s) => s.id === "whoosh-soft" || s.id === "whoosh-fast")).toBe(true);
@@ -25,10 +39,24 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
     const zhStamp = searchSfx({ q: "盖章", limit: 5 });
     expect(zhStamp.sfx[0]?.id).toBe("stamp-thud");
 
+    const zhGlitch = searchSfx({ q: "故障", category: "glitch", limit: 10 });
+    expect(zhGlitch.sfx.some((s) => s.id === "glitch-zap")).toBe(true);
+
+    const zhKnock = searchSfx({ q: "敲黑板", limit: 5 });
+    expect(zhKnock.sfx[0]?.id).toBe("wood-knock");
+
+    const zhSword = searchSfx({ q: "拔剑", limit: 5 });
+    expect(zhSword.sfx[0]?.id).toBe("sword-unsheathe");
+
+    const zhCash = searchSfx({ q: "收银机", limit: 5 });
+    expect(zhCash.sfx[0]?.id).toBe("cash-register");
+
     expect(getSfxById("sfx://builtin/pop-soft")?.id).toBe("pop-soft");
+    expect(getSfxById("sfx://builtin/cinematic-braam")?.id).toBe("cinematic-braam");
   });
 
-  it("deterministically synthesizes non-silent, click-free, peak-normalized stereo PCM & valid WAV for every preset", () => {
+  it("deterministically synthesizes unique, non-silent, click-free, peak-normalized stereo PCM & valid WAV for every preset", () => {
+    const fingerprints = new Set<string>();
     for (const preset of BUILTIN_SFX_CATALOG) {
       const pcm = synthesizeSfxPcm(preset.id, { sampleRate: 16000 });
       expect(pcm).not.toBeNull();
@@ -36,14 +64,26 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
       expect(pcm!.right.length).toBe(pcm!.left.length);
 
       let peak = 0;
+      let rmsAcc = 0;
+      let allFinite = true;
       for (let i = 0; i < pcm!.left.length; i++) {
         const a = Math.max(Math.abs(pcm!.left[i]!), Math.abs(pcm!.right[i]!));
-        expect(Number.isFinite(a)).toBe(true);
+        if (!Number.isFinite(a)) allFinite = false;
         if (a > peak) peak = a;
+        rmsAcc += a * a;
       }
+      expect(allFinite).toBe(true);
       expect(peak).toBeGreaterThan(0.7);
       expect(peak).toBeLessThanOrEqual(0.98);
+      expect(Math.sqrt(rmsAcc / pcm!.left.length)).toBeGreaterThan(0.02);
+
+      // Verify each preset produces a distinct acoustic signature (no accidental fallback)
+      const peaks = getSfxWaveformPeaks(preset.id, 16);
+      const fp = `${pcm!.left.length}:${peaks.join(",")}`;
+      expect(fingerprints.has(fp)).toBe(false);
+      fingerprints.add(fp);
     }
+    expect(fingerprints.size).toBe(84);
 
     // Verify valid RIFF WAV bytes & deterministic waveform peaks
     const popPcm = synthesizeSfxPcm("pop-soft", { sampleRate: 24000 })!;

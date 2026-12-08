@@ -737,13 +737,13 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "sfx_search",
-            "description": "Search the built-in 42 deterministic DSP sound effects catalog (CC0-1.0) by English or Chinese keywords and category. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
+            "description": "Search the built-in 84 deterministic DSP sound effects catalog (CC0-1.0) by English or Chinese keywords and category. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "q": { "type": "string", "description": "English or Chinese keywords (e.g. '转场', '弹出', '盖章', 'whoosh', 'pop', 'drum')" },
-                    "category": { "type": "string", "enum": ["transition", "ui", "accent", "documentary", "data"] },
-                    "limit": { "type": "number", "minimum": 1, "maximum": 50, "default": 15 }
+                    "q": { "type": "string", "description": "English or Chinese keywords (e.g. '转场', '弹出', '故障', '敲黑板', '拔剑', 'whoosh', 'glitch', 'drum')" },
+                    "category": { "type": "string", "enum": ["transition", "ui", "accent", "documentary", "data", "glitch", "comedy", "foley"] },
+                    "limit": { "type": "number", "minimum": 1, "maximum": 200, "default": 15 }
                 }
             }
         },
