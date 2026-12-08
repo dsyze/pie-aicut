@@ -35,9 +35,18 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
     const idx = RegistryIndexSchema.parse({
       registryId: "community-demo",
       name: "Community Pack",
-      assets: [BUILTIN_OFFICIAL_ASSETS[0]],
+      assets: [
+        {
+          ...BUILTIN_OFFICIAL_ASSETS[0],
+          downloadUrl: "https://api.deskfamiliar.com/downloads/assets/demo.woff2",
+          fallbackUrls: ["https://github.com/dsyze/pie-aicut-assets/releases/download/demo/demo.woff2"],
+        },
+      ],
     });
     expect(idx.assets).toHaveLength(1);
+    expect(idx.assets[0]?.fallbackUrls).toEqual([
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/demo/demo.woff2",
+    ]);
   });
 
   it("defaults omitted map to disabled non-map studio canvas and preserves effects/transitions", () => {

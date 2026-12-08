@@ -5,6 +5,8 @@ import {
   buildAssetUri,
   DOWNLOADABLE_OFFICIAL_ASSETS,
   extractLocalSfxRecords,
+  HUB_MAP_KIT_REGISTRY_URL,
+  MAP_KIT_REGISTRY_URL,
   RegistryIndexSchema,
   RegistrySourceConfigSchema,
   type AssetKind,
@@ -22,6 +24,7 @@ import {
   type DownloadTask,
 } from "./download-manager";
 import {
+  getHubRuntimeInfo,
   isTauriRuntime,
   tauriCreateLocalAsset,
   tauriDeleteInstalledAsset,
@@ -36,11 +39,16 @@ import {
 const BROWSER_ASSETS_KEY = "pie-aicut:assets:installed:v1";
 const BROWSER_REGISTRIES_KEY = "pie-aicut:assets:registries:v1";
 
+export const HUB_OFFICIAL_ASSET_REGISTRY_URL =
+  "https://api.deskfamiliar.com/v1/apps/pie-aicut/assets/registries/pie-official.json";
+export const GITHUB_OFFICIAL_ASSET_REGISTRY_FALLBACK_URL =
+  "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json";
+
 const DEFAULT_REGISTRIES: RegistrySourceConfig[] = [
   {
     id: "pie-official",
     name: "Pie AICut 官方源",
-    url: "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json",
+    url: HUB_OFFICIAL_ASSET_REGISTRY_URL,
     kind: "official",
     enabled: true,
   },
@@ -85,12 +93,13 @@ export async function loadRegistries(): Promise<RegistrySourceConfig[]> {
         const cfg = RegistrySourceConfigSchema.parse(r);
         if (
           cfg.id === "pie-official" &&
-          cfg.url.includes("dsyze/mappie-studio/main/registry/index.json")
+          (cfg.url.includes("dsyze/mappie-studio/main/registry/index.json") ||
+            cfg.url.includes("dsyze/pie-aicut-assets/main/registry/index.json"))
         ) {
           migrated = true;
           return {
             ...cfg,
-            url: "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json",
+            url: HUB_OFFICIAL_ASSET_REGISTRY_URL,
           };
         }
         return cfg;
@@ -142,9 +151,66 @@ export async function removeCommunityRegistry(id: string): Promise<RegistrySourc
   return saveRegistries(next);
 }
 
-export async function fetchRemoteRegistryAssets(reg: RegistrySourceConfig): Promise<AssetRecord[]> {
-  const raw = await tauriFetchRegistry(reg.url);
-  const idx = RegistryIndexSchema.parse(raw);
+function rewriteHubAssetUrl(rawUrl: string, apiBaseOverride?: string | null): string {
+  const cleanOverride = apiBaseOverride?.trim().replace(/\/+$/, "");
+  if (!cleanOverride) return rawUrl;
+  const prodPrefix = "https://api.deskfamiliar.com";
+  if (rawUrl.startsWith(prodPrefix)) {
+    return `${cleanOverride}${rawUrl.slice(prodPrefix.length)}`;
+  }
+  return rawUrl;
+}
+
+function resolveStaticAssetFallbackUrl(reg: RegistrySourceConfig): string | null {
+  if (reg.id === "pie-official" || reg.url === HUB_OFFICIAL_ASSET_REGISTRY_URL) {
+    return reg.url === GITHUB_OFFICIAL_ASSET_REGISTRY_FALLBACK_URL
+      ? null
+      : GITHUB_OFFICIAL_ASSET_REGISTRY_FALLBACK_URL;
+  }
+  if (reg.id === "pie-map-kit" || reg.url === HUB_MAP_KIT_REGISTRY_URL) {
+    return reg.url === MAP_KIT_REGISTRY_URL ? null : MAP_KIT_REGISTRY_URL;
+  }
+  return null;
+}
+
+export async function fetchRemoteRegistryAssets(
+  reg: RegistrySourceConfig,
+  opts?: {
+    fetchFn?: (url: string) => Promise<unknown>;
+    hubBaseOverride?: string | null;
+  },
+): Promise<AssetRecord[]> {
+  const fetchFn = opts?.fetchFn ?? tauriFetchRegistry;
+  let hubBaseOverride = opts?.hubBaseOverride;
+  if (hubBaseOverride === undefined && reg.url.startsWith("https://api.deskfamiliar.com/")) {
+    try {
+      const runtime = await getHubRuntimeInfo();
+      hubBaseOverride = runtime.apiBaseOverride;
+    } catch {
+      hubBaseOverride = null;
+    }
+  }
+
+  const primaryUrl = rewriteHubAssetUrl(reg.url, hubBaseOverride);
+  let idx;
+  try {
+    const raw = await fetchFn(primaryUrl);
+    idx = RegistryIndexSchema.parse(raw);
+    if (idx.assets.length === 0) {
+      const fallbackUrl = resolveStaticAssetFallbackUrl(reg);
+      if (fallbackUrl) {
+        const fbRaw = await fetchFn(fallbackUrl);
+        const fbIdx = RegistryIndexSchema.parse(fbRaw);
+        if (fbIdx.assets.length > 0) idx = fbIdx;
+      }
+    }
+  } catch (err) {
+    const fallbackUrl = resolveStaticAssetFallbackUrl(reg);
+    if (!fallbackUrl) throw err;
+    const fbRaw = await fetchFn(fallbackUrl);
+    idx = RegistryIndexSchema.parse(fbRaw);
+  }
+
   const src: AssetSource = reg.kind === "official" ? "official" : "community";
   const ns = src === "community" ? idx.registryId : undefined;
   return idx.assets.map((m) => ({
@@ -477,6 +543,7 @@ export async function startAssetDownload(record: AssetRecord): Promise<DownloadT
     namespace,
     manifest: manifest as unknown as Record<string, unknown>,
     downloadUrl: record.downloadUrl,
+    fallbackUrls: record.fallbackUrls,
     expectedSha256: record.sha256,
     sizeHint: record.sizeBytes,
   });
@@ -487,6 +554,7 @@ export async function installAssetFromSource(input: {
   namespace?: string;
   manifest: Record<string, unknown>;
   downloadUrl?: string;
+  fallbackUrls?: string[];
   sha256?: string;
 }): Promise<AssetRecord> {
   ensureAssetCompletionHook();
@@ -496,6 +564,7 @@ export async function installAssetFromSource(input: {
     ...input.manifest,
   });
   const resolvedUrl = input.downloadUrl ?? manifest.downloadUrl;
+  const resolvedFallbacks = input.fallbackUrls ?? manifest.fallbackUrls;
   const resolvedSha = input.sha256 ?? manifest.sha256;
   const hasHttpOrigin =
     typeof window !== "undefined" && /^https?:/i.test(window.location?.protocol ?? "");
@@ -507,6 +576,7 @@ export async function installAssetFromSource(input: {
         namespace: input.namespace,
         manifest: manifest as unknown as Record<string, unknown>,
         downloadUrl: resolvedUrl,
+        fallbackUrls: resolvedFallbacks,
         expectedSha256: resolvedSha,
         sizeHint: manifest.sizeBytes,
       });

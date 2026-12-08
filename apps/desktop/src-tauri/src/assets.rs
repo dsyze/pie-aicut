@@ -324,11 +324,14 @@ pub fn delete_installed_in(
     Ok(())
 }
 
+pub const HUB_OFFICIAL_ASSETS_URL: &str =
+    "https://api.deskfamiliar.com/v1/apps/pie-aicut/assets/registries/pie-official.json";
+
 pub fn default_registries() -> Vec<RegistrySourceConfig> {
     vec![RegistrySourceConfig {
         id: "pie-official".to_string(),
         name: "Pie AICut 官方源".to_string(),
-        url: "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json".to_string(),
+        url: HUB_OFFICIAL_ASSETS_URL.to_string(),
         kind: "official".to_string(),
         enabled: true,
     }]
@@ -342,9 +345,10 @@ pub fn load_registries_in(base: &Path) -> Vec<RegistrySourceConfig> {
                 let mut migrated = false;
                 for item in &mut list {
                     if item.id == "pie-official"
-                        && item.url.contains("dsyze/mappie-studio/main/registry/index.json")
+                        && (item.url.contains("dsyze/mappie-studio/main/registry/index.json")
+                            || item.url.contains("dsyze/pie-aicut-assets/main/registry/index.json"))
                     {
-                        item.url = "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/index.json".to_string();
+                        item.url = HUB_OFFICIAL_ASSETS_URL.to_string();
                         migrated = true;
                     }
                 }

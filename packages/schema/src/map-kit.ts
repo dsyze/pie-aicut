@@ -122,6 +122,8 @@ export const SceneMapKitSchema = z.object({
 export type SceneMapKit = z.infer<typeof SceneMapKitSchema>;
 
 export const MAP_KIT_REGISTRY_ID = "pie-map-kit";
+export const HUB_MAP_KIT_REGISTRY_URL =
+  "https://api.deskfamiliar.com/v1/apps/pie-aicut/assets/registries/pie-map-kit.json";
 export const MAP_KIT_REGISTRY_URL =
   "https://raw.githubusercontent.com/dsyze/pie-aicut-assets/main/registry/map-kit.json";
 
