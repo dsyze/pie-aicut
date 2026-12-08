@@ -29,6 +29,8 @@ pub struct InstalledDiskAsset {
 pub struct AssetFilePayload {
     pub name: String,
     pub content: String,
+    #[serde(default)]
+    pub base64: bool,
 }
 
 /// Fast FIPS 180-4 SHA-256 hex digest (compiled with opt-level=3 even in dev builds).
@@ -256,12 +258,23 @@ pub fn create_local_asset_in(
     let dir = assets_root_in(base).join("local").join(&id);
     fs::create_dir_all(&dir).map_err(|e| format!("创建本地资产目录失败: {e}"))?;
 
+    const MAX_LOCAL_FILE_BYTES: usize = 32 * 1024 * 1024;
     for f in &files {
         if !is_safe_segment(&f.name) {
             return Err(format!("非法的资产文件名: {}", f.name));
         }
-        fs::write(dir.join(&f.name), f.content.as_bytes())
-            .map_err(|e| format!("写入资产文件 {} 失败: {e}", f.name))?;
+        if f.base64 {
+            let bytes = crate::agent_bridge::decode_base64(&f.content)
+                .map_err(|e| format!("解码资产文件 {} 的 Base64 失败: {e}", f.name))?;
+            if bytes.len() > MAX_LOCAL_FILE_BYTES {
+                return Err(format!("资产文件 {} 超过 32 MB 大小上限", f.name));
+            }
+            fs::write(dir.join(&f.name), &bytes)
+                .map_err(|e| format!("写入资产文件 {} 失败: {e}", f.name))?;
+        } else {
+            fs::write(dir.join(&f.name), f.content.as_bytes())
+                .map_err(|e| format!("写入资产文件 {} 失败: {e}", f.name))?;
+        }
     }
 
     let raw_bytes = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
@@ -908,6 +921,7 @@ mod tests {
             vec![AssetFilePayload {
                 name: "shader.wgsl".to_string(),
                 content: "// test shader\n".to_string(),
+                base64: false,
             }],
         )
         .expect("create local asset");
@@ -919,6 +933,40 @@ mod tests {
 
         delete_installed_in(&tmp, "local", "custom-glow", None).expect("delete local asset");
         assert!(scan_installed_in(&tmp).is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn creates_local_binary_base64_sfx_and_resolves_uri() {
+        let tmp = std::env::temp_dir().join(format!("pie-aicut-local-sfx-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        // Minimal valid RIFF/WAVE header bytes encoded as Base64 ("UklGRg==")
+        let manifest = json!({
+            "id": "sfx-test",
+            "kind": "media",
+            "name": "本地测试音效",
+            "version": "1.0.0",
+            "license": "User Local",
+            "entry": "audio.wav",
+            "tags": ["sfx", "local-sfx", "foley"]
+        });
+        let created = create_local_asset_in(
+            &tmp,
+            manifest,
+            vec![AssetFilePayload {
+                name: "audio.wav".to_string(),
+                content: "UklGRg==".to_string(),
+                base64: true,
+            }],
+        )
+        .expect("create binary local sfx");
+        assert_eq!(created.uri, "asset://local/sfx-test");
+
+        let resolved = resolve_asset_uri_to_disk_path_in(&tmp, "asset://local/sfx-test")
+            .expect("resolve local sfx uri");
+        assert_eq!(fs::read(&resolved).unwrap(), b"RIFF");
 
         let _ = fs::remove_dir_all(&tmp);
     }

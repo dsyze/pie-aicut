@@ -49,10 +49,15 @@ pub struct SfxClipSpec {
     pub start_sec: f64,
     #[serde(default = "default_sfx_gain")]
     pub gain: f64,
+    #[serde(default = "default_sfx_pitch")]
+    pub pitch: f64,
 }
 
 fn default_sfx_gain() -> f64 {
     0.55
+}
+fn default_sfx_pitch() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -237,8 +242,18 @@ pub fn build_mix_filter_complex(
             let in_idx = next_input_idx + idx;
             let delay_ms = (sfx.start_sec.max(0.0) * 1000.0).round() as u64;
             let gain = sfx.gain.clamp(0.0, 2.0);
+            let pitch = if sfx.pitch.is_finite() {
+                sfx.pitch.clamp(0.5, 2.0)
+            } else {
+                1.0
+            };
+            let pitch_stage = if (pitch - 1.0).abs() > 0.005 {
+                format!(",asetrate={:.2},aresample=48000", 48000.0 * pitch)
+            } else {
+                String::new()
+            };
             lines.push(format!(
-                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume={gain:.4},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[sfx{idx}]"
+                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo{pitch_stage},volume={gain:.4},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[sfx{idx}]"
             ));
         }
         next_input_idx += sfx_clips.len();
@@ -777,11 +792,12 @@ mod tests {
         assert!(graph.contains("amix=inputs=2:duration=first"));
         assert!(graph.contains("[aout]"));
 
-        // Verify 3-bus graph with independent SFX bus (does not duck BGM)
+        // Verify 3-bus graph with independent SFX bus (does not duck BGM) & pitch support
         let sfx = vec![SfxClipSpec {
             file: "pop.wav".into(),
             start_sec: 2.0,
             gain: 0.6,
+            pitch: 1.25,
         }];
         let graph3 = build_mix_filter_complex(
             &clips,
@@ -793,6 +809,7 @@ mod tests {
             "loudnorm=I=-14.00:TP=-1.50:LRA=11:print_format=json",
         );
         assert!(graph3.contains("[4:a]"));
+        assert!(graph3.contains("asetrate=60000.00,aresample=48000"));
         assert!(graph3.contains("[sfx]"));
         assert!(graph3.contains("[voice][bgm][sfx]amix=inputs=3:duration=first"));
 

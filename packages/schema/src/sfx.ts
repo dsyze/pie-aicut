@@ -1,3 +1,5 @@
+import type { AssetRecord } from "./assets.js";
+
 export type SfxCategory =
   | "transition"
   | "ui"
@@ -7,6 +9,24 @@ export type SfxCategory =
   | "glitch"
   | "comedy"
   | "foley";
+
+export type SfxSource = "builtin-dsp" | "local-file";
+
+export const SFX_CATEGORIES: readonly SfxCategory[] = [
+  "transition",
+  "ui",
+  "accent",
+  "documentary",
+  "data",
+  "glitch",
+  "comedy",
+  "foley",
+];
+
+export function isValidSfxCategory(val: string | undefined | null): val is SfxCategory {
+  if (!val) return false;
+  return (SFX_CATEGORIES as readonly string[]).includes(val.trim().toLowerCase());
+}
 
 export interface SfxPresetRecord {
   id: string;
@@ -21,11 +41,31 @@ export interface SfxPresetRecord {
   source: "builtin-dsp";
 }
 
+export interface CustomSfxRecord {
+  /** Reference ID usable directly in `sfx` fields, e.g. `asset://local/sfx-applause`. */
+  id: string;
+  /** Underlying local asset folder id, e.g. `sfx-applause`. */
+  assetId: string;
+  name: string;
+  nameEn: string;
+  category: SfxCategory;
+  durationSec: number;
+  defaultVolume: number;
+  description: string;
+  tags: readonly string[];
+  license: string;
+  source: "local-file";
+  entry?: string;
+  sizeBytes?: number;
+}
+
 export interface SfxSearchOptions {
   /** English or Chinese keywords (e.g. "转场", "弹出", "盖章", "whoosh", "pop", "drum") */
   q?: string;
   category?: string;
+  source?: "all" | SfxSource;
   limit?: number;
+  customSfx?: readonly CustomSfxRecord[];
 }
 
 export interface SfxSearchResultItem {
@@ -36,8 +76,49 @@ export interface SfxSearchResultItem {
   durationSec: number;
   defaultVolume: number;
   description: string;
-  license: "CC0-1.0";
-  source: "builtin-dsp";
+  license: string;
+  source: SfxSource;
+  assetId?: string;
+  entry?: string;
+}
+
+export function isLocalSfxAssetRecord(asset: AssetRecord): boolean {
+  return (
+    asset.source === "local" &&
+    asset.kind === "media" &&
+    Boolean(asset.entry) &&
+    asset.tags.some((t) => t.toLowerCase() === "local-sfx")
+  );
+}
+
+export function extractLocalSfxRecords(assets: readonly AssetRecord[]): CustomSfxRecord[] {
+  const out: CustomSfxRecord[] = [];
+  for (const asset of assets) {
+    if (!isLocalSfxAssetRecord(asset)) continue;
+    const rawCat = asset.sfxCategory?.trim().toLowerCase();
+    const catFromTag = asset.tags.find((t) => isValidSfxCategory(t));
+    const category: SfxCategory = isValidSfxCategory(rawCat)
+      ? rawCat
+      : catFromTag && isValidSfxCategory(catFromTag)
+        ? (catFromTag.trim().toLowerCase() as SfxCategory)
+        : "foley";
+    out.push({
+      id: asset.uri,
+      assetId: asset.id,
+      name: asset.name,
+      nameEn: asset.name,
+      category,
+      durationSec: asset.durationSec ?? 1.0,
+      defaultVolume: asset.defaultVolume ?? 0.65,
+      description: asset.description || "本地导入音频音效",
+      tags: asset.tags,
+      license: asset.license || "User Local",
+      source: "local-file",
+      entry: asset.entry,
+      sizeBytes: asset.sizeBytes,
+    });
+  }
+  return out;
 }
 
 /**
@@ -1100,9 +1181,14 @@ export function getSfxById(rawId: string | undefined | null): SfxPresetRecord | 
   return getSfxMap().get(id) ?? null;
 }
 
-export function listSfxCategories(): Array<{ category: SfxCategory; count: number }> {
+export function listSfxCategories(
+  customSfx: readonly CustomSfxRecord[] = [],
+): Array<{ category: SfxCategory; count: number }> {
   const counts = new Map<SfxCategory, number>();
   for (const item of BUILTIN_SFX_CATALOG) {
+    counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+  }
+  for (const item of customSfx) {
     counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
   }
   return Array.from(counts.entries()).map(([category, count]) => ({ category, count }));
@@ -1116,29 +1202,38 @@ export function searchSfx(opts: SfxSearchOptions = {}): {
 } {
   const limit = Math.max(1, Math.min(200, Math.round(opts.limit ?? 15)));
   const catFilter = opts.category?.trim().toLowerCase() || "";
+  const sourceFilter = opts.source && opts.source !== "all" ? opts.source : "";
   const rawQ = opts.q?.trim().toLowerCase() ?? "";
   const tokens = rawQ ? rawQ.split(/[\s,，、/|]+/).filter(Boolean) : [];
+  const customSfx = opts.customSfx ?? [];
+  const combined: ReadonlyArray<SfxPresetRecord | CustomSfxRecord> = [
+    ...customSfx,
+    ...BUILTIN_SFX_CATALOG,
+  ];
 
-  const scored: Array<{ item: SfxPresetRecord; score: number; idx: number }> = [];
+  const scored: Array<{ item: SfxPresetRecord | CustomSfxRecord; score: number; idx: number }> = [];
 
-  for (let idx = 0; idx < BUILTIN_SFX_CATALOG.length; idx++) {
-    const item = BUILTIN_SFX_CATALOG[idx]!;
+  for (let idx = 0; idx < combined.length; idx++) {
+    const item = combined[idx]!;
+    if (sourceFilter && item.source !== sourceFilter) continue;
     if (catFilter && item.category !== catFilter) continue;
     if (tokens.length === 0) {
       scored.push({ item, score: 10, idx });
       continue;
     }
 
+    const idLower = item.id.toLowerCase();
+    const assetIdLower = item.source === "local-file" ? item.assetId.toLowerCase() : "";
     const nameLower = item.name.toLowerCase();
     const nameEnLower = item.nameEn.toLowerCase();
-    const hay = `${item.id} ${nameLower} ${nameEnLower} ${item.description.toLowerCase()} ${item.tags.join(" ").toLowerCase()}`;
+    const hay = `${idLower} ${assetIdLower} ${nameLower} ${nameEnLower} ${item.description.toLowerCase()} ${item.tags.join(" ").toLowerCase()}`;
     let score = 0;
-    if (item.id === rawQ) score += 200;
-    else if (item.id.includes(rawQ)) score += 90;
+    if (idLower === rawQ || (assetIdLower && assetIdLower === rawQ)) score += 200;
+    else if (idLower.includes(rawQ) || (assetIdLower && assetIdLower.includes(rawQ))) score += 90;
 
     for (const tok of tokens) {
-      if (item.id === tok) score += 120;
-      else if (item.id.includes(tok)) score += 65;
+      if (idLower === tok || (assetIdLower && assetIdLower === tok)) score += 120;
+      else if (idLower.includes(tok) || (assetIdLower && assetIdLower.includes(tok))) score += 65;
       else if (item.tags.some((t) => t.toLowerCase() === tok)) score += 80;
       else if (item.tags.some((t) => t.toLowerCase().includes(tok))) score += 50;
       else if (nameLower.includes(tok) || nameEnLower.includes(tok)) score += 45;
@@ -1156,9 +1251,9 @@ export function searchSfx(opts: SfxSearchOptions = {}): {
   scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
 
   return {
-    totalCatalog: BUILTIN_SFX_CATALOG.length,
+    totalCatalog: combined.length,
     matched: scored.length,
-    categories: listSfxCategories(),
+    categories: listSfxCategories(customSfx),
     sfx: scored.slice(0, limit).map(({ item }) => ({
       id: item.id,
       name: item.name,
@@ -1169,6 +1264,7 @@ export function searchSfx(opts: SfxSearchOptions = {}): {
       description: item.description,
       license: item.license,
       source: item.source,
+      ...(item.source === "local-file" ? { assetId: item.assetId, entry: item.entry } : {}),
     })),
   };
 }

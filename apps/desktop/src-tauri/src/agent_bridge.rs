@@ -127,6 +127,8 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/media/proxy",
             "POST /api/media/visual-index",
             "POST /api/media/analyze-talking-head",
+            "GET /api/tts/voices",
+            "POST /api/media/synthesize",
             "GET /api/media/file?path=",
             "POST /api/export/video",
             "GET /api/export/status?jobId=",
@@ -197,7 +199,7 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
 
     let timeout_secs = match command {
         "media_index_visual" | "media_analyze_talking_head" => 600,
-        "media_transcribe" => 300,
+        "media_transcribe" | "media_synthesize_voice" => 300,
         "media_ensure_proxy" | "project_export_video" => 180,
         "render_preview_clip" => 90,
         "media_detect_silences" => 60,
@@ -205,7 +207,8 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
         | "render_frame_at"
         | "project_apply_patch"
         | "project_open_file"
-        | "render_audio_clip" => 30,
+        | "render_audio_clip"
+        | "tts_list_voices" => 30,
         _ => 15,
     };
 
@@ -737,12 +740,13 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "sfx_search",
-            "description": "Search the built-in 84 deterministic DSP sound effects catalog (CC0-1.0) by English or Chinese keywords and category. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
+            "description": "Search both the built-in 84 deterministic DSP sound effects (CC0-1.0) and user-imported local custom SFX (`asset://local/...`) by English or Chinese keywords, category, and source. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "q": { "type": "string", "description": "English or Chinese keywords (e.g. '转场', '弹出', '故障', '敲黑板', '拔剑', 'whoosh', 'glitch', 'drum')" },
+                    "q": { "type": "string", "description": "English or Chinese keywords (e.g. '转场', '弹出', '故障', '敲黑板', '拔剑', '掌声', 'whoosh', 'glitch', 'drum')" },
                     "category": { "type": "string", "enum": ["transition", "ui", "accent", "documentary", "data", "glitch", "comedy", "foley"] },
+                    "source": { "type": "string", "enum": ["all", "builtin-dsp", "local-file"], "description": "Filter by built-in DSP presets or user-imported local audio SFX (default 'all')" },
                     "limit": { "type": "number", "minimum": 1, "maximum": 200, "default": 15 }
                 }
             }
@@ -824,6 +828,30 @@ pub fn mcp_tools_schema() -> Value {
                     "force": { "type": "boolean", "default": false }
                 },
                 "required": ["path"]
+            }
+        },
+        {
+            "name": "tts_list_voices",
+            "description": "List built-in Kokoro TTS voice presets (including speaker names parsed from installed model metadata), installed voiceover models, runtime readiness, and active voice configuration.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "media_synthesize_voice",
+            "description": "Synthesize narration/voiceover WAV using built-in zero-Python Kokoro TTS (sherpa-onnx) or custom OpenAI /v1/audio/speech endpoint. Supports automatic sentence splitting and PCM16 WAV concatenation, returning { ok, path, durationSec, sampleRate, engine, modelId, voiceId, speed, chunkCount }.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "Narration script to synthesize (supports Chinese & English)" },
+                    "outputPath": { "type": "string", "description": "Optional target WAV path (defaults to cached file inside ~/.pie-aicut/local-ai/tts-cache/)" },
+                    "voiceId": { "type": "string", "description": "Voice preset id or speaker name e.g. 'zf_001', 'zm_010', 'af_maple'" },
+                    "speed": { "type": "number", "description": "Speech speed multiplier (0.5 - 2.0, default: configured speed or 1.0)", "default": 1.0 },
+                    "modelId": { "type": "string", "description": "Optional Kokoro model preset id e.g. 'kokoro-v1.1-zh-int8'" },
+                    "returnBase64": { "type": "boolean", "default": false }
+                },
+                "required": ["text"]
             }
         },
         {
@@ -1439,6 +1467,42 @@ where
         return rest_reply(dispatch("media_ensure_proxy", params));
     }
 
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/tts/voices"
+    {
+        return rest_reply(dispatch("tts_list_voices", json!({})));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/synthesize"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            if let Some(t) = q.get("text").filter(|s| !s.is_empty()) {
+                m.insert("text".to_string(), json!(t));
+            }
+            if let Some(o) = q.get("outputPath").filter(|s| !s.is_empty()) {
+                m.insert("outputPath".to_string(), json!(o));
+            }
+            if let Some(v) = q.get("voiceId").filter(|s| !s.is_empty()) {
+                m.insert("voiceId".to_string(), json!(v));
+            }
+            if let Some(s) = q.get("speed").and_then(|s| s.parse::<f64>().ok()) {
+                m.insert("speed".to_string(), json!(s));
+            }
+            if let Some(id) = q.get("modelId").filter(|s| !s.is_empty()) {
+                m.insert("modelId".to_string(), json!(id));
+            }
+            if q.get("returnBase64").map(|s| s == "true").unwrap_or(false) {
+                m.insert("returnBase64".to_string(), json!(true));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_synthesize_voice", params));
+    }
+
     if method.eq_ignore_ascii_case("GET") && path == "/api/layout" {
         let mut p = serde_json::Map::new();
         if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
@@ -1647,17 +1711,51 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 28);
+        assert_eq!(tools.len(), 30);
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
         assert!(tools.iter().any(|t| t["name"] == "media_probe"));
         assert!(tools.iter().any(|t| t["name"] == "media_detect_silences"));
         assert!(tools.iter().any(|t| t["name"] == "media_transcribe"));
         assert!(tools.iter().any(|t| t["name"] == "media_index_visual"));
         assert!(tools.iter().any(|t| t["name"] == "media_analyze_talking_head"));
+        assert!(tools.iter().any(|t| t["name"] == "tts_list_voices"));
+        assert!(tools.iter().any(|t| t["name"] == "media_synthesize_voice"));
         assert!(tools.iter().any(|t| t["name"] == "media_ensure_proxy"));
         assert!(tools.iter().any(|t| t["name"] == "project_export_video"));
         assert!(tools.iter().any(|t| t["name"] == "export_status"));
         assert!(tools.iter().any(|t| t["name"] == "recording_import_bundle"));
+    }
+
+    #[test]
+    fn dispatches_tts_routes() {
+        let voices = handle_http_request("GET", "/api/tts/voices", &[], &|cmd, params| {
+            assert_eq!(cmd, "tts_list_voices");
+            assert_eq!(params, json!({}));
+            BridgeReply {
+                ok: true,
+                data: json!({"ok": true, "voices": [{"id": "zf_001", "sid": 3}]}),
+                error: None,
+            }
+        });
+        assert_eq!(voices.status_code, 200);
+
+        let synth = handle_http_request(
+            "POST",
+            "/api/media/synthesize",
+            r#"{"text":"你好世界","voiceId":"zf_001","speed":1.05}"#.as_bytes(),
+            &|cmd, params| {
+                assert_eq!(cmd, "media_synthesize_voice");
+                assert_eq!(params["text"], "你好世界");
+                assert_eq!(params["voiceId"], "zf_001");
+                assert_eq!(params["speed"], 1.05);
+                BridgeReply {
+                    ok: true,
+                    data: json!({"ok": true, "durationSec": 1.2}),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(synth.status_code, 200);
     }
 
     #[test]

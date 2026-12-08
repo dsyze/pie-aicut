@@ -4,6 +4,7 @@ import {
   createProjectFromTemplate,
   DOWNLOADABLE_OFFICIAL_ASSETS,
   evaluateTimelineV2,
+  extractLocalSfxRecords,
   findSceneAtTime,
   MappieProjectSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
@@ -207,6 +208,15 @@ export interface AgentBridgeHost {
     minSilenceSec?: number;
     force?: boolean;
   }) => Promise<unknown>;
+  listTtsVoices?: () => Promise<unknown>;
+  synthesizeVoice?: (opts: {
+    text: string;
+    outputPath?: string;
+    voiceId?: string;
+    speed?: number;
+    modelId?: string;
+    returnBase64?: boolean;
+  }) => Promise<unknown>;
   ensureVideoProxy?: (path: string) => Promise<unknown>;
   getCurrentTimeSec: () => number;
   renderAt: (timeSec: number) => number;
@@ -222,7 +232,7 @@ export interface AgentBridgeHost {
   }) => Promise<AssetRecord>;
   createLocalAsset?: (
     manifest: Record<string, unknown>,
-    files?: Array<{ name: string; content: string }>,
+    files?: Array<{ name: string; content: string; base64?: boolean }>,
   ) => Promise<AssetRecord>;
   openProjectFile?: (filePath: string) => Promise<{
     id: string;
@@ -768,8 +778,12 @@ export function executeAgentBridgeCommand(
   if (command === "sfx_search") {
     const q = typeof params.q === "string" ? params.q : typeof params.query === "string" ? params.query : undefined;
     const category = typeof params.category === "string" ? params.category : undefined;
+    const source =
+      params.source === "builtin-dsp" || params.source === "local-file" || params.source === "all"
+        ? params.source
+        : undefined;
     const limit = typeof params.limit === "number" ? params.limit : undefined;
-    const res = searchSfx({ q, category, limit });
+    const res = searchSfx({ q, category, source, limit });
     return {
       ok: true,
       data: res,
@@ -1182,6 +1196,64 @@ export async function executeAgentBridgeCommandAsync(
     }
   }
 
+  if (command === "tts_list_voices") {
+    if (!host.listTtsVoices) {
+      return { ok: false, error: "当前宿主未启用本地配音引擎能力" };
+    }
+    try {
+      const result = await host.listTtsVoices();
+      const voices = Array.isArray((result as { voices?: unknown[] })?.voices)
+        ? ((result as { voices: unknown[] }).voices?.length ?? 0)
+        : 0;
+      const ready = Boolean((result as { ttsReady?: boolean })?.ttsReady);
+      return {
+        ok: true,
+        data: result,
+        summary: `已查询本地配音音色（就绪: ${ready ? "是" : "否"}，音色数: ${voices}）`,
+      };
+    } catch (err) {
+      return { ok: false, error: `查询配音音色失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "media_synthesize_voice") {
+    if (!host.synthesizeVoice) {
+      return { ok: false, error: "当前宿主未启用本地语音合成能力" };
+    }
+    const text = typeof params.text === "string" ? params.text.trim() : "";
+    if (!text) return { ok: false, error: "缺少 text 参数" };
+    const outputPath = typeof params.outputPath === "string" && params.outputPath.trim()
+      ? params.outputPath.trim()
+      : undefined;
+    const voiceId = typeof params.voiceId === "string" && params.voiceId.trim()
+      ? params.voiceId.trim()
+      : undefined;
+    const speed = typeof params.speed === "number" && Number.isFinite(params.speed)
+      ? params.speed
+      : undefined;
+    const modelId = typeof params.modelId === "string" && params.modelId.trim()
+      ? params.modelId.trim()
+      : undefined;
+    const returnBase64 = typeof params.returnBase64 === "boolean" ? params.returnBase64 : undefined;
+    try {
+      const result = (await host.synthesizeVoice({
+        text,
+        outputPath,
+        voiceId,
+        speed,
+        modelId,
+        returnBase64,
+      })) as { path?: string; durationSec?: number; engine?: string; voiceId?: string };
+      return {
+        ok: true,
+        data: result,
+        summary: `配音合成完成 (${result?.engine ?? "tts"}, ${result?.voiceId ?? voiceId ?? "default"}, ${Number(result?.durationSec ?? 0).toFixed(2)}s): ${result?.path ?? ""}`,
+      };
+    } catch (err) {
+      return { ok: false, error: `语音合成失败: ${String(err)}` };
+    }
+  }
+
   if (command === "media_ensure_proxy") {
     if (!host.ensureVideoProxy) {
       return { ok: false, error: "当前宿主未启用代理视频转码能力" };
@@ -1469,6 +1541,29 @@ export async function executeAgentBridgeCommandAsync(
       return { ok: false, error: `音频质检失败: ${String(err)}` };
     }
   }
+  if (command === "sfx_search" && host.listAssets) {
+    try {
+      const q = typeof params.q === "string" ? params.q : typeof params.query === "string" ? params.query : undefined;
+      const category = typeof params.category === "string" ? params.category : undefined;
+      const source =
+        params.source === "builtin-dsp" || params.source === "local-file" || params.source === "all"
+          ? params.source
+          : undefined;
+      const limit = typeof params.limit === "number" ? params.limit : undefined;
+      const localAssets = await host.listAssets({ kind: "media", source: "local" });
+      const customSfx = extractLocalSfxRecords(localAssets);
+      const res = searchSfx({ q, category, source, limit, customSfx });
+      const localSuffix = customSfx.length > 0 ? `，含 ${customSfx.length} 条本地音效` : "";
+      return {
+        ok: true,
+        data: res,
+        summary: `搜索音效库 (${res.sfx.length}/${res.matched}，总库 ${res.totalCatalog}${localSuffix})`,
+      };
+    } catch (err) {
+      return { ok: false, error: `搜索音效库失败: ${String(err)}` };
+    }
+  }
+
   if (command === "assets_list" && host.listAssets) {
     try {
       const kind = typeof params.kind === "string" ? (params.kind as AssetKind) : undefined;
@@ -1529,7 +1624,7 @@ export async function executeAgentBridgeCommandAsync(
         return { ok: false, error: "缺少 manifest 对象" };
       }
       const files = Array.isArray(params.files)
-        ? (params.files as Array<{ name: string; content: string }>)
+        ? (params.files as Array<{ name: string; content: string; base64?: boolean }>)
         : [];
       const created = await host.createLocalAsset(manifest, files);
       return {

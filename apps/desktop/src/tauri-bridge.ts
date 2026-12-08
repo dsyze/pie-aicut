@@ -261,6 +261,7 @@ export interface SfxClipSpec {
   file: string;
   startSec: number;
   gain?: number;
+  pitch?: number;
 }
 
 export interface VideoAudioClipSpec {
@@ -580,9 +581,20 @@ export async function tauriFetchRegistry(url: string): Promise<unknown> {
 
 export async function tauriCreateLocalAsset(
   manifest: Record<string, unknown>,
-  files: Array<{ name: string; content: string }> = [],
+  files: Array<{ name: string; content: string; base64?: boolean }> = [],
 ): Promise<InstalledDiskAssetDto> {
-  return invoke<InstalledDiskAssetDto>("assets_create_local", { manifest, files });
+  if (isTauriRuntime()) {
+    return invoke<InstalledDiskAssetDto>("assets_create_local", { manifest, files });
+  }
+  const resp = await fetch("/__bridge/assets/create-local", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ manifest, files }),
+  });
+  if (!resp.ok) {
+    throw new Error(await resp.text());
+  }
+  return (await resp.json()) as InstalledDiskAssetDto;
 }
 
 export async function tauriInstallRemoteAsset(payload: {
@@ -1267,7 +1279,7 @@ export async function listenRecorderOpenPlugins(handler: () => void): Promise<()
   return listen("pie-aicut://recorder-open-plugins", () => handler());
 }
 
-// ── Local Media Intelligence (llama.cpp VLM + whisper.cpp ASR) ────────────────
+// ── Local Media Intelligence (llama.cpp VLM + whisper.cpp ASR + Kokoro TTS) ─
 
 export interface LocalAiConfig {
   backendMode: "builtin" | "custom" | string;
@@ -1279,6 +1291,14 @@ export interface LocalAiConfig {
   mirrorMode: "hf-mirror" | "huggingface" | string;
   idleUnloadSecs: number;
   gpuLayers: number;
+  ttsBackendMode: "builtin" | "custom" | string;
+  activeTtsModelId: string;
+  activeTtsVoiceId: string;
+  ttsSpeed: number;
+  ttsCustomBaseUrl?: string | null;
+  ttsCustomModelName?: string | null;
+  ttsCustomVoiceName?: string | null;
+  ttsCustomApiKey?: string | null;
 }
 
 export interface LocalAiConfigPatch {
@@ -1291,11 +1311,19 @@ export interface LocalAiConfigPatch {
   mirrorMode?: "hf-mirror" | "huggingface" | string;
   idleUnloadSecs?: number;
   gpuLayers?: number;
+  ttsBackendMode?: "builtin" | "custom" | string;
+  activeTtsModelId?: string | null;
+  activeTtsVoiceId?: string | null;
+  ttsSpeed?: number;
+  ttsCustomBaseUrl?: string | null;
+  ttsCustomModelName?: string | null;
+  ttsCustomVoiceName?: string | null;
+  ttsCustomApiKey?: string | null;
 }
 
 export interface LocalModelPresetDto {
   id: string;
-  category: "vlm" | "whisper" | string;
+  category: "vlm" | "whisper" | "tts" | string;
   name: string;
   description: string;
   repo: string;
@@ -1307,6 +1335,15 @@ export interface LocalModelPresetDto {
   active: boolean;
   localDir: string;
   actualBytes: number;
+}
+
+export interface TtsVoicePresetDto {
+  id: string;
+  sid: number;
+  name: string;
+  language: string;
+  gender: string;
+  style: string;
 }
 
 export interface HostHardwareInfoDto {
@@ -1332,8 +1369,47 @@ export interface LocalAiStatusDto {
   whisperRuntimePath?: string | null;
   whisperReady: boolean;
   whisperModels: LocalModelPresetDto[];
+  ttsRuntimeAvailable: boolean;
+  ttsRuntimePath?: string | null;
+  ttsReady: boolean;
+  ttsModels: LocalModelPresetDto[];
+  ttsVoices: TtsVoicePresetDto[];
   storageDir: string;
   diskUsageBytes: number;
+}
+
+export interface TtsVoicesListDto {
+  ok: boolean;
+  ttsBackendMode: string;
+  ttsRuntimeAvailable: boolean;
+  ttsReady: boolean;
+  activeTtsModelId: string;
+  activeTtsVoiceId: string;
+  ttsSpeed: number;
+  models: LocalModelPresetDto[];
+  voices: TtsVoicePresetDto[];
+}
+
+export interface TtsSynthesizeOptions {
+  text: string;
+  outputPath?: string;
+  voiceId?: string;
+  speed?: number;
+  modelId?: string;
+  returnBase64?: boolean;
+}
+
+export interface TtsSynthesizeResultDto {
+  ok: boolean;
+  path: string;
+  durationSec: number;
+  sampleRate: number;
+  engine: string;
+  modelId: string;
+  voiceId: string;
+  speed: number;
+  chunkCount: number;
+  audioBase64?: string | null;
 }
 
 export interface MediaIndexProgressEventDto {
@@ -1421,7 +1497,7 @@ export async function localAiSaveConfig(patch: LocalAiConfigPatch): Promise<Loca
 }
 
 export async function localAiDownloadRuntime(
-  runtimeId: "llama-cpp" | "whisper-cpp",
+  runtimeId: "llama-cpp" | "whisper-cpp" | "sherpa-onnx",
   explicitUrl?: string | null,
 ): Promise<DownloadTaskDto> {
   if (!isTauriRuntime()) {
@@ -1477,6 +1553,22 @@ export async function mediaAnalyzeTalkingHead(
     return invoke<TalkingHeadAnalysisResultDto>("media_analyze_talking_head", { options });
   }
   throw new Error("音视融合口播废片分析需在 Tauri 桌面端运行");
+}
+
+export async function localAiTtsListVoices(): Promise<TtsVoicesListDto> {
+  if (isTauriRuntime()) {
+    return invoke<TtsVoicesListDto>("local_ai_tts_list_voices");
+  }
+  throw new Error("本地配音音色查询需在 Tauri 桌面端运行");
+}
+
+export async function mediaSynthesizeVoice(
+  options: TtsSynthesizeOptions,
+): Promise<TtsSynthesizeResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<TtsSynthesizeResultDto>("media_synthesize_voice", { options });
+  }
+  throw new Error("本地语音合成需在 Tauri 桌面端运行");
 }
 
 export async function listenMediaIndexProgress(

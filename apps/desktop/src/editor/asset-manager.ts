@@ -1,16 +1,20 @@
+import { sharedSfxPlayer } from "@mappie/engine";
 import {
   AssetManifestSchema,
   BUILTIN_OFFICIAL_ASSETS,
   buildAssetUri,
   DOWNLOADABLE_OFFICIAL_ASSETS,
+  extractLocalSfxRecords,
   RegistryIndexSchema,
   RegistrySourceConfigSchema,
   type AssetKind,
   type AssetRecord,
   type AssetSource,
+  type CustomSfxRecord,
   type RegistrySourceConfig,
+  type SfxCategory,
 } from "@mappie/schema";
-import { ensureFontFaceLoaded, syncInstalledFontFaces } from "./font-loader";
+import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./font-loader";
 import {
   enqueueAssetDownload,
   onDownloadCompleted,
@@ -208,7 +212,7 @@ export function filterAssets(
 
 export async function createLocalAsset(
   manifestInput: Record<string, unknown>,
-  files: Array<{ name: string; content: string }> = [],
+  files: Array<{ name: string; content: string; base64?: boolean }> = [],
 ): Promise<AssetRecord> {
   const manifest = AssetManifestSchema.parse({
     schemaVersion: 1,
@@ -216,17 +220,31 @@ export async function createLocalAsset(
     ...manifestInput,
   });
 
-  if (isTauriRuntime()) {
-    const created = await tauriCreateLocalAsset(manifest as unknown as Record<string, unknown>, files);
-    const parsed = AssetManifestSchema.parse(created.manifest);
-    return {
-      ...parsed,
-      source: "local",
-      uri: created.uri,
-      installed: true,
-      builtin: false,
-      localPath: created.localPath,
-    };
+  const hasHttpOrigin =
+    typeof window !== "undefined" && /^https?:/i.test(window.location?.protocol ?? "");
+
+  if (isTauriRuntime() || hasHttpOrigin) {
+    try {
+      const created = await tauriCreateLocalAsset(
+        manifest as unknown as Record<string, unknown>,
+        files,
+      );
+      const parsed = AssetManifestSchema.parse(created.manifest);
+      const record: AssetRecord = {
+        ...parsed,
+        source: "local",
+        uri: created.uri,
+        installed: true,
+        builtin: false,
+        localPath: created.localPath,
+      };
+      notifyAssetsChanged();
+      return record;
+    } catch (err) {
+      if (isTauriRuntime() || files.some((f) => f.base64)) {
+        throw err;
+      }
+    }
   }
 
   const record: AssetRecord = {
@@ -239,7 +257,138 @@ export async function createLocalAsset(
   };
   const existing = loadBrowserInstalledAssets().filter((r) => r.uri !== record.uri);
   saveBrowserInstalledAssets([record, ...existing]);
+  notifyAssetsChanged();
   return record;
+}
+
+export const ALLOWED_LOCAL_SFX_EXTS = [".wav", ".mp3", ".ogg", ".m4a", ".flac", ".webm"] as const;
+const MAX_LOCAL_SFX_BYTES = 20 * 1024 * 1024;
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function buildSafeLocalSfxId(rawId: string | undefined, fileName: string): string {
+  const stem = fileName.replace(/\.[^/.]+$/, "");
+  const source = (rawId?.trim() || stem)
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  if (source && /^[a-z0-9]/.test(source)) {
+    return source.startsWith("sfx-") ? source : `sfx-local-${source}`;
+  }
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < stem.length; i++) {
+    h ^= stem.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const suffix = ((h >>> 0).toString(36) + Date.now().toString(36).slice(-4)).slice(0, 8);
+  return `sfx-local-${suffix}`;
+}
+
+async function probeAudioBufferDuration(ab: ArrayBuffer): Promise<number> {
+  if (typeof window === "undefined") return 1.0;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return 1.0;
+  const ctx = new AudioCtx();
+  try {
+    const decoded = await ctx.decodeAudioData(ab.slice(0));
+    return decoded.duration > 0.02 ? decoded.duration : 1.0;
+  } catch {
+    return 1.0;
+  } finally {
+    try {
+      await ctx.close();
+    } catch {
+      // Ignore context close errors
+    }
+  }
+}
+
+export async function listLocalSfxRecords(): Promise<CustomSfxRecord[]> {
+  const all = await listInstalledAssets();
+  return extractLocalSfxRecords(all);
+}
+
+export async function importLocalSfxFile(
+  file: File,
+  opts: {
+    id?: string;
+    name: string;
+    category: SfxCategory;
+    description?: string;
+    tags?: string[];
+    defaultVolume?: number;
+  },
+): Promise<{ asset: AssetRecord; sfx: CustomSfxRecord }> {
+  const extMatch = file.name.toLowerCase().match(/\.[a-z0-9]+$/);
+  const ext = extMatch ? extMatch[0] : "";
+  if (!(ALLOWED_LOCAL_SFX_EXTS as readonly string[]).includes(ext)) {
+    throw new Error(`不支持的音频格式「${ext || file.name}」，支持 ${ALLOWED_LOCAL_SFX_EXTS.join(" / ")}`);
+  }
+  if (file.size <= 0) {
+    throw new Error(`音频文件为空: ${file.name}`);
+  }
+  if (file.size > MAX_LOCAL_SFX_BYTES) {
+    throw new Error(`音频文件「${file.name}」超过 20 MB 单文件上限`);
+  }
+
+  const ab = await file.arrayBuffer();
+  const durationSec = await probeAudioBufferDuration(ab);
+  const base64 = uint8ToBase64(new Uint8Array(ab));
+  const id = buildSafeLocalSfxId(opts.id, file.name);
+  const entry = `audio${ext}`;
+  const stem = file.name.replace(/\.[^/.]+$/, "");
+  const displayName = opts.name.trim() || stem || id;
+  const extraTags = (opts.tags ?? []).map((t) => t.trim()).filter(Boolean);
+  const tags = Array.from(new Set(["sfx", "local-sfx", opts.category, displayName, stem, ...extraTags]));
+
+  const asset = await createLocalAsset(
+    {
+      id,
+      kind: "media",
+      name: displayName,
+      version: "1.0.0",
+      description: opts.description?.trim() || `本地导入音频音效 (${file.name})`,
+      author: "Local User",
+      license: "User Local",
+      entry,
+      tags,
+      sfxCategory: opts.category,
+      defaultVolume: opts.defaultVolume ?? 0.65,
+      durationSec: Number(durationSec.toFixed(3)),
+      sizeBytes: file.size,
+    },
+    [{ name: entry, content: base64, base64: true }],
+  );
+
+  sharedSfxPlayer.invalidateExternalUrl(resolveAssetStoreUrl(asset.uri));
+  sharedSfxPlayer.invalidateExternalUrl(resolveAssetStoreUrl(`${asset.uri}/${entry}`));
+
+  const sfx = extractLocalSfxRecords([asset])[0];
+  if (!sfx) {
+    throw new Error("解析已导入本地音效元数据失败");
+  }
+  return { asset, sfx };
+}
+
+export async function removeLocalSfx(assetId: string): Promise<void> {
+  const all = await listInstalledAssets();
+  const target = all.find((a) => a.source === "local" && a.id === assetId);
+  if (!target) return;
+  sharedSfxPlayer.invalidateExternalUrl(resolveAssetStoreUrl(target.uri));
+  if (target.entry) {
+    sharedSfxPlayer.invalidateExternalUrl(resolveAssetStoreUrl(`${target.uri}/${target.entry}`));
+  }
+  await uninstallAsset(target);
 }
 
 const assetsChangedListeners = new Set<() => void>();

@@ -523,17 +523,22 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "sfx_search",
     description:
-      "Search the built-in 84 deterministic DSP sound effects catalog (CC0-1.0) by English or Chinese keywords and category. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
+      "Search both the built-in 84 deterministic DSP sound effects (CC0-1.0) and user-imported local custom SFX (`asset://local/...`) by English or Chinese keywords, category, and source. Use the returned SFX ID on motion cards (`sfx`), icon stickers (`sfx`), transitions (`transitionOut.sfx`), or timeline `upsert_sfx_event` (supports caption keyword alignment!).",
     inputSchema: {
       type: "object",
       properties: {
         q: {
           type: "string",
-          description: "English or Chinese keywords (e.g. '转场', '弹出', '故障', '敲黑板', '拔剑', 'whoosh', 'glitch', 'drum')",
+          description: "English or Chinese keywords (e.g. '转场', '弹出', '故障', '敲黑板', '拔剑', '掌声', 'whoosh', 'glitch', 'drum')",
         },
         category: {
           type: "string",
           enum: ["transition", "ui", "accent", "documentary", "data", "glitch", "comedy", "foley"],
+        },
+        source: {
+          type: "string",
+          enum: ["all", "builtin-dsp", "local-file"],
+          description: "Filter by built-in DSP presets or user-imported local audio SFX (default 'all')",
         },
         limit: { type: "number", minimum: 1, maximum: 200, default: 15 },
       },
@@ -1476,6 +1481,56 @@ function agentBridgePreviewPlugin(): Plugin {
         writeFileSync(join(targetDir, "asset.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
         const uri = ns ? `asset://${source}/${ns}/${id}` : `asset://${source}/${id}`;
         return sendJson(res, 200, { source, namespace: ns, uri, localPath: targetDir, manifest });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/assets/create-local") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          manifest?: Record<string, unknown>;
+          files?: Array<{ name?: string; content?: string; base64?: boolean }>;
+        };
+        const manifest = { ...(body.manifest ?? {}) };
+        const id = typeof manifest.id === "string" ? manifest.id.trim() : "";
+        if (!SAFE_ASSET_SEG.test(id) || id.includes("..")) {
+          return sendJson(res, 400, { ok: false, error: `Invalid asset id: ${id}` });
+        }
+        const targetDir = resolve(getLocalAssetsRoot(), "local", id);
+        mkdirSync(targetDir, { recursive: true });
+
+        const MAX_LOCAL_FILE_BYTES = 32 * 1024 * 1024;
+        for (const f of body.files ?? []) {
+          const fname = typeof f.name === "string" ? f.name : "";
+          if (!SAFE_ASSET_SEG.test(fname) || fname.includes("..")) {
+            return sendJson(res, 400, { ok: false, error: `Invalid asset filename: ${fname}` });
+          }
+          const rawContent = typeof f.content === "string" ? f.content : "";
+          if (f.base64) {
+            const buf = Buffer.from(rawContent, "base64");
+            if (buf.length > MAX_LOCAL_FILE_BYTES) {
+              return sendJson(res, 413, { ok: false, error: `Local asset file ${fname} exceeds 32 MB limit` });
+            }
+            writeFileSync(join(targetDir, fname), buf);
+          } else {
+            writeFileSync(join(targetDir, fname), rawContent, "utf-8");
+          }
+        }
+
+        const digest = createHash("sha256")
+          .update(Buffer.from(JSON.stringify(manifest, null, 2), "utf-8"))
+          .digest("hex");
+        if (manifest.schemaVersion == null) manifest.schemaVersion = 1;
+        manifest.sha256 = digest;
+        writeFileSync(join(targetDir, "asset.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
+        return sendJson(res, 200, {
+          source: "local",
+          namespace: null,
+          uri: `asset://local/${id}`,
+          localPath: targetDir,
+          manifest,
+        });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: String(err) });
       }

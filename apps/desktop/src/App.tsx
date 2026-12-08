@@ -59,6 +59,7 @@ import {
   filterAssets,
   installAssetFromSource,
   listInstalledAssets,
+  listLocalSfxRecords,
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, type AudioTrackMutes } from "./editor/audio-preview";
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
@@ -187,8 +188,10 @@ import {
   listenRecorderOpenPlugins,
   listenRecordingHandoff,
   loadXinhaiFromHost,
+  localAiTtsListVoices,
   mediaAnalyzeTalkingHead,
   mediaIndexVisual,
+  mediaSynthesizeVoice,
   mixAudioAndMux,
   pluginsListInstalled,
   pluginsRuntimeStatus,
@@ -343,6 +346,10 @@ async function resolveProjectAudioTracksWithSfx(
   const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
 
   const cues = collectProjectSfxCues(project);
+  const hasLocalSfxCue = cues.some((c) => !c.builtin && /^asset:\/\/local\//i.test(c.sfx));
+  const localDurationMap = hasLocalSfxCue
+    ? new Map((await listLocalSfxRecords()).map((s) => [s.id.toLowerCase(), s.durationSec]))
+    : null;
   for (const cue of cues) {
     if (cue.builtin) {
       const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}`;
@@ -377,12 +384,15 @@ async function resolveProjectAudioTracksWithSfx(
     } else {
       const resolved = resolveFile(cue.sfx);
       if (resolved) {
+        const localDur = localDurationMap?.get(cue.sfx.trim().toLowerCase());
+        const durationSec = localDur ? Math.max(cue.durationSec, localDur) : Math.max(cue.durationSec, 2.0);
         tracks.push({
           id: cue.id,
           kind: "sfx",
           file: resolved,
           startSec: cue.timeSec,
-          durationSec: cue.durationSec,
+          durationSec,
+          playbackRate: cue.pitch,
           gain: cue.volume,
         });
       }
@@ -520,6 +530,7 @@ async function buildExportAudioMixConfig(
         file,
         startSec: Number(Math.max(0, cue.timeSec - s0).toFixed(3)),
         gain: cue.volume,
+        pitch: cue.builtin ? 1.0 : cue.pitch,
       });
     }
   }
@@ -887,6 +898,8 @@ export default function App() {
       await engine.preloadProjectMedia(nextProject, mediaResolver);
       if (loadSeq !== projectLoadSeqRef.current) return;
       audioPreviewRef.current?.prepareProject(nextProject, mediaResolver);
+      sharedSfxPlayer.setExternalUrlResolver(mediaResolver);
+      sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(nextProject));
       await engine.prepareVideosForTime(0);
       if (loadSeq !== projectLoadSeqRef.current) return;
       engine.renderAt(0);
@@ -1813,6 +1826,11 @@ export default function App() {
     };
   }, [refreshEnvironment]);
 
+  // Ensure `sharedSfxPlayer` always has a default asset:// resolver before any project loads
+  useEffect(() => {
+    sharedSfxPlayer.setExternalUrlResolver(resolveAssetStoreUrl);
+  }, []);
+
   // Milestone 6: Live Local Port Agent Bridge (Tauri native HTTP/MCP or Vite preview long-poll mirror)
   useEffect(() => {
     let disposed = false;
@@ -1852,6 +1870,8 @@ export default function App() {
           setRecentProjects(upsertRecentProject(next));
           const patchMediaResolver = buildProjectMediaResolver(syncPathsRef.current?.projectPath);
           audioPreviewRef.current?.prepareProject(next, patchMediaResolver);
+          sharedSfxPlayer.setExternalUrlResolver(patchMediaResolver);
+          sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(next));
           if (next.media.length > 0 || hasProjectMediaClips(next)) {
             await engineRef.current?.preloadProjectMedia(next, patchMediaResolver);
             await engineRef.current?.prepareVideosForTime(currentTimeRef.current);
@@ -1927,6 +1947,14 @@ export default function App() {
           }),
         ensureVideoProxy: (rawPath) =>
           ensureVideoProxy(resolveProjectLocalPath(rawPath, syncPathsRef.current?.projectPath)),
+        listTtsVoices: () => localAiTtsListVoices(),
+        synthesizeVoice: (opts) =>
+          mediaSynthesizeVoice({
+            ...opts,
+            outputPath: opts.outputPath
+              ? resolveProjectLocalPath(opts.outputPath, syncPathsRef.current?.projectPath)
+              : undefined,
+          }),
         getCurrentTimeSec: () => currentTimeRef.current,
         renderAt: (tSec) => {
           const st = engineRef.current?.renderAt(tSec);

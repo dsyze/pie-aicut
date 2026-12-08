@@ -3,9 +3,11 @@ import {
   BUILTIN_SFX_CATALOG,
   collectProjectSfxCues,
   createBlankStudioProject,
+  extractLocalSfxRecords,
   getSfxById,
   getSfxCount,
   searchSfx,
+  type AssetRecord,
 } from "@mappie/schema";
 import {
   encodePcmToWavBytes,
@@ -95,6 +97,78 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
     const peaks = getSfxWaveformPeaks("war-drum", 24);
     expect(peaks.length).toBe(24);
     expect(peaks.every((p) => p >= 0.05 && p <= 1)).toBe(true);
+
+    // Verify stereo room reverb decorrelates L/R reflections on spatial presets
+    for (const spatialId of ["boom-hit", "gong-soft", "war-horn", "ding-bright"]) {
+      const pcm = synthesizeSfxPcm(spatialId, { sampleRate: 16000 })!;
+      let maxDiff = 0;
+      for (let i = 0; i < pcm.left.length; i++) {
+        const d = Math.abs(pcm.left[i]! - pcm.right[i]!);
+        if (d > maxDiff) maxDiff = d;
+      }
+      expect(maxDiff).toBeGreaterThan(0.01);
+    }
+  });
+
+  it("extracts local custom SFX assets and merges them with built-in SFX in searchSfx", () => {
+    const fakeAssets: AssetRecord[] = [
+      {
+        schemaVersion: 1,
+        id: "sfx-applause",
+        kind: "media",
+        name: "现场热浪掌声",
+        version: "1.0.0",
+        description: "真人录音棚热浪鼓掌欢呼声",
+        author: "Local User",
+        license: "User Local",
+        entry: "audio.mp3",
+        tags: ["sfx", "local-sfx", "comedy", "掌声", "欢呼"],
+        trustLevel: "data",
+        sfxCategory: "comedy",
+        defaultVolume: 0.72,
+        durationSec: 2.4,
+        sizeBytes: 42100,
+        source: "local",
+        uri: "asset://local/sfx-applause",
+        installed: true,
+        builtin: false,
+      },
+      {
+        schemaVersion: 1,
+        id: "custom-shader",
+        kind: "effect",
+        name: "无关滤镜",
+        version: "1.0.0",
+        description: "not an sfx",
+        author: "User",
+        license: "GPL-3.0-or-later",
+        tags: ["local"],
+        trustLevel: "data",
+        source: "local",
+        uri: "asset://local/custom-shader",
+        installed: true,
+        builtin: false,
+      },
+    ];
+
+    const customSfx = extractLocalSfxRecords(fakeAssets);
+    expect(customSfx.length).toBe(1);
+    expect(customSfx[0]!.id).toBe("asset://local/sfx-applause");
+    expect(customSfx[0]!.assetId).toBe("sfx-applause");
+    expect(customSfx[0]!.category).toBe("comedy");
+    expect(customSfx[0]!.defaultVolume).toBe(0.72);
+
+    const searchAll = searchSfx({ q: "掌声", customSfx, limit: 10 });
+    expect(searchAll.totalCatalog).toBe(85);
+    expect(searchAll.sfx[0]?.id).toBe("asset://local/sfx-applause");
+    expect(searchAll.sfx[0]?.source).toBe("local-file");
+
+    const localOnly = searchSfx({ source: "local-file", customSfx, limit: 50 });
+    expect(localOnly.matched).toBe(1);
+    expect(localOnly.sfx[0]?.id).toBe("asset://local/sfx-applause");
+
+    const builtinOnly = searchSfx({ q: "掌声", source: "builtin-dsp", customSfx, limit: 10 });
+    expect(builtinOnly.sfx.every((s) => s.source === "builtin-dsp")).toBe(true);
   });
 
   it("collects SFX cues from events (including caption keywords), motion cards, icon stickers, and transitions", () => {

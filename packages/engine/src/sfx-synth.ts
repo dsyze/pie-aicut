@@ -110,6 +110,206 @@ function smoothEnv(u: number, attackFrac: number, releasePower = 1.6): number {
   return Math.pow(Math.max(0, 1 - r), releasePower);
 }
 
+/** Warm asymmetric tape-style soft saturation (adds even-order analog warmth). */
+function softWarm(x: number, drive = 1.15): number {
+  const s = x * drive;
+  return Math.tanh(s + 0.08 * s * s) / Math.tanh(drive);
+}
+
+/**
+ * 2-operator decaying-index FM metallic bell / clang generator.
+ * Produces authentic bronze/brass/steel attack transients that settle into pure harmonic ring.
+ */
+function fmMetallic(
+  carrierPhase: number,
+  modPhase: number,
+  modIndex: number,
+  indexDecayEnv: number,
+): number {
+  return Math.sin(carrierPhase + modIndex * indexDecayEnv * Math.sin(modPhase));
+}
+
+/**
+ * Physical modeling Karplus-Strong fractional-delay waveguide resonator.
+ * Creates tactile acoustic wood cavities, marimba bars, plucked strings, and pitch-bent springs.
+ */
+class KarplusStrong {
+  private readonly buf: Float32Array;
+  private writeIdx = 0;
+  private lpState = 0;
+  private readonly sr: number;
+  private readonly decay: number;
+  private readonly damp: number;
+
+  constructor(minFreqHz: number, sampleRate: number, decay = 0.992, damp = 0.45) {
+    this.sr = sampleRate;
+    this.decay = clamp(decay, 0.5, 0.997);
+    this.damp = clamp(damp, 0.05, 0.92);
+    const maxDelay = Math.max(8, Math.ceil(sampleRate / Math.max(30, minFreqHz)) + 4);
+    this.buf = new Float32Array(maxDelay);
+  }
+
+  tick(freqHz: number, excitation = 0): number {
+    const len = this.buf.length;
+    const delaySamples = clamp(this.sr / Math.max(30, freqHz), 2, len - 2);
+    let readPos = this.writeIdx - delaySamples;
+    if (readPos < 0) readPos += len;
+    const idx0 = Math.floor(readPos) % len;
+    const idx1 = (idx0 + 1) % len;
+    const frac = readPos - Math.floor(readPos);
+    const delayed = this.buf[idx0]! * (1 - frac) + this.buf[idx1]! * frac;
+    this.lpState = (1 - this.damp) * delayed + this.damp * this.lpState;
+    const out = excitation + this.lpState * this.decay;
+    this.buf[this.writeIdx] = clamp(out, -4, 4);
+    this.writeIdx = (this.writeIdx + 1) % len;
+    return out;
+  }
+}
+
+interface ReverbProfile {
+  wet: number;
+  decay: number;
+  damp: number;
+  preDelayMs: number;
+}
+
+const REVERB_HALL: ReverbProfile = { wet: 0.34, decay: 0.72, damp: 0.42, preDelayMs: 14 };
+const REVERB_STUDIO: ReverbProfile = { wet: 0.22, decay: 0.52, damp: 0.54, preDelayMs: 6 };
+const REVERB_CHAMBER: ReverbProfile = { wet: 0.26, decay: 0.58, damp: 0.28, preDelayMs: 8 };
+
+const REVERB_PROFILES: Readonly<Record<string, ReverbProfile>> = {
+  // Hall / Cinematic depth
+  "boom-hit": REVERB_HALL,
+  "sub-drop": REVERB_HALL,
+  "cinematic-braam": REVERB_HALL,
+  "riser-cinematic": REVERB_HALL,
+  "war-drum": REVERB_HALL,
+  "war-horn": REVERB_HALL,
+  "gong-soft": REVERB_HALL,
+  "clock-chime": REVERB_HALL,
+  "thunder-rumble": REVERB_HALL,
+  "mystery-chord": REVERB_HALL,
+  "portal-warp": REVERB_HALL,
+  // Studio / Foley room air
+  "flash-hit": REVERB_STUDIO,
+  "whoosh-deep": REVERB_STUDIO,
+  "reverse-swell": REVERB_STUDIO,
+  "riser-short": REVERB_STUDIO,
+  "fire-whoosh": REVERB_STUDIO,
+  "sword-unsheathe": REVERB_STUDIO,
+  "stock-bell": REVERB_STUDIO,
+  "rimshot-punch": REVERB_STUDIO,
+  "sad-slide": REVERB_STUDIO,
+  "book-close": REVERB_STUDIO,
+  "stamp-thud": REVERB_STUDIO,
+  "heartbeat-thump": REVERB_STUDIO,
+  "wood-knock": { wet: 0.14, decay: 0.38, damp: 0.62, preDelayMs: 3 },
+  // Bright Chamber / Bells & Chimes
+  "ding-bright": REVERB_CHAMBER,
+  "chime-warm": REVERB_CHAMBER,
+  "chime-double": REVERB_CHAMBER,
+  "success-chord": REVERB_CHAMBER,
+  "level-up": REVERB_CHAMBER,
+  "glint-sparkle": REVERB_CHAMBER,
+  "reveal-shimmer": REVERB_CHAMBER,
+  "ping-sonar": REVERB_CHAMBER,
+  "correct-dingdong": REVERB_CHAMBER,
+  "cash-register": { wet: 0.2, decay: 0.48, damp: 0.32, preDelayMs: 5 },
+  "coin-clink": { wet: 0.16, decay: 0.42, damp: 0.28, preDelayMs: 4 },
+  "typewriter-return": { wet: 0.16, decay: 0.42, damp: 0.48, preDelayMs: 4 },
+  "water-drop": REVERB_CHAMBER,
+  "cyber-scan": REVERB_CHAMBER,
+  "power-up": REVERB_STUDIO,
+};
+
+/**
+ * Deterministic Schroeder stereo room reverb (4 damped comb filters + 2 series allpass diffusers
+ * per channel with prime-offset L/R delay lengths for wide, natural stereo reflections).
+ */
+function applyStereoRoomReverb(
+  left: Float32Array,
+  right: Float32Array,
+  sr: number,
+  cfg: ReverbProfile,
+): void {
+  const n = left.length;
+  if (n < 32 || cfg.wet <= 0.001) return;
+
+  const combMsL = [29.7, 37.1, 41.1, 43.7];
+  const combMsR = [31.3, 38.9, 42.3, 45.1];
+  const apMsL = [5.0, 1.7];
+  const apMsR = [5.6, 2.1];
+
+  const makeChannel = (combMs: number[], apMs: number[]) => {
+    const combs = combMs.map((ms) => ({
+      buf: new Float32Array(Math.max(8, Math.round((ms * sr) / 1000))),
+      idx: 0,
+      lp: 0,
+    }));
+    const aps = apMs.map((ms) => ({
+      buf: new Float32Array(Math.max(4, Math.round((ms * sr) / 1000))),
+      idx: 0,
+    }));
+    return { combs, aps };
+  };
+
+  const chL = makeChannel(combMsL, apMsL);
+  const chR = makeChannel(combMsR, apMsR);
+  const preN = Math.max(1, Math.round((cfg.preDelayMs * sr) / 1000));
+  const preL = new Float32Array(preN);
+  const preR = new Float32Array(preN);
+  let preIdx = 0;
+
+  const fb = clamp(cfg.decay, 0.25, 0.82);
+  const damp = clamp(cfg.damp, 0.1, 0.8);
+  const dampInv = 1 - damp;
+  const wet = clamp(cfg.wet, 0, 0.65);
+  const dry = 1 - wet * 0.35;
+
+  const processCh = (
+    input: number,
+    ch: {
+      combs: Array<{ buf: Float32Array; idx: number; lp: number }>;
+      aps: Array<{ buf: Float32Array; idx: number }>;
+    },
+  ): number => {
+    let sum = 0;
+    for (let c = 0; c < ch.combs.length; c++) {
+      const comb = ch.combs[c]!;
+      const y = comb.buf[comb.idx]!;
+      comb.lp = y * dampInv + comb.lp * damp;
+      comb.buf[comb.idx] = input + comb.lp * fb;
+      comb.idx = (comb.idx + 1) % comb.buf.length;
+      sum += y;
+    }
+    let out = sum * 0.25;
+    for (let a = 0; a < ch.aps.length; a++) {
+      const ap = ch.aps[a]!;
+      const d = ap.buf[ap.idx]!;
+      const v = out + d * 0.5;
+      ap.buf[ap.idx] = v;
+      ap.idx = (ap.idx + 1) % ap.buf.length;
+      out = d - v * 0.5;
+    }
+    return out;
+  };
+
+  for (let i = 0; i < n; i++) {
+    const inL = left[i]!;
+    const inR = right[i]!;
+    const pdL = preL[preIdx]!;
+    const pdR = preR[preIdx]!;
+    preL[preIdx] = inL * 0.85 + inR * 0.15;
+    preR[preIdx] = inR * 0.85 + inL * 0.15;
+    preIdx = (preIdx + 1) % preN;
+
+    const wetL = processCh(pdL, chL);
+    const wetR = processCh(pdR, chR);
+    left[i] = inL * dry + wetL * wet;
+    right[i] = inR * dry + wetR * wet;
+  }
+}
+
 const TWO_PI = Math.PI * 2;
 
 function renderRecipe(
@@ -244,14 +444,20 @@ function renderRecipe(
   else if (id === "pop-soft" || id === "pop-bubble" || id === "pop-deep") {
     const fStart = (id === "pop-deep" ? 130 : id === "pop-bubble" ? 280 : 220) * pitch;
     const fEnd = (id === "pop-deep" ? 310 : id === "pop-bubble" ? 960 : 580) * pitch;
+    const ksWood = id === "pop-deep" ? new KarplusStrong(120 * pitch, sr, 0.985, 0.62) : null;
     for (let i = 0; i < n; i++) {
+      const t = i / sr;
       const u = i / n;
       const sweep = id === "pop-deep" ? Math.exp(-u * 6) : Math.pow(u, 0.55);
       const f = id === "pop-deep" ? fEnd * sweep + fStart * (1 - sweep) : fStart + (fEnd - fStart) * sweep;
       ph1 += (TWO_PI * f) / sr;
       ph2 += (TWO_PI * f * 2.0) / sr;
       const env = smoothEnv(u, 0.08, 2.4);
-      const sig = (Math.sin(ph1) + Math.sin(ph2) * 0.16 * (1 - u)) * env;
+      let sig = (Math.sin(ph1) + Math.sin(ph2) * 0.16 * (1 - u)) * env;
+      if (ksWood) {
+        const exc = t < 0.005 ? noiseL.pink() * (1 - t / 0.005) * 0.75 : 0;
+        sig = sig * 0.72 + ksWood.tick(215 * pitch, exc) * Math.exp(-t * 16) * 0.48;
+      }
       setStereo(i, sig, sig);
     }
   } else if (id === "click-crisp" || id === "click-soft") {
@@ -320,23 +526,23 @@ function renderRecipe(
   }
   // ---- ACCENTS & CHIMES ----
   else if (id === "ding-bright") {
-    const f0 = 1046.5 * pitch; // C6
+    const f0 = 1046.5 * pitch; // C6 crystalline FM glockenspiel
     for (let i = 0; i < n; i++) {
       const t = i / sr;
       ph1 += (TWO_PI * f0) / sr;
-      ph2 += (TWO_PI * f0 * 2.0) / sr;
-      ph3 += (TWO_PI * f0 * 2.756) / sr;
-      const atk = clamp(t / 0.004, 0, 1);
-      const sig =
-        atk *
-        (Math.sin(ph1) * Math.exp(-t * 5.2) * 0.7 +
-          Math.sin(ph2) * Math.exp(-t * 8.5) * 0.28 +
-          Math.sin(ph3) * Math.exp(-t * 14) * 0.16);
-      setStereo(i, sig, sig);
+      ph2 += (TWO_PI * f0 * 2.756) / sr;
+      ph3 += (TWO_PI * f0 * 2.0) / sr;
+      const atk = clamp(t / 0.003, 0, 1);
+      const fm = fmMetallic(ph1, ph2, 2.4, Math.exp(-t * 18)) * Math.exp(-t * 5.0) * 0.72;
+      const harm = Math.sin(ph3) * Math.exp(-t * 8.5) * 0.24;
+      const mallet = fltL.process(noiseL.white(), 4200 * pitch, 2.0, sr, "bp") * Math.exp(-t * 160) * 0.35;
+      const sig = atk * (fm + harm + mallet);
+      setStereo(i, sig, sig * 0.98);
     }
   } else if (id === "chime-warm") {
     const notes = [523.25, 659.25, 783.99, 1174.66]; // C5, E5, G5, D6 (Cadd9)
     const phases = [0, 0, 0, 0];
+    const resonators = notes.map((f) => new KarplusStrong(f * pitch * 0.9, sr, 0.994, 0.52));
     for (let i = 0; i < n; i++) {
       const t = i / sr;
       let l = 0;
@@ -344,9 +550,13 @@ function renderRecipe(
       for (let k = 0; k < notes.length; k++) {
         const dt = t - k * 0.032;
         if (dt < 0) continue;
-        phases[k] = (phases[k] ?? 0) + (TWO_PI * notes[k]! * pitch) / sr;
-        const env = clamp(dt / 0.006, 0, 1) * Math.exp(-dt * (3.2 + k * 0.45));
-        const val = (Math.sin(phases[k]!) * 0.8 + Math.sin(phases[k]! * 2) * 0.15 * Math.exp(-dt * 9)) * env;
+        const f = notes[k]! * pitch;
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * f) / sr;
+        const env = clamp(dt / 0.005, 0, 1) * Math.exp(-dt * (3.1 + k * 0.42));
+        const exc = dt < 0.004 ? noiseL.pink() * (1 - dt / 0.004) * 0.55 : 0;
+        const wood = resonators[k]!.tick(f, exc) * Math.exp(-dt * 4.2);
+        const body = (Math.sin(phases[k]!) * 0.65 + Math.sin(phases[k]! * 2) * 0.14 * Math.exp(-dt * 9)) * env;
+        const val = body + wood * 0.42;
         l += val * (0.85 + 0.15 * (k % 2 === 0 ? 1 : -1));
         r += val * (0.85 + 0.15 * (k % 2 === 0 ? -1 : 1));
       }
@@ -453,7 +663,7 @@ function renderRecipe(
       ph2 += (TWO_PI * f * 1.58) / sr; // membrane overtone
       const skin = Math.exp(-t * 42) * fltL.process(noiseL.pink(), 480 * pitch, 1.1, sr, "bp");
       const bodyEnv = clamp(t / 0.004, 0, 1) * Math.exp(-t * 4.2);
-      const sig = Math.tanh((Math.sin(ph1) * 1.1 + Math.sin(ph2) * 0.28 * Math.exp(-t * 10)) * bodyEnv + skin * 1.2);
+      const sig = softWarm((Math.sin(ph1) * 1.1 + Math.sin(ph2) * 0.28 * Math.exp(-t * 10)) * bodyEnv + skin * 1.2, 1.25);
       setStereo(i, sig, sig * 0.96);
     }
   } else if (id === "gong-soft") {
@@ -464,6 +674,8 @@ function renderRecipe(
       const t = i / sr;
       const u = i / n;
       const env = smoothEnv(u, 0.08, 1.7);
+      ph1 += (TWO_PI * base * 1.414) / sr;
+      const fmDecay = Math.exp(-t * 2.8);
       let l = 0;
       let r = 0;
       for (let k = 0; k < ratios.length; k++) {
@@ -471,7 +683,7 @@ function renderRecipe(
         phases[k] = (phases[k] ?? 0) + (TWO_PI * f) / sr;
         const w = (1 / (1 + k * 0.55)) * Math.exp(-t * (1.2 + k * 0.65));
         const mod = 1 + 0.14 * Math.sin(t * (2.5 + k * 1.3));
-        const v = Math.sin(phases[k]!) * w * mod;
+        const v = fmMetallic(phases[k]!, ph1, k === 0 ? 1.8 : 0.9, fmDecay) * w * mod;
         l += v * (k % 2 === 0 ? 1 : 0.72);
         r += v * (k % 2 === 0 ? 0.72 : 1);
       }
@@ -501,24 +713,27 @@ function renderRecipe(
       setStereo(i, sig, sig);
     }
   } else if (id === "clock-chime") {
-    const base = 293.66 * pitch; // D4 bronze bell
+    const base = 293.66 * pitch; // D4 bronze tower bell with FM clapper transient
     const partials = [
-      [1.0, 1.0, 2.2],
-      [2.0, 0.55, 3.4],
-      [2.4, 0.32, 4.8],
-      [3.0, 0.22, 6.2],
+      [1.0, 1.0, 2.1],
+      [2.0, 0.55, 3.3],
+      [2.4, 0.34, 4.6],
+      [3.0, 0.22, 6.0],
     ];
     const phases = [0, 0, 0, 0];
     for (let i = 0; i < n; i++) {
       const t = i / sr;
-      const atk = clamp(t / 0.005, 0, 1);
+      const atk = clamp(t / 0.004, 0, 1);
+      ph1 += (TWO_PI * base * 2.756) / sr;
+      const fmDecay = Math.exp(-t * 14);
       let s = 0;
       for (let k = 0; k < partials.length; k++) {
         const [ratio, amp, dec] = partials[k]!;
         phases[k] = (phases[k] ?? 0) + (TWO_PI * base * ratio!) / sr;
-        s += Math.sin(phases[k]!) * amp! * Math.exp(-t * dec!);
+        const val = k === 0 ? fmMetallic(phases[k]!, ph1, 2.5, fmDecay) : Math.sin(phases[k]!);
+        s += val * amp! * Math.exp(-t * dec!);
       }
-      setStereo(i, s * atk * 0.65, s * atk * 0.65);
+      setStereo(i, s * atk * 0.65, s * atk * 0.64);
     }
   } else if (id === "telegraph-beep") {
     const f = 780 * pitch;
@@ -555,13 +770,17 @@ function renderRecipe(
       ph1 += (TWO_PI * f1) / sr;
       ph2 += (TWO_PI * f2) / sr;
       ph3 += (TWO_PI * f1 * 2.71) / sr;
-      const e1 = clamp(t / 0.002, 0, 1) * Math.exp(-t * 14);
+      ph4 += (TWO_PI * f2 * 2.42) / sr;
+      const e1 = clamp(t / 0.0015, 0, 1) * Math.exp(-t * 14);
       const t2 = t - 0.055;
-      const e2 = t2 >= 0 ? clamp(t2 / 0.002, 0, 1) * Math.exp(-t2 * 11) : 0;
-      const sig =
-        (Math.sin(ph1) * 0.6 + Math.sin(ph3) * 0.25) * e1 +
-        (Math.sin(ph2) * 0.65 + Math.sin(ph3) * 0.2) * e2;
-      setStereo(i, sig, sig);
+      const e2 = t2 >= 0 ? clamp(t2 / 0.0015, 0, 1) * Math.exp(-t2 * 10.5) : 0;
+      const strike1 = fmMetallic(ph1, ph3, 3.8, Math.exp(-t * 48)) * 0.72 + Math.sin(ph3) * 0.18;
+      const strike2 =
+        t2 >= 0
+          ? fmMetallic(ph2, ph4, 3.4, Math.exp(-t2 * 42)) * 0.78 + Math.sin(ph4) * 0.18
+          : 0;
+      const sig = strike1 * e1 + strike2 * e2;
+      setStereo(i, sig, sig * 0.97);
     }
   } else if (id === "cinematic-braam") {
     const base = 55 * pitch; // A1
@@ -737,8 +956,8 @@ function renderRecipe(
         Math.sin(ph4) * 0.22 +
         Math.sin(ph1 * 5) * 0.12;
       const cutoff = (320 + 780 * Math.sin(u * Math.PI)) * pitch;
-      const bodyL = fltL.process(Math.tanh(brassRaw * 1.15), cutoff, 1.6, sr, "lp");
-      const bodyR = fltR.process(Math.tanh(brassRaw * 1.15), cutoff * 1.05, 1.6, sr, "lp");
+      const bodyL = fltL.process(softWarm(brassRaw, 1.2), cutoff, 1.6, sr, "lp");
+      const bodyR = fltR.process(softWarm(brassRaw, 1.2), cutoff * 1.05, 1.6, sr, "lp");
       const breath = flt2L.process(noiseL.pink(), 550 * pitch, 1.3, sr, "bp") * 0.18;
       setStereo(i, (bodyL + breath) * env, (bodyR + breath) * env);
     }
@@ -765,16 +984,15 @@ function renderRecipe(
     const bellF = 2480 * pitch;
     for (let i = 0; i < n; i++) {
       const t = i / sr;
-      // Crisp carriage bell at t=0
+      // Crisp FM steel carriage bell at t=0
       ph1 += (TWO_PI * bellF) / sr;
-      ph2 += (TWO_PI * bellF * 2.02) / sr;
-      ph3 += (TWO_PI * bellF * 2.91) / sr;
+      ph2 += (TWO_PI * bellF * 2.74) / sr;
+      ph3 += (TWO_PI * bellF * 2.02) / sr;
       const bellAtk = clamp(t / 0.002, 0, 1);
       const bell =
         bellAtk *
-        (Math.sin(ph1) * Math.exp(-t * 6.5) * 0.75 +
-          Math.sin(ph2) * Math.exp(-t * 11) * 0.3 +
-          Math.sin(ph3) * Math.exp(-t * 15) * 0.18);
+        (fmMetallic(ph1, ph2, 2.4, Math.exp(-t * 26)) * Math.exp(-t * 6.2) * 0.78 +
+          Math.sin(ph3) * Math.exp(-t * 11) * 0.24);
       // Ratcheting mechanical carriage zip from 0.13s to 0.42s
       let zip = 0;
       const tz = t - 0.13;
@@ -813,22 +1031,30 @@ function renderRecipe(
       const mech = t < 0.14 ? fltL.process(noiseL.white(), 1900 * pitch, 1.6, sr, "bp") * Math.exp(-t * 38) * 0.85 : 0;
       ph3 += (TWO_PI * 320 * pitch) / sr;
       const clunk = Math.sin(ph3) * Math.exp(-t * 42) * 0.55;
-      // Iconic "cha-ching" dual metallic bell at 0.09s and 0.15s
+      // Iconic "cha-ching" dual FM metallic brass bell at 0.085s and 0.155s
       let bell = 0;
       const t1 = t - 0.085;
       if (t1 >= 0) {
         ph1 += (TWO_PI * f1) / sr;
-        bell += (Math.sin(ph1) * 0.65 + Math.sin(ph1 * 2.41) * 0.25) * clamp(t1 / 0.002, 0, 1) * Math.exp(-t1 * 8.5);
+        bell +=
+          fmMetallic(ph1, ph1 * 2.41, 3.2, Math.exp(-t1 * 34)) *
+          clamp(t1 / 0.002, 0, 1) *
+          Math.exp(-t1 * 8.2) *
+          0.82;
       }
       const t2 = t - 0.155;
       if (t2 >= 0) {
         ph2 += (TWO_PI * f2) / sr;
-        bell += (Math.sin(ph2) * 0.72 + Math.sin(ph2 * 2.38) * 0.28) * clamp(t2 / 0.002, 0, 1) * Math.exp(-t2 * 5.8);
+        bell +=
+          fmMetallic(ph2, ph2 * 2.38, 3.5, Math.exp(-t2 * 28)) *
+          clamp(t2 / 0.002, 0, 1) *
+          Math.exp(-t2 * 5.6) *
+          0.9;
       }
       setStereo(i, mech + clunk + bell * 0.85, mech * 0.9 + clunk + bell * 0.85);
     }
   } else if (id === "stock-bell") {
-    // Rapid metallic clapper strikes (NYSE opening bell)
+    // Rapid metallic FM clapper strikes (NYSE opening bell)
     const strikes = [0.0, 0.072, 0.144, 0.216, 0.288, 0.36];
     const base = 1318.5 * pitch; // E6
     const ratios = [1.0, 1.98, 2.74, 3.62];
@@ -836,22 +1062,29 @@ function renderRecipe(
     for (let i = 0; i < n; i++) {
       const t = i / sr;
       let envSum = 0;
+      let clangEnv = 0;
       for (const st of strikes) {
         const dt = t - st;
-        if (dt >= 0) envSum += clamp(dt / 0.002, 0, 1) * Math.exp(-dt * 5.4) * 0.45;
+        if (dt >= 0) {
+          envSum += clamp(dt / 0.002, 0, 1) * Math.exp(-dt * 5.4) * 0.45;
+          clangEnv += Math.exp(-dt * 45) * 0.6;
+        }
       }
+      ph1 += (TWO_PI * base * 2.74) / sr;
       let s = 0;
       for (let k = 0; k < ratios.length; k++) {
         phases[k] = (phases[k] ?? 0) + (TWO_PI * base * ratios[k]!) / sr;
-        s += Math.sin(phases[k]!) * (1 / (1 + k * 0.65));
+        const v = k === 0 ? fmMetallic(phases[k]!, ph1, 3.4, clamp(clangEnv, 0, 1.2)) : Math.sin(phases[k]!);
+        s += v * (1 / (1 + k * 0.65));
       }
       const sig = Math.tanh(s * envSum * 0.65);
       setStereo(i, sig, sig * 0.97);
     }
   } else if (id === "bar-grow") {
-    const notes = [523.25, 587.33, 659.25, 783.99, 880.0]; // C5 D5 E5 G5 A5 pentatonic
+    const notes = [523.25, 587.33, 659.25, 783.99, 880.0]; // C5 D5 E5 G5 A5 marimba bars
     const step = dur / (notes.length + 0.8);
     const phases = notes.map(() => 0);
+    const bars = notes.map((f) => new KarplusStrong(f * pitch * 0.9, sr, 0.991, 0.56));
     for (let i = 0; i < n; i++) {
       const t = i / sr;
       let l = 0;
@@ -859,9 +1092,12 @@ function renderRecipe(
       for (let k = 0; k < notes.length; k++) {
         const dt = t - k * step;
         if (dt < 0) continue;
-        phases[k] = (phases[k] ?? 0) + (TWO_PI * notes[k]! * pitch) / sr;
-        const env = clamp(dt / 0.004, 0, 1) * Math.exp(-dt * 14);
-        const v = (Math.sin(phases[k]!) * 0.8 + Math.sin(phases[k]! * 2) * 0.2) * env;
+        const f = notes[k]! * pitch;
+        phases[k] = (phases[k] ?? 0) + (TWO_PI * f) / sr;
+        const env = clamp(dt / 0.003, 0, 1) * Math.exp(-dt * 13);
+        const exc = dt < 0.0035 ? noiseL.pink() * (1 - dt / 0.0035) * 0.65 : 0;
+        const malletBar = bars[k]!.tick(f, exc) * Math.exp(-dt * 11);
+        const v = (Math.sin(phases[k]!) * 0.65 + Math.sin(phases[k]! * 2) * 0.16) * env + malletBar * 0.45;
         const pan = k / (notes.length - 1);
         l += v * (0.85 - 0.3 * pan);
         r += v * (0.55 + 0.3 * pan);
@@ -1055,18 +1291,18 @@ function renderRecipe(
       setStereo(i, out, out * 0.96);
     }
   } else if (id === "question-boing") {
+    // Physical spring waveguide pitch-bent upward with comical wobble
+    const spring = new KarplusStrong(150 * pitch, sr, 0.993, 0.34);
     for (let i = 0; i < n; i++) {
       const t = i / sr;
       const u = i / n;
-      // Playful spring pitch rise with comical wobble
       const wobble = 1 + 0.12 * Math.sin(t * 21 * TWO_PI) * Math.exp(-t * 3.5);
       const f = (195 + 390 * Math.pow(u, 0.65)) * wobble * pitch;
       ph1 += (TWO_PI * f) / sr;
-      ph2 += (TWO_PI * f * 2.0) / sr;
-      ph3 += (TWO_PI * f * 3.0) / sr;
-      const raw = Math.sin(ph1) * 0.7 + Math.sin(ph2) * 0.35 + Math.sin(ph3) * 0.2;
-      const out = fltL.process(raw, (650 + 1200 * u) * pitch, 2.4, sr, "bp") + Math.sin(ph1) * 0.45;
-      const env = smoothEnv(u, 0.05, 1.55);
+      const exc = t < 0.008 ? noiseL.white() * (1 - t / 0.008) * 0.9 : 0;
+      const wg = spring.tick(f, exc);
+      const out = fltL.process(wg, (680 + 1350 * u) * pitch, 2.2, sr, "bp") * 0.85 + Math.sin(ph1) * 0.38;
+      const env = smoothEnv(u, 0.04, 1.5);
       setStereo(i, out * env, out * env);
     }
   } else if (id === "sad-slide") {
@@ -1104,21 +1340,30 @@ function renderRecipe(
       setStereo(i, sig, sig);
     }
   } else if (id === "wood-knock") {
-    // Clear double hollow wood knock ("knock-knock!")
+    // Dual Karplus-Strong resonant wooden cavities ("knock-knock!")
     const hits = [0.0, 0.135];
+    const cav1 = new KarplusStrong(240 * pitch, sr, 0.972, 0.65);
+    const cav2 = new KarplusStrong(580 * pitch, sr, 0.96, 0.58);
     for (let i = 0; i < n; i++) {
       const t = i / sr;
-      let sig = 0;
+      let exc = 0;
+      let tap = 0;
+      let f1 = 310 * pitch;
+      let f2 = 740 * pitch;
       for (let k = 0; k < hits.length; k++) {
         const dt = t - hits[k]!;
         if (dt < 0) continue;
-        const f1 = (k === 0 ? 310 : 345) * pitch;
-        const f2 = (k === 0 ? 740 : 810) * pitch;
-        const body = Math.sin(TWO_PI * f1 * dt) * Math.exp(-dt * 42) * 0.85 + Math.sin(TWO_PI * f2 * dt) * Math.exp(-dt * 68) * 0.45;
-        const tap = fltL.process(noiseL.white(), 1500 * pitch, 1.8, sr, "bp") * Math.exp(-dt * 120) * 0.65;
-        sig += (body + tap) * (k === 0 ? 0.92 : 1.0);
+        if (k === 1) {
+          f1 = 345 * pitch;
+          f2 = 810 * pitch;
+        }
+        if (dt < 0.0045) {
+          exc += (noiseL.pink() * 0.8 + Math.sin(TWO_PI * f1 * dt) * 0.6) * (1 - dt / 0.0045) * (k === 0 ? 0.92 : 1.0);
+        }
+        tap += fltL.process(noiseL.white(), 1550 * pitch, 1.8, sr, "bp") * Math.exp(-dt * 135) * 0.52 * (k === 0 ? 0.92 : 1.0);
       }
-      setStereo(i, sig, sig);
+      const sig = cav1.tick(f1, exc) * 0.82 + cav2.tick(f2, exc * 0.55) * 0.42 + tap;
+      setStereo(i, sig, sig * 0.97);
     }
   } else if (id === "heartbeat-thump") {
     // Realistic "lub-dub" double heartbeat
@@ -1140,7 +1385,7 @@ function renderRecipe(
       setStereo(i, sig, sig);
     }
   } else if (id === "correct-dingdong") {
-    // Quiz show "ding-dong!" (C6 -> E6 bright glockenspiel)
+    // Quiz show "ding-dong!" (C6 -> E6 bright FM glockenspiel)
     const notes = [1046.5, 1318.51];
     const starts = [0.0, 0.14];
     const phases = [0, 0];
@@ -1152,8 +1397,11 @@ function renderRecipe(
         const dt = t - starts[k]!;
         if (dt < 0) continue;
         phases[k] = (phases[k] ?? 0) + (TWO_PI * notes[k]! * pitch) / sr;
-        const env = clamp(dt / 0.003, 0, 1) * Math.exp(-dt * (k === 0 ? 7.5 : 5.2));
-        const v = (Math.sin(phases[k]!) * 0.72 + Math.sin(phases[k]! * 2) * 0.24 + Math.sin(phases[k]! * 3.01) * 0.12 * Math.exp(-dt * 14)) * env;
+        const env = clamp(dt / 0.0025, 0, 1) * Math.exp(-dt * (k === 0 ? 7.2 : 5.0));
+        const v =
+          (fmMetallic(phases[k]!, phases[k]! * 2.756, 2.2, Math.exp(-dt * 24)) * 0.78 +
+            Math.sin(phases[k]! * 2) * 0.22 * Math.exp(-dt * 12)) *
+          env;
         l += v * (k === 0 ? 0.95 : 0.78);
         r += v * (k === 0 ? 0.78 : 0.95);
       }
@@ -1236,7 +1484,7 @@ function renderRecipe(
       setStereo(i, Math.tanh((lowL * 2.2 + crack) * env), Math.tanh((lowR * 2.2 + crack * 0.9) * env));
     }
   } else if (id === "sword-unsheathe") {
-    // Sweeping cold metallic resonant friction ("shing!")
+    // Sweeping cold metallic FM steel singing edge + sheath friction ("shing!")
     const modes = [1680, 2810, 4260, 6180];
     const phases = modes.map(() => 0);
     for (let i = 0; i < n; i++) {
@@ -1245,13 +1493,16 @@ function renderRecipe(
       const env = smoothEnv(u, 0.24, 1.8);
       const scrapeL = fltL.process(noiseL.white(), (1800 + 3800 * u) * pitch, 3.2, sr, "bp");
       const scrapeR = fltR.process(noiseR.white(), (1920 + 3800 * u) * pitch, 3.2, sr, "bp");
+      ph1 += (TWO_PI * (2450 + 1100 * u) * pitch) / sr;
       let ring = 0;
       for (let k = 0; k < modes.length; k++) {
         const f = modes[k]! * (0.94 + 0.1 * u) * pitch;
         phases[k] = (phases[k] ?? 0) + (TWO_PI * f) / sr;
-        ring += Math.sin(phases[k]!) * (0.35 / (k + 1)) * Math.exp(-Math.max(0, t - 0.08) * (3.2 + k * 1.1));
+        const modIdx = k === 0 ? 2.8 * Math.exp(-t * 7) : 0;
+        const v = modIdx > 0.01 ? fmMetallic(phases[k]!, ph1, modIdx, 1) : Math.sin(phases[k]!);
+        ring += v * (0.38 / (k + 1)) * Math.exp(-Math.max(0, t - 0.08) * (3.0 + k * 1.1));
       }
-      setStereo(i, (scrapeL * 0.72 + ring * 0.85) * env, (scrapeR * 0.72 + ring * 0.85) * env);
+      setStereo(i, (scrapeL * 0.68 + ring * 0.9) * env, (scrapeR * 0.68 + ring * 0.9) * env);
     }
   } else if (id === "arrow-fly") {
     // High-speed Doppler feathered arrow pass (stereo L -> R)
@@ -1270,18 +1521,20 @@ function renderRecipe(
       setStereo(i, (airL + whistle) * env * flutter * (0.35 + 0.9 * gL), (airR + whistle) * env * flutter * (0.35 + 0.9 * gR));
     }
   } else if (id === "book-close") {
+    const desk = new KarplusStrong(85 * pitch, sr, 0.96, 0.72);
     for (let i = 0; i < n; i++) {
       const t = i / sr;
-      // Quick page air-puff (0..0.045s) followed by heavy hardcover slap at 0.035s
+      // Quick page air-puff (0..0.045s) followed by heavy hardcover slap + wooden desk resonance at 0.032s
       const puff = t < 0.06 ? flt2L.process(noiseL.pink(), 1400 * pitch, 1.4, sr, "bp") * smoothEnv(t / 0.06, 0.4, 1.5) * 0.45 : 0;
       const ts = t - 0.032;
       let slam = 0;
       if (ts >= 0) {
         const f = (135 * Math.exp(-ts * 32) + 54) * pitch;
         ph1 += (TWO_PI * f) / sr;
-        const thud = Math.sin(ph1) * Math.exp(-ts * 22) * 1.05;
+        const thud = Math.sin(ph1) * Math.exp(-ts * 22) * 0.95;
         const slap = fltL.process(noiseL.white(), 980 * pitch, 0.9, sr, "lp") * Math.exp(-ts * 65) * 0.85;
-        slam = Math.tanh((thud + slap) * clamp(ts / 0.002, 0, 1));
+        const deskRes = desk.tick(115 * pitch, ts < 0.006 ? slap * 0.7 : 0) * 0.45;
+        slam = softWarm((thud + slap + deskRes) * clamp(ts / 0.002, 0, 1), 1.1);
       }
       setStereo(i, puff + slam, puff + slam * 0.96);
     }
@@ -1348,6 +1601,12 @@ function renderRecipe(
       const sig = Math.sin(ph1) * env;
       setStereo(i, sig, sig);
     }
+  }
+
+  // Optional curated deterministic stereo room reverb for depth & natural acoustic tail
+  const rev = REVERB_PROFILES[id];
+  if (rev) {
+    applyStereoRoomReverb(left, right, sr, rev);
   }
 
   // Click-free micro fade-in/out + consistent peak normalization (target 0.85)
@@ -1477,13 +1736,49 @@ export function getSfxWaveformPeaks(sfxId: string, bars = 40): number[] {
   return out;
 }
 
+export type ExternalSfxUrlResolver = (sfxRef: string) => string;
+
 /**
- * Zero-latency Web Audio player for auditioning built-in SFX in Assets Hub
- * and firing timeline SFX cues during live Studio playback.
+ * Downsample a decoded Web Audio `AudioBuffer` into normalized waveform peak bars (0..1).
+ */
+export function extractAudioBufferWaveformPeaks(buf: AudioBuffer, bars = 34): number[] {
+  const n = buf.length;
+  if (n === 0) return Array.from({ length: bars }, () => 0.1);
+  const ch0 = buf.getChannelData(0);
+  const ch1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : ch0;
+  let globalPeak = 1e-4;
+  const raw: number[] = new Array(bars);
+  for (let b = 0; b < bars; b++) {
+    const i0 = Math.floor((b * n) / bars);
+    const i1 = Math.max(i0 + 1, Math.floor(((b + 1) * n) / bars));
+    const stride = Math.max(1, Math.floor((i1 - i0) / 128));
+    let pk = 0;
+    for (let i = i0; i < i1 && i < n; i += stride) {
+      const a = Math.max(Math.abs(ch0[i]!), Math.abs(ch1[i]!));
+      if (a > pk) pk = a;
+    }
+    raw[b] = pk;
+    if (pk > globalPeak) globalPeak = pk;
+  }
+  return raw.map((pk) => Number(clamp(pk / globalPeak, 0.06, 1).toFixed(3)));
+}
+
+/**
+ * Zero-latency Web Audio player for auditioning built-in DSP SFX & imported local audio SFX
+ * in Assets Hub and firing timeline SFX cues during live Studio playback.
  */
 export class SfxLivePlayer {
   private ctx: AudioContext | null = null;
   private bufferCache = new Map<string, AudioBuffer>();
+  private externalBufferCache = new Map<string, AudioBuffer>();
+  private externalPending = new Map<string, Promise<AudioBuffer | null>>();
+  private externalPeaksCache = new Map<string, number[]>();
+  private externalUrlResolver: ExternalSfxUrlResolver = (ref) => ref;
+
+  /** Register a resolver that turns `asset://local/...` or relative project paths into playable URLs. */
+  setExternalUrlResolver(resolver: ExternalSfxUrlResolver): void {
+    this.externalUrlResolver = resolver;
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
@@ -1524,12 +1819,114 @@ export class SfxLivePlayer {
     return buf;
   }
 
+  /** Fetch and decode an external/local SFX audio file into a cached Web Audio AudioBuffer. */
+  async loadExternalBuffer(url: string): Promise<AudioBuffer | null> {
+    if (!url) return null;
+    const cached = this.externalBufferCache.get(url);
+    if (cached) return cached;
+    const inflight = this.externalPending.get(url);
+    if (inflight) return inflight;
+
+    const task = (async (): Promise<AudioBuffer | null> => {
+      try {
+        const ctx = this.ensureContext();
+        if (!ctx) return null;
+        const resp = await fetch(url);
+        if (!resp.ok) return null;
+        const ab = await resp.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(ab.slice(0));
+        if (this.externalBufferCache.size > 128) {
+          const oldest = this.externalBufferCache.keys().next().value;
+          if (oldest) this.externalBufferCache.delete(oldest);
+        }
+        this.externalBufferCache.set(url, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.externalPending.delete(url);
+      }
+    })();
+
+    this.externalPending.set(url, task);
+    return task;
+  }
+
+  /** Preload decoded buffers for all non-builtin (local/external) SFX cues in a project. */
+  preloadExternalCues(cues: readonly ResolvedSfxCue[]): void {
+    const seen = new Set<string>();
+    for (const cue of cues) {
+      if (cue.builtin) continue;
+      const url = this.externalUrlResolver(cue.sfx);
+      if (!url || seen.has(url) || this.externalBufferCache.has(url)) continue;
+      seen.add(url);
+      void this.loadExternalBuffer(url);
+    }
+  }
+
+  /** Decode and cache normalized waveform peaks for an external/local audio URL. */
+  async getExternalWaveformPeaks(url: string, bars = 34): Promise<number[]> {
+    const key = `${url}|${bars}`;
+    const cached = this.externalPeaksCache.get(key);
+    if (cached) return cached;
+    const buf = await this.loadExternalBuffer(url);
+    if (!buf) return Array.from({ length: bars }, () => 0.14);
+    const peaks = extractAudioBufferWaveformPeaks(buf, bars);
+    this.externalPeaksCache.set(key, peaks);
+    return peaks;
+  }
+
+  /** Drop cached external buffer/peaks (e.g. when a local SFX is overwritten or removed). */
+  invalidateExternalUrl(url: string): void {
+    this.externalBufferCache.delete(url);
+    for (const key of Array.from(this.externalPeaksCache.keys())) {
+      if (key.startsWith(`${url}|`)) this.externalPeaksCache.delete(key);
+    }
+  }
+
   /**
    * Synchronously create/resume Web Audio context inside a user gesture (Play click / Space key)
    * so subsequent `requestAnimationFrame` timeline SFX triggers are never blocked by autoplay policy.
    */
   unlock(): void {
     this.ensureContext();
+  }
+
+  private startDecodedBuffer(
+    ctx: AudioContext,
+    buf: AudioBuffer,
+    volume: number,
+    playbackRate = 1.0,
+  ): void {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = clamp(playbackRate, 0.5, 2.0);
+    const gain = ctx.createGain();
+    gain.gain.value = clamp(volume, 0, 1.5);
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+  }
+
+  /** Play an external or imported local SFX URL via Web Audio API (supports pitch/speed & volume). */
+  playUrl(url: string, opts?: { volume?: number; pitch?: number }): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx || !url) return false;
+    const volume = opts?.volume ?? 0.65;
+    const pitch = opts?.pitch ?? 1.0;
+    const cached = this.externalBufferCache.get(url);
+    if (cached) {
+      this.startDecodedBuffer(ctx, cached, volume, pitch);
+      return true;
+    }
+    void this.loadExternalBuffer(url).then((buf) => {
+      if (!buf) return;
+      const liveCtx = this.ensureContext();
+      if (liveCtx) {
+        this.startDecodedBuffer(liveCtx, buf, volume, pitch);
+      }
+    });
+    return true;
   }
 
   /** Play a single SFX immediately (used for Assets Hub audition & timeline cue trigger). */
@@ -1540,39 +1937,41 @@ export class SfxLivePlayer {
     const ctx = this.ensureContext();
     if (!ctx) return false;
     const preset = getSfxById(sfxId);
-    if (!preset) return false;
+    if (!preset) {
+      const url = this.externalUrlResolver(sfxId);
+      if (url) return this.playUrl(url, opts);
+      return false;
+    }
     const buf = this.getBuffer(ctx, preset.id, opts);
     if (!buf) return false;
-
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const gain = ctx.createGain();
-    gain.gain.value = clamp(opts?.volume ?? preset.defaultVolume, 0, 1.5);
-    src.connect(gain);
-    gain.connect(ctx.destination);
-    src.start();
+    this.startDecodedBuffer(ctx, buf, opts?.volume ?? preset.defaultVolume, 1.0);
     return true;
   }
 
   /**
-   * Fire any built-in SFX cues whose `timeSec` falls in `(prevSec, nextSec]` during playback.
+   * Fire any built-in or local/external SFX cues whose `timeSec` falls in `(prevSec, nextSec]` during playback.
    */
   triggerWindow(prevSec: number, nextSec: number, cues: readonly ResolvedSfxCue[]): void {
     if (nextSec <= prevSec || cues.length === 0) return;
     // Ignore huge jumps (e.g. scrubbing or wraparound)
     if (nextSec - prevSec > 0.35) return;
     for (const cue of cues) {
-      if (!cue.builtin) continue;
       const hit =
         prevSec === 0
           ? cue.timeSec >= 0 && cue.timeSec <= nextSec
           : cue.timeSec > prevSec && cue.timeSec <= nextSec;
-      if (hit) {
+      if (!hit) continue;
+      if (cue.builtin) {
         this.play(cue.sfx, {
           volume: cue.volume,
           pitch: cue.pitch,
           durationSec: cue.durationSec,
         });
+      } else {
+        const url = this.externalUrlResolver(cue.sfx);
+        if (url) {
+          this.playUrl(url, { volume: cue.volume, pitch: cue.pitch });
+        }
       }
     }
   }
