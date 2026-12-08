@@ -256,6 +256,15 @@ function applyTasks(rawNextTasks: DownloadTask[]): void {
     const existing = prevById.get(t.id);
     return existing && isSameTaskSnapshot(existing, t) ? existing : t;
   });
+  // Throttled backend events re-send the full task list; when nothing actually changed, keep the
+  // current snapshot so every useDownloadManagerState() consumer skips its re-render.
+  if (
+    initializedState &&
+    nextTasks.length === tasksState.length &&
+    nextTasks.every((t, idx) => t === tasksState[idx])
+  ) {
+    return;
+  }
   const nextIds = new Set(nextTasks.map((t) => t.id));
   for (const id of Array.from(unreadCompletedIds)) {
     if (!nextIds.has(id)) {

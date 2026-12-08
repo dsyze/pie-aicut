@@ -365,9 +365,13 @@ pub fn save_registries_in(base: &Path, list: &[RegistrySourceConfig]) -> Result<
         .map_err(|e| format!("写入 registries.json 失败: {e}"))
 }
 
+// Directory scans, base64 decoding and recursive deletes must not run on the main thread
+// (sync Tauri commands do, freezing every window), so these hop onto the blocking pool.
 #[tauri::command]
-pub fn assets_scan_installed() -> Vec<InstalledDiskAsset> {
-    scan_installed_in(&pie_home_dir())
+pub async fn assets_scan_installed() -> Result<Vec<InstalledDiskAsset>, String> {
+    tauri::async_runtime::spawn_blocking(|| scan_installed_in(&pie_home_dir()))
+        .await
+        .map_err(|e| format!("扫描已安装资产线程异常: {e}"))
 }
 
 #[tauri::command]
@@ -418,11 +422,15 @@ pub async fn assets_fetch_registry(url: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn assets_create_local(
+pub async fn assets_create_local(
     manifest: Value,
     files: Option<Vec<AssetFilePayload>>,
 ) -> Result<InstalledDiskAsset, String> {
-    create_local_asset_in(&pie_home_dir(), manifest, files.unwrap_or_default())
+    tauri::async_runtime::spawn_blocking(move || {
+        create_local_asset_in(&pie_home_dir(), manifest, files.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| format!("创建本地资产线程异常: {e}"))?
 }
 
 /// Safely extracts a flat ZIP archive (supporting STORE=0 and DEFLATE=8) into `target_dir`.
@@ -874,12 +882,16 @@ pub async fn assets_install_remote(
 }
 
 #[tauri::command]
-pub fn assets_delete_installed(
+pub async fn assets_delete_installed(
     source: String,
     id: String,
     namespace: Option<String>,
 ) -> Result<(), String> {
-    delete_installed_in(&pie_home_dir(), &source, &id, namespace.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        delete_installed_in(&pie_home_dir(), &source, &id, namespace.as_deref())
+    })
+    .await
+    .map_err(|e| format!("删除资产线程异常: {e}"))?
 }
 
 #[cfg(test)]

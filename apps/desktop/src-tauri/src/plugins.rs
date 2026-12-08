@@ -1440,9 +1440,12 @@ pub fn plugins_default_recording_dir() -> String {
         .to_string()
 }
 
+// Scans every plugin folder + manifest; keep it off the main thread (sync commands block all windows).
 #[tauri::command]
-pub fn plugins_list_installed() -> Result<Vec<InstalledDiskPlugin>, String> {
-    list_installed_plugins_in(&pie_home_dir())
+pub async fn plugins_list_installed() -> Result<Vec<InstalledDiskPlugin>, String> {
+    tauri::async_runtime::spawn_blocking(|| list_installed_plugins_in(&pie_home_dir()))
+        .await
+        .map_err(|e| format!("扫描已安装插件线程异常: {e}"))?
 }
 
 #[tauri::command]

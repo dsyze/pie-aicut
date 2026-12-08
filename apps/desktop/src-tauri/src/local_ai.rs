@@ -2702,13 +2702,25 @@ pub fn build_status_in(base: &Path) -> LocalAiStatusDto {
     }
 }
 
+// The status/config/delete/stop commands below walk the local-AI directory tree (dir sizes,
+// runtime binary discovery, Kokoro ONNX metadata), may spawn `nvidia-smi` on first use, or delete
+// multi-GB model folders. Sync Tauri commands run on the main thread and would freeze every window
+// meanwhile, so they all hop onto the blocking pool like `local_ai_start_vlm` does.
 #[tauri::command]
-pub fn local_ai_status() -> LocalAiStatusDto {
-    build_status_in(&pie_home_dir())
+pub async fn local_ai_status() -> Result<LocalAiStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(|| build_status_in(&pie_home_dir()))
+        .await
+        .map_err(|e| format!("local_ai_status task failed: {e}"))
 }
 
 #[tauri::command]
-pub fn local_ai_save_config(patch: LocalAiConfigPatch) -> Result<LocalAiStatusDto, String> {
+pub async fn local_ai_save_config(patch: LocalAiConfigPatch) -> Result<LocalAiStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || local_ai_save_config_blocking(patch))
+        .await
+        .map_err(|e| format!("local_ai_save_config task failed: {e}"))?
+}
+
+fn local_ai_save_config_blocking(patch: LocalAiConfigPatch) -> Result<LocalAiStatusDto, String> {
     let base = pie_home_dir();
     let mut cfg = load_config_in(&base);
     let prev_vlm = cfg.active_vlm_model_id.clone();
@@ -2904,7 +2916,13 @@ pub fn local_ai_download_model(model_id: String) -> Result<DownloadTaskSnapshot,
 }
 
 #[tauri::command]
-pub fn local_ai_delete_model(model_id: String) -> Result<LocalAiStatusDto, String> {
+pub async fn local_ai_delete_model(model_id: String) -> Result<LocalAiStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || local_ai_delete_model_blocking(model_id))
+        .await
+        .map_err(|e| format!("local_ai_delete_model task failed: {e}"))?
+}
+
+fn local_ai_delete_model_blocking(model_id: String) -> Result<LocalAiStatusDto, String> {
     let spec = find_preset_by_id(model_id.trim())
         .ok_or_else(|| format!("未找到内置模型预设: {model_id}"))?;
     let base = pie_home_dir();
@@ -2932,9 +2950,13 @@ pub async fn local_ai_start_vlm() -> Result<LocalAiStatusDto, String> {
 }
 
 #[tauri::command]
-pub fn local_ai_stop_vlm() -> LocalAiStatusDto {
-    stop_vlm_server();
-    build_status_in(&pie_home_dir())
+pub async fn local_ai_stop_vlm() -> Result<LocalAiStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        stop_vlm_server();
+        build_status_in(&pie_home_dir())
+    })
+    .await
+    .map_err(|e| format!("local_ai_stop_vlm task failed: {e}"))
 }
 
 #[tauri::command]
@@ -2968,8 +2990,10 @@ pub async fn media_analyze_talking_head<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn local_ai_tts_list_voices() -> Value {
-    tts_list_voices_impl_in(&pie_home_dir())
+pub async fn local_ai_tts_list_voices() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| tts_list_voices_impl_in(&pie_home_dir()))
+        .await
+        .map_err(|e| format!("local_ai_tts_list_voices task failed: {e}"))
 }
 
 #[tauri::command]

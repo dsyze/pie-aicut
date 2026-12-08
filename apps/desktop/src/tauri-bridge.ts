@@ -329,9 +329,25 @@ export async function readTextFile(path: string): Promise<string> {
   return invoke<string>("read_text_file", { path });
 }
 
-export async function writeTextFile(path: string, content: string): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke<void>("write_text_file", { path, content });
+// `write_text_file` runs on a background blocking thread, so two writes to the same file could
+// otherwise land out of order. Chain writes per path to keep "last call wins" semantics.
+const pendingFileWrites = new Map<string, Promise<number>>();
+
+/** Write a UTF-8 text file and resolve with its new mtime (ms since epoch, 0 outside Tauri). */
+export async function writeTextFile(path: string, content: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  const prev = pendingFileWrites.get(path);
+  const run = (prev ? prev.catch(() => 0) : Promise.resolve(0)).then(() =>
+    invoke<number>("write_text_file", { path, content }),
+  );
+  pendingFileWrites.set(path, run);
+  try {
+    return await run;
+  } finally {
+    if (pendingFileWrites.get(path) === run) {
+      pendingFileWrites.delete(path);
+    }
+  }
 }
 
 export async function getFileMtime(path: string): Promise<number> {

@@ -64,9 +64,14 @@ pub fn check_media_files_exist_in(base: &Path, paths: Vec<String>) -> Vec<MediaF
         .collect()
 }
 
+// File-system commands below run on the blocking pool instead of the main thread: sync Tauri
+// commands execute on the main thread, so a large project file or a slow/network/cloud-synced
+// drive would otherwise freeze every window while the stat/read/write completes.
 #[tauri::command]
-pub fn check_media_files_exist(paths: Vec<String>) -> Vec<MediaFileCheckItem> {
-    check_media_files_exist_in(&pie_home_dir(), paths)
+pub async fn check_media_files_exist(paths: Vec<String>) -> Result<Vec<MediaFileCheckItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || check_media_files_exist_in(&pie_home_dir(), paths))
+        .await
+        .map_err(|e| format!("检查媒体文件线程异常: {e}"))
 }
 
 #[tauri::command]
@@ -174,21 +179,38 @@ fn pick_media_file_blocking(
 }
 
 #[tauri::command]
-pub fn read_text_file(path: String) -> Result<String, String> {
-    fs::read_to_string(&path).map_err(|e| format!("Read failed ({path}): {e}"))
+pub async fn read_text_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::read_to_string(&path).map_err(|e| format!("Read failed ({path}): {e}"))
+    })
+    .await
+    .map_err(|e| format!("read_text_file task failed: {e}"))?
+}
+
+/// Writes the file and returns its new mtime (ms), so callers can record their own write without a
+/// second round-trip that the hot-reload watcher could race against.
+#[tauri::command]
+pub async fn write_text_file(path: String, content: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(parent) = Path::new(&path).parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(&path, content).map_err(|e| format!("Write failed ({path}): {e}"))?;
+        file_mtime_ms(&path)
+    })
+    .await
+    .map_err(|e| format!("write_text_file task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn write_text_file(path: String, content: String) -> Result<(), String> {
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    fs::write(&path, content).map_err(|e| format!("Write failed ({path}): {e}"))
+pub async fn get_file_mtime(path: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || file_mtime_ms(&path))
+        .await
+        .map_err(|e| format!("get_file_mtime task failed: {e}"))?
 }
 
-#[tauri::command]
-pub fn get_file_mtime(path: String) -> Result<u64, String> {
-    let p = std::path::Path::new(&path);
+fn file_mtime_ms(path: &str) -> Result<u64, String> {
+    let p = Path::new(path);
     if !p.exists() {
         return Ok(0);
     }
@@ -252,7 +274,13 @@ pub fn resolve_workspace_review_paths(project_id: String) -> Result<WorkspaceSyn
 }
 
 #[tauri::command]
-pub fn load_xinhai_sample() -> Result<LoadedProjectBundle, String> {
+pub async fn load_xinhai_sample() -> Result<LoadedProjectBundle, String> {
+    tauri::async_runtime::spawn_blocking(load_xinhai_sample_blocking)
+        .await
+        .map_err(|e| format!("load_xinhai_sample task failed: {e}"))?
+}
+
+fn load_xinhai_sample_blocking() -> Result<LoadedProjectBundle, String> {
     let candidates = [
         PathBuf::from("examples/xinhai-imported"),
         PathBuf::from("../../examples/xinhai-imported"),
@@ -281,11 +309,11 @@ mod tests {
     fn get_file_mtime_returns_zero_for_missing_and_nonzero_for_existing() {
         let missing = std::env::temp_dir().join("mappie-nonexistent-file-check-12345.json");
         let _ = fs::remove_file(&missing);
-        assert_eq!(get_file_mtime(missing.to_string_lossy().to_string()).unwrap(), 0);
+        assert_eq!(file_mtime_ms(&missing.to_string_lossy()).unwrap(), 0);
 
         let existing = std::env::temp_dir().join("mappie-mtime-existing-check.txt");
         fs::write(&existing, "hello").unwrap();
-        let mtime = get_file_mtime(existing.to_string_lossy().to_string()).unwrap();
+        let mtime = file_mtime_ms(&existing.to_string_lossy()).unwrap();
         let _ = fs::remove_file(&existing);
         assert!(mtime > 0);
     }

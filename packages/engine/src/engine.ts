@@ -160,6 +160,7 @@ const SCREEN_SPACE_TEMPLATES: ReadonlySet<string> = new Set(["keystroke-badge"])
 
 export class MapPieEngine {
   private renderer: WebGPURenderer | null = null;
+  private disposed = false;
   private threeScene = new ThreeScene();
   private orthoCam = new OrthographicCamera(-1000, 1000, 562.5, -562.5, -500, 5000);
   private perspCam = new PerspectiveCamera(36, 16 / 9, 10, 40000);
@@ -267,6 +268,12 @@ export class MapPieEngine {
 
     const renderer = new WebGPURenderer({ antialias: true, alpha: false });
     await renderer.init();
+    if (this.disposed) {
+      // Disposed while the GPU device was still initializing (e.g. React StrictMode remount):
+      // release the device and never touch the container, which now belongs to a newer engine.
+      renderer.dispose();
+      return;
+    }
     this.renderer = renderer;
     this.backend = (renderer.backend as { isWebGPUBackend?: boolean })?.isWebGPUBackend ? "webgpu" : "webgl2";
 
@@ -1975,6 +1982,7 @@ export class MapPieEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.videoLayer.dispose();
     this.imageLayer.dispose();
     this.terrainShader?.dispose();

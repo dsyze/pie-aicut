@@ -646,6 +646,15 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState("正在初始化渲染画布...");
   const [status, setStatus] = useState<EngineStatus | null>(null);
+  // The UI only reads `collisionCount` (and `backend`) from engine status. Skip state updates when
+  // neither changed so pan/zoom/resize/hover/scrub never re-render the whole App tree for nothing.
+  const publishEngineStatus = useCallback((next: EngineStatus | null) => {
+    setStatus((old) =>
+      old && next && old.collisionCount === next.collisionCount && old.backend === next.backend
+        ? old
+        : next,
+    );
+  }, []);
 
   const [playing, setPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
@@ -713,6 +722,11 @@ export default function App() {
   const [copiedMissingPrompt, setCopiedMissingPrompt] = useState(false);
   const mediaBaseUrlRef = useRef("");
   const missingCheckSeqRef = useRef(0);
+  const lastMissingCheckRef = useRef<{
+    project: MappieProject;
+    projectFilePath?: string;
+    mediaBaseUrl: string;
+  } | null>(null);
   const prevMissingKeysRef = useRef<Set<string>>(new Set());
   const exportJobsRef = useRef<Map<string, ExportJobRecord>>(new Map());
   const latestExportJobIdRef = useRef<string | null>(null);
@@ -761,6 +775,7 @@ export default function App() {
   isDrawingBoxRef.current = isDrawingRegionBox;
   const syncPathsRef = useRef<WorkspaceSyncPaths | null>(null);
   const lastMtimeRef = useRef<{ proj: number; notes: number }>({ proj: 0, notes: 0 });
+  const pendingNotesWritesRef = useRef(0);
   const engineInitPromiseRef = useRef<Promise<void> | null>(null);
   const projectLoadSeqRef = useRef(0);
   const toolRef = useRef(tool);
@@ -797,7 +812,7 @@ export default function App() {
     setHistory(nextHist);
     const engine = engineRef.current;
     if (engine) {
-      setStatus(engine.syncProject(nextProject));
+      publishEngineStatus(engine.syncProject(nextProject));
     }
   }, []);
 
@@ -807,7 +822,7 @@ export default function App() {
     setHistory(nextHist);
     const engine = engineRef.current;
     if (engine) {
-      setStatus(engine.syncProject(nextProject));
+      publishEngineStatus(engine.syncProject(nextProject));
     }
   }, []);
 
@@ -825,7 +840,7 @@ export default function App() {
       showCameraPath: workspaceMode === "edit" && showCameraPath,
       activeAspect: aspectMode,
     });
-    setStatus(engine.getStatus());
+    publishEngineStatus(engine.getStatus());
   }, [workspaceMode, selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, aspectMode]);
 
   useEffect(() => {
@@ -878,6 +893,7 @@ export default function App() {
       mediaBaseUrl = "",
     ) => {
       const seq = ++missingCheckSeqRef.current;
+      lastMissingCheckRef.current = { project: targetProject, projectFilePath, mediaBaseUrl };
       setMissingAssetsChecking(true);
       try {
         const nextMissing = await detectMissingProjectAssets(targetProject, {
@@ -1094,7 +1110,7 @@ export default function App() {
       setActiveFactionId(nextProject.factions["gm"] ? "gm" : (factionKeys[0] ?? "gm"));
       setCurrentTime(0);
       setPlaying(false);
-      setStatus(engine.getStatus());
+      publishEngineStatus(engine.getStatus());
       setLoadingMsg(
         !mapEnabled
           ? "纯画布就绪"
@@ -1311,19 +1327,27 @@ export default function App() {
   const persistReviewDoc = useCallback((nextDoc: ReviewNotesDocument, writeDisk = true) => {
     reviewDocRef.current = nextDoc;
     setReviewDoc(nextDoc);
+    const content = serializeReviewNotes(nextDoc);
     try {
-      localStorage.setItem(`${REVIEW_STORAGE_PREFIX}${nextDoc.projectId}`, serializeReviewNotes(nextDoc));
+      localStorage.setItem(`${REVIEW_STORAGE_PREFIX}${nextDoc.projectId}`, content);
     } catch {
       // Ignore quota errors
     }
     const paths = syncPathsRef.current;
     if (writeDisk && isTauriRuntime() && paths) {
-      const content = serializeReviewNotes(nextDoc);
-      void writeTextFile(paths.notesPath, content).then(() =>
-        getFileMtime(paths.notesPath).then((mt) => {
-          lastMtimeRef.current.notes = mt;
-        }),
-      );
+      // While our own write is in flight the hot-reload watcher must not treat the new mtime as an
+      // external edit (it would re-read our own file and could briefly roll back a newer edit).
+      pendingNotesWritesRef.current += 1;
+      void writeTextFile(paths.notesPath, content)
+        .then((mt) => {
+          if (mt > lastMtimeRef.current.notes) lastMtimeRef.current.notes = mt;
+        })
+        .catch(() => {
+          // Disk write failures keep the localStorage copy; next successful write resyncs
+        })
+        .finally(() => {
+          pendingNotesWritesRef.current = Math.max(0, pendingNotesWritesRef.current - 1);
+        });
     }
   }, []);
 
@@ -1417,7 +1441,7 @@ export default function App() {
     const engine = engineRef.current;
     if (engine) {
       engine.setManualCamera(null);
-      setStatus(engine.renderAt(clamped));
+      publishEngineStatus(engine.renderAt(clamped));
     }
   }, []);
 
@@ -1428,7 +1452,7 @@ export default function App() {
     historyRef.current = next;
     setHistory(next);
     const engine = engineRef.current;
-    if (engine) setStatus(engine.syncProject(next.present));
+    if (engine) publishEngineStatus(engine.syncProject(next.present));
   }, []);
 
   const handleRedo = useCallback(() => {
@@ -1437,7 +1461,7 @@ export default function App() {
     historyRef.current = next;
     setHistory(next);
     const engine = engineRef.current;
-    if (engine) setStatus(engine.syncProject(next.present));
+    if (engine) publishEngineStatus(engine.syncProject(next.present));
   }, []);
 
   const handleAddKeyframe = useCallback(() => {
@@ -1457,7 +1481,7 @@ export default function App() {
     );
     commitProject(next);
     engine.setManualCamera(null);
-    setStatus(engine.renderAt(currentTimeRef.current));
+    publishEngineStatus(engine.renderAt(currentTimeRef.current));
   }, [commitProject]);
 
   const handleAutoAvoid = useCallback(() => {
@@ -1839,6 +1863,11 @@ export default function App() {
     const outer = stageOuterRef.current;
     const frame = stageFrameRef.current;
     if (!engine || !outer || !frame) return;
+    // updateSize fires from the initial call, rAF, ResizeObserver and window resize (often several
+    // times per frame while dragging the window). Only resize the WebGPU canvas + re-render when the
+    // computed stage size actually changed.
+    let lastW = -1;
+    let lastH = -1;
     const updateSize = () => {
       const pw = Math.max(120, outer.clientWidth - 24);
       const ph = Math.max(120, outer.clientHeight - 24);
@@ -1849,11 +1878,16 @@ export default function App() {
         h = ph;
         w = h * targetRatio;
       }
-      frame.style.width = `${Math.floor(w)}px`;
-      frame.style.height = `${Math.floor(h)}px`;
-      engine.resize(Math.floor(w), Math.floor(h));
+      const fw = Math.floor(w);
+      const fh = Math.floor(h);
+      if (fw === lastW && fh === lastH) return;
+      lastW = fw;
+      lastH = fh;
+      frame.style.width = `${fw}px`;
+      frame.style.height = `${fh}px`;
+      engine.resize(fw, fh);
       engine.setActiveAspect(aspectMode);
-      setStatus(engine.getStatus());
+      publishEngineStatus(engine.getStatus());
     };
     updateSize();
     const rafId = requestAnimationFrame(updateSize);
@@ -1891,7 +1925,11 @@ export default function App() {
           commitProject(parsed);
           setHotReloadStatus("已检测到外部修改，画布已热重载");
         }
-        if (notesMt > 0 && notesMt > lastMtimeRef.current.notes) {
+        if (
+          notesMt > 0 &&
+          notesMt > lastMtimeRef.current.notes &&
+          pendingNotesWritesRef.current === 0
+        ) {
           lastMtimeRef.current.notes = notesMt;
           const rawNotes = await readTextFile(paths.notesPath);
           if (disposed) return;
@@ -1916,7 +1954,7 @@ export default function App() {
     setEnvModalOpen(true);
   }, []);
 
-  const refreshEnvironment = useCallback(async (forceRefresh = true) => {
+  const probeEnvironmentNow = useCallback(async (forceRefresh: boolean) => {
     setEnvRechecking(true);
     try {
       const [ff, asr] = await Promise.all([probeFfmpeg(forceRefresh), probeAsr()]);
@@ -1955,6 +1993,35 @@ export default function App() {
     }
   }, []);
 
+  // Coalesce concurrent environment probes: a forced probe clears the FFmpeg cache and test-encodes
+  // every hardware encoder, so overlapping callers (download completion + panel callbacks + bridge)
+  // share one in-flight probe instead of racing each other. A forced request that arrives while a
+  // non-forced probe runs is chained after it.
+  const envProbeInFlightRef = useRef<{
+    promise: ReturnType<typeof probeEnvironmentNow>;
+    force: boolean;
+  } | null>(null);
+  const refreshEnvironment = useCallback(
+    (forceRefresh = true): ReturnType<typeof probeEnvironmentNow> => {
+      const inflight = envProbeInFlightRef.current;
+      if (inflight && (inflight.force || !forceRefresh)) {
+        return inflight.promise;
+      }
+      const promise = inflight
+        ? inflight.promise.catch(() => undefined).then(() => probeEnvironmentNow(forceRefresh))
+        : probeEnvironmentNow(forceRefresh);
+      const entry = { promise, force: forceRefresh };
+      envProbeInFlightRef.current = entry;
+      void promise
+        .catch(() => undefined)
+        .then(() => {
+          if (envProbeInFlightRef.current === entry) envProbeInFlightRef.current = null;
+        });
+      return promise;
+    },
+    [probeEnvironmentNow],
+  );
+
   useEffect(() => {
     let cleanupListen: (() => void) | null = null;
     let disposed = false;
@@ -1967,8 +2034,12 @@ export default function App() {
     });
     const unsubCompleted = onDownloadCompleted((task) => {
       if (task.kind === "runtime-binary" || task.kind === "model") {
+        // Single source of truth for local-AI / environment refresh after runtime & model downloads
+        // (panels subscribe via notifyLocalAiChanged instead of re-triggering their own probes).
         notifyLocalAiChanged();
-        void refreshEnvironment(true);
+        // Only a freshly installed FFmpeg needs the expensive forced encoder re-probe; Whisper/TTS/VLM
+        // runtimes and models only affect the (uncached) ASR probe.
+        void refreshEnvironment(task.key === "runtime:ffmpeg");
       } else if (task.kind === "asset") {
         const installed = task.meta?.installedAsset as { manifest?: { kind?: string } } | undefined;
         if (installed?.manifest?.kind === "font") {
@@ -1985,8 +2056,10 @@ export default function App() {
     };
   }, [refreshEnvironment]);
 
+  // Local-AI config changes (active Whisper/TTS/VLM model, delete, save) only affect the ASR probe;
+  // reuse the cached FFmpeg capabilities instead of re-running hardware encoder test encodes.
   const handleEnvironmentChanged = useCallback(() => {
-    void refreshEnvironment(true);
+    void refreshEnvironment(false);
   }, [refreshEnvironment]);
 
   const handlePluginCatalogSynced = useCallback((list: PluginCatalogItem[]) => {
@@ -2052,7 +2125,7 @@ export default function App() {
             await engineRef.current?.prepareVideosForTime(currentTimeRef.current);
           }
           const st = engineRef.current?.renderAt(currentTimeRef.current);
-          if (st) setStatus(st);
+          if (st) publishEngineStatus(st);
         },
         getAutoAvoidOffsets: () => engineRef.current?.computeAutoAvoidOffsets() ?? {},
         getCollisionCount: () => engineRef.current?.getStatus().collisionCount ?? 0,
@@ -2133,7 +2206,7 @@ export default function App() {
         getCurrentTimeSec: () => currentTimeRef.current,
         renderAt: (tSec) => {
           const st = engineRef.current?.renderAt(tSec);
-          if (st) setStatus(st);
+          if (st) publishEngineStatus(st);
           return st?.collisionCount ?? 0;
         },
         getAspectMode: () => aspectRef.current,
@@ -2632,10 +2705,17 @@ export default function App() {
     void (async () => {
       while (!disposed) {
         try {
+          const pollStartedAt = performance.now();
           const resp = await fetch("/__bridge/poll", { signal: ctrl.signal });
           if (disposed) break;
           if (resp.status === 204 || !resp.ok) {
-            if (!resp.ok) await new Promise((r) => setTimeout(r, 400));
+            if (!resp.ok) {
+              await new Promise((r) => setTimeout(r, 400));
+            } else if (performance.now() - pollStartedAt < 1000) {
+              // The dev server answers 204 immediately when another preview tab takes over the poll
+              // slot; back off so two tabs never ping-pong each other in a tight request loop.
+              await new Promise((r) => setTimeout(r, 1500));
+            }
             continue;
           }
           const job = (await resp.json()) as {
@@ -2679,11 +2759,19 @@ export default function App() {
   useEffect(() => {
     if (view !== "studio" || !ready) return;
     const handle = window.setTimeout(() => {
-      void runMissingAssetsCheck(
-        project,
-        syncPathsRef.current?.projectPath,
-        mediaBaseUrlRef.current,
-      );
+      const filePath = syncPathsRef.current?.projectPath;
+      const base = mediaBaseUrlRef.current;
+      const last = lastMissingCheckRef.current;
+      // Project load / relink / recheck already ran this exact check; skip the duplicate disk scan.
+      if (
+        last &&
+        last.project === project &&
+        last.projectFilePath === filePath &&
+        last.mediaBaseUrl === base
+      ) {
+        return;
+      }
+      void runMissingAssetsCheck(project, filePath, base);
     }, 500);
     return () => window.clearTimeout(handle);
   }, [project, ready, runMissingAssetsCheck, view]);
@@ -2851,14 +2939,7 @@ export default function App() {
       const engine = engineRef.current;
       if (engine) {
         engine.setManualCamera(null);
-        const nextStatus = engine.renderAt(wrapped);
-        setStatus((old) =>
-          old &&
-          old.collisionCount === nextStatus.collisionCount &&
-          old.backend === nextStatus.backend
-            ? old
-            : nextStatus,
-        );
+        publishEngineStatus(engine.renderAt(wrapped));
         engine.syncVideoPlayback(true, playbackSpeedRef.current);
       }
       setCurrentTime(wrapped);
@@ -3468,7 +3549,7 @@ export default function App() {
                   widthKm: 900,
                   pitchDeg: project.meta.renderMode === "2.5d" ? 40 : 0,
                 });
-                setStatus(engineRef.current.getStatus());
+                publishEngineStatus(engineRef.current.getStatus());
               }
             }}
             onTogglePlaceVisibility={(placeId) =>
@@ -3571,7 +3652,7 @@ export default function App() {
                     drag.lastX = e.clientX;
                     drag.lastY = e.clientY;
                     engine.panByPixels(dx, dy);
-                    setStatus(engine.getStatus());
+                    publishEngineStatus(engine.getStatus());
                     return;
                   }
                   const lonLat = engine.screenToLonLat(sx, sy);
@@ -3640,7 +3721,7 @@ export default function App() {
               onWheel={(e) => {
                 e.preventDefault();
                 engineRef.current?.zoomByFactor(e.deltaY > 0 ? 1.12 : 0.89);
-                setStatus(engineRef.current?.getStatus() ?? null);
+                publishEngineStatus(engineRef.current?.getStatus() ?? null);
               }}
               className="h-full w-full"
             />
