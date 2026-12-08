@@ -17,10 +17,16 @@ jobs:
         include:
           - platform: windows-latest
             args: ""
+            hub_target: windows-x86_64
+            bundle_dir: apps/desktop/src-tauri/target/release/bundle
           - platform: macos-latest
             args: "--target aarch64-apple-darwin"
+            hub_target: darwin-aarch64
+            bundle_dir: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
           - platform: macos-latest
             args: "--target x86_64-apple-darwin"
+            hub_target: darwin-x86_64
+            bundle_dir: apps/desktop/src-tauri/target/x86_64-apple-darwin/release/bundle
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -34,6 +40,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -58,3 +68,52 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Collect installer SHA-256 & metadata for Hub
+        env:
+          HUB_MIRROR_BASE_URL: ${{ vars.HUB_MIRROR_BASE_URL }}
+        run: >
+          python scripts/sync-release-to-hub.py collect-target
+          --target "${{ matrix.hub_target }}"
+          --bundle-dir "${{ matrix.bundle_dir }}"
+          --out "dist-meta/artifact-meta-${{ matrix.hub_target }}.json"
+
+      - name: Upload Hub artifact metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: hub-artifact-meta-${{ matrix.hub_target }}
+          path: dist-meta/artifact-meta-${{ matrix.hub_target }}.json
+          if-no-files-found: error
+
+  sync-hub-draft:
+    name: Sync Draft Release to DeskFamiliar Hub
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download per-target metadata artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hub-artifact-meta-*
+          path: dist-meta
+          merge-multiple: true
+
+      - name: Push DRAFT release to DeskFamiliar Hub
+        env:
+          HUB_BASE_URL: ${{ secrets.HUB_BASE_URL || vars.HUB_BASE_URL || 'https://api.deskfamiliar.com' }}
+          HUB_CI_TOKEN: ${{ secrets.HUB_CI_TOKEN }}
+        run: >
+          python scripts/sync-release-to-hub.py sync
+          --meta-dir dist-meta
+          --out-payload hub-app-draft-payload.json
+
+      - name: Upload Hub draft payload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hub-app-draft-payload
+          path: hub-app-draft-payload.json

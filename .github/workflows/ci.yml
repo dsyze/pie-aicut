@@ -23,6 +23,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm --filter @mappie/desktop build
+      - name: Verify Hub release sync script
+        run: python3 scripts/sync-release-to-hub.py --self-test
 
   rust-core:
     name: Rust Check & Unit Tests (${{ matrix.os }})
