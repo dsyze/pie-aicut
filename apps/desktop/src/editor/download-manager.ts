@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
   isTauriRuntime,
   openExternalUrl,
@@ -235,7 +235,27 @@ function clearUnreadAll(): boolean {
   return changed;
 }
 
-function applyTasks(nextTasks: DownloadTask[]): void {
+function isSameTaskSnapshot(a: DownloadTask, b: DownloadTask): boolean {
+  return (
+    a.id === b.id &&
+    a.key === b.key &&
+    a.status === b.status &&
+    a.downloadedBytes === b.downloadedBytes &&
+    a.totalBytes === b.totalBytes &&
+    a.progress === b.progress &&
+    a.speedBps === b.speedBps &&
+    a.updatedAtMs === b.updatedAtMs &&
+    a.error === b.error &&
+    a.destPath === b.destPath
+  );
+}
+
+function applyTasks(rawNextTasks: DownloadTask[]): void {
+  const prevById = new Map(tasksState.map((t) => [t.id, t]));
+  const nextTasks = rawNextTasks.map((t) => {
+    const existing = prevById.get(t.id);
+    return existing && isSameTaskSnapshot(existing, t) ? existing : t;
+  });
   const nextIds = new Set(nextTasks.map((t) => t.id));
   for (const id of Array.from(unreadCompletedIds)) {
     if (!nextIds.has(id)) {
@@ -329,11 +349,11 @@ export function useDownloadManagerState(): DownloadManagerSnapshot {
 }
 
 export function useDownloadByKey(key: string | null | undefined): DownloadTask | null {
-  const { tasks } = useDownloadManagerState();
-  return useMemo(() => {
-    if (!key) return null;
-    return tasks.find((t) => t.key === key) ?? null;
-  }, [tasks, key]);
+  return useSyncExternalStore(
+    subscribeDownloads,
+    () => (key ? (tasksState.find((t) => t.key === key) ?? null) : null),
+    () => (key ? (tasksState.find((t) => t.key === key) ?? null) : null),
+  );
 }
 
 export function openDownloadPopover(): void {
@@ -384,10 +404,18 @@ export async function initDownloadManager(): Promise<() => void> {
       }
       initializedState = true;
       rebuildSnapshot();
-    })();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
   }
 
-  await initPromise;
+  try {
+    await initPromise;
+  } catch (err) {
+    activeInitRefCount = Math.max(0, activeInitRefCount - 1);
+    throw err;
+  }
 
   let released = false;
   return () => {
@@ -730,6 +758,7 @@ export function __resetDownloadManagerForTests(): void {
   tasksState = [];
   popoverOpenState = false;
   initializedState = false;
+  activeInitRefCount = 0;
   initPromise = null;
   hasReceivedEvent = false;
   if (unlistenTauriFn) {

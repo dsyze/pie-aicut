@@ -158,17 +158,18 @@ export function AssetsHub() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
     void refreshAll().then(async () => {
-      if (autoSyncedRef.current) return;
+      if (!alive || autoSyncedRef.current) return;
       autoSyncedRef.current = true;
       hasAutoSyncedOfficial = true;
       try {
-        const regs = await loadRegistries();
+        const regs = cachedRegistries ?? (await loadRegistries());
         const enabledOfficial = regs.filter((r) => r.enabled && r.kind === "official");
         const fetchedAll = (
           await Promise.all(enabledOfficial.map((reg) => fetchRemoteRegistryAssets(reg).catch(() => [])))
         ).flat();
-        if (fetchedAll.length > 0) {
+        if (alive && fetchedAll.length > 0) {
           setRemoteAssets((prev) => {
             const byUri = new Map<string, AssetRecord>();
             for (const p of prev) byUri.set(p.uri, p);
@@ -182,6 +183,9 @@ export function AssetsHub() {
         // Offline graceful fallback to built-in downloadable catalog
       }
     });
+    return () => {
+      alive = false;
+    };
   }, [refreshAll]);
 
   useEffect(() => {
@@ -314,7 +318,6 @@ export function AssetsHub() {
         license: newLicense.trim() || "GPL-3.0-or-later",
         tags: ["local", newKind],
       });
-      await refreshAll();
       setNewId("");
       setNewName("");
       setNewDesc("");
@@ -337,7 +340,6 @@ export function AssetsHub() {
   const handleUninstall = async (record: AssetRecord) => {
     try {
       await uninstallAsset(record);
-      await refreshAll();
       flashStatus(`已移除 ${record.uri}`);
     } catch (err) {
       flashStatus(`移除失败: ${String(err)}`);

@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getSfxWaveformPeaks, sharedSfxPlayer } from "@mappie/engine";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  getCachedSfxWaveformPeaks,
+  getSfxWaveformPeaks,
+  sharedSfxPlayer,
+} from "@mappie/engine";
 import {
   BUILTIN_SFX_CATALOG,
   listSfxCategories,
@@ -56,41 +60,85 @@ const CATEGORY_ORDER: SfxCategory[] = [
   "foley",
 ];
 
-function WaveformBars({
-  item,
+const PLACEHOLDER_PEAKS = Array.from({ length: 34 }, (_, idx) =>
+  Number((0.18 + 0.12 * Math.sin(idx * 0.65)).toFixed(3)),
+);
+
+// Non-blocking chunked scheduler so mounting 84 built-in DSP cards never stalls the UI thread
+const builtinPeakQueue: Array<{ sfxId: string; onReady: (peaks: number[]) => void }> = [];
+let builtinQueueScheduled = false;
+
+function scheduleBuiltinWaveformPeaks(sfxId: string, onReady: (peaks: number[]) => void): () => void {
+  const entry = { sfxId, onReady };
+  builtinPeakQueue.push(entry);
+  if (!builtinQueueScheduled) {
+    builtinQueueScheduled = true;
+    const drain = () => {
+      const start = performance.now();
+      let processed = 0;
+      while (builtinPeakQueue.length > 0 && processed < 4 && performance.now() - start < 8) {
+        const job = builtinPeakQueue.shift()!;
+        job.onReady(getSfxWaveformPeaks(job.sfxId, 34));
+        processed += 1;
+      }
+      if (builtinPeakQueue.length > 0) {
+        window.setTimeout(drain, 0);
+      } else {
+        builtinQueueScheduled = false;
+      }
+    };
+    window.setTimeout(drain, 0);
+  }
+  return () => {
+    const idx = builtinPeakQueue.indexOf(entry);
+    if (idx >= 0) builtinPeakQueue.splice(idx, 1);
+  };
+}
+
+const WaveformBars = memo(function WaveformBars({
+  sfxId,
+  source,
+  entry,
   active,
 }: {
-  item: SfxBrowserItem;
+  sfxId: string;
+  source: SfxSource;
+  entry?: string;
   active: boolean;
 }) {
-  const builtinPeaks = useMemo(
-    () => (item.source === "builtin-dsp" ? getSfxWaveformPeaks(item.id, 34) : null),
-    [item],
-  );
-  const [localPeaks, setLocalPeaks] = useState<number[] | null>(null);
+  const [peaks, setPeaks] = useState<number[]>(() => {
+    if (source === "builtin-dsp") {
+      return getCachedSfxWaveformPeaks(sfxId, 34) ?? PLACEHOLDER_PEAKS;
+    }
+    return PLACEHOLDER_PEAKS;
+  });
 
   useEffect(() => {
-    if (item.source !== "local-file") {
-      setLocalPeaks(null);
-      return;
+    if (source === "builtin-dsp") {
+      const cached = getCachedSfxWaveformPeaks(sfxId, 34);
+      if (cached) {
+        setPeaks(cached);
+        return;
+      }
+      let cancelled = false;
+      const cancel = scheduleBuiltinWaveformPeaks(sfxId, (computed) => {
+        if (!cancelled) setPeaks(computed);
+      });
+      return () => {
+        cancelled = true;
+        cancel();
+      };
     }
+
     let cancelled = false;
-    const url = resolveAssetStoreUrl(item.entry ? `${item.id}/${item.entry}` : item.id);
+    const url = resolveAssetStoreUrl(entry ? `${sfxId}/${entry}` : sfxId);
     void sharedSfxPlayer.getExternalWaveformPeaks(url, 34).then((p) => {
-      if (!cancelled) setLocalPeaks(p);
+      if (!cancelled) setPeaks(p);
     });
     return () => {
       cancelled = true;
     };
-  }, [item]);
-
-  const peaks = useMemo(
-    () =>
-      builtinPeaks ??
-      localPeaks ??
-      Array.from({ length: 34 }, (_, idx) => 0.16 + 0.12 * Math.sin(idx * 0.65)),
-    [builtinPeaks, localPeaks],
-  );
+  }, [sfxId, source, entry]);
 
   return (
     <div className="flex h-10 w-full items-center justify-between gap-[2px]" aria-hidden="true">
@@ -100,7 +148,7 @@ function WaveformBars({
           className={`w-full rounded-full transition-colors ${
             active
               ? "bg-[#a8c7fa]"
-              : item.source === "local-file"
+              : source === "local-file"
                 ? "bg-[#5f7d6e] group-hover:bg-[#81c995]"
                 : "bg-[#5f6368] group-hover:bg-[#8ab4f8]"
           }`}
@@ -109,7 +157,7 @@ function WaveformBars({
       ))}
     </div>
   );
-}
+});
 
 export interface SfxBrowserProps {
   query: string;
@@ -776,7 +824,12 @@ export function SfxBrowser({ query, onQueryChange }: SfxBrowserProps) {
                 </div>
 
                 <div className="rounded-xl bg-[#131314] px-3 py-2">
-                  <WaveformBars item={item} active={isPlaying || isSelected} />
+                  <WaveformBars
+                    sfxId={item.id}
+                    source={item.source}
+                    entry={isLocal ? item.entry : undefined}
+                    active={isPlaying || isSelected}
+                  />
                 </div>
 
                 <div className="flex items-center justify-between gap-2 text-[10px] text-[#8e918f]">

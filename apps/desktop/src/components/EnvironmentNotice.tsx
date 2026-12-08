@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -112,22 +112,23 @@ export function EnvironmentNotice(props: EnvironmentNoticeProps) {
   const inDesktop = isTauriRuntime();
   const ffmpegTask = useDownloadByKey("runtime:ffmpeg");
 
-  useEffect(() => {
-    if (props.activeIssueId && props.issues.some((i) => i.id === props.activeIssueId)) {
-      setSelectedId(props.activeIssueId);
-    } else if (props.issues.length > 0 && !props.issues.some((i) => i.id === selectedId)) {
-      setSelectedId(props.issues[0]!.id);
-    }
-  }, [props.activeIssueId, props.issues, selectedId]);
+  const onCloseRef = useRef(props.onClose);
+  onCloseRef.current = props.onClose;
 
   useEffect(() => {
-    if (props.variant !== "modal" || !props.onClose) return;
+    if (props.activeIssueId) {
+      setSelectedId(props.activeIssueId);
+    }
+  }, [props.activeIssueId]);
+
+  useEffect(() => {
+    if (props.variant !== "modal") return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") props.onClose?.();
+      if (e.key === "Escape") onCloseRef.current?.();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [props.variant, props.onClose]);
+  }, [props.variant]);
 
   const copyText = async (key: string, text: string) => {
     try {

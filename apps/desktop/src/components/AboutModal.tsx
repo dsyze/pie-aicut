@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpCircle,
@@ -73,13 +73,16 @@ export function AboutModal(props: AboutModalProps) {
   const { locale, setLocale, t } = useI18n();
   const [showPayloadPreview, setShowPayloadPreview] = useState(false);
 
+  const onCloseRef = useRef(props.onClose);
+  onCloseRef.current = props.onClose;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") props.onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [props]);
+  }, []);
 
   const runtimeLabel = isTauriRuntime()
     ? isMacOS()

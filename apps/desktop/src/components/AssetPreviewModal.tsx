@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AssetParamDef, AssetRecord } from "@mappie/schema";
 import { Check, Columns2, Copy, Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
 import { AssetPreviewCanvas } from "./AssetPreviewCanvas";
@@ -270,22 +270,28 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
   const [splitPos, setSplitPos] = useState<number>(0.45);
   const [copiedField, setCopiedField] = useState<"uri" | "snippet" | "attribution" | null>(null);
 
+  const assetRef = useRef(asset);
+  assetRef.current = asset;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    setParams(buildInitialParams(asset));
-    setPlaying(asset.kind === "transition" || asset.kind === "motion" || asset.kind === "effect");
+    const cur = assetRef.current;
+    setParams(buildInitialParams(cur));
+    setPlaying(cur.kind === "transition" || cur.kind === "motion" || cur.kind === "effect");
     setLiveProgress(0);
     setManualProgress(null);
-    setCompareEnabled(asset.kind === "effect");
+    setCompareEnabled(cur.kind === "effect");
     setSplitPos(0.45);
-  }, [asset]);
+  }, [asset.uri]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   const paramEntries = useMemo(
     () => Object.entries(asset.paramsSchema ?? {}) as Array<[string, AssetParamDef]>,

@@ -69,6 +69,7 @@ export function TitleBar(props: TitleBarProps) {
     if (!inDesktop) return;
     let disposed = false;
     let unlistenResize: (() => void) | null = null;
+    let resizeDebounceTimer: number | null = null;
 
     const syncWindowState = async (win: Awaited<ReturnType<typeof import("@tauri-apps/api/window")["getCurrentWindow"]>>) => {
       try {
@@ -88,13 +89,23 @@ export function TitleBar(props: TitleBarProps) {
     void (async () => {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        if (disposed) return;
         const win = getCurrentWindow();
         await syncWindowState(win);
-        unlistenResize = await win.onResized(async () => {
-          if (!disposed) {
-            await syncWindowState(win);
-          }
+        if (disposed) return;
+        const unlisten = await win.onResized(() => {
+          if (disposed) return;
+          if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
+          resizeDebounceTimer = window.setTimeout(() => {
+            resizeDebounceTimer = null;
+            if (!disposed) void syncWindowState(win);
+          }, 100);
         });
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        unlistenResize = unlisten;
       } catch {
         // Ignore if window API unavailable
       }
@@ -102,6 +113,10 @@ export function TitleBar(props: TitleBarProps) {
 
     return () => {
       disposed = true;
+      if (resizeDebounceTimer !== null) {
+        window.clearTimeout(resizeDebounceTimer);
+        resizeDebounceTimer = null;
+      }
       if (unlistenResize) unlistenResize();
     };
   }, [inDesktop, macDesktop]);

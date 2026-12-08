@@ -456,17 +456,26 @@ export function RecorderCapsuleBar() {
         analyser.smoothingTimeConstant = 0.65;
         src.connect(analyser);
         const buf = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
+        let lastUiTs = 0;
+        let lastBucket = -1;
+        const tick = (now: number) => {
           if (cancelled) return;
-          analyser.getByteTimeDomainData(buf);
-          let sumSq = 0;
-          for (let i = 0; i < buf.length; i += 1) {
-            const norm = (buf[i]! - 128) / 128;
-            sumSq += norm * norm;
+          if (!document.hidden && now - lastUiTs >= 65) {
+            lastUiTs = now;
+            analyser.getByteTimeDomainData(buf);
+            let sumSq = 0;
+            for (let i = 0; i < buf.length; i += 1) {
+              const norm = (buf[i]! - 128) / 128;
+              sumSq += norm * norm;
+            }
+            const rms = Math.sqrt(sumSq / buf.length);
+            const db = rms > 1e-5 ? 20 * Math.log10(rms) : -60;
+            const quantized = Math.round(dbToPercent(db) / 5) * 5;
+            if (quantized !== lastBucket) {
+              lastBucket = quantized;
+              setPreviewMicLevelPct(quantized);
+            }
           }
-          const rms = Math.sqrt(sumSq / buf.length);
-          const db = rms > 1e-5 ? 20 * Math.log10(rms) : -60;
-          setPreviewMicLevelPct(dbToPercent(db));
           rafId = requestAnimationFrame(tick);
         };
         rafId = requestAnimationFrame(tick);
@@ -570,10 +579,11 @@ export function RecorderCapsuleBar() {
 
   // Listen to live recorder SSE status & recording-ready events.
   useEffect(() => {
+    let disposed = false;
     let unlistenStatus: (() => void) | null = null;
     let unlistenReady: (() => void) | null = null;
     void listenRecorderStatus((payload) => {
-      if (payload.pluginId !== "pie-recorder") return;
+      if (disposed || payload.pluginId !== "pie-recorder") return;
       const s = payload.status;
       if (s.state === "recording") setPhase("recording");
       else if (s.state === "paused") setPhase("paused");
@@ -581,19 +591,22 @@ export function RecorderCapsuleBar() {
       if (typeof s.micPeakDb === "number") setMicPeakDb(s.micPeakDb);
       if (typeof s.sysPeakDb === "number") setSysPeakDb(s.sysPeakDb);
     }).then((fn) => {
-      unlistenStatus = fn;
+      if (disposed) fn();
+      else unlistenStatus = fn;
     });
     void listenRecordingReady((payload) => {
-      if (payload.pluginId !== "pie-recorder") return;
+      if (disposed || payload.pluginId !== "pie-recorder") return;
       const bp = payload.bundle?.bundlePath || payload.bundle?.bundleDir;
       if (bp) {
         setReadyBundlePath(bp);
         setPhase("ready");
       }
     }).then((fn) => {
-      unlistenReady = fn;
+      if (disposed) fn();
+      else unlistenReady = fn;
     });
     return () => {
+      disposed = true;
       unlistenStatus?.();
       unlistenReady?.();
     };
@@ -770,8 +783,10 @@ export function RecorderCapsuleBar() {
   };
 
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     void listenRecorderHotkey((action) => {
+      if (disposed) return;
       const cur = hotkeyHandlersRef.current;
       if (action === "toggle-record") {
         if (cur.phase === "idle") cur.triggerRecordFlow();
@@ -783,9 +798,11 @@ export function RecorderCapsuleBar() {
         if (cur.phase === "recording" || cur.phase === "paused") void cur.handleQuickMarker();
       }
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) fn();
+      else unlisten = fn;
     });
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, []);

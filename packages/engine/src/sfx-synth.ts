@@ -1709,25 +1709,33 @@ export function encodePcmToWavBase64(pcm: SynthesizedSfxPcm): string {
 
 const waveformCache = new Map<string, number[]>();
 
+/** Return cached normalized peak bars without running synthesis, or null on miss. */
+export function getCachedSfxWaveformPeaks(sfxId: string, bars = 40): number[] | null {
+  return waveformCache.get(`${sfxId}|${bars}`) ?? null;
+}
+
 /**
  * Compute normalized peak amplitude bars (0..1) for waveform preview cards in Assets Hub.
+ * Synthesizes at 12kHz directly without polluting the 48kHz playback PCM cache.
  */
 export function getSfxWaveformPeaks(sfxId: string, bars = 40): number[] {
   const key = `${sfxId}|${bars}`;
   const cached = waveformCache.get(key);
   if (cached) return cached;
 
-  const pcm = synthesizeSfxPcm(sfxId, { sampleRate: 16000 });
-  if (!pcm) return Array.from({ length: bars }, () => 0.1);
+  const preset = getSfxById(sfxId);
+  if (!preset) return Array.from({ length: bars }, () => 0.1);
 
-  const n = pcm.left.length;
+  const dur = clamp(preset.durationSec, 0.04, 4.0);
+  const { left, right } = renderRecipe(preset.id, 12000, dur, 1.0);
+  const n = left.length;
   const out: number[] = [];
   for (let b = 0; b < bars; b++) {
     const i0 = Math.floor((b * n) / bars);
     const i1 = Math.max(i0 + 1, Math.floor(((b + 1) * n) / bars));
     let pk = 0;
     for (let i = i0; i < i1 && i < n; i++) {
-      const a = Math.max(Math.abs(pcm.left[i]!), Math.abs(pcm.right[i]!));
+      const a = Math.max(Math.abs(left[i]!), Math.abs(right[i]!));
       if (a > pk) pk = a;
     }
     out.push(Number(clamp(pk / 0.85, 0.06, 1).toFixed(3)));

@@ -756,8 +756,15 @@ export default function App() {
   draftKindRef.current = draftRouteKind;
   const aspectRef = useRef(aspectMode);
   aspectRef.current = aspectMode;
+  const snapToCaptionsRef = useRef(snapToCaptions);
+  snapToCaptionsRef.current = snapToCaptions;
 
   const timeline = useMemo(() => computeProjectTimeline(project), [project]);
+  const timelineRef = useRef(timeline);
+  timelineRef.current = timeline;
+  const projectSfxCues = useMemo(() => collectProjectSfxCues(project), [project]);
+  const projectSfxCuesRef = useRef(projectSfxCues);
+  projectSfxCuesRef.current = projectSfxCues;
   const activeTimedScene = useMemo(
     () => findSceneAtTime(timeline, currentTime),
     [timeline, currentTime],
@@ -1325,14 +1332,14 @@ export default function App() {
     const ts = activeTimedRef.current;
     const localSec = Math.max(0, Math.min(ts.durationSec, currentTimeRef.current - ts.startSec));
     const voiceRel = localSec - ts.scene.leadSec;
-    if (snapToCaptions && voiceRel >= 0 && voiceRel <= ts.scene.voice.durationSec) {
+    if (snapToCaptionsRef.current && voiceRel >= 0 && voiceRel <= ts.scene.voice.durationSec) {
       const cue = ts.scene.voice.captions.find((c) => voiceRel >= c.start && voiceRel <= c.end);
       if (cue && cue.text.trim().length >= 2) {
         return { keyword: cue.text.trim().slice(0, 6) };
       }
     }
     return { sec: Number(localSec.toFixed(2)) };
-  }, [snapToCaptions]);
+  }, []);
 
   const finishDraftRoute = useCallback(() => {
     const pts = draftRouteRef.current;
@@ -1723,17 +1730,23 @@ export default function App() {
   // Hot-reload file watcher (Tauri runtime): reloads project.mappie.json & review.notes.json on external Agent edits
   useEffect(() => {
     if (!ready || !isTauriRuntime()) return;
+    let disposed = false;
+    let inFlight = false;
     const timer = window.setInterval(async () => {
+      if (disposed || inFlight || viewRef.current !== "studio" || document.hidden) return;
       const paths = syncPathsRef.current;
       if (!paths) return;
+      inFlight = true;
       try {
         const [projMt, notesMt] = await Promise.all([
           getFileMtime(paths.projectPath),
           getFileMtime(paths.notesPath),
         ]);
+        if (disposed) return;
         if (projMt > 0 && projMt > lastMtimeRef.current.proj) {
           lastMtimeRef.current.proj = projMt;
           const rawProj = await readTextFile(paths.projectPath);
+          if (disposed) return;
           const parsed = MappieProjectSchema.parse(JSON.parse(rawProj));
           commitProject(parsed);
           setHotReloadStatus("已检测到外部修改，画布已热重载");
@@ -1741,15 +1754,21 @@ export default function App() {
         if (notesMt > 0 && notesMt > lastMtimeRef.current.notes) {
           lastMtimeRef.current.notes = notesMt;
           const rawNotes = await readTextFile(paths.notesPath);
+          if (disposed) return;
           const doc = parseReviewNotesJson(rawNotes, historyRef.current.present);
           persistReviewDoc(doc, false);
           setHotReloadStatus("已同步 AI 审片状态更新");
         }
       } catch {
         // Ignore transient half-written file reads
+      } finally {
+        inFlight = false;
       }
     }, 1200);
-    return () => window.clearInterval(timer);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
   }, [commitProject, persistReviewDoc, ready]);
 
   const openEnvModal = useCallback((issueId?: EnvironmentIssueId) => {
@@ -2641,7 +2660,7 @@ export default function App() {
       return;
     }
     const initProj = historyRef.current.present;
-    const initTl = computeProjectTimeline(initProj);
+    const initTl = timelineRef.current;
     audioPreviewRef.current?.sync(
       initProj,
       initTl,
@@ -2655,35 +2674,42 @@ export default function App() {
     const tick = (now: number) => {
       const dt = ((now - lastTs) / 1000) * playbackSpeedRef.current;
       lastTs = now;
-      setCurrentTime((prev) => {
-        const curProj = historyRef.current.present;
-        const curTl = computeProjectTimeline(curProj);
-        const totalDur = Math.max(0.1, curTl.totalDurationSec);
-        const next = prev + dt;
-        const wrapped = next >= totalDur ? 0 : next;
-        if (wrapped > prev && !audioMutesRef.current.sfx) {
-          const cues = collectProjectSfxCues(curProj);
-          sharedSfxPlayer.triggerWindow(prev, wrapped, cues);
-        }
-        const snap = audioPreviewRef.current?.sync(
-          curProj,
-          curTl,
-          wrapped,
-          true,
-          playbackSpeedRef.current,
-          audioMutesRef.current,
+      const prev = currentTimeRef.current;
+      const curProj = historyRef.current.present;
+      const curTl = timelineRef.current;
+      const totalDur = Math.max(0.1, curTl.totalDurationSec);
+      const next = prev + dt;
+      const wrapped = next >= totalDur ? 0 : next;
+      currentTimeRef.current = wrapped;
+
+      if (wrapped > prev && !audioMutesRef.current.sfx) {
+        sharedSfxPlayer.triggerWindow(prev, wrapped, projectSfxCuesRef.current);
+      }
+      const snap = audioPreviewRef.current?.sync(
+        curProj,
+        curTl,
+        wrapped,
+        true,
+        playbackSpeedRef.current,
+        audioMutesRef.current,
+      );
+      if (snap) {
+        setAudioLevel((old) => (Math.abs(old - snap.level) > 0.04 ? snap.level : old));
+      }
+      const engine = engineRef.current;
+      if (engine) {
+        engine.setManualCamera(null);
+        const nextStatus = engine.renderAt(wrapped);
+        setStatus((old) =>
+          old &&
+          old.collisionCount === nextStatus.collisionCount &&
+          old.backend === nextStatus.backend
+            ? old
+            : nextStatus,
         );
-        if (snap) {
-          setAudioLevel((old) => (Math.abs(old - snap.level) > 0.04 ? snap.level : old));
-        }
-        const engine = engineRef.current;
-        if (engine) {
-          engine.setManualCamera(null);
-          setStatus(engine.renderAt(wrapped));
-          engine.syncVideoPlayback(true, playbackSpeedRef.current);
-        }
-        return wrapped;
-      });
+        engine.syncVideoPlayback(true, playbackSpeedRef.current);
+      }
+      setCurrentTime(wrapped);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
@@ -2824,14 +2850,18 @@ export default function App() {
   const openNoteCount = reviewDoc.notes.filter((n) => n.status === "open").length;
   const resolvedNoteCount = reviewDoc.notes.filter((n) => n.status === "resolved").length;
 
-  const activeBridgeInfo: BridgeInfo = bridgeInfo ?? {
-    running: true,
-    port: 17420,
-    url: "http://127.0.0.1:17420",
-    mcpUrl: "http://127.0.0.1:17420/mcp",
-    discoveryPath: "~/.pie-aicut/bridge.json",
-    contractUrl: "http://127.0.0.1:17420/api/contract",
-  };
+  const defaultBridgeInfo = useMemo<BridgeInfo>(
+    () => ({
+      running: true,
+      port: 17420,
+      url: "http://127.0.0.1:17420",
+      mcpUrl: "http://127.0.0.1:17420/mcp",
+      discoveryPath: "~/.pie-aicut/bridge.json",
+      contractUrl: "http://127.0.0.1:17420/api/contract",
+    }),
+    [],
+  );
+  const activeBridgeInfo: BridgeInfo = bridgeInfo ?? defaultBridgeInfo;
 
   const hostPlatform = useMemo(() => detectHostPlatform(), []);
   const envIssues = useMemo(
@@ -2929,15 +2959,29 @@ export default function App() {
     [hubPrefs, hubRuntime, locale],
   );
 
+  const hubPrefsRef = useRef(hubPrefs);
+  hubPrefsRef.current = hubPrefs;
+  const hubRuntimeRef = useRef(hubRuntime);
+  hubRuntimeRef.current = hubRuntime;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const runHubBootstrapRef = useRef(runHubBootstrap);
+  runHubBootstrapRef.current = runHubBootstrap;
+
   // Startup delayed async bootstrap (4s delay, never blocks editor startup) + daily zero-PII telemetry
   useEffect(() => {
     if (!hubRuntimeLoaded || hubStartupRanRef.current) return;
-    hubStartupRanRef.current = true;
-
-    const effectiveOffline = isHubOfflineEffective(hubPrefs, hubRuntime.offlineEnv);
-    if (effectiveOffline) return;
 
     const timer = window.setTimeout(() => {
+      if (hubStartupRanRef.current) return;
+      hubStartupRanRef.current = true;
+
+      const curPrefs = hubPrefsRef.current;
+      const curRuntime = hubRuntimeRef.current;
+      const curLocale = localeRef.current;
+      const effectiveOffline = isHubOfflineEffective(curPrefs, curRuntime.offlineEnv);
+      if (effectiveOffline) return;
+
       void (async () => {
         const installedDisk = await pluginsListInstalled().catch(() => []);
         const officialIds = installedDisk
@@ -2947,15 +2991,15 @@ export default function App() {
         installedOfficialPluginIdsRef.current = officialIds;
 
         const [bootstrap, pluginSync] = await Promise.all([
-          hubPrefs.updateChannel !== "off" ? runHubBootstrap({ manual: false }) : Promise.resolve(null),
+          curPrefs.updateChannel !== "off" ? runHubBootstrapRef.current({ manual: false }) : Promise.resolve(null),
           syncPluginCatalog({
-            hubPrefs,
-            offlineEnv: hubRuntime.offlineEnv,
-            appVersion: hubRuntime.version,
-            os: hubRuntime.os,
-            arch: hubRuntime.arch,
-            lang: locale === "zh" ? "zh-CN" : "en-US",
-            apiBase: hubRuntime.apiBaseOverride,
+            hubPrefs: curPrefs,
+            offlineEnv: curRuntime.offlineEnv,
+            appVersion: curRuntime.version,
+            os: curRuntime.os,
+            arch: curRuntime.arch,
+            lang: curLocale === "zh" ? "zh-CN" : "en-US",
+            apiBase: curRuntime.apiBaseOverride,
           }).catch(() => null),
         ]);
 
@@ -2966,8 +3010,8 @@ export default function App() {
 
         const serverAllowsTelemetry = bootstrap ? bootstrap.telemetry_enabled !== false : true;
         if (
-          !isHubOfflineEffective(hubPrefs, hubRuntime.offlineEnv) &&
-          hubPrefs.telemetryEnabled &&
+          !isHubOfflineEffective(curPrefs, curRuntime.offlineEnv) &&
+          curPrefs.telemetryEnabled &&
           serverAllowsTelemetry &&
           !hasSentTelemetryToday()
         ) {
@@ -2976,11 +3020,11 @@ export default function App() {
             const ff = ffmpegCapsRef.current;
             const payload = buildTelemetryPayload({
               installHash,
-              appVersion: hubRuntime.version,
-              channel: mapPolicyToTelemetryChannel(hubPrefs.updateChannel),
-              os: hubRuntime.os,
-              arch: hubRuntime.arch,
-              locale: locale === "zh" ? "zh-CN" : "en-US",
+              appVersion: curRuntime.version,
+              channel: mapPolicyToTelemetryChannel(curPrefs.updateChannel),
+              os: curRuntime.os,
+              arch: curRuntime.arch,
+              locale: curLocale === "zh" ? "zh-CN" : "en-US",
               renderer: renderBackendRef.current,
               hasFfmpeg: Boolean(ff?.available),
               encoder: normalizeEncoderKind(ff?.preferredEncoder, Boolean(ff?.available)),
@@ -2991,7 +3035,7 @@ export default function App() {
             });
             const ok = await sendTelemetryPing({
               payload,
-              baseUrl: hubRuntime.apiBaseOverride || HUB_API_BASE,
+              baseUrl: curRuntime.apiBaseOverride || HUB_API_BASE,
               timeoutMs: 5000,
             });
             if (ok) {
@@ -3005,40 +3049,58 @@ export default function App() {
     }, 4000);
 
     return () => window.clearTimeout(timer);
-  }, [hubPrefs, hubRuntime, hubRuntimeLoaded, locale, runHubBootstrap]);
+  }, [hubRuntimeLoaded]);
 
   // Listen to native Tauri recording handoffs & floating recorder bar commands
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
+    let pollInFlight = false;
     let unlistenHandoff: (() => void) | null = null;
     let unlistenBarImport: (() => void) | null = null;
     let unlistenBarPlugins: (() => void) | null = null;
     void listenRecordingHandoff((payload) => {
+      if (disposed) return;
       const bp = payload.bundlePath || payload.bundleDir;
       if (bp) {
         setPendingHandoffBundlePath(bp);
       }
     }).then((fn) => {
-      unlistenHandoff = fn;
+      if (disposed) fn();
+      else unlistenHandoff = fn;
     });
     void listenRecorderImportBundle((bundlePath) => {
+      if (disposed) return;
       void importRecordingBundleRef.current({ bundlePath, openInStudio: true });
     }).then((fn) => {
-      unlistenBarImport = fn;
+      if (disposed) fn();
+      else unlistenBarImport = fn;
     });
     void listenRecorderOpenPlugins(() => {
+      if (disposed) return;
       viewRef.current = "hub";
       setView("hub");
       setHubTab("plugins");
     }).then((fn) => {
-      unlistenBarPlugins = fn;
+      if (disposed) fn();
+      else unlistenBarPlugins = fn;
     });
     const pollId = window.setInterval(() => {
-      void pluginsRuntimeStatus().then((list) => {
-        setRunningPluginCount(list.filter((s) => s.running).length);
-      }).catch(() => undefined);
+      if (disposed || pollInFlight || document.hidden) return;
+      pollInFlight = true;
+      void pluginsRuntimeStatus()
+        .then((list) => {
+          if (!disposed) {
+            setRunningPluginCount(list.filter((s) => s.running).length);
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          pollInFlight = false;
+        });
     }, 4000);
     return () => {
+      disposed = true;
       unlistenHandoff?.();
       unlistenBarImport?.();
       unlistenBarPlugins?.();

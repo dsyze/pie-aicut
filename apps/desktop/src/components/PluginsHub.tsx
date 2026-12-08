@@ -175,14 +175,25 @@ export function PluginsHub({
 
   const onCatalogSyncedRef = useRef(onCatalogSynced);
   onCatalogSyncedRef.current = onCatalogSynced;
+  const hubPrefsRef = useRef(hubPrefs);
+  hubPrefsRef.current = hubPrefs;
+  const refreshSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
     try {
       const [dir, res, regs] = await Promise.all([
         pluginsGetRootDir().catch(() => "~/.pie-aicut/plugins"),
         syncPluginCatalog({
-          hubPrefs,
+          hubPrefs: hubPrefsRef.current,
           offlineEnv: hubRuntime.offlineEnv,
           appVersion: hubRuntime.version,
           os: hubRuntime.os,
@@ -192,6 +203,7 @@ export function PluginsHub({
         }),
         pluginsListRegistries().catch(() => [] as PluginRegistryConfig[]),
       ]);
+      if (!mountedRef.current || seq !== refreshSeqRef.current) return;
       setRootDir(dir);
       setItems(res.items);
       setOffline(res.offline);
@@ -199,11 +211,25 @@ export function PluginsHub({
       setRegistries(regs);
       onCatalogSyncedRef.current?.(res.items);
     } catch (err) {
-      showToast("err", err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && seq === refreshSeqRef.current) {
+        showToast("err", err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [hubPrefs, hubRuntime, locale, showToast]);
+  }, [
+    hubPrefs.networkMode,
+    hubPrefs.updateChannel,
+    hubRuntime.apiBaseOverride,
+    hubRuntime.arch,
+    hubRuntime.offlineEnv,
+    hubRuntime.os,
+    hubRuntime.version,
+    locale,
+    showToast,
+  ]);
 
   useEffect(() => {
     void refresh();

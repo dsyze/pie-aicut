@@ -157,41 +157,56 @@ export async function fetchRemoteRegistryAssets(reg: RegistrySourceConfig): Prom
   }));
 }
 
+let inflightListAssetsPromise: Promise<AssetRecord[]> | null = null;
+
 export async function listInstalledAssets(): Promise<AssetRecord[]> {
   ensureAssetCompletionHook();
-  const byUri = new Map<string, AssetRecord>();
-  for (const item of BUILTIN_OFFICIAL_ASSETS) {
-    byUri.set(item.uri, item);
+  if (inflightListAssetsPromise) {
+    return inflightListAssetsPromise;
   }
-  for (const item of DOWNLOADABLE_OFFICIAL_ASSETS) {
-    byUri.set(item.uri, item);
-  }
+  const run = (async (): Promise<AssetRecord[]> => {
+    const byUri = new Map<string, AssetRecord>();
+    for (const item of BUILTIN_OFFICIAL_ASSETS) {
+      byUri.set(item.uri, item);
+    }
+    for (const item of DOWNLOADABLE_OFFICIAL_ASSETS) {
+      byUri.set(item.uri, item);
+    }
 
-  const disk = await tauriScanInstalledAssets();
-  for (const d of disk) {
-    const parsed = AssetManifestSchema.safeParse(d.manifest);
-    if (!parsed.success) continue;
-    byUri.set(d.uri, {
-      ...parsed.data,
-      source: d.source,
-      uri: d.uri,
-      installed: true,
-      builtin: false,
-      localPath: d.localPath,
-    });
-  }
-  if (!isTauriRuntime()) {
-    for (const rec of loadBrowserInstalledAssets()) {
-      const existing = byUri.get(rec.uri);
-      if (!existing?.installed) {
-        byUri.set(rec.uri, { ...rec, installed: true });
+    const disk = await tauriScanInstalledAssets();
+    for (const d of disk) {
+      const parsed = AssetManifestSchema.safeParse(d.manifest);
+      if (!parsed.success) continue;
+      byUri.set(d.uri, {
+        ...parsed.data,
+        source: d.source,
+        uri: d.uri,
+        installed: true,
+        builtin: false,
+        localPath: d.localPath,
+      });
+    }
+    if (!isTauriRuntime()) {
+      for (const rec of loadBrowserInstalledAssets()) {
+        const existing = byUri.get(rec.uri);
+        if (!existing?.installed) {
+          byUri.set(rec.uri, { ...rec, installed: true });
+        }
       }
     }
-  }
 
-  const all = Array.from(byUri.values());
-  void syncInstalledFontFaces(all);
-  return all;
+    const all = Array.from(byUri.values());
+    void syncInstalledFontFaces(all);
+    return all;
+  })();
+  inflightListAssetsPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (inflightListAssetsPromise === run) {
+      inflightListAssetsPromise = null;
+    }
+  }
 }
 
 export function filterAssets(
@@ -514,7 +529,6 @@ export async function installAssetFromSource(input: {
       if (record.kind === "font") {
         await ensureFontFaceLoaded(record);
       }
-      notifyAssetsChanged();
       return record;
     } catch (err) {
       if (isTauriRuntime() || (hasHttpOrigin && resolvedUrl)) {
@@ -554,5 +568,4 @@ export async function uninstallAsset(record: AssetRecord): Promise<void> {
     saveBrowserInstalledAssets(next);
   }
   notifyAssetsChanged();
-  void listInstalledAssets();
 }

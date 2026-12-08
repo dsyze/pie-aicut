@@ -186,10 +186,11 @@ export function RecorderDock({
 
   useEffect(() => {
     if (!open) return;
+    let disposed = false;
     let unlistenStatus: (() => void) | null = null;
     let unlistenReady: (() => void) | null = null;
     void listenRecorderStatus((payload) => {
-      if (payload.pluginId !== "pie-recorder") return;
+      if (disposed || payload.pluginId !== "pie-recorder") return;
       const s = payload.status;
       if (s.state === "recording" || s.state === "paused" || s.state === "idle") {
         setRecState(s.state);
@@ -199,17 +200,20 @@ export function RecorderDock({
       if (typeof s.sysPeakDb === "number") setSysPeakDb(s.sysPeakDb);
       if (typeof s.eventCount === "number") setEventCount(s.eventCount);
     }).then((fn) => {
-      unlistenStatus = fn;
+      if (disposed) fn();
+      else unlistenStatus = fn;
     });
     void listenRecordingReady((payload) => {
-      if (payload.pluginId !== "pie-recorder") return;
+      if (disposed || payload.pluginId !== "pie-recorder") return;
       const bp = payload.bundle?.bundlePath || payload.bundle?.bundleDir;
       if (bp) setReadyBundlePath(bp);
       setRecState("idle");
     }).then((fn) => {
-      unlistenReady = fn;
+      if (disposed) fn();
+      else unlistenReady = fn;
     });
     return () => {
+      disposed = true;
       unlistenStatus?.();
       unlistenReady?.();
     };

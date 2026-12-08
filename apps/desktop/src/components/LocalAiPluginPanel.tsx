@@ -104,9 +104,12 @@ export function useLocalAiPluginState(
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
-  const llamaTask = useDownloadByKey(localAiRuntimeDownloadKey("llama-cpp"));
-  const whisperTask = useDownloadByKey(localAiRuntimeDownloadKey("whisper-cpp"));
-  const sherpaTask = useDownloadByKey(localAiRuntimeDownloadKey("sherpa-onnx"));
+  const llamaKey = localAiRuntimeDownloadKey("llama-cpp");
+  const whisperKey = localAiRuntimeDownloadKey("whisper-cpp");
+  const sherpaKey = localAiRuntimeDownloadKey("sherpa-onnx");
+  const llamaTask = tasks.find((t) => t.key === llamaKey) ?? null;
+  const whisperTask = tasks.find((t) => t.key === whisperKey) ?? null;
+  const sherpaTask = tasks.find((t) => t.key === sherpaKey) ?? null;
 
   const refreshStatus = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -134,24 +137,29 @@ export function useLocalAiPluginState(
 
   const onEnvChangedRef = useRef(onEnvironmentChanged);
   onEnvChangedRef.current = onEnvironmentChanged;
-  const handledCompletedTasksRef = useRef<Set<string>>(new Set());
+  const handledCompletedTasksRef = useRef<Set<string> | null>(null);
+  if (handledCompletedTasksRef.current === null) {
+    // Seed with tasks already completed before mount so re-opening the Plugins tab never fires duplicate IPC probes
+    handledCompletedTasksRef.current = new Set(
+      [llamaTask, whisperTask, sherpaTask]
+        .filter((task): task is NonNullable<typeof task> => Boolean(task && task.status === "completed"))
+        .map((task) => `${task.id}:${task.updatedAtMs ?? ""}`),
+    );
+  }
+
+  const llamaDoneSig = llamaTask?.status === "completed" ? `${llamaTask.id}:${llamaTask.updatedAtMs ?? ""}` : "";
+  const whisperDoneSig = whisperTask?.status === "completed" ? `${whisperTask.id}:${whisperTask.updatedAtMs ?? ""}` : "";
+  const sherpaDoneSig = sherpaTask?.status === "completed" ? `${sherpaTask.id}:${sherpaTask.updatedAtMs ?? ""}` : "";
 
   useEffect(() => {
-    const completedIds = [llamaTask, whisperTask, sherpaTask]
-      .filter((task): task is NonNullable<typeof task> => Boolean(task && task.status === "completed"))
-      .map((task) => `${task.id}:${task.updatedAtMs ?? ""}`);
-    const hasNewCompletion = completedIds.some((sig) => !handledCompletedTasksRef.current.has(sig));
+    const handled = handledCompletedTasksRef.current!;
+    const sigs = [llamaDoneSig, whisperDoneSig, sherpaDoneSig].filter(Boolean);
+    const hasNewCompletion = sigs.some((sig) => !handled.has(sig));
     if (hasNewCompletion) {
-      for (const sig of completedIds) handledCompletedTasksRef.current.add(sig);
+      for (const sig of sigs) handled.add(sig);
       void refreshStatus();
-      onEnvChangedRef.current?.();
     }
-  }, [
-    llamaTask,
-    refreshStatus,
-    sherpaTask,
-    whisperTask,
-  ]);
+  }, [llamaDoneSig, refreshStatus, sherpaDoneSig, whisperDoneSig]);
 
   const runMutation = useCallback(
     async (key: string, fn: () => Promise<LocalAiStatusDto>, notifyEnv = false) => {
@@ -283,7 +291,8 @@ function LocalModelPresetRow({
 
   const onDownloadedRef = useRef(onDownloaded);
   onDownloadedRef.current = onDownloaded;
-  const handledCompletedIdRef = useRef<string | null>(null);
+  const initialDoneSig = task?.status === "completed" ? `${task.id}:${task.updatedAtMs ?? ""}` : null;
+  const handledCompletedIdRef = useRef<string | null>(initialDoneSig);
 
   useEffect(() => {
     if (task?.status === "completed") {
