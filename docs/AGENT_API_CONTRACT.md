@@ -15,7 +15,7 @@
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
-- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 23 个工具）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 25 个工具）
 - **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
@@ -31,7 +31,7 @@
 
 ---
 
-## 3. 接口总览（23 项 MCP 工具 ↔ REST 路由）
+## 3. 接口总览（25 项 MCP 工具 ↔ REST 路由）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
@@ -59,10 +59,12 @@
 | `media_detect_silences` | `GET/POST /api/media/silences?path=` | `path`、`thresholdDb`（默认 `-38`）、`minSilenceSec`（默认 `0.45`）、`keepPaddingSec`（默认 `0.10`） | **长口播气口/静音快扫**：支持直接对 30 分钟+ MP4/MOV/音频 1–2 秒扫描，返回 `{ durationSec, silences, speechSegments, keptSpeechSec, trimRatio }` |
 | `media_transcribe` | `GET/POST /api/media/transcribe?path=` | `path`、`subtitlePath`（可选外挂 `.srt/.vtt/.json`）、`language`、`model`（默认 `"base"`）、`forceTranscribe` | **带时间戳文字稿引擎（带磁盘缓存）**：优先秒读同目录 `.srt/.vtt/.whisper.json`，无外挂则自动调用本机 `faster-whisper` / `whisper`，返回 `{ engine, cached, language, segmentCount, segments, compactScript }`，用于 1 轮读完 30 分钟废片去 NG |
 | `media_ensure_proxy` | `GET/POST /api/media/proxy?path=` | `path`（长原始相机 MP4/MOV） | **短 GOP 代理转码（720p H.264+AAC, `-g 15`, 带缓存）**：返回 `{ sourcePath, proxyPath, cached }`，填入 `videoClips[].proxyFile` 让预览/跳剪拖动丝滑不卡顿，最终导出与音频混音仍严格使用原片 `file` |
+| `project_export_video` | `POST /api/export/video` | `outputPath`（可选 `.mp4`，默认落盘至工程目录 `exports/` 或系统视频目录）、`aspect`、`width`（320–3840，默认 1920/1080）、`height`、`fps`（10–60）、`startSec`/`endSec`（默认全片）、`withAudio`（默认 `true`）、`alsoExportNoBgm`、`encoder`、`wait`（默认 `false` 异步返回） | **全片/区间成片导出（硬件加速二进制流式编码 + 两遍 EBU R128 响度混音）**：含旁白、BGM 自动闪避、DSP 音效与实拍原声，默认异步返回 `{ jobId, status: "running", outputPath, encoder, totalFrames }` 避免长片超时 |
+| `export_status` | `GET/POST /api/export/status?jobId=`<br>`POST /api/export/cancel` | `jobId`（可选，省略查最新任务）、`cancel`（设为 `true` 取消导出） | **成片导出进度查询与取消**：返回 `{ jobId, status: "running"\|"muxing"\|"done"\|"failed"\|"cancelled", renderedFrames, totalFrames, percent, elapsedSec, etaSec, outputPath, outNoBgmPath, bytes, integratedLufs, truePeakDb, error }` |
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 23 个工具的 JSON Schema
+- `tools/list` → 返回以上全部 25 个工具的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---

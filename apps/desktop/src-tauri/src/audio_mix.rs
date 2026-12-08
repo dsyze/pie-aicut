@@ -9,6 +9,8 @@ pub struct VoiceClipSpec {
     pub file: String,
     pub start_sec: f64,
     pub duration_sec: f64,
+    #[serde(default)]
+    pub source_offset_sec: f64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -23,6 +25,8 @@ pub struct BgmSpec {
     pub open_gain: f64,
     #[serde(default = "default_fade_sec")]
     pub fade_sec: f64,
+    #[serde(default)]
+    pub source_offset_sec: f64,
 }
 
 fn default_true() -> bool {
@@ -94,6 +98,8 @@ pub struct AudioMixConfig {
     pub video_audio_clips: Vec<VideoAudioClipSpec>,
     pub target_lufs: Option<f64>,
     pub true_peak_db: Option<f64>,
+    #[serde(default)]
+    pub delete_source_video: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +109,7 @@ pub struct AudioMixResult {
     pub out_no_bgm_path: Option<String>,
     pub integrated_lufs: f64,
     pub true_peak_db: f64,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,8 +183,13 @@ pub fn build_mix_filter_complex(
         for (idx, clip) in voice_clips.iter().enumerate() {
             let in_idx = audio_input_offset + idx;
             let delay_ms = (clip.start_sec.max(0.0) * 1000.0).round() as u64;
+            let trim_part = if clip.duration_sec > 0.01 {
+                format!(",atrim=duration={:.3},asetpts=PTS-STARTPTS", clip.duration_sec)
+            } else {
+                String::new()
+            };
             lines.push(format!(
-                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[v{idx}]"
+                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo{trim_part},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[v{idx}]"
             ));
         }
         if voice_clips.len() == 1 {
@@ -204,6 +216,7 @@ pub fn build_mix_filter_complex(
                     file: vc.file.clone(),
                     start_sec: vc.start_sec,
                     duration_sec: vc.duration_sec,
+                    source_offset_sec: 0.0,
                 });
             }
         }
@@ -384,6 +397,10 @@ fn push_audio_inputs(
     video_audio_clips: &[VideoAudioClipSpec],
 ) {
     for clip in voice_clips {
+        if clip.source_offset_sec > 0.001 {
+            args.push("-ss".to_string());
+            args.push(format!("{:.3}", clip.source_offset_sec));
+        }
         args.push("-i".to_string());
         args.push(clip.file.clone());
     }
@@ -391,6 +408,10 @@ fn push_audio_inputs(
         if bgm_spec.loop_bgm {
             args.push("-stream_loop".to_string());
             args.push("-1".to_string());
+        }
+        if bgm_spec.source_offset_sec > 0.001 {
+            args.push("-ss".to_string());
+            args.push(format!("{:.3}", bgm_spec.source_offset_sec));
         }
         args.push("-i".to_string());
         args.push(bgm_spec.file.clone());
@@ -575,6 +596,34 @@ fn mix_audio_and_mux_sync(mut config: AudioMixConfig) -> Result<AudioMixResult, 
     let target_lufs = config.target_lufs.unwrap_or(-14.0);
     let true_peak_db = config.true_peak_db.unwrap_or(-1.5);
 
+    let audible_voice_clips: Vec<VoiceClipSpec> = config
+        .voice_clips
+        .iter()
+        .filter(|vc| {
+            !vc.file.trim().is_empty()
+                && vc.duration_sec > 0.0
+                && std::path::Path::new(&vc.file).is_file()
+        })
+        .cloned()
+        .collect();
+
+    let audible_bgm: Option<BgmSpec> = config
+        .bgm
+        .as_ref()
+        .filter(|b| !b.file.trim().is_empty() && std::path::Path::new(&b.file).is_file())
+        .cloned();
+
+    let audible_sfx_clips: Vec<SfxClipSpec> = config
+        .sfx_clips
+        .iter()
+        .filter(|s| {
+            !s.file.trim().is_empty()
+                && s.gain > 0.0001
+                && std::path::Path::new(&s.file).is_file()
+        })
+        .cloned()
+        .collect();
+
     let audible_video_clips: Vec<VideoAudioClipSpec> = config
         .video_audio_clips
         .iter()
@@ -588,13 +637,43 @@ fn mix_audio_and_mux_sync(mut config: AudioMixConfig) -> Result<AudioMixResult, 
         .cloned()
         .collect();
 
+    if audible_voice_clips.is_empty()
+        && audible_bgm.is_none()
+        && audible_sfx_clips.is_empty()
+        && audible_video_clips.is_empty()
+    {
+        if config.video_path != config.out_path {
+            if let Some(parent) = std::path::Path::new(&config.out_path).parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if config.delete_source_video {
+                if fs::rename(&config.video_path, &config.out_path).is_err() {
+                    fs::copy(&config.video_path, &config.out_path)
+                        .map_err(|e| format!("Failed to finalize silent video: {e}"))?;
+                    let _ = fs::remove_file(&config.video_path);
+                }
+            } else {
+                fs::copy(&config.video_path, &config.out_path)
+                    .map_err(|e| format!("Failed to copy silent video: {e}"))?;
+            }
+        }
+        let bytes = fs::metadata(&config.out_path).map(|m| m.len()).unwrap_or(0);
+        return Ok(AudioMixResult {
+            out_path: config.out_path,
+            out_no_bgm_path: None,
+            integrated_lufs: target_lufs,
+            true_peak_db,
+            bytes,
+        });
+    }
+
     let (integrated_lufs, true_peak_db_out) = run_two_pass_mix(
         &config.video_path,
         &config.out_path,
         config.total_duration_sec,
-        &config.voice_clips,
-        config.bgm.as_ref(),
-        &config.sfx_clips,
+        &audible_voice_clips,
+        audible_bgm.as_ref(),
+        &audible_sfx_clips,
         &audible_video_clips,
         target_lufs,
         true_peak_db,
@@ -605,9 +684,9 @@ fn mix_audio_and_mux_sync(mut config: AudioMixConfig) -> Result<AudioMixResult, 
             &config.video_path,
             no_bgm_path,
             config.total_duration_sec,
-            &config.voice_clips,
+            &audible_voice_clips,
             None,
-            &config.sfx_clips,
+            &audible_sfx_clips,
             &audible_video_clips,
             target_lufs,
             true_peak_db,
@@ -617,11 +696,18 @@ fn mix_audio_and_mux_sync(mut config: AudioMixConfig) -> Result<AudioMixResult, 
         None
     };
 
+    if config.delete_source_video && config.video_path != config.out_path {
+        let _ = fs::remove_file(&config.video_path);
+    }
+
+    let bytes = fs::metadata(&config.out_path).map(|m| m.len()).unwrap_or(0);
+
     Ok(AudioMixResult {
         out_path: config.out_path,
         out_no_bgm_path,
         integrated_lufs,
         true_peak_db: true_peak_db_out,
+        bytes,
     })
 }
 
@@ -636,11 +722,13 @@ mod tests {
                 file: "S01.mp3".into(),
                 start_sec: 0.5,
                 duration_sec: 4.0,
+                source_offset_sec: 0.0,
             },
             VoiceClipSpec {
                 file: "S02.mp3".into(),
                 start_sec: 6.0,
                 duration_sec: 3.5,
+                source_offset_sec: 0.0,
             },
         ];
         let expr = build_bgm_ducking_expr(&clips, 0.18, 0.55, 0.35);
@@ -656,11 +744,13 @@ mod tests {
                 file: "S01.mp3".into(),
                 start_sec: 0.0,
                 duration_sec: 5.0,
+                source_offset_sec: 0.0,
             },
             VoiceClipSpec {
                 file: "S02.mp3".into(),
                 start_sec: 5.25,
                 duration_sec: 4.0,
+                source_offset_sec: 0.0,
             },
         ];
         let bgm = BgmSpec {
@@ -669,6 +759,7 @@ mod tests {
             duck_gain: 0.18,
             open_gain: 0.55,
             fade_sec: 0.35,
+            source_offset_sec: 0.0,
         };
         let graph = build_mix_filter_complex(
             &clips,

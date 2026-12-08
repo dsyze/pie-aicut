@@ -187,6 +187,7 @@ pub fn run() {
             export::export_start,
             export::export_finish,
             export::export_cancel,
+            export::export_default_output_path,
             audio_mix::mix_audio_and_mux,
             audio_qc::analyze_audio_qc,
             audio_qc::detect_audio_silences,

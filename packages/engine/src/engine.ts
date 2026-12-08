@@ -203,6 +203,8 @@ export class MapPieEngine {
   private width = 1280;
   private height = 720;
   private dpr = 1;
+  private exportSizeLock = false;
+  private pendingExternalSize: [number, number] | null = null;
   private backend: "webgpu" | "webgl2" = "webgpu";
 
   private currentTimeSec = 0;
@@ -245,7 +247,7 @@ export class MapPieEngine {
     this.overlayCtx = octx;
 
     this.compositeCanvas = document.createElement("canvas");
-    const cctx = this.compositeCanvas.getContext("2d");
+    const cctx = this.compositeCanvas.getContext("2d", { willReadFrequently: true });
     if (!cctx) throw new Error("Composite 2D context unavailable");
     this.compositeCtx = cctx;
 
@@ -279,7 +281,7 @@ export class MapPieEngine {
     this.resize(width, height);
   }
 
-  resize(width: number, height: number): void {
+  private applyResizeInternal(width: number, height: number): void {
     this.width = Math.max(64, Math.round(width));
     this.height = Math.max(64, Math.round(height));
     if (this.renderer) {
@@ -292,6 +294,14 @@ export class MapPieEngine {
     this.compositeCanvas.height = this.height;
     this.perspCam.aspect = this.width / this.height;
     this.perspCam.updateProjectionMatrix();
+  }
+
+  resize(width: number, height: number): void {
+    if (this.exportSizeLock) {
+      this.pendingExternalSize = [width, height];
+      return;
+    }
+    this.applyResizeInternal(width, height);
   }
 
   async loadProject(
@@ -1230,6 +1240,7 @@ export class MapPieEngine {
     const prevAspect = this.activeAspect;
     const prevW = this.width;
     const prevH = this.height;
+    const prevDpr = this.dpr;
     const prevManual = this.manualOverride;
     const prevHints = this.editorHints;
     const prevSafe = this.showSafeZone;
@@ -1293,12 +1304,16 @@ export class MapPieEngine {
       const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
       return { base64, width: tw, height: th, collisionCount };
     } finally {
+      this.exportSizeLock = false;
+      this.dpr = prevDpr;
       this.manualOverride = prevManual;
       this.editorHints = prevHints;
       this.showSafeZone = prevSafe;
       this.showCollisions = prevCols;
       this.activeAspect = prevAspect;
-      this.resize(prevW, prevH);
+      const restore = this.pendingExternalSize ?? [prevW, prevH];
+      this.pendingExternalSize = null;
+      this.applyResizeInternal(restore[0], restore[1]);
       this.renderAt(prevTime);
     }
   }
@@ -1356,6 +1371,7 @@ export class MapPieEngine {
     const prevAspect = this.activeAspect;
     const prevW = this.width;
     const prevH = this.height;
+    const prevDpr = this.dpr;
     const prevManual = this.manualOverride;
     const prevHints = this.editorHints;
     const prevSafe = this.showSafeZone;
@@ -1401,12 +1417,16 @@ export class MapPieEngine {
       const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
       return { base64, width: stripW, height: stripH, timestamps };
     } finally {
+      this.exportSizeLock = false;
+      this.dpr = prevDpr;
       this.manualOverride = prevManual;
       this.editorHints = prevHints;
       this.showSafeZone = prevSafe;
       this.showCollisions = prevCols;
       this.activeAspect = prevAspect;
-      this.resize(prevW, prevH);
+      const restore = this.pendingExternalSize ?? [prevW, prevH];
+      this.pendingExternalSize = null;
+      this.applyResizeInternal(restore[0], restore[1]);
       this.renderAt(prevTime);
     }
   }
@@ -1447,6 +1467,7 @@ export class MapPieEngine {
     const prevAspect = this.activeAspect;
     const prevW = this.width;
     const prevH = this.height;
+    const prevDpr = this.dpr;
     const prevManual = this.manualOverride;
     const prevHints = this.editorHints;
     const prevSafe = this.showSafeZone;
@@ -1493,12 +1514,16 @@ export class MapPieEngine {
       const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
       return { base64, width: stripW, height: stripH, timestamps };
     } finally {
+      this.exportSizeLock = false;
+      this.dpr = prevDpr;
       this.manualOverride = prevManual;
       this.editorHints = prevHints;
       this.showSafeZone = prevSafe;
       this.showCollisions = prevCols;
       this.activeAspect = prevAspect;
-      this.resize(prevW, prevH);
+      const restore = this.pendingExternalSize ?? [prevW, prevH];
+      this.pendingExternalSize = null;
+      this.applyResizeInternal(restore[0], restore[1]);
       this.renderAt(prevTime);
     }
   }
@@ -1517,6 +1542,7 @@ export class MapPieEngine {
     const prevAspect = this.activeAspect;
     const prevW = this.width;
     const prevH = this.height;
+    const prevDpr = this.dpr;
     const prevManual = this.manualOverride;
     const prevHints = this.editorHints;
     const prevSafe = this.showSafeZone;
@@ -1648,6 +1674,7 @@ export class MapPieEngine {
     const prevAspect = this.activeAspect;
     const prevW = this.width;
     const prevH = this.height;
+    const prevDpr = this.dpr;
     const prevManual = this.manualOverride;
     const prevHints = this.editorHints;
     const prevSafe = this.showSafeZone;
@@ -1690,12 +1717,16 @@ export class MapPieEngine {
         framesRgba,
       };
     } finally {
+      this.exportSizeLock = false;
+      this.dpr = prevDpr;
       this.manualOverride = prevManual;
       this.editorHints = prevHints;
       this.showSafeZone = prevSafe;
       this.showCollisions = prevCols;
       this.activeAspect = prevAspect;
-      this.resize(prevW, prevH);
+      const restore = this.pendingExternalSize ?? [prevW, prevH];
+      this.pendingExternalSize = null;
+      this.applyResizeInternal(restore[0], restore[1]);
       this.renderAt(prevTime);
     }
   }
@@ -1722,6 +1753,7 @@ export class MapPieEngine {
     const prevAspect = this.activeAspect;
     const prevW = this.width;
     const prevH = this.height;
+    const prevDpr = this.dpr;
     const prevManual = this.manualOverride;
     const prevHints = this.editorHints;
     const prevSafe = this.showSafeZone;
@@ -1765,12 +1797,140 @@ export class MapPieEngine {
         framesRgba,
       };
     } finally {
+      this.exportSizeLock = false;
+      this.dpr = prevDpr;
       this.manualOverride = prevManual;
       this.editorHints = prevHints;
       this.showSafeZone = prevSafe;
       this.showCollisions = prevCols;
       this.activeAspect = prevAspect;
-      this.resize(prevW, prevH);
+      const restore = this.pendingExternalSize ?? [prevW, prevH];
+      this.pendingExternalSize = null;
+      this.applyResizeInternal(restore[0], restore[1]);
+      this.renderAt(prevTime);
+    }
+  }
+
+  /**
+   * Stream-render frames one at a time in constant memory (1 RGBA buffer) and invoke `onFrame`
+   * immediately for each rendered frame. Suitable for both fast `render_preview_clip` (up to 15s)
+   * and full-length 1080p/4K video exports (20,000+ frames) with zero V8 string/memory buildup.
+   */
+  async streamRenderFramesAsync(
+    startSec: number,
+    endSec: number,
+    opts: {
+      fps: number;
+      width: number;
+      height: number;
+      aspect?: "16:9" | "9:16";
+      shouldCancel?: () => boolean;
+      onFrame: (
+        rgba: Uint8Array,
+        frameIndex: number,
+        totalFrames: number,
+        timeSec: number,
+      ) => Promise<void>;
+    },
+  ): Promise<{
+    width: number;
+    height: number;
+    fps: number;
+    startSec: number;
+    endSec: number;
+    durationSec: number;
+    framesRendered: number;
+    cancelled: boolean;
+  }> {
+    const fps = Math.max(5, Math.min(60, Math.round(opts.fps || 30)));
+    const aspect = opts.aspect ?? this.activeAspect;
+    const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
+    const tw = makeEven(Math.max(320, Math.min(3840, Math.round(opts.width))));
+    const th = makeEven(Math.max(180, Math.min(3840, Math.round(opts.height))));
+
+    const totalProjDur = this.timeline?.totalDurationSec ?? 10;
+    const s0 = Math.max(0, Math.min(totalProjDur, startSec));
+    const s1 = Math.max(s0 + 1 / fps, Math.min(totalProjDur, endSec));
+    const durationSec = Number((s1 - s0).toFixed(3));
+    const totalFrames = Math.max(1, Math.round(durationSec * fps));
+
+    const prevTime = this.currentTimeSec;
+    const prevAspect = this.activeAspect;
+    const prevW = this.width;
+    const prevH = this.height;
+    const prevDpr = this.dpr;
+    const prevManual = this.manualOverride;
+    const prevHints = this.editorHints;
+    const prevSafe = this.showSafeZone;
+    const prevCols = this.showCollisions;
+
+    const hasAnyVideoClips = Boolean(
+      this.project?.scenes.some((sc) => (sc.videoClips?.length ?? 0) > 0),
+    );
+
+    let framesRendered = 0;
+    let cancelled = false;
+
+    try {
+      this.exportSizeLock = true;
+      this.pendingExternalSize = null;
+      this.dpr = 1;
+      this.manualOverride = null;
+      this.editorHints = {};
+      this.showSafeZone = false;
+      this.showCollisions = false;
+      this.activeAspect = aspect;
+      this.applyResizeInternal(tw, th);
+
+      for (let i = 0; i < totalFrames; i++) {
+        if (opts.shouldCancel?.()) {
+          cancelled = true;
+          break;
+        }
+        const t = Math.min(s1, s0 + i / fps);
+        if (hasAnyVideoClips) {
+          await this.prepareVideosForTime(t);
+        }
+        this.renderAt(t);
+        this.compositeCtx.clearRect(0, 0, tw, th);
+        if (this.renderer) {
+          this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
+        }
+        if (this.overlayVisible) {
+          this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, tw, th);
+        }
+        const img = this.compositeCtx.getImageData(0, 0, tw, th);
+        const rgba = new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength);
+        await opts.onFrame(rgba, i, totalFrames, t);
+        framesRendered = i + 1;
+
+        // Periodically yield to the event loop so UI updates and `export_status` bridge queries stay instant
+        if ((i & 7) === 7) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      }
+
+      return {
+        width: tw,
+        height: th,
+        fps,
+        startSec: Number(s0.toFixed(3)),
+        endSec: Number(s1.toFixed(3)),
+        durationSec,
+        framesRendered,
+        cancelled,
+      };
+    } finally {
+      this.exportSizeLock = false;
+      this.dpr = prevDpr;
+      this.manualOverride = prevManual;
+      this.editorHints = prevHints;
+      this.showSafeZone = prevSafe;
+      this.showCollisions = prevCols;
+      this.activeAspect = prevAspect;
+      const restore = this.pendingExternalSize ?? [prevW, prevH];
+      this.pendingExternalSize = null;
+      this.applyResizeInternal(restore[0], restore[1]);
       this.renderAt(prevTime);
     }
   }

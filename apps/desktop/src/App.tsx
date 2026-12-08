@@ -150,10 +150,13 @@ import {
   type SelectionState,
 } from "./editor/types";
 import {
+  cancelExportSession,
   detectAudioSilences,
   detectHostPlatform,
   ensureVideoProxy,
+  finishExportSession,
   getBridgeInfo,
+  getDefaultExportOutputPath,
   getFileMtime,
   getHubRuntimeInfo,
   inspectAudioTracksQc,
@@ -165,18 +168,27 @@ import {
   isTauriRuntime,
   listenBridgeRequests,
   loadXinhaiFromHost,
+  mixAudioAndMux,
+  postExportFrame,
   probeAsr,
   probeFfmpeg,
   readTextFile,
   resolveWorkspaceReviewPaths,
   respondToBridgeRequest,
+  signalExportFinish,
+  startExportSession,
   transcribeMedia,
   writeTextFile,
   type AsrCapabilities,
+  type AudioMixConfig,
   type AudioSliceTrackDto,
+  type BgmSpec,
   type BridgeInfo,
   type FfmpegCapabilities,
   type HubRuntimeInfoDto,
+  type SfxClipSpec,
+  type VideoAudioClipSpec,
+  type VoiceClipSpec,
   type WorkspaceSyncPaths,
 } from "./tauri-bridge";
 
@@ -355,6 +367,171 @@ async function resolveProjectAudioTracksWithSfx(
   return tracks;
 }
 
+interface ExportJobRecord {
+  jobId: string;
+  status: "running" | "muxing" | "done" | "failed" | "cancelled";
+  stage: string;
+  projectId: string;
+  projectTitle: string;
+  outputPath: string;
+  outNoBgmPath: string | null;
+  width: number;
+  height: number;
+  fps: number;
+  aspect: "16:9" | "9:16";
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  totalFrames: number;
+  renderedFrames: number;
+  percent: number;
+  startedAtMs: number;
+  elapsedSec: number;
+  etaSec: number | null;
+  encoder: string;
+  bytes: number | null;
+  integratedLufs: number | null;
+  truePeakDb: number | null;
+  error: string | null;
+}
+
+async function buildExportAudioMixConfig(
+  project: MappieProject,
+  projectFilePath: string | undefined,
+  videoPath: string,
+  outPath: string,
+  rangeStartSec: number,
+  rangeEndSec: number,
+  alsoExportNoBgm: boolean,
+): Promise<AudioMixConfig> {
+  const tl = computeProjectTimeline(project);
+  const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
+  const s0 = Math.max(0, rangeStartSec);
+  const s1 = Math.max(s0 + 0.1, rangeEndSec);
+  const dur = Number((s1 - s0).toFixed(3));
+
+  const voiceClips: VoiceClipSpec[] = [];
+  const videoAudioClips: VideoAudioClipSpec[] = [];
+
+  for (const ts of tl.scenes) {
+    if (ts.scene.voice.file && ts.scene.voice.durationSec > 0) {
+      const cStart = ts.voiceStartSec;
+      const cEnd = cStart + ts.scene.voice.durationSec;
+      if (cEnd > s0 && cStart < s1) {
+        const oStart = Math.max(cStart, s0);
+        const oEnd = Math.min(cEnd, s1);
+        voiceClips.push({
+          file: resolveFile(ts.scene.voice.file),
+          startSec: Number((oStart - s0).toFixed(3)),
+          durationSec: Number((oEnd - oStart).toFixed(3)),
+          sourceOffsetSec: Number((oStart - cStart).toFixed(3)),
+        });
+      }
+    }
+    for (const vc of ts.scene.videoClips ?? []) {
+      if (vc.muted || (vc.volume ?? 1) <= 0.001) continue;
+      const tFrom = resolveTimeAnchor(
+        vc.from,
+        ts.durationSec,
+        ts.scene.voice.captions,
+        ts.scene.leadSec,
+      ).sec;
+      const tTo = resolveTimeAnchor(
+        vc.to,
+        ts.durationSec,
+        ts.scene.voice.captions,
+        ts.scene.leadSec,
+      ).sec;
+      const cStart = ts.startSec + tFrom;
+      const cEnd = cStart + Math.max(0.05, tTo - tFrom);
+      if (cEnd <= s0 || cStart >= s1) continue;
+      const oStart = Math.max(cStart, s0);
+      const oEnd = Math.min(cEnd, s1);
+      const rate = vc.playbackRate ?? 1;
+      const resolvedVideo = resolveFile(vc.file);
+      if (!resolvedVideo) continue;
+      videoAudioClips.push({
+        file: resolvedVideo,
+        startSec: Number((oStart - s0).toFixed(3)),
+        durationSec: Number((oEnd - oStart).toFixed(3)),
+        sourceOffsetSec: Number(((vc.trimInSec ?? 0) + (oStart - cStart) * rate).toFixed(3)),
+        playbackRate: rate,
+        gain: vc.volume ?? 1,
+        audioFadeSec: vc.audioFadeSec,
+      });
+    }
+  }
+
+  const sfxClips: SfxClipSpec[] = [];
+  const cues = collectProjectSfxCues(project);
+  for (const cue of cues) {
+    if (cue.timeSec < s0 - 0.01 || cue.timeSec >= s1) continue;
+    let file = "";
+    if (cue.builtin) {
+      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}`;
+      let wavPath = materializedSfxWavCache.get(cacheKey);
+      if (!wavPath) {
+        const pcm = synthesizeSfxPcm(cue.sfx, {
+          sampleRate: 48000,
+          pitch: cue.pitch,
+          durationSec: cue.durationSec,
+        });
+        if (pcm) {
+          try {
+            const b64 = encodePcmToWavBase64(pcm);
+            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}`, "wav", b64);
+            wavPath = written.filePath;
+            materializedSfxWavCache.set(cacheKey, wavPath);
+          } catch {
+            // Skip if scratch disk write is unavailable
+          }
+        }
+      }
+      file = wavPath ?? "";
+    } else {
+      file = resolveFile(cue.sfx);
+    }
+    if (file) {
+      sfxClips.push({
+        file,
+        startSec: Number(Math.max(0, cue.timeSec - s0).toFixed(3)),
+        gain: cue.volume,
+      });
+    }
+  }
+
+  let bgm: BgmSpec | undefined;
+  if (project.audio?.bgm?.file) {
+    bgm = {
+      file: resolveFile(project.audio.bgm.file),
+      loopBgm: project.audio.bgm.loop ?? true,
+      duckGain: project.audio.bgm.duckGain ?? 0.18,
+      openGain: project.audio.bgm.openGain ?? 0.55,
+      fadeSec: project.audio.bgm.fadeSec ?? 0.35,
+      sourceOffsetSec: Number(s0.toFixed(3)),
+    };
+  }
+
+  const outNoBgmPath =
+    alsoExportNoBgm && bgm
+      ? outPath.replace(/\.mp4$/i, "-nobgm.mp4")
+      : undefined;
+
+  return {
+    videoPath,
+    outPath,
+    outNoBgmPath,
+    totalDurationSec: dur,
+    voiceClips,
+    bgm,
+    sfxClips,
+    videoAudioClips,
+    targetLufs: project.audio?.targetLufs ?? -14.0,
+    truePeakDb: project.audio?.truePeakDb ?? -1.5,
+    deleteSourceVideo: true,
+  };
+}
+
 function loadReviewDocFromStorage(project: MappieProject): ReviewNotesDocument {
   try {
     const raw = localStorage.getItem(`${REVIEW_STORAGE_PREFIX}${project.meta.id}`);
@@ -476,6 +653,15 @@ export default function App() {
   renderBackendRef.current = renderBackend;
   const [agentToast, setAgentToast] = useState<string | null>(null);
   const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
+  const exportJobsRef = useRef<Map<string, ExportJobRecord>>(new Map());
+  const latestExportJobIdRef = useRef<string | null>(null);
+  const activeExportRef = useRef<{
+    jobId: string;
+    cancelRequested: boolean;
+    promise: Promise<ExportJobRecord>;
+  } | null>(null);
+  const renderQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const [activeExportBanner, setActiveExportBanner] = useState<ExportJobRecord | null>(null);
 
   // DeskFamiliar Hub (updates, notices & optional zero-PII telemetry)
   const [hubRuntime, setHubRuntime] = useState<HubRuntimeInfoDto>(() => ({
@@ -1641,40 +1827,346 @@ export default function App() {
           if (!engineRef.current) {
             throw new Error("WebGPU engine not initialized");
           }
-          const captured = await engineRef.current.capturePreviewFramesAsync(startSec, endSec, {
-            fps,
-            width,
-            aspect,
-          });
-          let audioWavPath: string | undefined;
-          let hasSourceAudio = false;
-          if (withAudio !== false) {
-            const tracks = await resolveProjectAudioTracksWithSfx(
-              historyRef.current.present,
-              syncPathsRef.current?.projectPath,
+          if (activeExportRef.current) {
+            const curJob = exportJobsRef.current.get(activeExportRef.current.jobId);
+            throw new Error(
+              `当前正在导出成片 (${activeExportRef.current.jobId}, ${curJob?.percent ?? 0}%)，请等待完成或取消后再渲染预览短片`,
             );
-            const audioSlice = await inspectRenderAudioClip(
-              tracks,
-              captured.startSec,
-              captured.endSec,
-              24000,
-            );
-            audioWavPath = audioSlice.filePath;
-            hasSourceAudio = audioSlice.hasSourceAudio;
           }
-          const clip = await inspectEncodePreviewClip(
-            captured.width,
-            captured.height,
-            captured.fps,
-            captured.framesRgba,
-            audioWavPath,
-          );
-          return {
-            ...clip,
-            startSec: captured.startSec,
-            endSec: captured.endSec,
-            hasSourceAudio,
+
+          // Serialize concurrent `render_preview_clip` calls so they never collide on WebGPU/FFmpeg
+          const runJob = async () => {
+            const engine = engineRef.current;
+            if (!engine) throw new Error("WebGPU engine not initialized");
+            const curProj = historyRef.current.present;
+            const tl = computeProjectTimeline(curProj);
+            const safeFps = Math.max(5, Math.min(30, Math.round(fps ?? 15)));
+            const targetAspect = aspect ?? aspectRef.current;
+            const rawW = Math.max(320, Math.min(1280, Math.round(width ?? 960)));
+            const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
+            const tw = makeEven(targetAspect === "9:16" ? Math.round((rawW * 9) / 16) : rawW);
+            const th = makeEven(targetAspect === "9:16" ? rawW : Math.round((rawW * 9) / 16));
+            const s0 = Math.max(0, Math.min(tl.totalDurationSec, startSec));
+            const s1 = Math.max(s0 + 0.25, Math.min(tl.totalDurationSec, Math.min(s0 + 15, endSec)));
+            const durationSec = Number((s1 - s0).toFixed(3));
+            const totalFrames = Math.max(2, Math.round(durationSec * safeFps));
+
+            let audioWavPath: string | undefined;
+            let hasSourceAudio = false;
+            if (withAudio !== false) {
+              const tracks = await resolveProjectAudioTracksWithSfx(
+                curProj,
+                syncPathsRef.current?.projectPath,
+              );
+              const audioSlice = await inspectRenderAudioClip(tracks, s0, s1, 24000);
+              audioWavPath = audioSlice.filePath;
+              hasSourceAudio = audioSlice.hasSourceAudio;
+            }
+
+            if (isTauriRuntime()) {
+              // Binary streaming RGBA directly into hardware-accelerated FFmpeg stdin (constant 1-frame RAM, zero base64!)
+              const session = await startExportSession({
+                width: tw,
+                height: th,
+                fps: safeFps,
+                totalFrames,
+                outPath: "",
+                audioPath: audioWavPath,
+                fastPreview: true,
+              });
+              try {
+                await engine.streamRenderFramesAsync(s0, s1, {
+                  fps: safeFps,
+                  width: tw,
+                  height: th,
+                  aspect: targetAspect,
+                  onFrame: (rgba) => postExportFrame(session, rgba),
+                });
+                await signalExportFinish(session);
+                const finished = await finishExportSession();
+                return {
+                  filePath: finished.outPath,
+                  mimeType: "video/mp4",
+                  width: tw,
+                  height: th,
+                  fps: safeFps,
+                  frameCount: finished.framesWritten,
+                  durationSec: finished.durationSec,
+                  hasAudio: true,
+                  hasSourceAudio,
+                  bytes: finished.bytes,
+                  startSec: Number(s0.toFixed(3)),
+                  endSec: Number(s1.toFixed(3)),
+                  encoder: session.encoder,
+                };
+              } catch (err) {
+                await cancelExportSession().catch(() => {});
+                throw err;
+              }
+            }
+
+            // Browser dev-preview fallback
+            const captured = await engine.capturePreviewFramesAsync(s0, s1, {
+              fps: safeFps,
+              width: rawW,
+              aspect: targetAspect,
+            });
+            const clip = await inspectEncodePreviewClip(
+              captured.width,
+              captured.height,
+              captured.fps,
+              captured.framesRgba,
+              audioWavPath,
+            );
+            return {
+              ...clip,
+              startSec: captured.startSec,
+              endSec: captured.endSec,
+              hasSourceAudio,
+            };
           };
+
+          const chained = renderQueueRef.current.then(runJob, runJob);
+          renderQueueRef.current = chained.then(
+            () => undefined,
+            () => undefined,
+          );
+          return chained;
+        },
+        exportVideo: async (opts) => {
+          if (!isTauriRuntime()) {
+            throw new Error("成片视频导出需要运行在 Pie AICut 桌面端（依赖本地 FFmpeg 流式管道）");
+          }
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          if (activeExportRef.current) {
+            const curJob = exportJobsRef.current.get(activeExportRef.current.jobId);
+            throw new Error(
+              `已有正在进行的导出任务 (${activeExportRef.current.jobId}, ${curJob?.percent ?? 0}%)，请先通过 export_status 等待完成或取消`,
+            );
+          }
+
+          // Wait for any in-flight short preview clip to finish before taking the export session
+          await renderQueueRef.current.catch(() => {});
+
+          const engine = engineRef.current;
+          if (!engine) throw new Error("WebGPU engine not initialized");
+          const curProj = historyRef.current.present;
+          const projFilePath = syncPathsRef.current?.projectPath;
+          const tl = computeProjectTimeline(curProj);
+          const targetAspect: "16:9" | "9:16" =
+            opts.aspect ?? (curProj.meta.aspect === "9:16" ? "9:16" : aspectRef.current);
+          const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
+          const defaultW = targetAspect === "9:16" ? 1080 : 1920;
+          const tw = makeEven(Math.max(320, Math.min(3840, Math.round(opts.width ?? defaultW))));
+          const defaultH =
+            targetAspect === "9:16" ? Math.round((tw * 16) / 9) : Math.round((tw * 9) / 16);
+          const th = makeEven(Math.max(180, Math.min(3840, Math.round(opts.height ?? defaultH))));
+          const fps = Math.max(10, Math.min(60, Math.round(opts.fps ?? curProj.meta.fps ?? 30)));
+
+          const s0 = Math.max(0, Math.min(tl.totalDurationSec, opts.startSec ?? 0));
+          const s1 = Math.max(
+            s0 + 1 / fps,
+            Math.min(tl.totalDurationSec, opts.endSec ?? tl.totalDurationSec),
+          );
+          const durationSec = Number((s1 - s0).toFixed(3));
+          const totalFrames = Math.max(1, Math.round(durationSec * fps));
+          const withAudio = opts.withAudio !== false;
+
+          let finalOutPath = opts.outputPath
+            ? resolveProjectLocalPath(opts.outputPath, projFilePath)
+            : await getDefaultExportOutputPath(curProj.meta.id, projFilePath);
+          if (!/\.mp4$/i.test(finalOutPath)) {
+            finalOutPath = `${finalOutPath}.mp4`;
+          }
+          const videoStageOutPath = withAudio
+            ? finalOutPath.replace(/\.mp4$/i, ".video-tmp.mp4")
+            : finalOutPath;
+
+          // Pause live playback so animation loop does not compete with export rendering
+          setPlaying(false);
+
+          const session = await startExportSession({
+            width: tw,
+            height: th,
+            fps,
+            totalFrames,
+            outPath: videoStageOutPath,
+            encoder: opts.encoder,
+            fastPreview: false,
+          });
+
+          const jobId = `exp-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+          const startedAtMs = Date.now();
+          const job: ExportJobRecord = {
+            jobId,
+            status: "running",
+            stage: "rendering",
+            projectId: curProj.meta.id,
+            projectTitle: curProj.meta.title,
+            outputPath: finalOutPath,
+            outNoBgmPath: null,
+            width: tw,
+            height: th,
+            fps,
+            aspect: targetAspect,
+            startSec: Number(s0.toFixed(3)),
+            endSec: Number(s1.toFixed(3)),
+            durationSec,
+            totalFrames,
+            renderedFrames: 0,
+            percent: 0,
+            startedAtMs,
+            elapsedSec: 0,
+            etaSec: null,
+            encoder: session.encoder,
+            bytes: null,
+            integratedLufs: null,
+            truePeakDb: null,
+            error: null,
+          };
+
+          exportJobsRef.current.set(jobId, job);
+          latestExportJobIdRef.current = jobId;
+          setActiveExportBanner({ ...job });
+
+          const control = {
+            jobId,
+            cancelRequested: false,
+            promise: Promise.resolve(job),
+          };
+
+          let lastUiPaintMs = 0;
+          const runPipeline = async (): Promise<ExportJobRecord> => {
+            try {
+              const streamRes = await engine.streamRenderFramesAsync(s0, s1, {
+                fps,
+                width: tw,
+                height: th,
+                aspect: targetAspect,
+                shouldCancel: () => control.cancelRequested,
+                onFrame: async (rgba, frameIdx, total) => {
+                  await postExportFrame(session, rgba);
+                  const doneFrames = frameIdx + 1;
+                  const now = Date.now();
+                  const elapsed = Math.max(0.01, (now - startedAtMs) / 1000);
+                  const rate = doneFrames / elapsed;
+                  const remaining = Math.max(0, total - doneFrames);
+                  const renderWeight = withAudio ? 92 : 100;
+                  job.renderedFrames = doneFrames;
+                  job.elapsedSec = Number(elapsed.toFixed(1));
+                  job.percent = Math.min(renderWeight, Math.floor((doneFrames / Math.max(1, total)) * renderWeight));
+                  job.etaSec = rate > 0.1 ? Math.ceil(remaining / rate) : null;
+                  if (now - lastUiPaintMs >= 250 || doneFrames === total) {
+                    lastUiPaintMs = now;
+                    setActiveExportBanner({ ...job });
+                  }
+                },
+              });
+
+              if (streamRes.cancelled || control.cancelRequested) {
+                await cancelExportSession().catch(() => {});
+                job.status = "cancelled";
+                job.stage = "cancelled";
+                job.etaSec = 0;
+                job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
+                setActiveExportBanner({ ...job });
+                setTimeout(() => {
+                  setActiveExportBanner((cur) => (cur?.jobId === jobId ? null : cur));
+                }, 3000);
+                return { ...job };
+              }
+
+              await signalExportFinish(session);
+              const finished = await finishExportSession();
+
+              if (withAudio) {
+                job.status = "muxing";
+                job.stage = "muxing-audio";
+                job.percent = 94;
+                job.etaSec = null;
+                job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
+                setActiveExportBanner({ ...job });
+
+                const mixCfg = await buildExportAudioMixConfig(
+                  curProj,
+                  projFilePath,
+                  finished.outPath,
+                  finalOutPath,
+                  s0,
+                  s1,
+                  Boolean(opts.alsoExportNoBgm),
+                );
+                const mixRes = await mixAudioAndMux(mixCfg);
+                job.outputPath = mixRes.outPath;
+                job.outNoBgmPath = mixRes.outNoBgmPath;
+                job.bytes = mixRes.bytes;
+                job.integratedLufs = Number(mixRes.integratedLufs.toFixed(2));
+                job.truePeakDb = Number(mixRes.truePeakDb.toFixed(2));
+              } else {
+                job.outputPath = finished.outPath;
+                job.bytes = finished.bytes;
+              }
+
+              job.status = "done";
+              job.stage = "done";
+              job.percent = 100;
+              job.etaSec = 0;
+              job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
+              setActiveExportBanner({ ...job });
+              setTimeout(() => {
+                setActiveExportBanner((cur) => (cur?.jobId === jobId ? null : cur));
+              }, 8000);
+              return { ...job };
+            } catch (err) {
+              await cancelExportSession().catch(() => {});
+              job.status = control.cancelRequested ? "cancelled" : "failed";
+              job.stage = job.status;
+              job.error = control.cancelRequested ? null : String(err);
+              job.etaSec = 0;
+              job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
+              setActiveExportBanner({ ...job });
+              setTimeout(() => {
+                setActiveExportBanner((cur) => (cur?.jobId === jobId ? null : cur));
+              }, 8000);
+              return { ...job };
+            } finally {
+              if (activeExportRef.current?.jobId === jobId) {
+                activeExportRef.current = null;
+              }
+            }
+          };
+
+          control.promise = runPipeline();
+          activeExportRef.current = control;
+
+          if (opts.wait) {
+            return await control.promise;
+          }
+          return { ...job };
+        },
+        getExportStatus: async ({ jobId, cancel }) => {
+          const targetId = jobId ?? latestExportJobIdRef.current;
+          if (!targetId) {
+            return { status: "idle", jobId: null };
+          }
+          const job = exportJobsRef.current.get(targetId);
+          if (!job) {
+            throw new Error(`未找到导出任务: ${targetId}`);
+          }
+          if (cancel && activeExportRef.current?.jobId === targetId) {
+            activeExportRef.current.cancelRequested = true;
+            await cancelExportSession().catch(() => {});
+            job.status = "cancelled";
+            job.stage = "cancelled";
+            job.etaSec = 0;
+            job.elapsedSec = Number(((Date.now() - job.startedAtMs) / 1000).toFixed(1));
+            setActiveExportBanner({ ...job });
+          } else if (job.status === "running" || job.status === "muxing") {
+            job.elapsedSec = Number(((Date.now() - job.startedAtMs) / 1000).toFixed(1));
+          }
+          return { ...job };
         },
         runAudioQc: async ({ startSec, endSec }) => {
           const curProj = historyRef.current.present;
@@ -2715,6 +3207,47 @@ export default function App() {
               <div className="rounded-full border border-white/[0.1] bg-[#1e1f20] px-5 py-2.5 text-sm text-[#a8c7fa] shadow-xl">
                 {loadingMsg}
               </div>
+            </div>
+          )}
+
+          {activeExportBanner && (
+            <div
+              data-testid="export-live-banner"
+              className="absolute top-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#a8c7fa]/35 bg-[#131722]/95 px-4 py-1.5 font-mono text-xs text-[#e3e3e3] shadow-xl backdrop-blur"
+            >
+              <span
+                className={
+                  activeExportBanner.status === "done"
+                    ? "text-[#81c995]"
+                    : activeExportBanner.status === "failed"
+                      ? "text-[#f28b82]"
+                      : "text-[#a8c7fa]"
+                }
+              >
+                {activeExportBanner.status === "done"
+                  ? `成片导出完成 (${activeExportBanner.bytes ? `${(activeExportBanner.bytes / 1048576).toFixed(1)} MB` : ""})`
+                  : activeExportBanner.status === "muxing"
+                    ? `正在混音封装 (${activeExportBanner.percent}%)…`
+                    : activeExportBanner.status === "failed"
+                      ? `导出失败: ${activeExportBanner.error ?? "未知错误"}`
+                      : activeExportBanner.status === "cancelled"
+                        ? "已取消导出"
+                        : `渲染成片 ${activeExportBanner.percent}% · ${activeExportBanner.renderedFrames}/${activeExportBanner.totalFrames} 帧${activeExportBanner.etaSec !== null ? ` · 约剩 ${activeExportBanner.etaSec}s` : ""}`}
+              </span>
+              {(activeExportBanner.status === "running" || activeExportBanner.status === "muxing") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeExportRef.current?.jobId === activeExportBanner.jobId) {
+                      activeExportRef.current.cancelRequested = true;
+                      void cancelExportSession();
+                    }
+                  }}
+                  className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-[#f28b82] hover:bg-white/20"
+                >
+                  取消
+                </button>
+              )}
             </div>
           )}
 

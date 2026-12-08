@@ -235,6 +235,20 @@ export interface AgentBridgeHost {
     sampleRate?: number;
   }) => Promise<unknown>;
   runAudioQc?: (opts: { startSec?: number; endSec?: number }) => Promise<unknown>;
+  exportVideo?: (opts: {
+    outputPath?: string;
+    aspect?: "16:9" | "9:16";
+    width?: number;
+    height?: number;
+    fps?: number;
+    startSec?: number;
+    endSec?: number;
+    withAudio?: boolean;
+    alsoExportNoBgm?: boolean;
+    encoder?: string;
+    wait?: boolean;
+  }) => Promise<unknown>;
+  getExportStatus?: (opts: { jobId?: string; cancel?: boolean }) => Promise<unknown>;
   getEnvironmentStatus?: (opts?: { refresh?: boolean }) => Promise<unknown> | unknown;
 }
 
@@ -1284,6 +1298,67 @@ export async function executeAgentBridgeCommandAsync(
       };
     } catch (err) {
       return { ok: false, error: `导出音频切片失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "project_export_video") {
+    if (!host.exportVideo) {
+      return { ok: false, error: "当前宿主未启用成片视频导出能力（需运行在 Pie AICut 桌面端）" };
+    }
+    const outputPath = typeof params.outputPath === "string" && params.outputPath.trim() ? params.outputPath.trim() : undefined;
+    const aspect = params.aspect === "9:16" ? "9:16" : params.aspect === "16:9" ? "16:9" : undefined;
+    const width = typeof params.width === "number" && Number.isFinite(params.width) ? Math.round(params.width) : undefined;
+    const height = typeof params.height === "number" && Number.isFinite(params.height) ? Math.round(params.height) : undefined;
+    const fps = typeof params.fps === "number" && Number.isFinite(params.fps) ? Math.round(params.fps) : undefined;
+    const startSec = typeof params.startSec === "number" && Number.isFinite(params.startSec) ? Math.max(0, params.startSec) : undefined;
+    const endSec = typeof params.endSec === "number" && Number.isFinite(params.endSec) ? Math.max(0, params.endSec) : undefined;
+    const withAudio = params.withAudio !== false;
+    const alsoExportNoBgm = params.alsoExportNoBgm === true;
+    const encoder = typeof params.encoder === "string" && params.encoder.trim() ? params.encoder.trim() : undefined;
+    const wait = params.wait === true;
+    try {
+      const data = await host.exportVideo({
+        outputPath,
+        aspect,
+        width,
+        height,
+        fps,
+        startSec,
+        endSec,
+        withAudio,
+        alsoExportNoBgm,
+        encoder,
+        wait,
+      });
+      const rec = data as { jobId?: string; status?: string; width?: number; height?: number; fps?: number };
+      return {
+        ok: true,
+        data,
+        summary: `启动成片导出 ${rec.jobId ?? ""} (${rec.width ?? width ?? ""}×${rec.height ?? height ?? ""} ${rec.fps ?? fps ?? ""}fps · ${rec.status ?? "running"})`,
+      };
+    } catch (err) {
+      return { ok: false, error: `成片导出失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "export_status") {
+    if (!host.getExportStatus) {
+      return { ok: false, error: "当前宿主未启用导出状态查询" };
+    }
+    const jobId = typeof params.jobId === "string" && params.jobId.trim() ? params.jobId.trim() : undefined;
+    const cancel = params.cancel === true || params.cancel === "true" || params.cancel === "1";
+    try {
+      const data = await host.getExportStatus({ jobId, cancel });
+      const rec = data as { status?: string; percent?: number; jobId?: string };
+      return {
+        ok: true,
+        data,
+        summary: cancel
+          ? `取消导出任务 ${rec.jobId ?? jobId ?? ""}`
+          : `查询导出进度 ${rec.jobId ?? ""} (${rec.status ?? "idle"} ${rec.percent ?? 0}%)`,
+      };
+    } catch (err) {
+      return { ok: false, error: `查询导出状态失败: ${String(err)}` };
     }
   }
 

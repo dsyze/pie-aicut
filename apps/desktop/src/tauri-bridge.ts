@@ -19,11 +19,14 @@ export interface ExportSessionInfo {
   port: number;
   token: string;
   encoder: string;
+  outPath: string;
 }
 
 export interface ExportResult {
   outPath: string;
   framesWritten: number;
+  bytes: number;
+  durationSec: number;
 }
 
 export interface LoadedProjectBundle {
@@ -171,9 +174,59 @@ export async function startExportSession(config: {
   height: number;
   fps: number;
   totalFrames: number;
-  outPath: string;
+  outPath?: string;
+  encoder?: string;
+  audioPath?: string;
+  fastPreview?: boolean;
 }): Promise<ExportSessionInfo> {
-  return invoke<ExportSessionInfo>("export_start", { config });
+  return invoke<ExportSessionInfo>("export_start", {
+    config: {
+      ...config,
+      outPath: config.outPath ?? "",
+    },
+  });
+}
+
+export async function getDefaultExportOutputPath(
+  projectId: string,
+  projectFilePath?: string,
+): Promise<string> {
+  return invoke<string>("export_default_output_path", {
+    projectId,
+    projectFilePath: projectFilePath ?? null,
+  });
+}
+
+export async function postExportFrame(
+  session: ExportSessionInfo,
+  rgba: Uint8Array,
+): Promise<void> {
+  const copy = new Uint8Array(rgba.byteLength);
+  copy.set(rgba);
+  const resp = await fetch(`http://127.0.0.1:${session.port}/frame`, {
+    method: "POST",
+    headers: {
+      "X-Mappie-Token": session.token,
+      "Content-Type": "application/octet-stream",
+    },
+    body: copy.buffer,
+  });
+  if (!resp.ok) {
+    throw new Error(`Export frame upload failed (${resp.status})`);
+  }
+}
+
+export async function signalExportFinish(session: ExportSessionInfo): Promise<void> {
+  try {
+    await fetch(`http://127.0.0.1:${session.port}/finish`, {
+      method: "POST",
+      headers: {
+        "X-Mappie-Token": session.token,
+      },
+    });
+  } catch {
+    // export_finish will also poke & close the listener safely
+  }
 }
 
 export async function finishExportSession(): Promise<ExportResult> {
@@ -184,6 +237,7 @@ export interface VoiceClipSpec {
   file: string;
   startSec: number;
   durationSec: number;
+  sourceOffsetSec?: number;
 }
 
 export interface BgmSpec {
@@ -192,6 +246,7 @@ export interface BgmSpec {
   duckGain?: number;
   openGain?: number;
   fadeSec?: number;
+  sourceOffsetSec?: number;
 }
 
 export interface SfxClipSpec {
@@ -221,6 +276,7 @@ export interface AudioMixConfig {
   videoAudioClips?: VideoAudioClipSpec[];
   targetLufs?: number;
   truePeakDb?: number;
+  deleteSourceVideo?: boolean;
 }
 
 export interface AudioMixResult {
@@ -228,6 +284,7 @@ export interface AudioMixResult {
   outNoBgmPath: string | null;
   integratedLufs: number;
   truePeakDb: number;
+  bytes: number;
 }
 
 export async function cancelExportSession(): Promise<void> {

@@ -126,6 +126,9 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/media/transcribe",
             "POST /api/media/proxy",
             "GET /api/media/file?path=",
+            "POST /api/export/video",
+            "GET /api/export/status?jobId=",
+            "POST /api/export/cancel",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -190,7 +193,7 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
 
     let timeout_secs = match command {
         "media_transcribe" => 300,
-        "media_ensure_proxy" => 180,
+        "media_ensure_proxy" | "project_export_video" => 180,
         "render_preview_clip" => 90,
         "media_detect_silences" => 60,
         "render_strip"
@@ -853,6 +856,37 @@ pub fn mcp_tools_schema() -> Value {
                     "endSec": { "type": "number" }
                 }
             }
+        },
+        {
+            "name": "project_export_video",
+            "description": "Render and export the active project (full movie or [startSec, endSec] range) to a deliverable H.264+AAC MP4 using streaming binary RGBA frames, hardware encoding (NVENC/VideoToolbox/AMF/QSV/x264), and two-pass EBU R128 audio mastering (voice + ducked BGM + DSP SFX + video audio). Defaults to async background mode returning jobId immediately; poll progress or cancel via export_status. Set wait=true for short exports (<=60s) to block until done.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "outputPath": { "type": "string", "description": "Optional absolute .mp4 output path. Defaults to <projectDir>/exports/<projectId>-<ts>.mp4 or ~/Videos/PieAICut/." },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
+                    "width": { "type": "integer", "description": "Output width in pixels (320..3840, defaults to 1920 for 16:9 or 1080 for 9:16)." },
+                    "height": { "type": "integer", "description": "Optional output height in pixels (derived from width and aspect if omitted)." },
+                    "fps": { "type": "integer", "description": "Frames per second (10..60, defaults to project fps / 30)." },
+                    "startSec": { "type": "number", "description": "Optional start timestamp in seconds (defaults to 0)." },
+                    "endSec": { "type": "number", "description": "Optional end timestamp in seconds (defaults to full project duration)." },
+                    "withAudio": { "type": "boolean", "default": true, "description": "Mix voice, ducked BGM, DSP SFX, and video audio with EBU R128 loudnorm." },
+                    "alsoExportNoBgm": { "type": "boolean", "default": false, "description": "Also write a sibling -nobgm.mp4 track without BGM." },
+                    "encoder": { "type": "string", "description": "Optional FFmpeg H.264 encoder override (e.g. h264_nvenc, libx264)." },
+                    "wait": { "type": "boolean", "default": false, "description": "If true (for short exports <= 60s), wait until rendering & audio mux finish before returning." }
+                }
+            }
+        },
+        {
+            "name": "export_status",
+            "description": "Check live progress (status, renderedFrames/totalFrames, percent, etaSec, outputPath, bytes, integratedLufs, error) of an active or recent project_export_video job, or pass cancel=true to abort an in-progress export cleanly.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "jobId": { "type": "string", "description": "Job ID returned by project_export_video. Omit to query the latest export job." },
+                    "cancel": { "type": "boolean", "default": false, "description": "Set true to cancel the active export job." }
+                }
+            }
         }
     ])
 }
@@ -1385,6 +1419,37 @@ where
         return rest_reply(dispatch("audio_qc_check", Value::Object(p)));
     }
 
+    if method.eq_ignore_ascii_case("POST") && path == "/api/export/video" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("project_export_video", params));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/export/status"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            if let Some(id) = q.get("jobId").filter(|s| !s.is_empty()) {
+                m.insert("jobId".to_string(), json!(id));
+            }
+            if q.get("cancel").map(|v| matches!(v.as_str(), "1" | "true")).unwrap_or(false) {
+                m.insert("cancel".to_string(), json!(true));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("export_status", params));
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/export/cancel" {
+        let mut params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        if let Some(obj) = params.as_object_mut() {
+            obj.insert("cancel".to_string(), json!(true));
+        }
+        return rest_reply(dispatch("export_status", params));
+    }
+
     json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
 }
 
@@ -1452,12 +1517,54 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 23);
+        assert_eq!(tools.len(), 25);
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
         assert!(tools.iter().any(|t| t["name"] == "media_probe"));
         assert!(tools.iter().any(|t| t["name"] == "media_detect_silences"));
         assert!(tools.iter().any(|t| t["name"] == "media_transcribe"));
         assert!(tools.iter().any(|t| t["name"] == "media_ensure_proxy"));
+        assert!(tools.iter().any(|t| t["name"] == "project_export_video"));
+        assert!(tools.iter().any(|t| t["name"] == "export_status"));
+    }
+
+    #[test]
+    fn dispatches_export_video_and_status_rest_routes() {
+        let out = handle_http_request(
+            "POST",
+            "/api/export/video",
+            br#"{"width":1280,"fps":30,"wait":false}"#,
+            &|cmd, params| {
+                assert_eq!(cmd, "project_export_video");
+                assert_eq!(params["width"], 1280);
+                assert_eq!(params["fps"], 30);
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "jobId": "exp-1", "status": "running" }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(out.status_code, 200);
+        let body: Value = serde_json::from_slice(&out.body).unwrap();
+        assert_eq!(body["jobId"], "exp-1");
+
+        let st = handle_http_request(
+            "GET",
+            "/api/export/status?jobId=exp-1",
+            b"",
+            &|cmd, params| {
+                assert_eq!(cmd, "export_status");
+                assert_eq!(params["jobId"], "exp-1");
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "jobId": "exp-1", "status": "done", "percent": 100 }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(st.status_code, 200);
+        let st_body: Value = serde_json::from_slice(&st.body).unwrap();
+        assert_eq!(st_body["status"], "done");
     }
 
     #[test]

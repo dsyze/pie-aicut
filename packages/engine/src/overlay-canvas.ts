@@ -119,17 +119,22 @@ export function renderOverlayChrome(
   ctx.save();
   // Portrait frames always keep captions above the short-video UI danger zone (bottom ~19%).
   const portraitCap = height > width;
-  const capFont = Math.round((portraitCap ? 26 : 32) * scale);
+  const capFont = Math.round((portraitCap ? 38 : 48) * scale);
   ctx.font = `700 ${capFont}px ${state.theme?.fontSans ?? SANS_FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
-  const capY = height - Math.round(portraitCap ? height * 0.2 : 54 * scale);
-  const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 18 * scale);
+  const capY = height - Math.round(portraitCap ? height * 0.19 : 50 * scale);
+  const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 24 * scale);
   const capH = capFont * 1.25;
   ctx.lineJoin = "round";
-  ctx.lineWidth = 6 * scale;
-  ctx.strokeStyle = state.theme?.captionStroke ?? "rgba(8, 10, 15, 0.92)";
+  ctx.lineWidth = 8.5 * scale;
+  ctx.strokeStyle = state.theme?.captionStroke ?? "rgba(8, 10, 15, 0.94)";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+  ctx.shadowBlur = 10 * scale;
+  ctx.shadowOffsetY = 3 * scale;
   ctx.strokeText(state.activeCaption, width / 2, capY);
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   ctx.fillStyle = state.theme?.captionFill ?? "#faf6ee";
   ctx.fillText(state.activeCaption, width / 2, capY);
   ctx.restore();
@@ -534,10 +539,36 @@ export function renderOverlay2D(
     return false;
   });
 
+  // Sort by cartographic importance so capitals/major cities claim prime screen space first
+  // and nearby secondary labels automatically shift to an open direction or yield when zoomed out.
+  const tierPriority = (p: Place): number => {
+    if (editorHints?.selectedPlaceId === p.id) return 0;
+    if (p.tier === "capital") return 1;
+    if (p.tier === "major") return 2;
+    if (p.tier === "city") return 3;
+    if (p.tier === "battle") return 4;
+    return 5;
+  };
+  const sortedPlaces = [...filteredPlaces].sort((a, b) => tierPriority(a) - tierPriority(b));
+
+  const labelPad = 6 * scale;
+  const labelGap = 8 * scale;
+  const dotBoxes: LayoutBox[] = [];
+  const boxesOverlap = (a: LayoutBox, b: LayoutBox, pad: number): boolean =>
+    a.x - pad < b.x + b.width &&
+    a.x + a.width + pad > b.x &&
+    a.y - pad < b.y + b.height &&
+    a.y + a.height + pad > b.y;
+  const boxInFrame = (b: LayoutBox): boolean =>
+    b.x >= 12 * scale &&
+    b.y >= 12 * scale &&
+    b.x + b.width <= width - 12 * scale &&
+    b.y + b.height <= height - 96 * scale;
+
   ctx.save();
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  for (const place of filteredPlaces) {
+  for (const place of sortedPlaces) {
     const [xKm, yKm] = lonLatToLaeaKm(place.lon, place.lat, lon0, lat0);
     const elevKm = is25D ? sampleElevKm(place.lon, place.lat) + 0.8 : 0.0;
     const [sx, sy, visible] = laeaToScreen(xKm, yKm, elevKm);
@@ -547,8 +578,63 @@ export function renderOverlay2D(
     const isSelected = editorHints?.selectedPlaceId === place.id;
     const isCapital = place.tier === "capital";
     const isMajor = place.tier === "major";
-    const radius = (isCapital ? 5.5 : isMajor ? 4.2 : 3.2) * scale;
-    const fontSize = Math.round((isCapital ? 23 : isMajor ? 19 : 16) * scale);
+    const radius = (isCapital ? 7.2 : isMajor ? 5.5 : 4.2) * scale;
+    const fontSize = Math.round((isCapital ? 34 : isMajor ? 27 : 22) * scale);
+
+    ctx.font = `${isCapital ? 700 : 600} ${fontSize}px ${SERIF_FONT}`;
+    const metrics = ctx.measureText(place.name);
+    const labelW = metrics.width;
+    const labelH = fontSize * 1.18;
+    const preferredDir = place.labelOffset ?? "right";
+    const candidateDirs: Array<"right" | "left" | "top" | "bottom"> = [
+      preferredDir,
+      ...((["right", "left", "top", "bottom"] as const).filter((d) => d !== preferredDir)),
+    ];
+
+    const anchorBase: LabelAnchorInput = {
+      id: `place:${place.id}`,
+      label: place.name,
+      sx,
+      sy,
+      radius,
+      width: labelW,
+      height: labelH,
+      currentDir: preferredDir,
+    };
+
+    const dotBox: LayoutBox = {
+      id: `dot:${place.id}`,
+      label: place.name,
+      kind: "marker",
+      x: sx - radius - 2 * scale,
+      y: sy - radius - 2 * scale,
+      width: (radius + 2 * scale) * 2,
+      height: (radius + 2 * scale) * 2,
+    };
+
+    let chosenDir: "right" | "left" | "top" | "bottom" = preferredDir;
+    let chosenBox: LayoutBox | null = null;
+    for (const dir of candidateDirs) {
+      const cand = computeLabelBoxForDirection(anchorBase, dir, labelGap);
+      if (!boxInFrame(cand)) continue;
+      if (
+        !boxes.some((existing) => boxesOverlap(cand, existing, labelPad)) &&
+        !dotBoxes.some((dot) => boxesOverlap(cand, dot, 3 * scale))
+      ) {
+        chosenDir = dir;
+        chosenBox = cand;
+        break;
+      }
+    }
+
+    // Also skip secondary label if its own marker dot sits right on top of an already-drawn label
+    if (!chosenBox || (!isSelected && !isCapital && boxes.some((existing) => boxesOverlap(dotBox, existing, 2 * scale)))) {
+      if (isSelected || isCapital) {
+        chosenBox = computeLabelBoxForDirection(anchorBase, preferredDir, labelGap);
+      } else {
+        continue;
+      }
+    }
 
     if (isSelected) {
       ctx.beginPath();
@@ -560,8 +646,8 @@ export function renderOverlay2D(
 
     // Marker dot
     ctx.beginPath();
-    ctx.arc(sx, sy, radius + 1.5 * scale, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(10, 14, 20, 0.85)";
+    ctx.arc(sx, sy, radius + 1.8 * scale, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(10, 14, 20, 0.88)";
     ctx.fill();
 
     ctx.beginPath();
@@ -569,35 +655,19 @@ export function renderOverlay2D(
     ctx.fillStyle = isSelected ? "#7de2d1" : isCapital ? "#f4d17a" : "#f4efe6";
     ctx.fill();
 
-    // Label placement via 4-direction solver/override
-    ctx.font = `${isCapital ? 700 : 600} ${fontSize}px ${SERIF_FONT}`;
-    const metrics = ctx.measureText(place.name);
-    const labelW = metrics.width;
-    const labelH = fontSize * 1.15;
-    const currentDir = place.labelOffset ?? "right";
-    const anchor: LabelAnchorInput = {
-      id: `place:${place.id}`,
-      label: place.name,
-      sx,
-      sy,
-      radius,
-      width: labelW,
-      height: labelH,
-      currentDir,
-    };
-    const box = computeLabelBoxForDirection(anchor, currentDir, 6 * scale);
-    const labelX = box.x;
-    const labelY = box.y + box.height / 2;
+    const labelX = chosenBox.x;
+    const labelY = chosenBox.y + chosenBox.height / 2;
 
     ctx.lineJoin = "round";
-    ctx.lineWidth = 4.2 * scale;
-    ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.9)" : "rgba(10, 14, 20, 0.88)";
+    ctx.lineWidth = 5.4 * scale;
+    ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.92)" : "rgba(10, 14, 20, 0.9)";
     ctx.strokeText(place.name, labelX, labelY);
     ctx.fillStyle = isSelected ? "#7de2d1" : isParchment ? "#1e1c1a" : isCapital ? "#fbe6a2" : "#f4efe6";
     ctx.fillText(place.name, labelX, labelY);
 
-    labelAnchors.push(anchor);
-    boxes.push(box);
+    labelAnchors.push({ ...anchorBase, currentDir: chosenDir });
+    boxes.push(chosenBox);
+    dotBoxes.push(dotBox);
   }
   ctx.restore();
 
@@ -613,49 +683,49 @@ export function renderOverlay2D(
     let curY = padY;
     if (scene.mapKit) {
       // Reserve vertical space for the Map Kit rolling year counter (rendered below)
-      curY += Math.round((scene.mapKit.brandLabel ? 195 : 160) * scale);
+      curY += Math.round((scene.mapKit.brandLabel ? 205 : 168) * scale);
     } else if (scene.yearLabel) {
-      const yearFont = Math.round(52 * scale);
+      const yearFont = Math.round(58 * scale);
       ctx.font = `700 ${yearFont}px ${SERIF_FONT}`;
       ctx.textBaseline = "top";
       ctx.lineJoin = "round";
-      ctx.lineWidth = 5 * scale;
+      ctx.lineWidth = 5.5 * scale;
       ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.85)" : "rgba(8, 12, 18, 0.85)";
       ctx.strokeText(scene.yearLabel, padX, curY);
       ctx.fillStyle = isParchment ? "#2b241b" : "#e8c87a";
       ctx.fillText(scene.yearLabel, padX, curY);
-      curY += yearFont + 10 * scale;
+      curY += yearFont + 12 * scale;
     }
 
     if (!scene.mapKit && scene.dateLabel) {
-      const dateFont = Math.round(18 * scale);
+      const dateFont = Math.round(22 * scale);
       ctx.font = `600 ${dateFont}px ${SANS_FONT}`;
       ctx.textBaseline = "top";
-      ctx.lineWidth = 3.5 * scale;
+      ctx.lineWidth = 4 * scale;
       ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.85)" : "rgba(8, 12, 18, 0.85)";
       ctx.strokeText(scene.dateLabel, padX, curY);
       ctx.fillStyle = isParchment ? "#4a4033" : "#d8d3c8";
       ctx.fillText(scene.dateLabel, padX, curY);
-      curY += dateFont + 12 * scale;
+      curY += dateFont + 14 * scale;
     }
 
-    const legFont = Math.round(16 * scale);
+    const legFont = Math.round(23 * scale);
     ctx.font = `600 ${legFont}px ${SANS_FONT}`;
     ctx.textBaseline = "middle";
     for (const [, f] of legendFactions) {
-      const boxS = 14 * scale;
+      const boxS = 19 * scale;
       ctx.fillStyle = f.fill;
-      ctx.strokeStyle = "rgba(12, 16, 22, 0.85)";
-      ctx.lineWidth = 1.5 * scale;
+      ctx.strokeStyle = "rgba(12, 16, 22, 0.88)";
+      ctx.lineWidth = 1.8 * scale;
       ctx.fillRect(padX, curY, boxS, boxS);
       ctx.strokeRect(padX, curY, boxS, boxS);
 
-      ctx.lineWidth = 3.5 * scale;
-      ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.85)" : "rgba(8, 12, 18, 0.85)";
-      ctx.strokeText(f.name, padX + boxS + 10 * scale, curY + boxS / 2);
-      ctx.fillStyle = isParchment ? "#2b241b" : "#ebe6dc";
-      ctx.fillText(f.name, padX + boxS + 10 * scale, curY + boxS / 2);
-      curY += 24 * scale;
+      ctx.lineWidth = 4.2 * scale;
+      ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.88)" : "rgba(8, 12, 18, 0.9)";
+      ctx.strokeText(f.name, padX + boxS + 12 * scale, curY + boxS / 2);
+      ctx.fillStyle = isParchment ? "#2b241b" : "#f2ede3";
+      ctx.fillText(f.name, padX + boxS + 12 * scale, curY + boxS / 2);
+      curY += 34 * scale;
     }
     ctx.restore();
   }

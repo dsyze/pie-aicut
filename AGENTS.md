@@ -6,7 +6,7 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认本地地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **双协议入口**：
-  - MCP JSON-RPC 2.0：`POST <url>/mcp`（23 项工具）
+  - MCP JSON-RPC 2.0：`POST <url>/mcp`（25 项工具）
   - REST API：`<url>/api/*`
 
 ## 2. 接口契约（操作前请先读）
@@ -22,4 +22,4 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
    - 音频模态：`render_audio_clip(startSec, endSec)` 直接听混音 WAV；无音频模态调 `audio_qc_check` 获取响度/削波/哨音/静音结构化报告；
    - 图像模态：`render_frame_at(timeSec, noteId)`（自动叠红框）或 `render_strip(startSec, endSec, count)`（2–12 帧拼图）；
    - 无视觉 / 外挂工具：`layout_dump(timeSec)` 获取全量元素边界框与重叠 IoU，或传 `output="path"` 落盘到自动清理临时目录。
-5. **原子改片与待验回写**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收。
+5. **原子改片、待验回写与成片交付**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收；定稿后可直接调用 `project_export_video` + `export_status` 异步渲染带 EBU R128 混音的 H.264+AAC 成片 MP4 交付。

@@ -491,4 +491,64 @@ describe("Milestone 6 Agent Bridge command executor", () => {
     expect(pRes.ok).toBe(true);
     expect(calls).toEqual(["silences:raw.mp4:0.12", "transcribe:raw.mp4:zh", "proxy:raw.mp4"]);
   });
+
+  it("dispatches project_export_video and export_status via async bridge", async () => {
+    const project = createChinaStarterProject();
+    const doc = createEmptyReviewDoc(project);
+    const calls: string[] = [];
+
+    const host: AgentBridgeHost = {
+      getProject: () => project,
+      getReviewDoc: () => doc,
+      getAutoAvoidOffsets: () => ({}),
+      getCollisionCount: () => 0,
+      commitProject: () => {},
+      updateReviewStatus: () => null,
+      captureFrameForAgent: () => ({ base64: "", width: 1280, height: 720, collisionCount: 0 }),
+      captureStoryboardStrip: () => ({ base64: "", width: 1280, height: 720, timestamps: [] }),
+      getCurrentTimeSec: () => 0,
+      renderAt: () => 0,
+      getAspectMode: () => "16:9",
+      getWorkspaceMode: () => "review",
+      exportVideo: async (opts) => {
+        calls.push(`export:${opts.width ?? "def"}:${opts.fps ?? "def"}:${opts.withAudio}`);
+        return {
+          jobId: "exp-101",
+          status: "running",
+          width: opts.width ?? 1920,
+          height: opts.height ?? 1080,
+          fps: opts.fps ?? 30,
+          outputPath: opts.outputPath ?? "E:/out.mp4",
+        };
+      },
+      getExportStatus: async (opts) => {
+        calls.push(`status:${opts.jobId ?? "latest"}:${Boolean(opts.cancel)}`);
+        return {
+          jobId: opts.jobId ?? "exp-101",
+          status: opts.cancel ? "cancelled" : "done",
+          percent: opts.cancel ? 50 : 100,
+        };
+      },
+    };
+
+    const eRes = await executeAgentBridgeCommandAsync(
+      "project_export_video",
+      { width: 1280, fps: 30, withAudio: true, outputPath: "E:/xinhai.mp4" },
+      host,
+    );
+    expect(eRes.ok).toBe(true);
+    const stRes = await executeAgentBridgeCommandAsync(
+      "export_status",
+      { jobId: "exp-101" },
+      host,
+    );
+    expect(stRes.ok).toBe(true);
+    const cancelRes = await executeAgentBridgeCommandAsync(
+      "export_status",
+      { jobId: "exp-101", cancel: true },
+      host,
+    );
+    expect(cancelRes.ok).toBe(true);
+    expect(calls).toEqual(["export:1280:30:true", "status:exp-101:false", "status:exp-101:true"]);
+  });
 });
