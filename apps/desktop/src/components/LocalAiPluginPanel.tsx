@@ -484,8 +484,10 @@ export function LocalAiDetailBody({
   const [ttsCustomModelName, setTtsCustomModelName] = useState("");
   const [ttsCustomVoiceName, setTtsCustomVoiceName] = useState("");
   const [ttsCustomApiKey, setTtsCustomApiKey] = useState("");
-  const [ttsText, setTtsText] = useState(
-    "欢迎使用 Pie AICut 本地配音引擎，无需配置 Python，即可生成自然流畅的中文与英文视频旁白。",
+  const [ttsText, setTtsText] = useState(() =>
+    locale === "en"
+      ? "Welcome to the local voiceover engine, ready to generate natural narration for your videos."
+      : "欢迎使用本地配音引擎，无需额外配置，即可生成自然流畅的中文视频旁白。",
   );
   const [ttsSynthesizing, setTtsSynthesizing] = useState(false);
   const [ttsResult, setTtsResult] = useState<TtsSynthesizeResultDto | null>(null);
@@ -1270,7 +1272,7 @@ export function LocalAiDetailBody({
 
           <label className="block space-y-1">
             <span className="text-[11px] text-[#9aa0a6]">
-              {t("试听旁白文案（支持中英混排，长句自动分段拼接）", "Sample Narration Text")}
+              {t("试听旁白文案（长句自动分段拼接）", "Sample Narration Text")}
             </span>
             <textarea
               data-testid="textarea-tts-sample"

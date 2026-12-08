@@ -317,20 +317,26 @@ export function TitleBar(props: TitleBarProps) {
         {/* Global Persistent AI Status + Brand-Synced Gradient Connect CTA */}
         <div
           data-testid="global-ai-connect-bar"
-          className="flex shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#1b1c1e] p-0.5 pl-2.5"
+          className="flex shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#1b1c1e] p-0.5 pl-1"
         >
           <button
             type="button"
             data-testid="btn-bridge-modal"
             onClick={props.onOpenBridgeModal}
-            title={t("查看本地 AI 端点详情与实时通信日志", "View local AI bridge endpoints & live activity log")}
-            className="flex items-center gap-1.5 rounded-full px-1.5 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+            aria-label={t(
+              `本地 AI 服务运行中（:${props.bridgeInfo.port}）`,
+              `Local AI bridge live on :${props.bridgeInfo.port}`,
+            )}
+            title={t(
+              `本地 AI 端口 :${props.bridgeInfo.port} 运行中，点击查看端点详情与实时日志`,
+              `Local AI bridge live on :${props.bridgeInfo.port} — click for endpoints & live log`,
+            )}
+            className="flex items-center gap-1 rounded-full p-1.5 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
           >
             <span className="relative flex h-2 w-2 shrink-0">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#81c995] opacity-60" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-[#81c995]" />
             </span>
-            <span className="font-mono">:{props.bridgeInfo.port}</span>
             {props.bridgeActivityCount > 0 && (
               <span className="rounded-full bg-[#282a2c] px-1.5 py-0.5 font-mono text-[10px] text-[#9aa0a6]">
                 {props.bridgeActivityCount}

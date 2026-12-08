@@ -165,54 +165,41 @@ export function DownloadTitleBarTrigger() {
   const pct =
     summary.aggregateProgress != null ? `${Math.round(summary.aggregateProgress * 100)}%` : null;
 
-  let label: string;
-  if (hasActive) {
-    if (summary.activeCount === 1) {
-      label = pct ?? t("下载中", "Downloading");
-    } else {
-      label = pct
-        ? t(`${summary.activeCount} 项 · ${pct}`, `${summary.activeCount} · ${pct}`)
-        : t(`下载 ${summary.activeCount}`, `${summary.activeCount} Active`);
-    }
-  } else if (hasFailed) {
-    label = t(`下载失败 (${summary.failedCount})`, `${summary.failedCount} Failed`);
-  } else if (highlightCompleted) {
-    label = t(`已完成 (${summary.completedCount})`, `Done (${summary.completedCount})`);
-  } else {
-    label = t(`下载 (${summary.totalCount})`, `Downloads (${summary.totalCount})`);
-  }
-
   const speedTitle =
     hasActive && summary.totalSpeedBps > 0
       ? ` · ${formatSpeed(summary.totalSpeedBps)}`
       : "";
   const tooltip = hasActive
-    ? `${t("下载管理", "Downloads")} (${summary.activeCount}${speedTitle})`
-    : locale === "en"
-      ? "Open Download Manager"
-      : "打开下载管理面板";
+    ? `${t("下载管理", "Downloads")} (${summary.activeCount}${pct ? ` · ${pct}` : ""}${speedTitle})`
+    : hasFailed
+      ? t(`下载管理 · ${summary.failedCount} 项失败`, `Downloads · ${summary.failedCount} failed`)
+      : highlightCompleted
+        ? t(`下载管理 · ${summary.completedCount} 项已完成`, `Downloads · ${summary.completedCount} completed`)
+        : locale === "en"
+          ? `Downloads (${summary.totalCount})`
+          : `打开下载管理 (${summary.totalCount})`;
 
   return (
     <button
       type="button"
       data-testid="titlebar-download-pill"
       aria-expanded={popoverOpen}
+      aria-label={tooltip}
       onClick={toggleDownloadPopover}
       title={tooltip}
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+      className={`inline-flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-full border transition ${
         popoverOpen ? "ring-1 ring-[#a8c7fa]/50" : ""
       } ${pillClass}`}
     >
       {hasActive ? (
-        <CircularProgressRing progress={summary.aggregateProgress} size={13} strokeWidth={2} />
+        <CircularProgressRing progress={summary.aggregateProgress} size={14} strokeWidth={2} />
       ) : hasFailed ? (
-        <AlertCircle className="h-3 w-3 shrink-0 text-[#f28b82]" />
+        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f28b82]" />
+      ) : highlightCompleted ? (
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#81c995]" />
       ) : (
-        <CheckCircle2
-          className={`h-3 w-3 shrink-0 ${highlightCompleted ? "text-[#81c995]" : "text-[#9aa0a6]"}`}
-        />
+        <Download className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span className="font-mono">{label}</span>
     </button>
   );
 }
