@@ -5,28 +5,39 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: "Also build macOS (Apple Silicon) on GitHub runners. Needs macOS Actions minutes; by default macOS is built locally with tools/release-mac-local.sh"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  # Windows always builds in CI. macOS (Apple Silicon only, no Intel) is opt-in because hosted macOS
+  # minutes are not available on this private repo; normally run tools/release-mac-local.sh on a Mac,
+  # which attaches the signed .dmg / updater bundle to the same draft GitHub Release and Hub draft.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          WIN='{"platform":"windows-latest","args":"","hub_target":"windows-x86_64","bundle_dir":"apps/desktop/src-tauri/target/release/bundle"}'
+          MAC='{"platform":"macos-latest","args":"--target aarch64-apple-darwin","hub_target":"darwin-aarch64","bundle_dir":"apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle"}'
+          if [ "${{ inputs.include_macos }}" = "true" ]; then
+            echo "matrix={\"include\":[$WIN,$MAC]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix={\"include\":[$WIN]}" >> "$GITHUB_OUTPUT"
+          fi
+
   publish-tauri:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-            args: ""
-            hub_target: windows-x86_64
-            bundle_dir: apps/desktop/src-tauri/target/release/bundle
-          - platform: macos-latest
-            args: "--target aarch64-apple-darwin"
-            hub_target: darwin-aarch64
-            bundle_dir: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
-          - platform: macos-latest
-            args: "--target x86_64-apple-darwin"
-            hub_target: darwin-x86_64
-            bundle_dir: apps/desktop/src-tauri/target/x86_64-apple-darwin/release/bundle
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -46,7 +57,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -89,6 +100,8 @@ jobs:
   sync-hub-draft:
     name: Sync Draft Release to DeskFamiliar Hub
     needs: publish-tauri
+    # Still push whatever targets succeeded (e.g. Windows) when an optional macOS job fails
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

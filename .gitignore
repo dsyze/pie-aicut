@@ -29,3 +29,6 @@ tile-cache/
 !.env.example
 .DS_Store
 Thumbs.db
+
+# Release metadata produced by scripts/sync-release-to-hub.py and tools/release-mac-local.sh
+dist-meta/
