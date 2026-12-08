@@ -870,6 +870,25 @@ function renderRecipe(
       const pan = 0.5 + 0.42 * Math.sin(u * TWO_PI * 1.5);
       setStereo(i, (toneL * 0.65 + vortexL * 0.7) * env * (1.2 - pan * 0.5), (toneR * 0.65 + vortexR * 0.7) * env * (0.7 + pan * 0.5));
     }
+  } else if (id === "mouse-click") {
+    // Single microswitch click: sharp press transient + plastic shell body, lighter release 58 ms later
+    const tUp = 0.058;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const wn = fltL.process(noiseL.white(), 5000 * pitch, 1.2, sr, "bp");
+      ph1 += (TWO_PI * 2650 * pitch) / sr;
+      ph2 += (TWO_PI * 180 * pitch) / sr;
+      ph3 += (TWO_PI * 3400 * pitch) / sr;
+      const down = Math.exp(-t * 240);
+      const body = Math.exp(-t * 90);
+      const du = t - tUp;
+      const up = du >= 0 ? Math.exp(-du * 300) : 0;
+      const sig =
+        (wn * 0.9 + Math.sin(ph1) * 0.5) * down +
+        Math.sin(ph2) * 0.2 * body +
+        (wn * 0.6 + Math.sin(ph3) * 0.35) * up * 0.6;
+      setStereo(i, sig, sig);
+    }
   } else if (id === "mouse-double-click") {
     const clicks = [0.0, 0.082];
     for (let i = 0; i < n; i++) {

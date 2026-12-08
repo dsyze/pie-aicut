@@ -19,14 +19,19 @@ import {
 } from "./sfx-synth.js";
 
 describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
-  it("ships 84 unique CC0-1.0 SFX presets across 8 categories with bilingual search", () => {
-    expect(getSfxCount()).toBe(84);
+  it("ships 85 unique CC0-1.0 SFX presets across 8 categories with bilingual search", () => {
+    expect(getSfxCount()).toBe(85);
     const ids = BUILTIN_SFX_CATALOG.map((s) => s.id);
-    expect(new Set(ids).size).toBe(84);
+    expect(new Set(ids).size).toBe(85);
 
     const all = searchSfx({ limit: 200 });
-    expect(all.totalCatalog).toBe(84);
-    expect(all.sfx.length).toBe(84);
+    expect(all.totalCatalog).toBe(85);
+    expect(all.sfx.length).toBe(85);
+
+    // Unsegmented Chinese compound queries still hit contained tags
+    expect(searchSfx({ q: "鼠标点击", limit: 3 }).sfx[0]?.id).toBe("mouse-click");
+    expect(searchSfx({ q: "mouse click", limit: 3 }).sfx[0]?.id).toBe("mouse-click");
+    expect(searchSfx({ q: "鼠标双击", limit: 3 }).sfx[0]?.id).toBe("mouse-double-click");
     expect(all.categories.map((c) => c.category).sort()).toEqual([
       "accent",
       "comedy",
@@ -98,7 +103,7 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
       expect(fingerprints.has(fp)).toBe(false);
       fingerprints.add(fp);
     }
-    expect(fingerprints.size).toBe(84);
+    expect(fingerprints.size).toBe(85);
 
     // Verify valid RIFF WAV bytes & deterministic waveform peaks
     const popPcm = synthesizeSfxPcm("pop-soft", { sampleRate: 24000 })!;
@@ -186,7 +191,7 @@ describe("Deterministic DSP SFX Catalog & Synthesizer", () => {
     expect(customSfx[0]!.defaultVolume).toBe(0.72);
 
     const searchAll = searchSfx({ q: "掌声", customSfx, limit: 10 });
-    expect(searchAll.totalCatalog).toBe(85);
+    expect(searchAll.totalCatalog).toBe(86);
     expect(searchAll.sfx[0]?.id).toBe("asset://local/sfx-applause");
     expect(searchAll.sfx[0]?.source).toBe("local-file");
 

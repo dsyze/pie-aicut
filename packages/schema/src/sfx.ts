@@ -139,7 +139,7 @@ export function extractLocalSfxRecords(assets: readonly AssetRecord[]): CustomSf
 }
 
 /**
- * 84 deterministic procedural DSP sound effects shipped with Pie AICut.
+ * 85 deterministic procedural DSP sound effects shipped with Pie AICut.
  * Zero binary bloat, CC0-1.0 license, identical PCM output in Web Audio preview and FFmpeg export.
  */
 export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
@@ -443,6 +443,18 @@ export const BUILTIN_SFX_CATALOG: readonly SfxPresetRecord[] = [
     defaultVolume: 0.5,
     description: "细腻轻滑声，适合 lower-third 身份条或侧边面板擦入。",
     tags: ["滑入", "面板", "身份条", "字幕条", "slide", "glide", "lower-third", "panel"],
+    license: "CC0-1.0",
+    source: "builtin-dsp",
+  },
+  {
+    id: "mouse-click",
+    name: "鼠标单击",
+    nameEn: "Mouse Click",
+    category: "ui",
+    durationSec: 0.12,
+    defaultVolume: 0.58,
+    description: "清脆真实的鼠标微动开关单击声（按下 + 回弹），适合录屏教程、按钮点击演示与光标高亮。",
+    tags: ["鼠标", "单击", "点击", "鼠标点击", "微动", "录屏", "教程", "交互", "mouse", "click", "single", "crisp", "tutorial", "screen", "cursor"],
     license: "CC0-1.0",
     source: "builtin-dsp",
   },
@@ -1254,6 +1266,11 @@ export function searchSfx(opts: SfxSearchOptions = {}): {
       else if (item.tags.some((t) => t.toLowerCase() === tok)) score += 80;
       else if (item.tags.some((t) => t.toLowerCase().includes(tok))) score += 50;
       else if (nameLower.includes(tok) || nameEnLower.includes(tok)) score += 45;
+      else if (/[一-鿿]/.test(tok)) {
+        // Unsegmented Chinese query (e.g. "鼠标点击"): credit tags it contains ("鼠标", "点击")
+        const hits = item.tags.filter((t) => t.length >= 2 && tok.includes(t.toLowerCase())).length;
+        if (hits > 0) score += Math.min(3, hits) * 30;
+      }
       else if (hay.includes(tok)) score += 25;
 
       // Additive boost when the keyword also appears directly in the display name

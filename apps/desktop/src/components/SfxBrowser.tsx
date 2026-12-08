@@ -64,7 +64,7 @@ const PLACEHOLDER_PEAKS = Array.from({ length: 34 }, (_, idx) =>
   Number((0.18 + 0.12 * Math.sin(idx * 0.65)).toFixed(3)),
 );
 
-// Non-blocking chunked scheduler so mounting 84 built-in DSP cards never stalls the UI thread
+// Non-blocking chunked scheduler so mounting 85 built-in DSP cards never stalls the UI thread
 const builtinPeakQueue: Array<{ sfxId: string; onReady: (peaks: number[]) => void }> = [];
 let builtinQueueScheduled = false;
 
@@ -446,8 +446,8 @@ export function SfxBrowser({ query, onQueryChange }: SfxBrowserProps) {
 
         <p className="mt-2.5 text-[11px] text-[#8e918f]">
           {t(
-            "84 组确定性 48kHz DSP 合成音效（含立体声房间混响 / FM 金属 / 物理建模，CC0-1.0）+ 支持导入本地 WAV/MP3/OGG/M4A 音效并自动加入 AI 检索与导出混音。",
-            "84 deterministic 48kHz DSP sound effects (stereo room reverb, FM bell, Karplus-Strong physical modeling, CC0-1.0) + local WAV/MP3/OGG/M4A import.",
+            "85 组确定性 48kHz DSP 合成音效（含立体声房间混响 / FM 金属 / 物理建模，CC0-1.0）+ 支持导入本地 WAV/MP3/OGG/M4A 音效并自动加入 AI 检索与导出混音。",
+            "85 deterministic 48kHz DSP sound effects (stereo room reverb, FM bell, Karplus-Strong physical modeling, CC0-1.0) + local WAV/MP3/OGG/M4A import.",
           )}
         </p>
 
