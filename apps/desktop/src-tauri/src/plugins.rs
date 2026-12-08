@@ -1518,11 +1518,21 @@ pub async fn plugins_uninstall(plugin_id: String) -> Result<(), String> {
         .map_err(|e| format!("卸载插件线程异常: {e}"))?
 }
 
+fn plugin_start_lock() -> &'static tauri::async_runtime::Mutex<()> {
+    static LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
 #[tauri::command]
 pub async fn plugins_start(app: AppHandle, plugin_id: String) -> Result<PluginRuntimeStatus, String> {
     if !is_safe_segment(&plugin_id) {
         return Err(format!("非法的插件 ID: {plugin_id}"));
     }
+    // Serialize plugin startup so concurrent callers (e.g. "Start" + "Open Recorder"
+    // or React StrictMode double-effects) never spawn duplicate processes on the same port
+    // with mismatched bearer tokens.
+    let _start_guard = plugin_start_lock().lock().await;
+
     let existing = get_runtime_status_for(&plugin_id);
     if existing.running {
         return Ok(existing);
@@ -1591,7 +1601,7 @@ pub async fn plugins_start(app: AppHandle, plugin_id: String) -> Result<PluginRu
             .timeout_connect(Duration::from_millis(500))
             .timeout(Duration::from_millis(800))
             .build();
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + Duration::from_secs(45);
         let mut ready_health: Option<Value> = None;
 
         while Instant::now() < deadline {
@@ -1612,7 +1622,7 @@ pub async fn plugins_start(app: AppHandle, plugin_id: String) -> Result<PluginRu
         let Some(health_json) = ready_health else {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("等待插件 {pid_copy} 健康检查超时 (8s)"));
+            return Err(format!("等待插件 {pid_copy} 健康检查超时 (45s)"));
         };
 
         let obs_version = health_json

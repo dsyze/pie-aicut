@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Globe,
   HardDriveUpload,
+  Loader2,
   Lock,
   Play,
   Plus,
@@ -430,10 +431,10 @@ export function PluginsHub({
 
         {toast && (
           <div
-            className={`rounded-2xl border px-4 py-2.5 text-xs ${
+            className={`fixed right-6 bottom-6 z-50 max-w-md rounded-2xl border px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
               toast.kind === "ok"
-                ? "border-[#81c995]/40 bg-[#13291c]/85 text-[#c2e7cb]"
-                : "border-[#f28b82]/40 bg-[#311817]/85 text-[#f6d6d3]"
+                ? "border-white/[0.14] bg-[#1b2220]/95 text-[#d7ece0]"
+                : "border-[#f28b82]/45 bg-[#311817]/95 text-[#f6d6d3]"
             }`}
           >
             {toast.text}
@@ -803,14 +804,26 @@ export function PluginsHub({
                               type="button"
                               disabled={busy}
                               onClick={() => void (isRunning ? handleStop(item) : handleStart(item))}
-                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-70 ${
                                 isRunning
                                   ? "border border-[#f28b82]/40 bg-[#311817]/80 text-[#f28b82] hover:bg-[#3e1e1c]"
-                                  : "border border-[#81c995]/40 bg-[#13291c]/80 text-[#81c995] hover:bg-[#193524]"
+                                  : "border border-white/[0.14] bg-[#202226] text-[#e3e3e3] hover:bg-[#2a2d33]"
                               }`}
                             >
-                              {isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                              {isRunning ? t("停止进程", "Stop") : t("启动服务", "Start")}
+                              {busy ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : isRunning ? (
+                                <Square className="h-3 w-3" />
+                              ) : (
+                                <Play className="h-3 w-3" />
+                              )}
+                              {busy
+                                ? isRunning
+                                  ? t("停止中...", "Stopping...")
+                                  : t("启动中...", "Starting...")
+                                : isRunning
+                                  ? t("停止进程", "Stop")
+                                  : t("启动服务", "Start")}
                             </button>
                           )}
                           {item.hasUpdate && item.artifact && item.latestVersion && (

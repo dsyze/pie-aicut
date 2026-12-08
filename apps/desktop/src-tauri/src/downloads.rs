@@ -423,6 +423,40 @@ pub fn pick_github_release_asset_for_target(
     None
 }
 
+/// Scan recent GitHub releases (newest first) and return the first non-draft release
+/// that actually carries a prebuilt binary archive for `(runtime_id, os, arch)`.
+/// This guards against upstream repos (such as `ggml-org/llama.cpp` and `ggml-org/whisper.cpp`)
+/// whose `/releases/latest` tag is occasionally a source-only or sub-package release without binaries.
+pub fn pick_github_release_from_list(
+    releases: &[Value],
+    runtime_id: &str,
+    os: &str,
+    arch: &str,
+) -> Option<(String, String, String, Option<u64>)> {
+    for rel in releases {
+        if rel.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let Some(assets) = rel.get("assets").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        if assets.is_empty() {
+            continue;
+        }
+        if let Some((name, url, sz)) =
+            pick_github_release_asset_for_target(assets, runtime_id, os, arch)
+        {
+            let tag = rel
+                .get("tag_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("latest")
+                .to_string();
+            return Some((tag, url, name, sz));
+        }
+    }
+    None
+}
+
 #[derive(Debug)]
 enum StreamAttemptError {
     Cancelled,
@@ -2220,7 +2254,8 @@ impl DownloadManager {
                 self.update_task(id, true, |s| {
                     s.subtitle = Some(format!("正在从 GitHub 检索 {runtime_id} 最新发行版..."));
                 });
-                let api_url = format!("https://api.github.com/repos/{github_repo}/releases/latest");
+                let api_url =
+                    format!("https://api.github.com/repos/{github_repo}/releases?per_page=15");
                 let agent = ureq::AgentBuilder::new()
                     .timeout_connect(Duration::from_secs(15))
                     .timeout_read(Duration::from_secs(20))
@@ -2257,23 +2292,26 @@ impl DownloadManager {
                                 return;
                             }
                         };
-                        let tag = json_val
-                            .get("tag_name")
+                        let releases_list: Vec<Value> = if let Some(arr) = json_val.as_array() {
+                            arr.clone()
+                        } else if json_val.is_object() {
+                            vec![json_val]
+                        } else {
+                            Vec::new()
+                        };
+                        let latest_tag = releases_list
+                            .first()
+                            .and_then(|r| r.get("tag_name"))
                             .and_then(|v| v.as_str())
                             .unwrap_or("latest")
                             .to_string();
-                        let assets = json_val
-                            .get("assets")
-                            .and_then(|v| v.as_array())
-                            .cloned()
-                            .unwrap_or_default();
-                        match pick_github_release_asset_for_target(
-                            &assets,
+                        match pick_github_release_from_list(
+                            &releases_list,
                             &runtime_id,
                             std::env::consts::OS,
                             std::env::consts::ARCH,
                         ) {
-                            Some((name, url, sz)) => (tag, url, name, sz),
+                            Some((tag, url, name, sz)) => (tag, url, name, sz),
                             None if cfg!(target_os = "macos") && runtime_id == "whisper-cpp" => {
                                 self.install_whisper_cpp_via_brew(
                                     id,
@@ -2287,7 +2325,7 @@ impl DownloadManager {
                                 self.mark_failed(
                                     id,
                                     format!(
-                                        "GitHub 最新版 {tag} 中未找到适配当前系统 ({}-{}) 的 {runtime_id} 安装包",
+                                        "GitHub 最近发行版 ({latest_tag} 等) 中未找到适配当前系统 ({}-{}) 的 {runtime_id} 安装包",
                                         std::env::consts::OS,
                                         std::env::consts::ARCH
                                     ),
@@ -3793,6 +3831,40 @@ mod tests {
         assert!(pick_github_release_asset_for_target(&whisper_assets, "whisper-cpp", "macos", "aarch64").is_none());
         let w_win = pick_github_release_asset_for_target(&whisper_assets, "whisper-cpp", "windows", "x86_64").unwrap();
         assert_eq!(w_win.0, "whisper-bin-x64.zip");
+
+        let whisper_releases = vec![
+            json!({ "tag_name": "v1.9.6", "draft": false, "assets": [] }),
+            json!({
+                "tag_name": "b5907",
+                "draft": false,
+                "assets": [
+                    { "name": "whisper-bin-x64.zip", "browser_download_url": "https://example.com/b5907-win.zip", "size": 12_000_000 }
+                ]
+            }),
+        ];
+        let picked_w = pick_github_release_from_list(&whisper_releases, "whisper-cpp", "windows", "x86_64").unwrap();
+        assert_eq!(picked_w.0, "b5907");
+        assert_eq!(picked_w.2, "whisper-bin-x64.zip");
+
+        let llama_releases = vec![
+            json!({
+                "tag_name": "v1.1.1",
+                "draft": false,
+                "assets": [
+                    { "name": "source-only.tar.gz", "browser_download_url": "https://example.com/src.tar.gz", "size": 1_000 }
+                ]
+            }),
+            json!({
+                "tag_name": "b13070",
+                "draft": false,
+                "assets": [
+                    { "name": "llama-b13070-bin-win-vulkan-x64.zip", "browser_download_url": "https://example.com/llama-vulkan.zip", "size": 45_000_000 }
+                ]
+            }),
+        ];
+        let picked_l = pick_github_release_from_list(&llama_releases, "llama-cpp", "windows", "x86_64").unwrap();
+        assert_eq!(picked_l.0, "b13070");
+        assert_eq!(picked_l.2, "llama-b13070-bin-win-vulkan-x64.zip");
     }
 
     #[test]
