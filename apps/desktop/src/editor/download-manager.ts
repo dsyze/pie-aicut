@@ -8,6 +8,7 @@ import {
   tauriEnqueueAssetDownload,
   tauriEnqueueFfmpegDownload,
   tauriEnqueueFileDownload,
+  tauriEnqueuePluginDownload,
   tauriListDownloads,
   tauriListenDownloads,
   tauriRemoveDownload,
@@ -603,6 +604,27 @@ export async function enqueueFileDownload(input: {
     throw new Error("内置文件下载仅支持 Tauri 桌面客户端");
   }
   const dto = await tauriEnqueueFileDownload(input);
+  upsertTask(dto);
+  return dto;
+}
+
+export async function enqueuePluginDownload(input: {
+  pluginId: string;
+  version: string;
+  title?: string;
+  archiveFormat?: string;
+  url: string;
+  fallbackUrls?: string[];
+  expectedSha256: string;
+  sizeHint?: number;
+  manifest: Record<string, unknown>;
+  source?: string;
+  trustLevel?: string;
+}): Promise<DownloadTask> {
+  if (!isTauriRuntime()) {
+    throw new Error("安装原生二进制插件仅支持 Tauri 桌面客户端");
+  }
+  const dto = await tauriEnqueuePluginDownload(input);
   upsertTask(dto);
   return dto;
 }

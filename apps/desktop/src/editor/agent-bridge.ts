@@ -250,6 +250,19 @@ export interface AgentBridgeHost {
   }) => Promise<unknown>;
   getExportStatus?: (opts: { jobId?: string; cancel?: boolean }) => Promise<unknown>;
   getEnvironmentStatus?: (opts?: { refresh?: boolean }) => Promise<unknown> | unknown;
+  importRecordingBundle?: (opts: {
+    bundlePath: string;
+    openInStudio?: boolean;
+    autoZoom?: boolean;
+    autoKeystrokeBadges?: boolean;
+    aspect?: "16:9" | "9:16";
+  }) => Promise<unknown>;
+  onRecordingHandoff?: (payload: {
+    bundleId?: string;
+    bundleDir?: string;
+    bundlePath?: string;
+    durationSec?: number;
+  }) => void;
 }
 
 export function applyProjectPatchOps(
@@ -1481,6 +1494,46 @@ export async function executeAgentBridgeCommandAsync(
         },
         summary: base.summary,
       };
+    }
+  }
+
+  if (command === "recording_handoff") {
+    host.onRecordingHandoff?.({
+      bundleId: typeof params.bundleId === "string" ? params.bundleId : undefined,
+      bundleDir: typeof params.bundleDir === "string" ? params.bundleDir : undefined,
+      bundlePath: typeof params.bundlePath === "string" ? params.bundlePath : undefined,
+      durationSec: typeof params.durationSec === "number" ? params.durationSec : undefined,
+    });
+    return {
+      ok: true,
+      data: { received: true, bundleId: params.bundleId ?? null },
+      summary: `收到录制完成交接 (${String(params.bundleId ?? "bundle")})`,
+    };
+  }
+
+  if (command === "recording_import_bundle") {
+    if (!host.importRecordingBundle) {
+      return { ok: false, error: "当前宿主未启用录制包导入能力（需运行在 Pie AICut 桌面端）" };
+    }
+    const bundlePath = typeof params.bundlePath === "string" ? params.bundlePath.trim() : "";
+    if (!bundlePath) {
+      return { ok: false, error: "recording_import_bundle 需要必填参数 bundlePath" };
+    }
+    try {
+      const data = await host.importRecordingBundle({
+        bundlePath,
+        openInStudio: params.openInStudio !== false,
+        autoZoom: params.autoZoom !== false,
+        autoKeystrokeBadges: params.autoKeystrokeBadges !== false,
+        aspect: params.aspect === "9:16" ? "9:16" : params.aspect === "16:9" ? "16:9" : undefined,
+      });
+      return {
+        ok: true,
+        data,
+        summary: `导入录制包并生成粗剪工程 (${bundlePath})`,
+      };
+    } catch (err) {
+      return { ok: false, error: `导入录制包失败: ${String(err)}` };
     }
   }
 

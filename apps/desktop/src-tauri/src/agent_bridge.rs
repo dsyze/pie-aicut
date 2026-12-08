@@ -129,6 +129,8 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/export/video",
             "GET /api/export/status?jobId=",
             "POST /api/export/cancel",
+            "POST /api/recordings/handoff",
+            "POST /api/recordings/import",
             "POST /mcp"
         ],
         "pid": std::process::id()
@@ -887,6 +889,21 @@ pub fn mcp_tools_schema() -> Value {
                     "cancel": { "type": "boolean", "default": false, "description": "Set true to cancel the active export job." }
                 }
             }
+        },
+        {
+            "name": "recording_import_bundle",
+            "description": "Import a multi-track recording bundle produced by pie-recorder (bundle.json + events.jsonl + screen.mp4/camera.mp4/mic.m4a) into a zero-copy draft project with auto focus-zoom windows, keystroke badges, and review markers, returning structured telemetry summary for AI rough-cutting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bundlePath": { "type": "string", "description": "Path to bundle.json or its containing recording directory." },
+                    "openInStudio": { "type": "boolean", "default": true, "description": "Open the generated draft project directly in Pie AICut Studio." },
+                    "autoZoom": { "type": "boolean", "default": true, "description": "Auto-generate effect-focus-zoom intervals from mouse click clusters." },
+                    "autoKeystrokeBadges": { "type": "boolean", "default": true, "description": "Auto-generate keystroke-badge cards from recorded hotkeys." },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16"], "default": "16:9" }
+                },
+                "required": ["bundlePath"]
+            }
         }
     ])
 }
@@ -1450,6 +1467,16 @@ where
         return rest_reply(dispatch("export_status", params));
     }
 
+    if method.eq_ignore_ascii_case("POST") && path == "/api/recordings/handoff" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("recording_handoff", params));
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/recordings/import" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("recording_import_bundle", params));
+    }
+
     json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
 }
 
@@ -1517,7 +1544,7 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 25);
+        assert_eq!(tools.len(), 26);
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
         assert!(tools.iter().any(|t| t["name"] == "media_probe"));
         assert!(tools.iter().any(|t| t["name"] == "media_detect_silences"));
@@ -1525,6 +1552,44 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "media_ensure_proxy"));
         assert!(tools.iter().any(|t| t["name"] == "project_export_video"));
         assert!(tools.iter().any(|t| t["name"] == "export_status"));
+        assert!(tools.iter().any(|t| t["name"] == "recording_import_bundle"));
+    }
+
+    #[test]
+    fn dispatches_recording_handoff_and_import_rest_routes() {
+        let handoff = handle_http_request(
+            "POST",
+            "/api/recordings/handoff",
+            br#"{"bundleId":"rec-1","bundlePath":"D:/rec/bundle.json","durationSec":12.5}"#,
+            &|cmd, params| {
+                assert_eq!(cmd, "recording_handoff");
+                assert_eq!(params["bundleId"], "rec-1");
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "received": true, "bundleId": "rec-1" }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(handoff.status_code, 200);
+        let h_body: Value = serde_json::from_slice(&handoff.body).unwrap();
+        assert_eq!(h_body["received"], true);
+
+        let imp = handle_http_request(
+            "POST",
+            "/api/recordings/import",
+            br#"{"bundlePath":"D:/rec/bundle.json","autoZoom":true}"#,
+            &|cmd, params| {
+                assert_eq!(cmd, "recording_import_bundle");
+                assert_eq!(params["bundlePath"], "D:/rec/bundle.json");
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "projectId": "rec-1", "durationSec": 12.5 }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(imp.status_code, 200);
     }
 
     #[test]

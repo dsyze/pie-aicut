@@ -7,6 +7,7 @@ mod export;
 mod ffmpeg;
 mod inspect_media;
 mod media_proxy;
+mod plugins;
 mod project_io;
 mod tiles;
 mod transcribe;
@@ -223,6 +224,7 @@ pub fn run() {
             open_local_path,
             downloads::downloads_list,
             downloads::downloads_enqueue_asset,
+            downloads::downloads_enqueue_plugin,
             downloads::downloads_enqueue_app_update,
             downloads::downloads_enqueue_ffmpeg,
             downloads::downloads_enqueue_file,
@@ -230,6 +232,18 @@ pub fn run() {
             downloads::downloads_retry,
             downloads::downloads_remove,
             downloads::downloads_clear_finished,
+            plugins::plugins_get_root_dir,
+            plugins::plugins_default_recording_dir,
+            plugins::plugins_list_installed,
+            plugins::plugins_list_registries,
+            plugins::plugins_save_registries,
+            plugins::plugins_fetch_registry,
+            plugins::plugins_import_archive,
+            plugins::plugins_uninstall,
+            plugins::plugins_start,
+            plugins::plugins_stop,
+            plugins::plugins_runtime_status,
+            plugins::plugins_ipc_call,
             ffmpeg::probe_ffmpeg,
             export::export_start,
             export::export_finish,
@@ -262,6 +276,11 @@ pub fn run() {
             inspect_media::inspect_encode_preview_clip,
             inspect_media::inspect_audio_tracks_qc,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pie AICut");
+        .build(tauri::generate_context!())
+        .expect("error while building Pie AICut")
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                plugins::shutdown_all_plugins();
+            }
+        });
 }

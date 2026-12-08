@@ -43,6 +43,8 @@ import { LeftResourcePanel } from "./components/LeftResourcePanel";
 import { MinimalReviewTimeline } from "./components/MinimalReviewTimeline";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
 import { ProjectHub } from "./components/ProjectHub";
+import { PluginsHub } from "./components/PluginsHub";
+import { RecorderDock } from "./components/RecorderDock";
 import { ReviewFeedPanel } from "./components/ReviewFeedPanel";
 import { RightInspector } from "./components/RightInspector";
 import { TitleBar } from "./components/TitleBar";
@@ -66,6 +68,17 @@ import {
   formatEnvironmentResolvedSummary,
   type EnvironmentIssueId,
 } from "./editor/environment-issues";
+import {
+  buildDraftProjectFromRecordingBundle,
+  joinBundleMediaPath,
+  normalizeBundlePath,
+  parseRecordingBundleJson,
+  parseRecordingEventsJsonl,
+} from "./editor/recording-bundle";
+import {
+  syncPluginCatalog,
+  type PluginCatalogItem,
+} from "./editor/plugin-manager";
 import {
   getSessionProject,
   loadRecentProjects,
@@ -169,8 +182,11 @@ import {
   isMacOS,
   isTauriRuntime,
   listenBridgeRequests,
+  listenRecordingHandoff,
   loadXinhaiFromHost,
   mixAudioAndMux,
+  pluginsListInstalled,
+  pluginsRuntimeStatus,
   postExportFrame,
   probeAsr,
   probeFfmpeg,
@@ -585,7 +601,14 @@ export default function App() {
   const dragRef = useRef<DragInteraction>(null);
 
   const [view, setView] = useState<AppView>("hub");
-  const [hubTab, setHubTab] = useState<"projects" | "assets">("projects");
+  const [hubTab, setHubTab] = useState<"projects" | "assets" | "plugins">("projects");
+  const [recorderOpen, setRecorderOpen] = useState(false);
+  const [pendingHandoffBundlePath, setPendingHandoffBundlePath] = useState<string | null>(null);
+  const [pluginUpdateCount, setPluginUpdateCount] = useState(0);
+  const [runningPluginCount, setRunningPluginCount] = useState(0);
+  const [installedOfficialPluginIds, setInstalledOfficialPluginIds] = useState<string[]>([]);
+  const installedOfficialPluginIdsRef = useRef<string[]>([]);
+  installedOfficialPluginIdsRef.current = installedOfficialPluginIds;
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(() => loadRecentProjects());
 
   const [history, setHistory] = useState<HistoryState<MappieProject>>(() =>
@@ -1137,6 +1160,82 @@ export default function App() {
       );
     }
   }, []);
+
+  const importRecordingBundleFromDisk = useCallback(
+    async (opts: {
+      bundlePath: string;
+      openInStudio?: boolean;
+      autoZoom?: boolean;
+      autoKeystrokeBadges?: boolean;
+      aspect?: "16:9" | "9:16";
+    }) => {
+      const readDiskText = async (path: string): Promise<string> => {
+        if (isTauriRuntime()) {
+          return readTextFile(path);
+        }
+        const resp = await fetch("/__bridge/read-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path }),
+        });
+        if (!resp.ok) {
+          throw new Error(`读取录制文件失败 (${resp.status}): ${await resp.text()}`);
+        }
+        const payload = (await resp.json()) as { content: string };
+        return payload.content;
+      };
+
+      const { bundleJsonPath, bundleDir } = normalizeBundlePath(opts.bundlePath);
+      const bundleRaw = await readDiskText(bundleJsonPath);
+      const bundle = parseRecordingBundleJson(bundleRaw);
+
+      let events: ReturnType<typeof parseRecordingEventsJsonl> = [];
+      if (bundle.events?.file) {
+        const eventsPath = joinBundleMediaPath(bundleDir, bundle.events.file);
+        try {
+          const evRaw = await readDiskText(eventsPath);
+          events = parseRecordingEventsJsonl(evRaw);
+        } catch {
+          events = [];
+        }
+      }
+
+      const draft = buildDraftProjectFromRecordingBundle(bundle, bundleDir, events, {
+        aspect: opts.aspect,
+        autoZoom: opts.autoZoom,
+        autoKeystrokeBadges: opts.autoKeystrokeBadges,
+      });
+
+      const projectFilePath = `${bundleDir.replace(/[\\/]+$/, "")}/project.mappie.json`.replace(/\\/g, "/");
+      if (isTauriRuntime()) {
+        await writeTextFile(projectFilePath, JSON.stringify(draft.project, null, 2));
+      }
+
+      if (opts.openInStudio !== false) {
+        viewRef.current = "studio";
+        setView("studio");
+        await applyProjectToEngine(draft.project, null, undefined, "", {
+          recordRecent: true,
+          filePath: projectFilePath,
+          skipAutoInstall: true,
+        });
+        persistReviewDoc(draft.reviewDoc, true);
+      }
+
+      return {
+        projectId: draft.project.meta.id,
+        title: draft.project.meta.title,
+        bundleId: bundle.bundleId,
+        filePath: projectFilePath,
+        durationSec: draft.summary.durationSec,
+        summary: draft.summary,
+        reviewNotesCreated: draft.reviewDoc.notes.length,
+      };
+    },
+    [applyProjectToEngine, persistReviewDoc],
+  );
+  const importRecordingBundleRef = useRef(importRecordingBundleFromDisk);
+  importRecordingBundleRef.current = importRecordingBundleFromDisk;
 
   const handleScrub = useCallback((tSec: number) => {
     setPlaying(false);
@@ -2233,6 +2332,15 @@ export default function App() {
             bridgeRunning: bridgeInfoRef.current?.running ?? true,
           };
         },
+        importRecordingBundle: async (opts) => importRecordingBundleRef.current(opts),
+        onRecordingHandoff: (payload) => {
+          const bp = payload.bundlePath || payload.bundleDir;
+          if (bp) {
+            setPendingHandoffBundlePath(bp);
+            setRecorderOpen(true);
+          }
+          showToast(`收到录制交接：${payload.bundleId ?? "bundle.json"}，可一键生成粗剪工程`);
+        },
       };
 
       const res = await executeAgentBridgeCommandAsync(command, params, host);
@@ -2767,8 +2875,30 @@ export default function App() {
 
     const timer = window.setTimeout(() => {
       void (async () => {
-        const bootstrap =
-          hubPrefs.updateChannel !== "off" ? await runHubBootstrap({ manual: false }) : null;
+        const installedDisk = await pluginsListInstalled().catch(() => []);
+        const officialIds = installedDisk
+          .filter((p) => p.trustLevel === "official")
+          .map((p) => p.pluginId);
+        setInstalledOfficialPluginIds(officialIds);
+        installedOfficialPluginIdsRef.current = officialIds;
+
+        const [bootstrap, pluginSync] = await Promise.all([
+          hubPrefs.updateChannel !== "off" ? runHubBootstrap({ manual: false }) : Promise.resolve(null),
+          syncPluginCatalog({
+            hubPrefs,
+            offlineEnv: hubRuntime.offlineEnv,
+            appVersion: hubRuntime.version,
+            os: hubRuntime.os,
+            arch: hubRuntime.arch,
+            lang: locale === "zh" ? "zh-CN" : "en-US",
+            apiBase: hubRuntime.apiBaseOverride,
+          }).catch(() => null),
+        ]);
+
+        if (pluginSync) {
+          setPluginUpdateCount(pluginSync.items.filter((i) => i.installed && i.hasUpdate).length);
+          setRunningPluginCount(pluginSync.items.filter((i) => i.runtime?.running).length);
+        }
 
         const serverAllowsTelemetry = bootstrap ? bootstrap.telemetry_enabled !== false : true;
         if (
@@ -2793,6 +2923,7 @@ export default function App() {
               mcpBridgeUsed: bridgeActivitiesCountRef.current > 0,
               exportOk: 0,
               exportErr: 0,
+              installedPlugins: installedOfficialPluginIdsRef.current,
             });
             const ok = await sendTelemetryPing({
               payload,
@@ -2811,6 +2942,30 @@ export default function App() {
 
     return () => window.clearTimeout(timer);
   }, [hubPrefs, hubRuntime, hubRuntimeLoaded, locale, runHubBootstrap]);
+
+  // Listen to native Tauri recording handoffs & keep plugin running indicator fresh
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlistenHandoff: (() => void) | null = null;
+    void listenRecordingHandoff((payload) => {
+      const bp = payload.bundlePath || payload.bundleDir;
+      if (bp) {
+        setPendingHandoffBundlePath(bp);
+        setRecorderOpen(true);
+      }
+    }).then((fn) => {
+      unlistenHandoff = fn;
+    });
+    const pollId = window.setInterval(() => {
+      void pluginsRuntimeStatus().then((list) => {
+        setRunningPluginCount(list.filter((s) => s.running).length);
+      }).catch(() => undefined);
+    }, 4000);
+    return () => {
+      unlistenHandoff?.();
+      window.clearInterval(pollId);
+    };
+  }, []);
 
   // Build transparent plaintext telemetry payload preview when About/Settings modal is open
   useEffect(() => {
@@ -2836,6 +2991,7 @@ export default function App() {
           mcpBridgeUsed: bridgeActivities.length > 0,
           exportOk: 0,
           exportErr: 0,
+          installedPlugins: installedOfficialPluginIds,
         }),
       );
     })();
@@ -2926,6 +3082,8 @@ export default function App() {
         onOpenEnvModal={openEnvModal}
         hubUpdateVersion={hubUpdateVersion}
         hubUpdateLevel={hubBootstrap?.update_level}
+        pluginUpdateCount={pluginUpdateCount}
+        runningPluginCount={runningPluginCount}
       />
 
       {visibleHubNotices.length > 0 && (
@@ -2951,10 +3109,26 @@ export default function App() {
           recheckingEnv={envRechecking}
           onRecheckEnv={() => void refreshEnvironment(true)}
           onOpenEnvModal={openEnvModal}
+          onOpenRecorder={() => setRecorderOpen(true)}
         />
       )}
 
       {view === "hub" && hubTab === "assets" && <AssetsHub />}
+
+      {view === "hub" && hubTab === "plugins" && (
+        <PluginsHub
+          hubPrefs={hubPrefs}
+          hubRuntime={hubRuntime}
+          onOpenRecorder={() => setRecorderOpen(true)}
+          onCatalogSynced={(list: PluginCatalogItem[]) => {
+            setPluginUpdateCount(list.filter((i) => i.installed && i.hasUpdate).length);
+            setRunningPluginCount(list.filter((i) => i.runtime?.running).length);
+            setInstalledOfficialPluginIds(
+              list.filter((i) => i.installed && i.trustLevel === "official").map((i) => i.pluginId),
+            );
+          }}
+        />
+      )}
 
       {/* Main Studio Workspace (Kept mounted so WebGPU & AI Bridge remain live across Hub <-> Studio) */}
       <div className={view === "studio" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
@@ -3524,6 +3698,21 @@ export default function App() {
       )}
 
       <DownloadManagerPopover />
+
+      <RecorderDock
+        open={recorderOpen}
+        onClose={() => setRecorderOpen(false)}
+        onOpenPluginsTab={() => {
+          viewRef.current = "hub";
+          setView("hub");
+          setHubTab("plugins");
+        }}
+        onImportRecordingBundle={async (bp) => {
+          await importRecordingBundleFromDisk({ bundlePath: bp, openInStudio: true });
+        }}
+        pendingBundlePath={pendingHandoffBundlePath}
+        onClearPendingBundle={() => setPendingHandoffBundlePath(null)}
+      />
     </div>
   );
 }

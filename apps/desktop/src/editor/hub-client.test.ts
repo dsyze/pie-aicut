@@ -171,6 +171,7 @@ describe("hub-client", () => {
       hasFfmpeg: true,
       encoder: "h264_nvenc",
       mcpBridgeUsed: true,
+      installedPlugins: ["pie-recorder"],
     });
 
     let sentBody = "";

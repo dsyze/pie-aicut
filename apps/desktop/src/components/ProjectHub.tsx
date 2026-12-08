@@ -20,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  Video,
 } from "lucide-react";
 import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import type { RecentProjectEntry } from "../editor/recent-projects";
@@ -46,6 +47,7 @@ interface ProjectHubProps {
   recheckingEnv?: boolean;
   onRecheckEnv?: () => Promise<void> | void;
   onOpenEnvModal?: (issueId?: EnvironmentIssueId) => void;
+  onOpenRecorder?: () => void;
 }
 
 const TEMPLATES: Array<{
@@ -441,15 +443,28 @@ export function ProjectHub(props: ProjectHubProps) {
               {t("最近项目", "Recent Projects")}
               {props.recentProjects.length > 0 ? ` (${props.recentProjects.length})` : ""}
             </h2>
-            <button
-              type="button"
-              data-testid="hub-open-local"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1e1f20] px-3 py-1 text-xs font-medium text-[#c4c7c5] transition hover:border-white/[0.16] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
-            >
-              <FolderOpen className="h-3.5 w-3.5 text-[#9aa0a6]" />
-              {t("打开本地项目", "Open Local Project")}
-            </button>
+            <div className="flex items-center gap-2">
+              {props.onOpenRecorder && (
+                <button
+                  type="button"
+                  data-testid="hub-open-recorder"
+                  onClick={props.onOpenRecorder}
+                  className="flex items-center gap-1.5 rounded-full border border-[#f28b82]/35 bg-[#2a1716] px-3 py-1 text-xs font-medium text-[#f6d6d3] transition hover:border-[#f28b82]/60 hover:bg-[#381d1b]"
+                >
+                  <Video className="h-3.5 w-3.5 text-[#f28b82]" />
+                  {t("屏幕录制", "Record")}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="hub-open-local"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1e1f20] px-3 py-1 text-xs font-medium text-[#c4c7c5] transition hover:border-white/[0.16] hover:bg-[#282a2c] hover:text-[#e3e3e3]"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-[#9aa0a6]" />
+                {t("打开本地项目", "Open Local Project")}
+              </button>
+            </div>
           </div>
 
           {props.recentProjects.length > 0 && (

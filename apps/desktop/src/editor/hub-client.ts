@@ -81,7 +81,69 @@ export interface TelemetryPingPayload {
     mcp_bridge_used?: boolean;
     export_ok?: number;
     export_err?: number;
+    installed_plugins?: string[];
   };
+}
+
+export interface HubPluginArtifact {
+  target: string;
+  platform_alias?: string;
+  entrypoint: string;
+  archive_format: "zip" | "tar.gz";
+  preferred_url: string;
+  primary_url: string;
+  mirror_url?: string | null;
+  sha256?: string | null;
+  signature?: string | null;
+  file_size?: number | null;
+  min_os_version?: string | null;
+  required_permissions?: string[];
+}
+
+export interface HubPluginReleaseItem {
+  version: string;
+  channel: string;
+  published_at: string | null;
+  min_app_version: string | null;
+  max_app_version: string | null;
+  compatible?: boolean;
+  notes: string | null;
+  notes_en?: string | null;
+  notes_zh?: string | null;
+  release_page_url: string | null;
+  artifact?: HubPluginArtifact;
+  artifacts?: HubPluginArtifact[];
+}
+
+export interface HubPluginCatalogItem {
+  plugin_id: string;
+  app_id: string;
+  name: string;
+  name_en: string;
+  name_zh: string;
+  summary: string | null;
+  description: string | null;
+  kind: "recorder" | "asr" | "vision" | "codec" | "integration";
+  trust_level: "official" | "verified" | "community";
+  author: string | null;
+  license: string;
+  homepage_url: string | null;
+  repo_url: string | null;
+  icon_url: string | null;
+  capabilities: string[];
+  protocol: Record<string, unknown>;
+  featured: boolean;
+  sort_order: number;
+  compatible: boolean;
+  latest_release: HubPluginReleaseItem | null;
+}
+
+export interface HubPluginCatalogData {
+  app_id: string;
+  target: string | null;
+  platform_alias: string | null;
+  policy: string;
+  plugins: HubPluginCatalogItem[];
 }
 
 export interface HubPreferences {
@@ -267,6 +329,7 @@ export function buildTelemetryPayload(params: {
   mcpBridgeUsed: boolean;
   exportOk?: number;
   exportErr?: number;
+  installedPlugins?: string[];
 }): TelemetryPingPayload {
   const payload: TelemetryPingPayload = {
     install_hash: params.installHash,
@@ -282,6 +345,9 @@ export function buildTelemetryPayload(params: {
       mcp_bridge_used: params.mcpBridgeUsed,
       export_ok: Math.max(0, Math.floor(params.exportOk ?? 0)),
       export_err: Math.max(0, Math.floor(params.exportErr ?? 0)),
+      ...(params.installedPlugins && params.installedPlugins.length > 0
+        ? { installed_plugins: params.installedPlugins.slice(0, 20) }
+        : {}),
     },
   };
   if (params.osVersion && params.osVersion.trim()) {
@@ -345,6 +411,63 @@ export async function fetchBootstrap(params: {
     );
     if (!res.ok) return null;
     const json = (await res.json()) as HubEnvelope<BootstrapData>;
+    return json.success ? json.data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchHubPlugins(params: {
+  appId?: string;
+  appVersion: string;
+  os: HubOs;
+  arch: HubArch;
+  policy?: UpdatePolicy;
+  lang?: string;
+  bucket?: number;
+  baseUrl?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<HubPluginCatalogData | null> {
+  const {
+    appId = HUB_APP_ID,
+    appVersion,
+    os,
+    arch,
+    policy = "stable",
+    lang = "zh-CN",
+    bucket,
+    baseUrl = HUB_API_BASE,
+    timeoutMs = 5000,
+    fetchImpl = fetch,
+  } = params;
+
+  const qs = new URLSearchParams({
+    app_version: appVersion,
+    os,
+    arch,
+    policy,
+    lang,
+  });
+  if (typeof bucket === "number" && Number.isInteger(bucket)) {
+    qs.set("bucket", String(((bucket % 100) + 100) % 100));
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const cleanBase = baseUrl.replace(/\/+$/, "");
+    const res = await fetchImpl(
+      `${cleanBase}/v1/apps/${encodeURIComponent(appId)}/plugins?${qs.toString()}`,
+      {
+        method: "GET",
+        signal: controller.signal,
+      },
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as HubEnvelope<HubPluginCatalogData>;
     return json.success ? json.data : null;
   } catch {
     return null;

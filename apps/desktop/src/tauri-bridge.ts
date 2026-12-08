@@ -838,6 +838,7 @@ export async function inspectProbeMedia(path: string): Promise<MediaProbeResultD
 
 export type DownloadKind =
   | "asset"
+  | "plugin"
   | "app-update"
   | "runtime-binary"
   | "geopack"
@@ -996,4 +997,197 @@ export async function tauriClearFinishedDownloads(
 ): Promise<DownloadTaskDto[]> {
   if (!isTauriRuntime()) return [];
   return invoke<DownloadTaskDto[]>("downloads_clear_finished", { includeFailed });
+}
+
+// ── Plugin Marketplace & Companion Runtime Bridge ─────────────────────────────
+
+export interface PluginRegistryConfig {
+  id: string;
+  name: string;
+  url: string;
+  kind: "official" | "community";
+  enabled: boolean;
+}
+
+export interface PluginRuntimeStatusDto {
+  pluginId: string;
+  running: boolean;
+  pid?: number | null;
+  port?: number | null;
+  url?: string | null;
+  state?: string | null;
+  obsVersion?: string | null;
+  startedAtMs?: number | null;
+  lastError?: string | null;
+}
+
+export interface InstalledDiskPluginDto {
+  pluginId: string;
+  version: string;
+  sha256: string;
+  entrypoint: string;
+  source: string;
+  trustLevel: string;
+  installedAtMs: number;
+  localPath: string;
+  entrypointPath: string;
+  entrypointExists: boolean;
+  manifest: Record<string, unknown>;
+  runtime: PluginRuntimeStatusDto;
+}
+
+export interface RecorderStatusEventPayload {
+  pluginId: string;
+  status: {
+    state?: string;
+    bundleId?: string;
+    elapsedSec?: number;
+    micPeakDb?: number;
+    sysPeakDb?: number;
+    droppedFrames?: number;
+    diskFreeBytes?: number;
+    eventCount?: number;
+  };
+}
+
+export interface RecordingReadyEventPayload {
+  pluginId: string;
+  bundle: {
+    ok?: boolean;
+    bundleId?: string;
+    bundleDir?: string;
+    bundlePath?: string;
+    durationSec?: number;
+    eventCount?: number;
+  };
+}
+
+export async function tauriEnqueuePluginDownload(payload: {
+  pluginId: string;
+  version: string;
+  title?: string;
+  archiveFormat?: string;
+  url: string;
+  fallbackUrls?: string[];
+  expectedSha256: string;
+  sizeHint?: number;
+  manifest: Record<string, unknown>;
+  source?: string;
+  trustLevel?: string;
+}): Promise<DownloadTaskDto> {
+  return invoke<DownloadTaskDto>("downloads_enqueue_plugin", {
+    pluginId: payload.pluginId,
+    version: payload.version,
+    title: payload.title ?? null,
+    archiveFormat: payload.archiveFormat ?? null,
+    url: payload.url,
+    fallbackUrls: payload.fallbackUrls ?? null,
+    expectedSha256: payload.expectedSha256,
+    sizeHint: payload.sizeHint ?? null,
+    manifest: payload.manifest,
+    source: payload.source ?? null,
+    trustLevel: payload.trustLevel ?? null,
+  });
+}
+
+export async function pluginsGetRootDir(): Promise<string> {
+  if (!isTauriRuntime()) return "~/.pie-aicut/plugins";
+  return invoke<string>("plugins_get_root_dir");
+}
+
+export async function pluginsDefaultRecordingDir(): Promise<string> {
+  if (!isTauriRuntime()) return "~/Videos/Pie AICut Recordings";
+  return invoke<string>("plugins_default_recording_dir");
+}
+
+export async function pluginsListInstalled(): Promise<InstalledDiskPluginDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<InstalledDiskPluginDto[]>("plugins_list_installed");
+}
+
+export async function pluginsListRegistries(): Promise<PluginRegistryConfig[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PluginRegistryConfig[]>("plugins_list_registries");
+}
+
+export async function pluginsSaveRegistries(
+  registries: PluginRegistryConfig[],
+): Promise<PluginRegistryConfig[]> {
+  if (!isTauriRuntime()) return registries;
+  return invoke<PluginRegistryConfig[]>("plugins_save_registries", { registries });
+}
+
+export async function pluginsFetchRegistry(url: string): Promise<Record<string, unknown>> {
+  if (isTauriRuntime()) {
+    return invoke<Record<string, unknown>>("plugins_fetch_registry", { url });
+  }
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  return (await resp.json()) as Record<string, unknown>;
+}
+
+export async function pluginsImportArchive(archivePath: string): Promise<InstalledDiskPluginDto> {
+  return invoke<InstalledDiskPluginDto>("plugins_import_archive", { archivePath });
+}
+
+export async function pluginsUninstall(pluginId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("plugins_uninstall", { pluginId });
+}
+
+export async function pluginsStart(pluginId: string): Promise<PluginRuntimeStatusDto> {
+  return invoke<PluginRuntimeStatusDto>("plugins_start", { pluginId });
+}
+
+export async function pluginsStop(pluginId: string): Promise<PluginRuntimeStatusDto> {
+  return invoke<PluginRuntimeStatusDto>("plugins_stop", { pluginId });
+}
+
+export async function pluginsRuntimeStatus(pluginId?: string): Promise<PluginRuntimeStatusDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PluginRuntimeStatusDto[]>("plugins_runtime_status", {
+    pluginId: pluginId ?? null,
+  });
+}
+
+export async function pluginsIpcCall<T = Record<string, unknown>>(
+  pluginId: string,
+  method: "GET" | "POST",
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<T> {
+  return invoke<T>("plugins_ipc_call", {
+    pluginId,
+    method,
+    path,
+    body: body ?? null,
+  });
+}
+
+export async function listenRecorderStatus(
+  handler: (payload: RecorderStatusEventPayload) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<RecorderStatusEventPayload>("pie-aicut://recorder-status", (e) => handler(e.payload));
+}
+
+export async function listenRecordingReady(
+  handler: (payload: RecordingReadyEventPayload) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<RecordingReadyEventPayload>("pie-aicut://recording-ready", (e) => handler(e.payload));
+}
+
+export async function listenRecordingHandoff(
+  handler: (payload: {
+    bundleId?: string;
+    bundleDir?: string;
+    bundlePath?: string;
+    durationSec?: number;
+  }) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("pie-aicut://recording-handoff", (e) =>
+    handler((e.payload ?? {}) as { bundleId?: string; bundleDir?: string; bundlePath?: string; durationSec?: number }),
+  );
 }

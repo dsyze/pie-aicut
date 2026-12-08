@@ -3,6 +3,9 @@ use crate::assets::{
     sha256_hex, InstalledDiskAsset,
 };
 use crate::ffmpeg;
+use crate::plugins::{
+    install_plugin_archive_into_dir_in, is_valid_non_zero_sha256, plugins_root_in,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -24,6 +27,7 @@ const EVENT_THROTTLE_MS: u64 = 100;
 #[serde(rename_all = "kebab-case")]
 pub enum DownloadKind {
     Asset,
+    Plugin,
     AppUpdate,
     RuntimeBinary,
     Geopack,
@@ -125,6 +129,17 @@ pub enum DownloadJobSpec {
         file_name: String,
         expected_sha256: Option<String>,
         extract_zip: bool,
+    },
+    Plugin {
+        plugin_id: String,
+        version: String,
+        archive_format: String,
+        url: String,
+        fallback_urls: Vec<String>,
+        expected_sha256: String,
+        manifest: Value,
+        source: String,
+        trust_level: String,
     },
 }
 
@@ -776,6 +791,30 @@ impl DownloadManager {
                 file_name,
                 expected_sha256,
                 extract_zip,
+            ),
+            DownloadJobSpec::Plugin {
+                plugin_id,
+                version,
+                archive_format,
+                url,
+                fallback_urls,
+                expected_sha256,
+                manifest,
+                source,
+                trust_level,
+            } => self.execute_plugin_task(
+                &id,
+                &cancel_flag,
+                &part_paths,
+                plugin_id,
+                version,
+                archive_format,
+                url,
+                fallback_urls,
+                expected_sha256,
+                manifest,
+                source,
+                trust_level,
             ),
         }
 
@@ -1591,6 +1630,136 @@ impl DownloadManager {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn execute_plugin_task(
+        &self,
+        id: &str,
+        cancel_flag: &AtomicBool,
+        part_paths: &[PathBuf],
+        plugin_id: String,
+        version: String,
+        archive_format: String,
+        url: String,
+        fallback_urls: Vec<String>,
+        expected_sha256: String,
+        manifest: Value,
+        source: String,
+        trust_level: String,
+    ) {
+        let part_path = &part_paths[0];
+        let outcome = match self.stream_urls_to_part(
+            id,
+            cancel_flag,
+            part_path,
+            &url,
+            &fallback_urls,
+            true,
+            0,
+            1,
+            0,
+            None,
+        ) {
+            Ok(out) => out,
+            Err(StreamAttemptError::Cancelled) => {
+                self.mark_cancelled(id);
+                return;
+            }
+            Err(StreamAttemptError::HttpOrIo { message, keep_part }) => {
+                self.mark_failed(id, message, !keep_part, part_paths);
+                return;
+            }
+        };
+
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Verifying;
+            s.speed_bps = 0;
+            s.eta_sec = None;
+            s.downloaded_bytes = outcome.bytes_on_disk;
+            s.total_bytes = Some(outcome.bytes_on_disk);
+            s.progress = Some(1.0);
+        });
+
+        let actual_sha = match sha256_file_hex(part_path, cancel_flag) {
+            Ok(h) => h,
+            Err(err) if err == "DOWNLOAD_CANCELLED" => {
+                self.mark_cancelled(id);
+                return;
+            }
+            Err(err) => {
+                self.mark_failed(id, err, true, part_paths);
+                return;
+            }
+        };
+
+        if !actual_sha.eq_ignore_ascii_case(expected_sha256.trim()) {
+            self.mark_failed(
+                id,
+                format!(
+                    "插件包 SHA-256 校验失败: 期望 {}, 实际 {}",
+                    expected_sha256.trim(),
+                    actual_sha
+                ),
+                true,
+                part_paths,
+            );
+            return;
+        }
+
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Extracting;
+        });
+
+        let installed = match install_plugin_archive_into_dir_in(
+            &self.config.base_dir,
+            &plugin_id,
+            &version,
+            part_path,
+            &archive_format,
+            &actual_sha,
+            &manifest,
+            &source,
+            &trust_level,
+            cancel_flag,
+        ) {
+            Ok(inst) => inst,
+            Err(err) if err == "DOWNLOAD_CANCELLED" => {
+                self.mark_cancelled(id);
+                return;
+            }
+            Err(err) => {
+                self.mark_failed(id, err, true, part_paths);
+                return;
+            }
+        };
+
+        let _ = fs::remove_file(part_path);
+        let origin_file = PathBuf::from(format!("{}.origin", part_path.display()));
+        let _ = fs::remove_file(origin_file);
+
+        let dest_dir = plugins_root_in(&self.config.base_dir)
+            .join(&plugin_id)
+            .to_string_lossy()
+            .to_string();
+
+        self.update_task(id, true, |s| {
+            s.status = DownloadStatus::Completed;
+            s.progress = Some(1.0);
+            s.speed_bps = 0;
+            s.eta_sec = None;
+            s.downloaded_bytes = outcome.bytes_on_disk;
+            s.total_bytes = Some(outcome.bytes_on_disk);
+            s.dest_path = Some(dest_dir);
+            s.open_path = Some(installed.entrypoint_path.clone());
+            s.sha256 = Some(actual_sha);
+            s.meta = Some(json!({
+                "pluginId": plugin_id,
+                "version": version,
+                "installed": installed,
+            }));
+            s.completed_at_ms = Some(now_ms());
+        });
+    }
+
     pub fn enqueue_asset(
         self: &Arc<Self>,
         source: String,
@@ -1847,6 +2016,80 @@ impl DownloadManager {
             },
         ))
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_plugin(
+        self: &Arc<Self>,
+        plugin_id: String,
+        version: String,
+        title: Option<String>,
+        archive_format: Option<String>,
+        url: String,
+        fallback_urls: Vec<String>,
+        expected_sha256: String,
+        size_hint: Option<u64>,
+        manifest: Value,
+        source: Option<String>,
+        trust_level: Option<String>,
+    ) -> Result<DownloadTaskSnapshot, String> {
+        let clean_id = plugin_id.trim().to_string();
+        if !is_safe_segment(&clean_id) {
+            return Err(format!("非法的插件 ID: {clean_id}"));
+        }
+        let clean_ver = version.trim().to_string();
+        if clean_ver.is_empty() {
+            return Err("插件版本号不能为空".to_string());
+        }
+        let clean_sha = expected_sha256.trim().to_ascii_lowercase();
+        if !is_valid_non_zero_sha256(&clean_sha) {
+            return Err("安全校验要求插件提供有效的非全零 64 位 SHA-256 哈希".to_string());
+        }
+        let (primary_url, clean_fallbacks) = sanitize_urls(&url, &fallback_urls)?;
+        let fmt = archive_format
+            .map(|f| f.trim().to_ascii_lowercase())
+            .filter(|f| !f.is_empty())
+            .unwrap_or_else(|| {
+                let low = primary_url.to_ascii_lowercase();
+                if low.ends_with(".tar.gz") || low.ends_with(".tgz") {
+                    "tar.gz".to_string()
+                } else {
+                    "zip".to_string()
+                }
+            });
+
+        let key = format!("plugin:{clean_id}");
+        let key_hash = sha256_hex(format!("{key}:{clean_ver}").as_bytes());
+        let part_path = self.config.parts_dir().join(format!("{key_hash}.part"));
+        let resolved_title = title
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("{clean_id} v{clean_ver}"));
+        let subtitle = Some(format!("v{clean_ver} · {clean_id}"));
+
+        Ok(self.enqueue_or_dedup(
+            key,
+            DownloadKind::Plugin,
+            resolved_title,
+            subtitle,
+            primary_url.clone(),
+            clean_fallbacks.clone(),
+            size_hint.filter(|&s| s > 0),
+            Some(clean_sha.clone()),
+            true,
+            vec![part_path],
+            DownloadJobSpec::Plugin {
+                plugin_id: clean_id,
+                version: clean_ver,
+                archive_format: fmt,
+                url: primary_url,
+                fallback_urls: clean_fallbacks,
+                expected_sha256: clean_sha,
+                manifest,
+                source: source.unwrap_or_else(|| "hub".to_string()),
+                trust_level: trust_level.unwrap_or_else(|| "official".to_string()),
+            },
+        ))
+    }
 }
 
 fn default_ffmpeg_archives() -> Vec<ArchiveSourceSpec> {
@@ -2015,6 +2258,36 @@ pub fn downloads_remove(id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn downloads_clear_finished(include_failed: Option<bool>) -> Vec<DownloadTaskSnapshot> {
     global_download_manager().clear_finished(include_failed.unwrap_or(false))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn downloads_enqueue_plugin(
+    plugin_id: String,
+    version: String,
+    title: Option<String>,
+    archive_format: Option<String>,
+    url: String,
+    fallback_urls: Option<Vec<String>>,
+    expected_sha256: String,
+    size_hint: Option<u64>,
+    manifest: Value,
+    source: Option<String>,
+    trust_level: Option<String>,
+) -> Result<DownloadTaskSnapshot, String> {
+    global_download_manager().enqueue_plugin(
+        plugin_id,
+        version,
+        title,
+        archive_format,
+        url,
+        fallback_urls.unwrap_or_default(),
+        expected_sha256,
+        size_hint,
+        manifest,
+        source,
+        trust_level,
+    )
 }
 
 #[cfg(test)]
@@ -2446,6 +2719,81 @@ mod tests {
             b"FAKE-FFPROBE"
         );
         assert!(!tmp.join("bin").join("README.txt").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn downloads_and_verifies_plugin_zip_with_sha256() {
+        let (mgr, tmp, _) = create_test_manager("plugin-zip");
+        let entry_rel = if cfg!(target_os = "windows") {
+            "bin/test-plug.exe"
+        } else {
+            "bin/test-plug"
+        };
+        let manifest = json!({
+            "schemaVersion": 1,
+            "id": "test-plug",
+            "name": "Test Plug",
+            "version": "0.1.0",
+            "kind": "recorder",
+            "license": "GPL-3.0-or-later",
+            "minPieAicutVersion": "0.5.0",
+            "capabilities": ["test"],
+            "protocol": { "transport": "http-jsonrpc+sse", "apiVersion": "1.0", "defaultPort": 17431 },
+            "platforms": {
+                "windows-x64": { "entrypoint": "bin/test-plug.exe", "archiveUrl": "https://example.com/p.zip", "sha256": "a".repeat(64), "sizeBytes": 100 },
+                "macos-arm64": { "entrypoint": "bin/test-plug", "archiveUrl": "https://example.com/p.tar.gz", "sha256": "a".repeat(64), "sizeBytes": 100 },
+                "macos-x64": { "entrypoint": "bin/test-plug", "archiveUrl": "https://example.com/p.tar.gz", "sha256": "a".repeat(64), "sizeBytes": 100 },
+                "linux-x64": { "entrypoint": "bin/test-plug", "archiveUrl": "https://example.com/p.tar.gz", "sha256": "a".repeat(64), "sizeBytes": 100 }
+            }
+        });
+        let zip_bytes = Arc::new(build_zip(&[
+            (entry_rel, b"PLUGIN-BINARY-BYTES"),
+            ("data/config.txt", b"hello"),
+        ]));
+        let good_sha = sha256_hex(&zip_bytes);
+
+        // Zero SHA-256 MUST be rejected immediately
+        let zero_err = mgr
+            .enqueue_plugin(
+                "test-plug".to_string(),
+                "0.1.0".to_string(),
+                None,
+                Some("zip".to_string()),
+                "https://example.com/p.zip".to_string(),
+                vec![],
+                "0".repeat(64),
+                None,
+                manifest.clone(),
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(zero_err.contains("SHA-256"));
+
+        let (port, server) = spawn_range_server(Arc::clone(&zip_bytes), 1);
+        let task = mgr
+            .enqueue_plugin(
+                "test-plug".to_string(),
+                "0.1.0".to_string(),
+                Some("Test Plug".to_string()),
+                Some("zip".to_string()),
+                format!("http://127.0.0.1:{port}/test-plug.zip"),
+                vec![],
+                good_sha.clone(),
+                Some(zip_bytes.len() as u64),
+                manifest,
+                Some("hub".to_string()),
+                Some("official".to_string()),
+            )
+            .unwrap();
+        let done = wait_for_terminal(&mgr, &task.id);
+        server.join().unwrap();
+        assert_eq!(done.status, DownloadStatus::Completed);
+        assert_eq!(done.sha256.as_deref(), Some(good_sha.as_str()));
+        assert!(tmp.join("home/plugins/test-plug").join(entry_rel).is_file());
+        assert!(tmp.join("home/plugins/test-plug/installed.json").is_file());
 
         let _ = fs::remove_dir_all(&tmp);
     }

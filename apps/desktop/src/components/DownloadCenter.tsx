@@ -11,6 +11,7 @@ import {
   Globe,
   HardDriveDownload,
   Package,
+  Puzzle,
   RefreshCw,
   RotateCw,
   Trash2,
@@ -61,6 +62,8 @@ function KindIcon(props: { kind: DownloadKind; className?: string }) {
   switch (props.kind) {
     case "asset":
       return <Package className={cls} />;
+    case "plugin":
+      return <Puzzle className={cls} />;
     case "app-update":
       return <ArrowDownToLine className={cls} />;
     case "runtime-binary":

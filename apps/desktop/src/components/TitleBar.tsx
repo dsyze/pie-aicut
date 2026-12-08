@@ -8,6 +8,7 @@ import {
   Globe,
   Minus,
   Package,
+  Puzzle,
   Square,
   X,
 } from "lucide-react";
@@ -21,10 +22,12 @@ import { PieLogo } from "./PieLogo";
 
 interface TitleBarProps {
   view: "hub" | "studio";
-  hubTab: "projects" | "assets";
+  hubTab: "projects" | "assets" | "plugins";
   onOpenAbout: () => void;
-  onSelectHubTab: (tab: "projects" | "assets") => void;
+  onSelectHubTab: (tab: "projects" | "assets" | "plugins") => void;
   onBackToHub: () => void;
+  pluginUpdateCount?: number;
+  runningPluginCount?: number;
   // Studio context
   projectTitle: string;
   projectFilePath?: string;
@@ -213,6 +216,37 @@ export function TitleBar(props: TitleBarProps) {
               }`}
             >
               <Package className="h-3.5 w-3.5" /> {t("资产库", "Assets")}
+            </button>
+            <button
+              type="button"
+              data-testid="hub-tab-plugins"
+              onClick={() => props.onSelectHubTab("plugins")}
+              className={`relative flex items-center gap-1.5 rounded-full px-4 py-1 text-[12.5px] transition-all ${
+                props.hubTab === "plugins"
+                  ? "bg-[#a8c7fa] font-semibold text-[#062e6f] shadow-[0_0_14px_rgba(168,199,250,0.35)]"
+                  : "font-medium text-[#c4c7c5] hover:bg-white/[0.08] hover:text-white"
+              }`}
+            >
+              <Puzzle className="h-3.5 w-3.5" />
+              <span>{t("插件", "Plugins")}</span>
+              {(props.runningPluginCount ?? 0) > 0 && (
+                <span
+                  title={t("有插件伴侣进程正在运行", "Companion plugin running")}
+                  className="h-2 w-2 rounded-full bg-[#81c995] shadow-[0_0_6px_rgba(129,201,149,0.8)]"
+                />
+              )}
+              {(props.pluginUpdateCount ?? 0) > 0 && (
+                <span
+                  title={t(`${props.pluginUpdateCount} 个插件可更新`, `${props.pluginUpdateCount} plugin updates`)}
+                  className={`rounded-full px-1.5 py-0 text-[10px] font-semibold ${
+                    props.hubTab === "plugins"
+                      ? "bg-[#062e6f] text-[#a8c7fa]"
+                      : "bg-[#4285F4]/25 text-[#a8c7fa]"
+                  }`}
+                >
+                  {props.pluginUpdateCount}
+                </span>
+              )}
             </button>
           </div>
         ) : (
