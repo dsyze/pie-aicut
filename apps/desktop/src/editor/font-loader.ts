@@ -1,4 +1,14 @@
-import type { AssetRecord } from "@mappie/schema";
+import {
+  DOWNLOADABLE_OFFICIAL_ASSETS,
+  MAP_KIT_ASSETS,
+  type AssetRecord,
+} from "@mappie/schema";
+
+const OFFICIAL_ASSET_ENTRY_BY_ID: ReadonlyMap<string, string> = new Map(
+  [...DOWNLOADABLE_OFFICIAL_ASSETS, ...MAP_KIT_ASSETS]
+    .filter((a) => Boolean(a.entry))
+    .map((a) => [a.id, a.entry!]),
+);
 
 const FONT_FALLBACK_BY_ID: Readonly<Record<string, { family: string; weight: string }>> = {
   "font-noto-serif-sc": { family: "Noto Serif SC", weight: "200 900" },
@@ -16,7 +26,16 @@ export function resolveAssetStoreUrl(uriOrPath: string): string {
   const trimmed = uriOrPath.trim();
   const m = trimmed.match(/^asset:\/\/(official|local|community)\/(.+)$/i);
   if (!m) return trimmed;
-  const relPath = `${m[1]!.toLowerCase()}/${m[2]!.replace(/^\/+/, "")}`;
+  const scope = m[1]!.toLowerCase();
+  let subPath = m[2]!.replace(/^\/+/, "");
+  // Bare `asset://official/<id>` shorthand → auto-append known `entry` filename (e.g. `.mp3` / `.woff2`)
+  if (scope === "official" && !subPath.includes("/")) {
+    const entry = OFFICIAL_ASSET_ENTRY_BY_ID.get(subPath);
+    if (entry) {
+      subPath = `${subPath}/${entry.replace(/^\/+/, "")}`;
+    }
+  }
+  const relPath = `${scope}/${subPath}`;
 
   const isLocalHttpServer =
     typeof window !== "undefined" &&

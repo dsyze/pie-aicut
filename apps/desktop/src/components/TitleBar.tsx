@@ -8,7 +8,6 @@ import {
   Globe,
   Minus,
   Package,
-  PanelRightOpen,
   Square,
   X,
 } from "lucide-react";
@@ -31,8 +30,6 @@ interface TitleBarProps {
   mapEnabled: boolean;
   totalDurationSec: number;
   workspaceMode: "review" | "edit";
-  reviewFeedOpen: boolean;
-  onOpenReviewFeed: () => void;
   openNoteCount: number;
   resolvedNoteCount: number;
   // Global AI connect bar
@@ -242,17 +239,6 @@ export function TitleBar(props: TitleBarProps) {
         data-tauri-drag-region
         className={`flex items-center justify-end gap-2 ${inDesktop && !macDesktop ? "pr-0" : "pr-3.5"}`}
       >
-        {props.view === "studio" && props.workspaceMode === "review" && !props.reviewFeedOpen && (
-          <button
-            type="button"
-            data-testid="btn-open-review-feed"
-            onClick={props.onOpenReviewFeed}
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#282a2c] px-3 py-1 text-[11px] font-medium text-[#e3e3e3] transition hover:bg-[#333537]"
-          >
-            <PanelRightOpen className="h-3.5 w-3.5 text-[#9aa0a6]" /> {t("备注", "Notes")} ({props.openNoteCount + props.resolvedNoteCount})
-          </button>
-        )}
-
         {props.hubUpdateVersion && (
           <button
             type="button"

@@ -16,6 +16,7 @@ import {
   Radio,
   Smartphone,
   GraduationCap,
+  Scissors,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -73,7 +74,7 @@ const TEMPLATES: Array<{
   {
     key: "ai-science",
     testId: "hub-template-ai-science",
-    title: ["AI 科普动效标杆", "AI Science Showcase"],
+    title: ["AI 科普动效示例模板", "AI Science Example"],
     tag: ["全能有声 · DSP 音效", "Full Audio · DSP SFX"],
     desc: [
       "科技网格 + 流程图、公式、柱状图、打字机代码、快捷键、矢量图标徽章与 DSP 音效节拍。",
@@ -86,7 +87,7 @@ const TEMPLATES: Array<{
   {
     key: "xinhai",
     testId: "hub-template-xinhai",
-    title: ["《辛亥革命》39 场", "Xinhai Revolution (39 Scenes)"],
+    title: ["历史地图示例模板：辛亥革命", "Historical Map Example: Xinhai (39 Scenes)"],
     tag: ["历史地图套件 · 有声", "Map Kit · Voiced"],
     desc: [
       "Cycles 8K 底图 + 39 场完整人声配音与配乐：语义避让运镜、补注卡片、金色涟漪与 27 省动态疆域。",
@@ -99,7 +100,7 @@ const TEMPLATES: Array<{
   {
     key: "data-explainer",
     testId: "hub-template-data-explainer",
-    title: ["财经数据解读标杆", "Finance & Data Showcase"],
+    title: ["财经数据解读示例模板", "Finance & Data Example"],
     tag: ["5 场纸白 · 图表+推镜", "5 Scenes · Charts + Zoom"],
     desc: [
       "纸张纹理主题：KPI 圈画、甜甜圈成本拆解、折线拐点局部推镜、双栏对比、大字金句与 DSP 音效。",
@@ -112,7 +113,7 @@ const TEMPLATES: Array<{
   {
     key: "paper-breakdown",
     testId: "hub-template-paper-breakdown",
-    title: ["论文拆解标杆", "Paper Breakdown Showcase"],
+    title: ["论文拆解示例模板", "Paper Breakdown Example"],
     tag: ["5 场黑板 · 公式+数据表", "5 Scenes · Math + Table"],
     desc: [
       "极光黑板蓝：导读身份条、荧光笔摘要、公式局部推镜与手绘下划线、WMT 消融数据表与对比。",
@@ -125,7 +126,7 @@ const TEMPLATES: Array<{
   {
     key: "vertical-knowledge",
     testId: "hub-template-vertical-knowledge",
-    title: ["9:16 竖屏爆款标杆", "9:16 Vertical Shorts Showcase"],
+    title: ["9:16 竖屏知识示例模板", "9:16 Vertical Knowledge Example"],
     tag: ["5 场竖屏 · 卡点音效", "5 Scenes · Rhythmic SFX"],
     desc: [
       "瑞士极简：3 秒无底框大字钩子、手绘红框波长、四次方爆发 KPI、正午/日落图标对比与总结清单。",
@@ -136,9 +137,22 @@ const TEMPLATES: Array<{
     Icon: Smartphone,
   },
   {
+    key: "talking-head",
+    testId: "hub-template-talking-head",
+    title: ["实拍口播精剪示例模板", "Talking-Head & NG-Cut Example"],
+    tag: ["5 场实拍 · 去 NG 流程", "5 Scenes · NG-Cut SOP"],
+    desc: [
+      "真人实拍/口播推荐工作流：三路预处理去 NG、1.15× 景别推镜藏剪口、B-Roll 盖剪口与交付质检。",
+      "Recommended A-roll workflow: transcript NG removal, 1.15× jump-cut zoom, B-roll cover & QC checklist.",
+    ],
+    iconBg: "bg-[#1a382c]/90",
+    iconColor: "text-[#81c995]",
+    Icon: Scissors,
+  },
+  {
     key: "course-tutorial",
     testId: "hub-template-course-tutorial",
-    title: ["课程教程标杆", "Course Tutorial Showcase"],
+    title: ["课程教程示例模板", "Course Tutorial Example"],
     tag: ["5 场聚焦 · 放大镜+实操", "5 Scenes · Lens + Lab"],
     desc: [
       "录屏聚焦套件：代码局部推镜、光标点击、快捷键音效、表格放大镜与手绘红圈、缺失值清洗实操。",

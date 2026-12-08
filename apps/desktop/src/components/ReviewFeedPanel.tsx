@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Flag,
   MessageSquarePlus,
-  PanelRightClose,
   RotateCcw,
   SquareDashedMousePointer,
   Trash2,
@@ -38,7 +37,6 @@ interface ReviewFeedPanelProps {
   onSelectNote: (note: ReviewNote) => void;
   onUpdateStatus: (id: string, status: ReviewNoteStatus, agentReply?: string) => void;
   onDeleteNote: (id: string) => void;
-  onCollapse: () => void;
 }
 
 export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
@@ -73,13 +71,6 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
             </span>
           )}
         </div>
-        <button
-          onClick={props.onCollapse}
-          title={t("收起备注栏", "Collapse notes panel")}
-          className="rounded-full p-1.5 text-[#9aa0a6] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
-        >
-          <PanelRightClose className="h-4 w-4" />
-        </button>
       </div>
 
       {/* Gemini Pill Filter Tabs */}

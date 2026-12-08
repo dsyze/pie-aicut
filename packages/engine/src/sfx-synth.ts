@@ -749,6 +749,14 @@ export class SfxLivePlayer {
     return buf;
   }
 
+  /**
+   * Synchronously create/resume Web Audio context inside a user gesture (Play click / Space key)
+   * so subsequent `requestAnimationFrame` timeline SFX triggers are never blocked by autoplay policy.
+   */
+  unlock(): void {
+    this.ensureContext();
+  }
+
   /** Play a single SFX immediately (used for Assets Hub audition & timeline cue trigger). */
   play(
     sfxId: string,
@@ -780,7 +788,11 @@ export class SfxLivePlayer {
     if (nextSec - prevSec > 0.35) return;
     for (const cue of cues) {
       if (!cue.builtin) continue;
-      if (cue.timeSec > prevSec && cue.timeSec <= nextSec) {
+      const hit =
+        prevSec === 0
+          ? cue.timeSec >= 0 && cue.timeSec <= nextSec
+          : cue.timeSec > prevSec && cue.timeSec <= nextSec;
+      if (hit) {
         this.play(cue.sfx, {
           volume: cue.volume,
           pitch: cue.pitch,

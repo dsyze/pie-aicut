@@ -6,6 +6,7 @@
 > 1. **零人工搬运**：不要要求人类复制粘贴备注，直接通过本机端口读备注、检视画面/视频/音频、打补丁改片并标绿待验。
 > 2. **工程归属 Agent 工作目录**：项目 JSON 与单项目音视频素材留在你的工作目录，通过 `project_open_file` 直读，Pie AICut 绝不囤积媒体副本。
 > 3. **按自身模态按需取料**：依据自身是否支持原生视频 / 音频 / 图像 / 纯文本，从下方 L0–L3 与音频工具中择优调用。
+> 4. **优先参考官方预设模板**：在创作编排、节奏设计、实拍/口播去 NG 剪辑或视听包装时，**如果你没有非常清晰的更好做法，请优先参考官方预设模板**——先调用 `assets_list(kind="template")` 查看可用示例模板，或直接通过 `load_template` 加载对应场景模板，沿用其已验证的画幅安全区、主题 Token、组件搭配与音效节奏，再替换为你的素材与文案。
 
 ---
 
@@ -121,12 +122,24 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 
 ### 官方预设速查（完整字段语义见 `assets_list` 中各资产 `description`）
 - **主题 (`project.theme`)**：`asset://official/theme-gemini-obsidian`、`theme-parchment-antique`、`theme-editorial-paper`（浅色）、`theme-documentary-noir`、`theme-blackboard-math`、`theme-swiss-mono`（浅色）。主题统一驱动动效卡、字幕、无地图画布底色与转场幕色；`themeOverrides` 可局部覆盖 `accent`、`radius`、`fontDisplay` 等令牌。
-- **工程模板 (`load_template`)**：`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。推荐先 `load_template` 再用 `upsert_motion_card` / `update_scene` 替换文案与数据。
+- **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：
+
+| 创作场景 | 推荐官方示例模板 | 适用特点与内置范式 |
+|---|---|---|
+| **实拍 / 口播粗剪与去 NG** | `template-talking-head` | 完整演示 3 路预处理、文字稿去 NG 留最佳 Take、1.15× 跳剪景别、35ms 防爆音淡化、B-roll/花字包装与抽检交付 |
+| **财经 / 数据解读 / 复盘** | `template-data-explainer` | KPI 计数、折线/环图/多列表格、微聚焦镜头与 DSP 音效卡点 |
+| **论文 / 技术架构拆解** | `template-paper-breakdown` | 公式推导、代码卡片、架构流程图、双栏对比与核心结论标注 |
+| **9:16 竖屏知识 / 短视频** | `template-vertical-knowledge` | 竖屏纵向安全区、无底框大字 `kinetic-callout`、紧凑快节奏切镜 |
+| **软件教学 / 录屏 / 代码课** | `template-course-tutorial` | `effect-focus-zoom` 推镜聚焦、快捷键帽、光标点击演示与手绘批注 |
+| **AI 科普 / 图文动效混剪** | `template-ai-science` | 概念引入、流程拆解、指标对比与 SVG 矢量贴纸编排 |
+| **历史纪录片 / 地图推演** | `template-history-documentary` | 历史地理底图、多阶段语义运镜与 `pie-map-kit` 专属历史地图组件 |
+| **完全自定义自由起步** | `template-blank-studio` | 空白画布起步，适合已有明确自研编排规范时使用 |
 - **卡片编排约定**：同一时刻一张主卡；`chapter-card` 居中为全屏章节页；`lower-third` 自动落在左下并避让字幕；实拍 MP4 叠字/标注优先用 `callout-spotlight`（指定 `target=[x,y]` 聚光挖空+折线卡）和 `kinetic-callout`（无底框高对比大字，不遮主体）；数据分布与多维横评用 `donut-chart`、`data-table`（`columns` + `items[].cells`）和 `bullet-list`（`listStyle`）；课程教学与演示叠加用 `keystroke-badge`（屏幕空间快捷键帽，不随推镜变形）、`cursor-click`（`points` 路径鼠标移动+点击波纹）和 `pen-annotate`（`penShape` 6 种手绘批注）；竖屏工程的所有编辑包组件均自动切换为纵向安全布局。
 - **SVG 图标使用约定**：需要图标时**先调 `icons_search`**（支持中英文如 `q="芯片"`、`q="上涨"`、`style="fill"`），再将返回的 `id` 填入动效卡片 `card.icon` / `items[].icon`，或用 `upsert_icon_sticker` 自由摆放到画布任意坐标 `(x, y)`，避免手写复杂 SVG 路径。
 - **SFX 音效使用约定**：需要配音效时**先调 `sfx_search`**（如 `q="转场"`、`q="弹出"`、`q="盖章"`），优先将 `sfx` 直接挂在卡片 `card.sfx`、贴纸 `sticker.sfx` 或转场 `scene.transitionOut.sfx` 上（改时间轴自动跟随）；独立打点用 `upsert_sfx_event` 并支持 `{ keyword: "关键词" }` 字幕自动对齐。SFX 独立成轨，不触发 BGM 闪避，并自动混入 `render_preview_clip` / `render_audio_clip` 与离线导出。
 - **实拍 MP4 剪辑与素材动态约定**：挂载或裁剪本地实拍 MP4 前，先调 `media_probe(path)` 探测总时长、显示宽高（已含旋转校正）、帧率及是否包含音轨；再用 `upsert_video_clip` 设定 `trimInSec`、`from`/`to`、`layout`（全屏硬切推荐 `layout="fullscreen"` 与 `fadeSec=0`）、`fit`、`playbackRate`、`volume`/`muted`，需要切分时调用 `split_video_clip`（自动按 `playbackRate` 换算后半段 `trimInSec`）或 `delete_video_clip` 删除废片。**视频 (`videoClips`) 与独立图片/PNG 抠图/截图 (`imageClips`, `upsert_image_clip`) 共用统一动态内核**：可用 `enter` / `exit`（如 `"pop"`、`"slide-up"`、`"wipe-left"`）、`motion`（如 `"ken-burns-in"`、`"float"`、`"handheld"`、`"pan-left"`）与 `keyframes`（支持 `{ keyword: "重点词" }` 在口播关键词处 0.25s 急推 `scale: 1.18` 缩放，或将截图平滑缩放到角落），并支持 `fit="scroll-y"` 长图滚屏、`mask`/`radius`/`shadow`/`blurPx`/`brightness` 局部画框滤镜、`zIndex` 混排与入场 `sfx`。完成后可用 `render_frame_at`、`render_strip`、`render_preview_clip`（含实拍原声与 SFX 混音）与 `render_audio_clip` 核验。
 - **长口播素材极速粗剪 SOP（10–60 分钟废片 → 3 分钟精剪，必读！）**：
+  - **示例模板参考**：若对实拍/口播去 NG 的画面包装、跳剪节奏、B-roll 叠层或验收流程没有更明确方案，请先调用 `load_template("template-talking-head")` 参照官方完整示例模板。
   - **严禁**对 10 分钟以上原始口播素材循环调用 `render_audio_clip`（每次最多 30s）或 `render_preview_clip` 盲听废片！
   - **标准 4 步文字驱动粗剪流**：
     1. **三路预处理**：调用 `media_probe(path)` 确认画幅与帧率；并行调用 `media_detect_silences(path)`（秒扫全片气口与 `speechSegments`）、`media_transcribe(path)`（读同目录 `.srt/.vtt/.json` 或跑本机 `faster-whisper` 拿带时间戳 `compactScript`）、`media_ensure_proxy(path)`（生成 720p 短 GOP 预览代理 `proxyPath`）。

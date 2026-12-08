@@ -16,6 +16,7 @@ import {
   createBlankStudioProject,
   createChinaStarterProject,
   createProjectFromTemplate,
+  DOWNLOADABLE_OFFICIAL_ASSETS,
   findSceneAtTime,
   MAP_KIT_ASSETS,
   MappieProjectSchema,
@@ -196,6 +197,26 @@ function countOpenNotesInStorage(projectId: string): number {
   } catch {
     return 0;
   }
+}
+
+function collectOfficialAssetIdsFromProject(project: MappieProject): string[] {
+  const ids = new Set<string>();
+  const addFromUri = (uri: string | undefined) => {
+    if (!uri) return;
+    const m = uri.trim().match(/^asset:\/\/official\/([^/?#]+)/i);
+    if (m?.[1]) ids.add(m[1]);
+  };
+  addFromUri(project.audio?.bgm?.file);
+  for (const sc of project.scenes) {
+    addFromUri(sc.voice.file);
+    for (const vc of sc.videoClips ?? []) addFromUri(vc.file);
+    for (const ic of sc.imageClips ?? []) addFromUri(ic.file);
+  }
+  if (project.meta.id === "xinhai-1911") {
+    ids.add("geopack-china-cycles-8k");
+    ids.add("media-xinhai-audio-pack");
+  }
+  return Array.from(ids);
 }
 
 function resolveProjectLocalPath(file: string, projectFilePath?: string): string {
@@ -420,7 +441,6 @@ export default function App() {
 
   // Milestone 5: Minimal Director Review Studio (default workspace mode)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
-  const [reviewFeedOpen, setReviewFeedOpen] = useState(true);
   const [reviewDoc, setReviewDoc] = useState<ReviewNotesDocument>(() =>
     createEmptyReviewDoc(createBlankStudioProject()),
   );
@@ -603,7 +623,7 @@ export default function App() {
       geoJson: GeoJsonFeatureCollection | null,
       qOverride?: QualityPreset,
       mediaBaseUrl = "",
-      opts?: { recordRecent?: boolean; sourceSample?: SampleKey; filePath?: string },
+      opts?: { recordRecent?: boolean; sourceSample?: SampleKey; filePath?: string; skipAutoInstall?: boolean },
     ) => {
       const loadSeq = ++projectLoadSeqRef.current;
       if (engineInitPromiseRef.current) {
@@ -733,6 +753,71 @@ export default function App() {
         );
       }
       setReady(true);
+
+      // Auto-fetch any missing official downloadable assets referenced by this project
+      // (e.g. official BGM tracks `bgm-km-*`, Xinhai voice pack, Cycles 8K basemap) in the background,
+      // then force-reload audio elements & waveforms so live playback and timeline lanes work immediately.
+      if (opts?.skipAutoInstall !== true) {
+        const requiredIds = collectOfficialAssetIdsFromProject(nextProject);
+        if (requiredIds.length > 0) {
+          const allDownloadable = [...DOWNLOADABLE_OFFICIAL_ASSETS, ...MAP_KIT_ASSETS];
+          const projectId = nextProject.meta.id;
+          void (async () => {
+            try {
+              const installed = await listInstalledAssets();
+              const installedById = new Map(installed.map((a) => [a.id, a]));
+              const missing = requiredIds
+                .map((id) => {
+                  const diskRec = installedById.get(id);
+                  if (diskRec?.installed) return null;
+                  return diskRec ?? allDownloadable.find((a) => a.id === id) ?? null;
+                })
+                .filter((a): a is NonNullable<typeof a> => Boolean(a && !a.installed && a.downloadUrl));
+              if (missing.length === 0) return;
+              setHotReloadStatus(
+                missing.length === 1
+                  ? `正在按需下载官方资源「${missing[0]!.name}」…`
+                  : `正在按需下载 ${missing.length} 项官方音轨/资源…`,
+              );
+              let installedAny = false;
+              let installedBasemap = false;
+              for (const item of missing) {
+                await installAssetFromSource({
+                  source: "official",
+                  manifest: item as unknown as Record<string, unknown>,
+                  downloadUrl: item.downloadUrl,
+                  sha256: item.sha256,
+                });
+                installedAny = true;
+                if (item.id === "geopack-china-cycles-8k") installedBasemap = true;
+              }
+              if (installedAny && historyRef.current.present.meta.id === projectId) {
+                const resolver = buildProjectMediaResolver(
+                  syncPathsRef.current?.projectPath ?? opts?.filePath,
+                  mediaBaseUrl,
+                );
+                audioPreviewRef.current?.prepareProject(historyRef.current.present, resolver, true);
+                if (installedBasemap) {
+                  await applyProjectToEngine(
+                    historyRef.current.present,
+                    geoJson,
+                    qOverride,
+                    mediaBaseUrl,
+                    { recordRecent: false, filePath: opts?.filePath, skipAutoInstall: true },
+                  );
+                }
+                setHotReloadStatus(
+                  missing.length === 1
+                    ? `「${missing[0]!.name}」已就绪，音轨与波形已加载`
+                    : `${missing.length} 项官方音轨/资源已就绪，点击播放即可收听`,
+                );
+              }
+            } catch {
+              // Offline graceful fallback; user can install manually in Assets Hub
+            }
+          })();
+        }
+      }
     },
     [buildProjectMediaResolver],
   );
@@ -783,60 +868,6 @@ export default function App() {
           recordRecent: true,
           sourceSample: "xinhai",
         });
-
-        // Auto-fetch required official Xinhai packs (Cycles 8K basemap + 39-scene audio pack)
-        // in the background if not yet cached locally, then hot-refresh audio/terrain.
-        void (async () => {
-          try {
-            const installed = await listInstalledAssets();
-            const installedById = new Map(installed.map((a) => [a.id, a]));
-            const requiredIds = ["geopack-china-cycles-8k", "media-xinhai-audio-pack"];
-            const missing = requiredIds
-              .map((id) => {
-                const diskRec = installedById.get(id);
-                if (diskRec?.installed) return null;
-                return diskRec ?? MAP_KIT_ASSETS.find((a) => a.id === id) ?? null;
-              })
-              .filter((a): a is NonNullable<typeof a> => Boolean(a && !a.installed && a.downloadUrl));
-            if (missing.length === 0) return;
-            setHotReloadStatus(
-              missing.length === 2
-                ? "正在按需下载《辛亥革命》Cycles 8K 底图与 39 场配音包…"
-                : `正在按需下载「${missing[0]!.name}」…`,
-            );
-            let installedAny = false;
-            let installedBasemap = false;
-            for (const item of missing) {
-              await installAssetFromSource({
-                source: "official",
-                manifest: item as unknown as Record<string, unknown>,
-                downloadUrl: item.downloadUrl,
-                sha256: item.sha256,
-              });
-              installedAny = true;
-              if (item.id === "geopack-china-cycles-8k") installedBasemap = true;
-            }
-            if (installedAny && historyRef.current.present.meta.id === parsed.meta.id) {
-              const resolver = buildProjectMediaResolver(
-                syncPathsRef.current?.projectPath,
-                "/examples/xinhai-imported",
-              );
-              audioPreviewRef.current?.prepareProject(historyRef.current.present, resolver);
-              if (installedBasemap) {
-                await applyProjectToEngine(
-                  historyRef.current.present,
-                  geo,
-                  undefined,
-                  "/examples/xinhai-imported",
-                  { recordRecent: false },
-                );
-              }
-              setHotReloadStatus("《辛亥革命》配音与高清底图已就绪，点击播放即可收听");
-            }
-          } catch {
-            // Offline graceful fallback; user can install manually in Assets Hub
-          }
-        })();
       }
     },
     [applyProjectToEngine],
@@ -1381,7 +1412,7 @@ export default function App() {
       ro.disconnect();
       window.removeEventListener("resize", updateSize);
     };
-  }, [aspectMode, ready, workspaceMode, reviewFeedOpen, view]);
+  }, [aspectMode, ready, workspaceMode, view]);
 
   // Hot-reload file watcher (Tauri runtime): reloads project.mappie.json & review.notes.json on external Agent edits
   useEffect(() => {
@@ -1806,6 +1837,7 @@ export default function App() {
 
       if (e.key === " ") {
         e.preventDefault();
+        sharedSfxPlayer.unlock();
         setPlaying((p) => !p);
         return;
       }
@@ -1827,12 +1859,10 @@ export default function App() {
         if (k === "m") {
           e.preventDefault();
           setPlaying(false);
-          setReviewFeedOpen(true);
           setComposerOpen(true);
         } else if (k === "b") {
           e.preventDefault();
           setPlaying(false);
-          setReviewFeedOpen(true);
           setIsDrawingRegionBox((v) => !v);
         } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
@@ -1976,7 +2006,6 @@ export default function App() {
       if (Array.isArray(raw.notes) && !Array.isArray(raw.scenes)) {
         const doc = parseReviewNotesJson(text, project);
         persistReviewDoc(doc);
-        setReviewFeedOpen(true);
         if (doc.notes[0]) {
           setSelectedNoteId(doc.notes[0].id);
           handleScrub(doc.notes[0].timeSec);
@@ -2363,8 +2392,6 @@ export default function App() {
         mapEnabled={project.map.enabled !== false}
         totalDurationSec={timeline.totalDurationSec}
         workspaceMode={workspaceMode}
-        reviewFeedOpen={reviewFeedOpen}
-        onOpenReviewFeed={() => setReviewFeedOpen(true)}
         openNoteCount={openNoteCount}
         resolvedNoteCount={resolvedNoteCount}
         bridgeInfo={activeBridgeInfo}
@@ -2649,7 +2676,6 @@ export default function App() {
                   setBoxDragStart(null);
                   setBoxDragCurrent(null);
                   setIsDrawingRegionBox(false);
-                  setReviewFeedOpen(true);
                   setComposerOpen(true);
                 }}
                 className={`absolute inset-0 z-20 h-full w-full ${
@@ -2702,7 +2728,7 @@ export default function App() {
           )}
         </main>
 
-        {workspaceMode === "review" && reviewFeedOpen && (
+        {workspaceMode === "review" && (
           <ReviewFeedPanel
             project={project}
             notes={reviewDoc.notes}
@@ -2734,7 +2760,6 @@ export default function App() {
               persistReviewDoc(deleteReviewNote(reviewDoc, id));
               if (selectedNoteId === id) setSelectedNoteId(null);
             }}
-            onCollapse={() => setReviewFeedOpen(false)}
           />
         )}
 
@@ -2817,7 +2842,10 @@ export default function App() {
           waveformRev={waveformRev}
           getWaveform={getDecodedWaveform}
           onToggleAudioMute={handleToggleAudioMute}
-          onTogglePlay={() => setPlaying((p) => !p)}
+          onTogglePlay={() => {
+            sharedSfxPlayer.unlock();
+            setPlaying((p) => !p);
+          }}
           onChangeSpeed={setPlaybackSpeed}
           onScrub={handleScrub}
           onStepFrame={(deltaFrames) => {
@@ -2826,12 +2854,10 @@ export default function App() {
           }}
           onOpenComposer={() => {
             setPlaying(false);
-            setReviewFeedOpen(true);
             setComposerOpen(true);
           }}
           onToggleDrawBox={() => {
             setPlaying(false);
-            setReviewFeedOpen(true);
             setIsDrawingRegionBox((v) => !v);
           }}
           onSelectNote={handleSelectReviewNote}
@@ -2850,7 +2876,10 @@ export default function App() {
           waveformRev={waveformRev}
           getWaveform={getDecodedWaveform}
           onToggleAudioMute={handleToggleAudioMute}
-          onTogglePlay={() => setPlaying((p) => !p)}
+          onTogglePlay={() => {
+            sharedSfxPlayer.unlock();
+            setPlaying((p) => !p);
+          }}
           onScrub={handleScrub}
           onToggleSnap={() => setSnapToCaptions((v) => !v)}
           onAddKeyframe={handleAddKeyframe}

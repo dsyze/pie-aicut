@@ -15,10 +15,11 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 
 ## 3. 工作目录归属与多模态处理流程
 1. **素材与工程留在你的工作目录**：直接用 `project_open_file(path)` 打开外部 `.mappie.json`，Pie AICut 绝不拷贝囤积项目媒体；剪辑实拍 MP4 前可先调 `media_probe(path)` 探测时长、宽高与音轨。
-2. **读取待改意见**：调用 `review_list_notes(status="open")` / `GET /api/review/notes?status=open`。
-3. **按自身模态能力选择检视工具**：
+2. **优先参考官方示例模板**：在编排视频结构、设计节奏或处理实拍/口播去 NG 流程时，如果你没有非常清晰的更好做法，优先调用 `assets_list(kind="template")` 或 `load_template` 参考官方预设示例模板（如实拍/口播去 NG 用 `template-talking-head`、数据解读用 `template-data-explainer`、课程录屏用 `template-course-tutorial` 等），再替换素材与文案。
+3. **读取待改意见**：调用 `review_list_notes(status="open")` / `GET /api/review/notes?status=open`。
+4. **按自身模态能力选择检视工具**：
    - 原生视频+音频模态：`render_preview_clip(startSec, endSec)` 审看轻量 H.264+AAC 短片；
    - 音频模态：`render_audio_clip(startSec, endSec)` 直接听混音 WAV；无音频模态调 `audio_qc_check` 获取响度/削波/哨音/静音结构化报告；
    - 图像模态：`render_frame_at(timeSec, noteId)`（自动叠红框）或 `render_strip(startSec, endSec, count)`（2–12 帧拼图）；
    - 无视觉 / 外挂工具：`layout_dump(timeSec)` 获取全量元素边界框与重叠 IoU，或传 `output="path"` 落盘到自动清理临时目录。
-4. **原子改片与待验回写**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收。
+5. **原子改片与待验回写**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收。

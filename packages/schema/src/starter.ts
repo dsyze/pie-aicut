@@ -445,7 +445,7 @@ export function createAiScienceDemoProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-impact-andante",
+        file: "asset://official/bgm-km-impact-andante/impact-andante.mp3",
         loop: true,
         duckGain: 0.16,
         openGain: 0.4,

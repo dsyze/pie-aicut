@@ -776,6 +776,13 @@ function OFFICIAL_COURSE_FOCUS_KIT(): AssetRecord[] {
       "技术课程 / 软件教程示范：章节开场 → 代码卡 + 局部推镜 + 光标点击 → 放大镜细节气泡 + 手绘圈画 → 快捷键徽章，展示课程聚焦套件的完整用法。",
       ["course", "tutorial", "code", "screen-recording", "education"],
     ),
+    official(
+      "template",
+      "template-talking-head",
+      "实拍口播精剪模板（含去 NG 流程）",
+      "真人实拍 / 口播长片精剪示例模板：展示 3 秒钩子、三路预处理去 NG（保留最后一遍顺畅 Take）、1.15× 景别推镜藏剪口、B-roll/大数字盖剪口与音频质检交付全流程。",
+      ["talking-head", "real-shot", "ng-cut", "jump-cut", "vlog", "podcast", "aroll"],
+    ),
   ];
 }
 

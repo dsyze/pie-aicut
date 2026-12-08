@@ -36,10 +36,10 @@ describe("official presets wave 1 — catalog integrity", () => {
     expect(count("transition")).toBe(10);
     expect(count("effect")).toBe(10);
     expect(count("theme")).toBe(6);
-    expect(count("template")).toBe(7);
+    expect(count("template")).toBe(8);
     expect(count("motion")).toBe(20);
     expect(count("media")).toBe(2);
-    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(56);
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(57);
   });
 
   it("maps every editorial motion template (wave 1 + wave 2) to a motion asset via `entry`", () => {

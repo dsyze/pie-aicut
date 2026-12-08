@@ -62,7 +62,10 @@ export function createHistoryDocumentaryProject(): MappieProject {
           { at: { pct: 1 }, center: [110.5, 32.6], widthKm: 3300, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
         visiblePlaces: ["beijing", "wuchang", "nanjing", "guangzhou"],
-        transitionOut: { asset: "asset://official/transition-ink-wash", durationSec: 0.55, params: {} },
+        transitionOut: { asset: "asset://official/transition-ink-wash", durationSec: 0.55, sfx: "ink-brush", params: {} },
+        sfxEvents: [
+          { id: "sfx_hist_drum", sfx: "war-drum", at: { sec: 0.25 }, volume: 0.65 },
+        ],
         motionCards: [
           {
             id: "mc_chapter",
@@ -71,6 +74,7 @@ export function createHistoryDocumentaryProject(): MappieProject {
             title: "风起武昌",
             subtitle: "1911 年 10 月 10 日夜，一声枪响改写了两千年帝制的走向",
             anchor: "center",
+            sfx: "gong-soft",
             from: { pct: 0 },
             to: { pct: 0.65 },
           },
@@ -91,7 +95,10 @@ export function createHistoryDocumentaryProject(): MappieProject {
         ],
         visiblePlaces: ["wuchang", "changsha", "nanjing"],
         routeEvents: [{ routeId: "r_yangtze_east", from: { pct: 0.35 }, to: { pct: 0.95 } }],
-        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.4, params: {} },
+        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.4, sfx: "whoosh-deep", params: {} },
+        sfxEvents: [
+          { id: "sfx_hist_telegraph", sfx: "telegraph-beep", at: { pct: 0.35 }, volume: 0.45 },
+        ],
         motionCards: [
           {
             id: "mc_place",
@@ -100,6 +107,7 @@ export function createHistoryDocumentaryProject(): MappieProject {
             title: "武昌 · 湖北新军工程营",
             subtitle: "北纬 30.5° · 长江与汉水交汇处",
             anchor: "lower-third",
+            sfx: "stamp-thud",
             from: { pct: 0.1 },
             to: { pct: 0.85 },
           },
@@ -119,7 +127,10 @@ export function createHistoryDocumentaryProject(): MappieProject {
           { at: { pct: 1 }, center: [113.0, 32.0], widthKm: 2800, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
         visiblePlaces: ["beijing", "wuchang", "nanjing", "changsha", "xian"],
-        transitionOut: { asset: "asset://official/transition-fade-black", durationSec: 0.45, params: {} },
+        transitionOut: { asset: "asset://official/transition-fade-black", durationSec: 0.45, sfx: "whoosh-soft", params: {} },
+        sfxEvents: [
+          { id: "sfx_hist_clock", sfx: "clock-chime", at: { pct: 0.55 }, volume: 0.5 },
+        ],
         motionCards: [
           {
             id: "mc_timeline",
@@ -135,6 +146,7 @@ export function createHistoryDocumentaryProject(): MappieProject {
             ],
             anchor: "center",
             backdropDim: 0.42,
+            sfx: "paper-flip",
             from: { pct: 0.04 },
             to: { pct: 1 },
           },
@@ -154,6 +166,9 @@ export function createHistoryDocumentaryProject(): MappieProject {
           { at: { pct: 1 }, center: [112.0, 32.5], widthKm: 3400, pitchDeg: 0, ease: "easeInOutCubic" },
         ],
         visiblePlaces: [],
+        sfxEvents: [
+          { id: "sfx_hist_outro", sfx: "gong-soft", at: { pct: 0.68 }, volume: 0.5 },
+        ],
         motionCards: [
           {
             id: "mc_quote",
@@ -164,22 +179,34 @@ export function createHistoryDocumentaryProject(): MappieProject {
             items: [{ label: "浩浩荡荡" }, { label: "顺之则昌" }],
             anchor: "center",
             backdropDim: 0.55,
+            sfx: "ink-brush",
             from: { pct: 0.03 },
             to: { pct: 1 },
           },
         ],
       },
     ],
+    audio: {
+      bgm: {
+        file: "asset://official/bgm-km-impact-prelude/impact-prelude.mp3",
+        loop: true,
+        duckGain: 0.16,
+        openGain: 0.42,
+        fadeSec: 0.8,
+      },
+      targetLufs: -14.0,
+      truePeakDb: -1.5,
+    },
   });
 }
 
 /* ------------------------------------------------------------------------------------------------
- * 2. 财经数据解读 · 编辑室纸白标杆：5 场有声（KPI + 甜甜圈成本拆解 + 折线推镜 + 双栏对比 + 大字金句 + 图标 + DSP 音效）
+ * 2. 财经数据解读 · 编辑室纸白示例模板：5 场有声（KPI + 甜甜圈成本拆解 + 折线推镜 + 双栏对比 + 大字金句 + 图标 + DSP 音效）
  * ---------------------------------------------------------------------------------------------- */
 export function createDataExplainerProject(): MappieProject {
   return MappieProjectSchema.parse({
     schemaVersion: 1,
-    meta: { id: "tpl-data-explainer", title: "财经数据解读标杆：一杯咖啡里的通胀账本", fps: 30, aspect: "16:9", resolution: [1920, 1080], renderMode: "2d" },
+    meta: { id: "tpl-data-explainer", title: "财经数据解读示例模板：一杯咖啡里的通胀账本", fps: 30, aspect: "16:9", resolution: [1920, 1080], renderMode: "2d" },
     map: MAPLESS,
     theme: "asset://official/theme-editorial-paper",
     effects: [{ asset: "asset://official/effect-paper-texture", enabled: true, params: { tone: "#f3efe6", grain: 0.45 } }],
@@ -434,7 +461,7 @@ export function createDataExplainerProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-impact-andante",
+        file: "asset://official/bgm-km-impact-andante/impact-andante.mp3",
         loop: true,
         duckGain: 0.18,
         openGain: 0.45,
@@ -447,12 +474,12 @@ export function createDataExplainerProject(): MappieProject {
 }
 
 /* ------------------------------------------------------------------------------------------------
- * 3. 论文拆解 · 黑板学术蓝标杆：5 场有声（极光背景 + 导读身份条 + 荧光笔摘要 + 公式推镜 + 消融表 + 对比）
+ * 3. 论文拆解 · 黑板学术蓝示例模板：5 场有声（极光背景 + 导读身份条 + 荧光笔摘要 + 公式推镜 + 消融表 + 对比）
  * ---------------------------------------------------------------------------------------------- */
 export function createPaperBreakdownProject(): MappieProject {
   return MappieProjectSchema.parse({
     schemaVersion: 1,
-    meta: { id: "tpl-paper-breakdown", title: "论文拆解标杆：Attention Is All You Need", fps: 30, aspect: "16:9", resolution: [1920, 1080], renderMode: "2d" },
+    meta: { id: "tpl-paper-breakdown", title: "论文拆解示例模板：Attention Is All You Need", fps: 30, aspect: "16:9", resolution: [1920, 1080], renderMode: "2d" },
     map: MAPLESS,
     theme: "asset://official/theme-blackboard-math",
     effects: [
@@ -694,7 +721,7 @@ export function createPaperBreakdownProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-impact-prelude",
+        file: "asset://official/bgm-km-impact-prelude/impact-prelude.mp3",
         loop: true,
         duckGain: 0.16,
         openGain: 0.42,
@@ -707,12 +734,12 @@ export function createPaperBreakdownProject(): MappieProject {
 }
 
 /* ------------------------------------------------------------------------------------------------
- * 4. 9:16 竖屏知识 · 瑞士极简爆款标杆：5 场高能卡点（无底框冲击钩子 + 波长手绘圈 + 四次方爆发 + 正午日落对比 + 带走清单）
+ * 4. 9:16 竖屏知识 · 瑞士极简示例模板：5 场高能卡点（无底框冲击钩子 + 波长手绘圈 + 四次方爆发 + 正午日落对比 + 带走清单）
  * ---------------------------------------------------------------------------------------------- */
 export function createVerticalKnowledgeProject(): MappieProject {
   return MappieProjectSchema.parse({
     schemaVersion: 1,
-    meta: { id: "tpl-vertical-knowledge", title: "竖屏知识标杆：天空为什么是蓝色的", fps: 30, aspect: "9:16", resolution: [1080, 1920], renderMode: "2d" },
+    meta: { id: "tpl-vertical-knowledge", title: "竖屏知识示例模板：天空为什么是蓝色的", fps: 30, aspect: "9:16", resolution: [1080, 1920], renderMode: "2d" },
     map: MAPLESS,
     theme: "asset://official/theme-swiss-mono",
     effects: [],
@@ -932,7 +959,7 @@ export function createVerticalKnowledgeProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-heroic-age",
+        file: "asset://official/bgm-km-heroic-age/heroic-age.mp3",
         loop: true,
         duckGain: 0.16,
         openGain: 0.42,
@@ -945,12 +972,12 @@ export function createVerticalKnowledgeProject(): MappieProject {
 }
 
 /* ------------------------------------------------------------------------------------------------
- * 5. 课程教程 · 录屏聚焦套件标杆：5 场有声（保持 S01–S04 验收坐标 + 全链路 DSP 音效 + 图标 + S05 实操避坑）
+ * 5. 课程教程 · 录屏聚焦套件示例模板：5 场有声（保持 S01–S04 验收坐标 + 全链路 DSP 音效 + 图标 + S05 实操避坑）
  * ---------------------------------------------------------------------------------------------- */
 export function createCourseTutorialProject(): MappieProject {
   return MappieProjectSchema.parse({
     schemaVersion: 1,
-    meta: { id: "tpl-course-tutorial", title: "课程教程标杆：用 pandas 读取与清洗 CSV", fps: 30, aspect: "16:9", resolution: [1920, 1080], renderMode: "2d" },
+    meta: { id: "tpl-course-tutorial", title: "课程教程示例模板：用 pandas 读取与清洗 CSV", fps: 30, aspect: "16:9", resolution: [1920, 1080], renderMode: "2d" },
     map: MAPLESS,
     theme: "asset://official/theme-gemini-obsidian",
     effects: [{ asset: "asset://official/effect-tech-grid", enabled: true, params: { opacity: 0.1, spacing: 64 } }],
@@ -1221,11 +1248,296 @@ export function createCourseTutorialProject(): MappieProject {
     ],
     audio: {
       bgm: {
-        file: "asset://official/bgm-km-impact-andante",
+        file: "asset://official/bgm-km-impact-andante/impact-andante.mp3",
         loop: true,
         duckGain: 0.15,
         openGain: 0.36,
         fadeSec: 0.6,
+      },
+      targetLufs: -14.0,
+      truePeakDb: -1.5,
+    },
+  });
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * 6. 实拍 / 口播精剪（含 NG 剔除推荐流程）· 5 场有声示例模板：
+ *    3 秒钩子 → 三路预处理去 NG → 1.15× 景别推镜藏剪口 → B-roll/聚光灯盖剪口 → 音频质检交付
+ * ---------------------------------------------------------------------------------------------- */
+export function createTalkingHeadProject(): MappieProject {
+  return MappieProjectSchema.parse({
+    schemaVersion: 1,
+    meta: {
+      id: "tpl-talking-head",
+      title: "实拍口播精剪示例模板：去 NG 气口、跳切推镜与 B-roll 叠画",
+      fps: 30,
+      aspect: "16:9",
+      resolution: [1920, 1080],
+      renderMode: "2d",
+    },
+    map: MAPLESS,
+    theme: "asset://official/theme-gemini-obsidian",
+    effects: [
+      { asset: "asset://official/effect-tech-grid", enabled: true, params: { opacity: 0.08, spacing: 72 } },
+      { asset: "asset://official/effect-vignette", enabled: true, params: { strength: 0.28 } },
+    ],
+    scenes: [
+      {
+        id: "S01",
+        title: "3 秒黄金钩子（已掐片头试音/气口）",
+        leadSec: 0.08,
+        tailSec: 0.16,
+        voice: voice(3.4, [
+          ["30 分钟带口误和 NG 的实拍口播，怎样 3 分钟精剪成片？", 0.08, 3.4],
+        ]),
+        camera: STATIC_CAMERA,
+        transitionOut: { asset: "asset://official/transition-slide-left", durationSec: 0.3, sfx: "whoosh-fast", params: {} },
+        iconStickers: [
+          {
+            id: "ic_th_mic",
+            icon: "mic",
+            x: 0.87,
+            y: 0.19,
+            size: 0.08,
+            color: "#a8c7fa",
+            bgColor: "theme-surface",
+            bgShape: "circle",
+            animation: "float",
+            sfx: "pop-soft",
+            from: { pct: 0.08 },
+            to: { pct: 0.96 },
+          },
+          {
+            id: "ic_th_scissors",
+            icon: "scissors",
+            x: 0.13,
+            y: 0.19,
+            size: 0.072,
+            color: "#fdd663",
+            bgColor: "theme-surface",
+            bgShape: "rounded",
+            animation: "pop",
+            from: { pct: 0.18 },
+            to: { pct: 0.96 },
+          },
+        ],
+        motionCards: [
+          {
+            id: "mc_th_hook",
+            template: "kinetic-callout",
+            kicker: "实拍 / 口播精剪 SOP · 01",
+            title: "废片 30 分钟 → 精剪 3 分钟",
+            subtitle: "自动去 NG · 剔长气口 · 推镜藏剪口 · 音画同帧质检",
+            anchor: "center",
+            sfx: "boom-hit",
+            from: { pct: 0 },
+            to: { pct: 1 },
+          },
+          {
+            id: "mc_th_speaker",
+            template: "lower-third",
+            kicker: "主讲人",
+            title: "A-Roll 口播主轨 · 16:9 实拍范式",
+            subtitle: "替换 videoClips[].file 即可直读工作目录原片 MP4",
+            anchor: "lower-third",
+            sfx: "pop-soft",
+            from: { sec: 0.8 },
+            to: { pct: 0.96 },
+          },
+        ],
+      },
+      {
+        id: "S02",
+        title: "Step 1：三路预处理与 NG 识别剔除",
+        leadSec: 0.08,
+        tailSec: 0.2,
+        voice: voice(5.2, [
+          ["严禁盲听 30 分钟长片，先并行探测、转录文字稿并快扫气口", 0.08, 2.7],
+          ["遇到口误重录的 NG 句，直接保留同句最后一遍最顺畅的 Take", 2.7, 5.2],
+        ]),
+        camera: STATIC_CAMERA,
+        sfxEvents: [
+          { id: "sfx_th_circle", sfx: "marker-swipe", at: { sec: 2.75 }, volume: 0.65 },
+        ],
+        transitionOut: { asset: "asset://official/transition-wipe-left", durationSec: 0.34, sfx: "swoosh-bright", params: { accentColor: "#a8c7fa" } },
+        motionCards: [
+          {
+            id: "mc_th_sop",
+            template: "flow-steps",
+            kicker: "NG 剔除推荐流水线",
+            title: "文字驱动去废片 4 步法",
+            subtitle: "1 轮读完 compactScript 即可定剪，前后各留 0.08–0.12s 自然气口",
+            items: [
+              { label: "1. media_probe", detail: "确认画幅、帧率与音轨" },
+              { label: "2. media_transcribe", detail: "拿带词级时间戳文字稿" },
+              { label: "3. detect_silences", detail: "秒扫 0.45s+ 长气口空洞" },
+              { label: "4. 语义去重删 NG", detail: "同句重说只留最后一遍 Take", highlight: true },
+            ],
+            anchor: "center",
+            sfx: "data-blip",
+            from: { pct: 0.02 },
+            to: { pct: 1 },
+          },
+          {
+            id: "mc_th_pen",
+            template: "pen-annotate",
+            penShape: "box",
+            points: [
+              { x: 0.69, y: 0.42 },
+              { x: 0.91, y: 0.67 },
+            ],
+            accentColor: "#fdd663",
+            anchor: "center",
+            from: { sec: 2.7 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+      {
+        id: "S03",
+        title: "Step 2：藏剪口绝招 #1 — 1.15× 景别推镜跳切",
+        leadSec: 0.08,
+        tailSec: 0.2,
+        voice: voice(5.2, [
+          ["剪掉 NG 后最怕同景别硬切跳帧", 0.08, 2.2],
+          ["开启 autoJumpCutZoom 1.15 与 35ms 音频淡化，剪口瞬间隐形", 2.2, 5.2],
+        ]),
+        camera: STATIC_CAMERA,
+        effects: [
+          {
+            asset: "asset://official/effect-focus-zoom",
+            enabled: true,
+            params: { x: 0.68, y: 0.5, zoom: 1.18, easeSec: 0.22 },
+            from: { sec: 2.3 },
+            to: { sec: 4.9 },
+          },
+        ],
+        sfxEvents: [
+          { id: "sfx_th_zoom", sfx: "focus-lock", at: { sec: 2.3 }, volume: 0.55 },
+        ],
+        transitionOut: { asset: "asset://official/transition-whip-pan", durationSec: 0.32, sfx: "whip-pan", params: { direction: "left" } },
+        motionCards: [
+          {
+            id: "mc_th_jumpcut",
+            template: "compare-split",
+            title: "NG 剪口处理：硬切跳帧 vs 景别跳切",
+            subtitle: "调用 assemble_talking_head_cut 一次生成全部跳剪段",
+            columns: ["直接硬切（易跳帧）", "推荐方案（无缝藏剪口）"],
+            items: [
+              { label: "同景别 1.0× 硬拼", detail: "人头瞬移、观感生硬", side: "left" },
+              { label: "音频零淡化切口", detail: "容易出现底噪咔哒爆音", side: "left" },
+              { label: "1.0× ↔ 1.15× 交替", detail: "景别变化自然遮掩跳剪", side: "right", highlight: true },
+              { label: "35ms 音频交叉淡化", detail: "audioCrossfadeSec 消除爆音", side: "right", highlight: true },
+            ],
+            anchor: "center",
+            sfx: "slide-glide",
+            from: { pct: 0.02 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+      {
+        id: "S04",
+        title: "Step 3：藏剪口绝招 #2 — B-Roll / 聚光灯 / 大数字盖剪口",
+        leadSec: 0.08,
+        tailSec: 0.2,
+        voice: voice(5.0, [
+          ["遇到大幅度删改的 NG 拼接点，直接用 B-Roll 或数据卡盖住画面", 0.08, 2.7],
+          ["人声照常 J-cut 衔接，节奏紧凑的同时信息密度翻倍", 2.7, 5.0],
+        ]),
+        camera: STATIC_CAMERA,
+        transitionOut: { asset: "asset://official/transition-crossfade", durationSec: 0.34, sfx: "whoosh-soft", params: {} },
+        iconStickers: [
+          {
+            id: "ic_th_layers",
+            icon: "layers",
+            x: 0.87,
+            y: 0.19,
+            size: 0.075,
+            color: "#81c995",
+            bgColor: "theme-surface",
+            bgShape: "pill",
+            label: "B-Roll 盖剪口",
+            animation: "pop",
+            sfx: "pop-soft",
+            from: { pct: 0.1 },
+            to: { pct: 0.96 },
+          },
+        ],
+        motionCards: [
+          {
+            id: "mc_th_kpi",
+            template: "kpi-counter",
+            kicker: "实测口播精剪效率",
+            title: "用 B-Roll、聚光灯与大数字打破视觉疲劳",
+            items: [
+              { label: "原始粗片时长", value: 30, unit: "min", detail: "含 NG / 卡顿 / 长气口" },
+              { label: "去 NG 精剪成片", value: 3.2, unit: "min", highlight: true, detail: "只保留最佳 Take" },
+              { label: "节奏提纯率", value: 89, unit: "%", detail: "信息密度显著提升" },
+            ],
+            footnote: "搭配 upsert_image_clip (zIndex=10) 或 callout-spotlight 覆盖大剪口",
+            anchor: "center",
+            sfx: "tick-counter",
+            from: { pct: 0.02 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+      {
+        id: "S05",
+        title: "Step 4：质检与交付铁律",
+        leadSec: 0.08,
+        tailSec: 0.35,
+        voice: voice(4.6, [
+          ["交付人类审片前必走三步质检：听音体检、短片抽检、响度混音", 0.08, 2.7],
+          ["所有改动自动进撤销栈，人类满意后一键硬件导出", 2.7, 4.6],
+        ]),
+        camera: STATIC_CAMERA,
+        sfxEvents: [
+          { id: "sfx_th_done", sfx: "success-chord", at: { sec: 2.75 }, volume: 0.55 },
+        ],
+        iconStickers: [
+          {
+            id: "ic_th_ok",
+            icon: "badge-check",
+            x: 0.87,
+            y: 0.19,
+            size: 0.08,
+            color: "#81c995",
+            bgColor: "theme-surface",
+            bgShape: "circle",
+            animation: "pop",
+            from: { pct: 0.1 },
+            to: { pct: 0.96 },
+          },
+        ],
+        motionCards: [
+          {
+            id: "mc_th_qc",
+            template: "bullet-list",
+            kicker: "DELIVERY CHECKLIST",
+            title: "口播成片交付前 3 步质检",
+            listStyle: "check",
+            items: [
+              { label: "audio_qc_check 音频体检", detail: "排查削波、1.2–2.2kHz 哨音与残留长静音", highlight: true },
+              { label: "render_preview_clip 抽检跳剪点", detail: "核对口型同步、1.15× 推镜与字幕折行" },
+              { label: "-14 LUFS + BGM 自动压低导出", detail: "duckGain 0.16 保证人声清晰通透" },
+            ],
+            anchor: "center",
+            sfx: "pop-soft",
+            from: { pct: 0.02 },
+            to: { pct: 1 },
+          },
+        ],
+      },
+    ],
+    audio: {
+      bgm: {
+        file: "asset://official/bgm-km-impact-andante/impact-andante.mp3",
+        loop: true,
+        duckGain: 0.16,
+        openGain: 0.4,
+        fadeSec: 0.7,
       },
       targetLufs: -14.0,
       truePeakDb: -1.5,
@@ -1242,6 +1554,7 @@ export const OFFICIAL_TEMPLATE_FACTORIES: Readonly<Record<string, () => MappiePr
   "template-paper-breakdown": createPaperBreakdownProject,
   "template-vertical-knowledge": createVerticalKnowledgeProject,
   "template-course-tutorial": createCourseTutorialProject,
+  "template-talking-head": createTalkingHeadProject,
 };
 
 export function createProjectFromTemplate(templateIdOrUri: string): MappieProject | null {

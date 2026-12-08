@@ -157,8 +157,10 @@ export class AudioTrackPreviewPlayer {
   /**
    * Prepare audio elements and kick off throttled background waveform peak extraction
    * for the project's voice tracks & BGM.
+   * Pass `forceReload = true` after downloading missing official audio assets so previously
+   * 404'd elements reload cleanly and decode their waveforms.
    */
-  prepareProject(project: MappieProject, resolver: AudioUrlResolver): void {
+  prepareProject(project: MappieProject, resolver: AudioUrlResolver, forceReload = false): void {
     this.resolver = resolver;
     if (typeof window === "undefined") return;
 
@@ -168,6 +170,14 @@ export class AudioTrackPreviewPlayer {
       const url = resolver(sc.voice.file);
       if (!url) continue;
       validUrls.add(url);
+      if (forceReload) {
+        const existing = this.voicePool.get(url);
+        if (existing && (existing.error || existing.readyState === 0)) {
+          this.teardownAudio(existing);
+          this.voicePool.delete(url);
+        }
+        this.waveforms.delete(url);
+      }
       this.enqueueWaveform(url, 64);
     }
 
@@ -181,13 +191,17 @@ export class AudioTrackPreviewPlayer {
 
     const bgmFile = project.audio?.bgm?.file;
     const nextBgmUrl = bgmFile ? resolver(bgmFile) : "";
-    if (nextBgmUrl !== this.bgmUrl) {
+    const shouldRebuildBgm =
+      nextBgmUrl !== this.bgmUrl ||
+      (forceReload && Boolean(nextBgmUrl) && (!this.bgmAudio || Boolean(this.bgmAudio.error) || this.bgmAudio.readyState === 0));
+    if (shouldRebuildBgm) {
       if (this.bgmAudio) {
         this.teardownAudio(this.bgmAudio);
         this.bgmAudio = null;
       }
       this.bgmUrl = nextBgmUrl;
       if (nextBgmUrl) {
+        if (forceReload) this.waveforms.delete(nextBgmUrl);
         const el = this.createAudioElement(nextBgmUrl, Boolean(project.audio?.bgm?.loop));
         this.bgmAudio = el;
         this.enqueueWaveform(nextBgmUrl, 220);
