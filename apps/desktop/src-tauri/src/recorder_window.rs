@@ -291,6 +291,47 @@ pub async fn recorder_bar_close(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn atomic_move_resize_window(
+    win: &tauri::WebviewWindow,
+    phys_x: i32,
+    phys_y: i32,
+    phys_w: i32,
+    phys_h: i32,
+) -> bool {
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
+    if let Ok(hwnd) = win.hwnd() {
+        let raw = hwnd.0 as isize;
+        unsafe {
+            return SetWindowPos(
+                raw,
+                0,
+                phys_x,
+                phys_y,
+                phys_w,
+                phys_h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            ) != 0;
+        }
+    }
+    false
+}
+
 #[tauri::command]
 pub async fn recorder_bar_resize(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     let Some(win) = app.get_webview_window(RECORDER_BAR_LABEL) else {
@@ -299,7 +340,34 @@ pub async fn recorder_bar_resize(app: AppHandle, width: f64, height: f64) -> Res
     let target_w = width.clamp(220.0, 960.0);
     let target_h = height.clamp(56.0, 620.0);
 
-    // Refresh anchor from wherever the user dragged the capsule so popovers expand upward in-place.
+    #[cfg(target_os = "windows")]
+    {
+        if let (Ok(scale), Ok(pos), Ok(size)) =
+            (win.scale_factor(), win.outer_position(), win.outer_size())
+        {
+            let scale = scale.max(0.5);
+            let phys_w = (target_w * scale).round() as i32;
+            let phys_h = (target_h * scale).round() as i32;
+            let center_x = pos.x + (size.width as i32) / 2;
+            let bottom_y = pos.y + (size.height as i32);
+            let phys_x = (center_x - phys_w / 2).max(8);
+            let phys_y = (bottom_y - phys_h).max(8);
+
+            if pos.x == phys_x
+                && pos.y == phys_y
+                && size.width as i32 == phys_w
+                && size.height as i32 == phys_h
+            {
+                return Ok(());
+            }
+
+            if atomic_move_resize_window(&win, phys_x, phys_y, phys_w, phys_h) {
+                return Ok(());
+            }
+        }
+    }
+
+    // Fallback for non-Windows platforms
     update_anchor_from_window(&win);
     let anchor = anchor_state()
         .lock()

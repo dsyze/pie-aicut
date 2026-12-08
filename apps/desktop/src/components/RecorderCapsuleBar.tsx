@@ -305,7 +305,8 @@ export function RecorderCapsuleBar() {
   const [readyBundlePath, setReadyBundlePath] = useState<string | null>(null);
   const [finalDurationSec, setFinalDurationSec] = useState(0);
 
-  const showCameraPreview = phase === "idle" && !popover && cameraEnabled && !cameraPreviewCollapsed;
+  const cameraPreviewStreamActive = phase === "idle" && cameraEnabled && !cameraPreviewCollapsed;
+  const showCameraPreview = cameraPreviewStreamActive && !popover;
 
   const updatePrefs = useCallback((patch: Partial<RecorderPrefs>) => {
     setPrefs((prev) => {
@@ -339,7 +340,7 @@ export function RecorderCapsuleBar() {
   const selectedCameraLabel = cameras.find((c) => c.id === selectedCamera)?.name ?? "";
   useEffect(() => {
     if (
-      !showCameraPreview ||
+      !cameraPreviewStreamActive ||
       typeof navigator === "undefined" ||
       !navigator.mediaDevices?.getUserMedia
     ) {
@@ -414,7 +415,7 @@ export function RecorderCapsuleBar() {
     })();
 
     return cleanup;
-  }, [selectedCameraLabel, showCameraPreview, stopCameraPreview, t]);
+  }, [cameraPreviewStreamActive, selectedCameraLabel, stopCameraPreview, t]);
 
   // Pre-recording live microphone meter via Web Audio API (released cleanly before OBS capture starts).
   useEffect(() => {
@@ -561,7 +562,10 @@ export function RecorderCapsuleBar() {
   // Dynamically resize floating window to fit current capsule/popover/camera preview without blocking desktop clicks.
   useEffect(() => {
     const { width, height } = computeCapsuleWindowSize(phase, popover, Boolean(error), showCameraPreview);
-    void recorderBarResize(width, height).catch(() => undefined);
+    const rafId = window.requestAnimationFrame(() => {
+      void recorderBarResize(width, height).catch(() => undefined);
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [phase, popover, error, showCameraPreview]);
 
   // Listen to live recorder SSE status & recording-ready events.
@@ -814,16 +818,27 @@ export function RecorderCapsuleBar() {
   const activeSysName = sysAudio.find((s) => s.id === selectedSysAudio)?.name ?? t("系统音频", "System Audio");
 
   const togglePopover = (target: ActivePopover) => {
-    setPopover((prev) => (prev === target ? null : target));
+    const next = popover === target ? null : target;
+    if (next) {
+      // Expand window atomically BEFORE mounting the upward popover so the capsule never clips or flashes.
+      const { width, height } = computeCapsuleWindowSize(phase, next, Boolean(error), false);
+      void recorderBarResize(width, height)
+        .catch(() => undefined)
+        .finally(() => setPopover(next));
+    } else {
+      setPopover(null);
+    }
   };
 
   return (
     <div className="flex h-full w-full flex-col items-center justify-end bg-transparent p-3 select-none">
-      {/* Live Camera Preview Bubble (Idle state when camera is enabled & no popover open) */}
-      {showCameraPreview && (
+      {/* Live Camera Preview Bubble (kept mounted while idle so opening/closing popovers never re-opens the webcam) */}
+      {cameraPreviewStreamActive && (
         <div
           onMouseDown={handleDragMouseDown}
-          className="group relative mb-2.5 h-[128px] w-[228px] cursor-grab overflow-hidden rounded-2xl border border-white/[0.16] bg-[#121316] shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing"
+          className={`group relative mb-2.5 h-[128px] w-[228px] cursor-grab overflow-hidden rounded-2xl border border-white/[0.16] bg-[#121316] shadow-[0_4px_12px_rgba(0,0,0,0.45)] active:cursor-grabbing ${
+            showCameraPreview ? "" : "hidden"
+          }`}
         >
           <video
             ref={camVideoRef}
