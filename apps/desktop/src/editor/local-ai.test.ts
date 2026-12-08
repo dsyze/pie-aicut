@@ -281,6 +281,100 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
       modelId: "kokoro-v1.1-zh-int8",
       returnBase64: false,
     });
+
+    const segsRes = await executeAgentBridgeCommandAsync(
+      "media_synthesize_voice",
+      {
+        segments: ["第一句旁白。", "第二句旁白。"],
+        sentencePauseMs: 200,
+        captionMaxChars: 24,
+        returnCaptions: true,
+      },
+      host,
+    );
+    expect(segsRes.ok).toBe(true);
+    expect(synthesizeVoice).toHaveBeenLastCalledWith({
+      segments: ["第一句旁白。", "第二句旁白。"],
+      outputPath: undefined,
+      voiceId: undefined,
+      speed: undefined,
+      modelId: undefined,
+      returnBase64: undefined,
+      returnCaptions: true,
+      captionMaxChars: 24,
+      sentencePauseMs: 200,
+    });
+  });
+
+  it("creates new project files non-destructively via project_create", async () => {
+    const createProjectFile = vi.fn(async (opts: { path: string; content: string; overwrite?: boolean }) => opts.path);
+    const openProjectFile = vi.fn(async (filePath: string) => ({
+      id: "new-demo",
+      title: "New Demo",
+      scenes: 1,
+      totalDurationSec: 5,
+      filePath,
+    }));
+    const host = makeTestHost({ createProjectFile, openProjectFile });
+
+    const missingPath = await executeAgentBridgeCommandAsync("project_create", {}, host);
+    expect(missingPath.ok).toBe(false);
+
+    const badTpl = await executeAgentBridgeCommandAsync(
+      "project_create",
+      { path: "D:/work/demo.mappie.json", template: "template-unknown" },
+      host,
+    );
+    expect(badTpl.ok).toBe(false);
+
+    const created = await executeAgentBridgeCommandAsync(
+      "project_create",
+      {
+        path: "D:/work/ai-short.mappie.json",
+        template: "template-blank-studio",
+        title: "AI Short",
+        aspect: "9:16",
+        fps: 60,
+        theme: "theme-apple-keynote",
+        themeOverrides: { cardScale: 1.2, accent: "#0071e3" },
+      },
+      host,
+    );
+    expect(created.ok).toBe(true);
+    expect(createProjectFile).toHaveBeenCalledTimes(1);
+    expect(openProjectFile).not.toHaveBeenCalled();
+    if (created.ok) {
+      const data = created.data as {
+        filePath: string;
+        aspect: string;
+        resolution: [number, number];
+        fps: number;
+        theme: string;
+        openedInStudio: boolean;
+        project: { meta: { id: string; title: string }; themeOverrides?: Record<string, unknown> };
+      };
+      expect(data.filePath).toBe("D:/work/ai-short.mappie.json");
+      expect(data.aspect).toBe("9:16");
+      expect(data.resolution).toEqual([1080, 1920]);
+      expect(data.fps).toBe(60);
+      expect(data.theme).toBe("asset://official/theme-apple-keynote");
+      expect(data.openedInStudio).toBe(false);
+      expect(data.project.meta.id).toBe("ai-short");
+      expect(data.project.meta.title).toBe("AI Short");
+      expect(data.project.themeOverrides?.cardScale).toBe(1.2);
+    }
+
+    const createdAndOpened = await executeAgentBridgeCommandAsync(
+      "project_create",
+      {
+        path: "D:/work/opened.mappie.json",
+        openInStudio: true,
+        overwrite: true,
+      },
+      host,
+    );
+    expect(createdAndOpened.ok).toBe(true);
+    expect(openProjectFile).toHaveBeenCalledWith("D:/work/opened.mappie.json");
   });
 
   it("summarizes localAi status cleanly for studio_health", () => {

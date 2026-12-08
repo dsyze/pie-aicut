@@ -251,6 +251,7 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
           icon: mc.icon,
           items: mc.items,
           anchor: mc.anchor,
+          scale: mc.scale,
           accentColor: mc.accentColor,
           backdropDim: mc.backdropDim,
         },

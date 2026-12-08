@@ -15,6 +15,7 @@ import {
   resolveCardBox,
   roundedRect,
   safePads,
+  scaledWidthCap,
   setFont,
   setTracking,
   withAlpha,
@@ -458,7 +459,7 @@ function renderCalloutSpotlight(f: MotionFrame, active: EditorialActive): Editor
   // 3. Measure callout card contents
   const pads = safePads(f);
   const pad = 26 * s;
-  const cardW = Math.round(portrait ? Math.min(width - pads.padX * 2, 740 * s) : Math.min(width * 0.37, 520 * s));
+  const cardW = Math.round(portrait ? Math.min(width - pads.padX * 2, 740 * s) : Math.min(scaledWidthCap(f, 0.37), 520 * s));
   const innerW = cardW - pad * 2;
   const bodyText = card.subtitle || card.body;
   const specItems = card.items.slice(0, 3);
@@ -466,11 +467,11 @@ function renderCalloutSpotlight(f: MotionFrame, active: EditorialActive): Editor
   const kickerH = card.kicker || card.icon ? 30 * s : 0;
   setFont(ctx, theme.displayWeight, 28 * s, theme.fontDisplay);
   const titleLines = wrapText(ctx, card.title, innerW, 2);
-  const titleLH = 35 * s;
+  const titleLH = 35 * s * Math.max(1, f.fontScale);
   const titleH = titleLines.length * titleLH;
 
   let bodyLines: ReturnType<typeof wrapText> = [];
-  const bodyLH = 25 * s;
+  const bodyLH = 25 * s * Math.max(1, f.fontScale);
   if (bodyText) {
     setFont(ctx, 400, 18 * s, theme.fontSans);
     bodyLines = wrapText(ctx, bodyText, innerW, 3);
@@ -646,7 +647,7 @@ function renderBulletList(f: MotionFrame, active: EditorialActive): EditorialBou
 
   const pads = safePads(f);
   const pad = (portrait ? 34 : 44) * s;
-  const cardW = Math.round(portrait ? width * 0.88 : Math.min(width * 0.72, 1180 * s));
+  const cardW = Math.round(portrait ? width * 0.88 : Math.min(scaledWidthCap(f, 0.72), 1180 * s));
   const innerW = cardW - pad * 2;
   const markerSize = 38 * s;
   const markerGap = 18 * s;
@@ -656,15 +657,15 @@ function renderBulletList(f: MotionFrame, active: EditorialActive): EditorialBou
   const kickerH = card.kicker ? 28 * s : 0;
   setFont(ctx, theme.displayWeight, (portrait ? 34 : 38) * s, theme.fontDisplay);
   const titleLines = wrapText(ctx, card.title, innerW - (card.icon ? 56 * s : 0), 2);
-  const titleLH = (portrait ? 42 : 46) * s;
+  const titleLH = (portrait ? 42 : 46) * s * Math.max(1, f.fontScale);
   const subH = card.subtitle ? 32 * s : 0;
   const headerH = kickerH + titleLines.length * titleLH + subH + 22 * s;
 
   // Measure every item's wrapped height
   const labelPx = (portrait ? 23 : 25) * s;
-  const labelLH = (portrait ? 30 : 32) * s;
+  const labelLH = (portrait ? 30 : 32) * s * Math.max(1, f.fontScale);
   const detailPx = (portrait ? 17 : 18) * s;
-  const detailLH = (portrait ? 24 : 25) * s;
+  const detailLH = (portrait ? 24 : 25) * s * Math.max(1, f.fontScale);
   const rowPadY = (items.length >= 5 ? 12 : 16) * s;
   const rowGap = (items.length >= 5 ? 8 : 11) * s;
 
@@ -913,7 +914,7 @@ function renderDonutChart(f: MotionFrame, active: EditorialActive): EditorialBou
 
   const pads = safePads(f);
   const pad = (portrait ? 34 : 44) * s;
-  const cardW = Math.round(portrait ? width * 0.88 : Math.min(width * 0.78, 1280 * s));
+  const cardW = Math.round(portrait ? width * 0.88 : Math.min(scaledWidthCap(f, 0.78), 1280 * s));
   const innerW = cardW - pad * 2;
 
   const kickerH = card.kicker ? 26 * s : 0;
@@ -923,7 +924,7 @@ function renderDonutChart(f: MotionFrame, active: EditorialActive): EditorialBou
 
   const outerR = (portrait ? 142 : 162) * s;
   const innerR = outerR * 0.62;
-  const legRowH = (comp.slices.some((sl) => sl.detail) ? 62 : 48) * s;
+  const legRowH = (comp.slices.some((sl) => sl.detail) ? 62 : 48) * s * Math.max(1, f.fontScale);
   const legendTotalH = Math.max(1, comp.slices.length) * legRowH;
 
   const bodyH = portrait
@@ -1131,7 +1132,7 @@ function renderDataTable(f: MotionFrame, active: EditorialActive): EditorialBoun
 
   const pads = safePads(f);
   const pad = (portrait ? 28 : 42) * s;
-  const cardW = Math.round(portrait ? width * 0.9 : Math.min(width * 0.84, 1480 * s));
+  const cardW = Math.round(portrait ? width * 0.9 : Math.min(scaledWidthCap(f, 0.84), 1480 * s));
   const innerW = cardW - pad * 2;
 
   const kickerH = card.kicker ? 26 * s : 0;
@@ -1330,7 +1331,7 @@ function renderKineticCallout(f: MotionFrame, active: EditorialActive): Editoria
     setFont(ctx, theme.displayWeight, titlePx, theme.fontDisplay);
     titleLines = wrapText(ctx, card.title, maxBlockW, 3);
   }
-  const titleLH = titlePx * 1.16;
+  const titleLH = titlePx * 1.16 * Math.max(1, f.fontScale);
   const widestTitleW = titleLines.reduce((m, ln) => Math.max(m, ln.width), 0);
 
   // Measure kicker pill
@@ -1350,7 +1351,7 @@ function renderKineticCallout(f: MotionFrame, active: EditorialActive): Editoria
   // Measure subtitle / body pill
   const subText = card.subtitle || card.body;
   let subLines: ReturnType<typeof wrapText> = [];
-  const subLH = 28 * s;
+  const subLH = 28 * s * Math.max(1, f.fontScale);
   let subPillW = 0;
   let subPillH = 0;
   if (subText) {

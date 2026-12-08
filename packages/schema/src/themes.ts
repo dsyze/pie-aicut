@@ -53,6 +53,12 @@ export interface ThemeTokens {
   radius: number;
   /** Card outline width at 1080p. */
   borderWidth: number;
+  /** Global motion-card geometry & layout scale multiplier (0.7..1.5, default 1). */
+  cardScale: number;
+  /** Additional text size multiplier inside motion cards (0.75..1.5, default 1). */
+  fontScale: number;
+  /** Bottom subtitle/caption font size multiplier (0.7..1.6, default 1). */
+  captionScale: number;
 
   fontSans: string;
   fontSerif: string;
@@ -102,6 +108,9 @@ export const DEFAULT_THEME_TOKENS: ThemeTokens = {
   shadowBlur: 24,
   radius: 14,
   borderWidth: 1.5,
+  cardScale: 1,
+  fontScale: 1,
+  captionScale: 1,
   fontSans: SANS,
   fontSerif: SERIF,
   fontMono: MONO,
@@ -509,7 +518,13 @@ export function resolveThemeTokens(themeUri?: string | null, overrides?: ThemeOv
     if (k === "canvasGlow") merged[k] = typeof v === "string" ? v : null;
     else if (k === "mode") merged[k] = v === "light" ? "light" : "dark";
     else if (k === "quoteFont") merged[k] = v === "sans" ? "sans" : "serif";
-    else if (typeof v === typeof cur && v !== null) merged[k] = v;
+    else if (k === "cardScale") {
+      if (typeof v === "number" && Number.isFinite(v)) merged[k] = Math.max(0.7, Math.min(1.5, v));
+    } else if (k === "fontScale") {
+      if (typeof v === "number" && Number.isFinite(v)) merged[k] = Math.max(0.75, Math.min(1.5, v));
+    } else if (k === "captionScale") {
+      if (typeof v === "number" && Number.isFinite(v)) merged[k] = Math.max(0.7, Math.min(1.6, v));
+    } else if (typeof v === typeof cur && v !== null) merged[k] = v;
   }
   return merged as unknown as ThemeTokens;
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_THEME_TOKENS, OFFICIAL_THEME_TOKENS } from "./themes.js";
 
 export const AssetKindSchema = z.enum([
   "template",
@@ -113,6 +114,11 @@ export function parseAssetUri(uri: string): ParsedAssetUri | null {
 export function buildAssetUri(source: AssetSource, id: string, namespace?: string): string {
   return namespace ? `asset://${source}/${namespace}/${id}` : `asset://${source}/${id}`;
 }
+
+const CARD_COMMON_PARAMS: Record<string, AssetParamDef> = {
+  accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" },
+  scale: { type: "number", label: "单卡缩放倍率", default: 1, min: 0.6, max: 1.6, step: 0.05 },
+};
 
 /**
  * Built-in Official Asset Catalog shipped with Pie AICut core (transitions, effects, motion, geopacks, themes, templates).
@@ -344,14 +350,14 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     builtin: true,
   },
 
-  // Motion Graphics Pack
+  // Motion Graphics Pack (legacy bundle summary + 5 individual self-documented card templates)
   {
     schemaVersion: 1,
     id: "motion-science-pack",
     kind: "motion",
     name: "AI 科普五大动效组件包",
     version: "1.0.0",
-    description: "包含 title-hero、flow-steps、formula-callout、metric-bars、code-card 五类高可读动效卡片。",
+    description: "包含 title-hero、flow-steps、formula-callout、metric-bars、code-card 五类高可读动效卡片（各模板独立字段见对应 motion-title-hero / motion-formula-callout / motion-code-card / motion-flow-steps / motion-metric-bars）。",
     author: "Pie AICut Official",
     license: "GPL-3.0-or-later",
     tags: ["motion", "science", "formula", "code"],
@@ -361,6 +367,51 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     installed: true,
     builtin: true,
   },
+  official(
+    "motion",
+    "motion-title-hero",
+    "开场主题主卡 (Title Hero)",
+    "开场或重点概念大标题卡：title=主标题（最多一行自动缩字适应宽度），subtitle=副标题（可选），icon=可选左侧矢量图标 ID（来自 icons_search），anchor=锚点，accentColor=顶部色条与图标强调色，scale=单卡缩放倍率（0.6–1.6）。",
+    ["motion", "science", "title", "hero"],
+    CARD_COMMON_PARAMS,
+    "title-hero",
+  ),
+  official(
+    "motion",
+    "motion-formula-callout",
+    "公式拆解卡 (Formula Callout)",
+    "居中高亮公式与变量拆解：title=卡片标题，subtitle=右上角出处/论文标签（可选），body=核心公式文本（居中大号等宽字体），items[].label=子项/变量符号，items[].detail=子项解释（底部分栏逐项滑入），scale=单卡缩放倍率。",
+    ["motion", "science", "formula", "math", "paper"],
+    CARD_COMMON_PARAMS,
+    "formula-callout",
+  ),
+  official(
+    "motion",
+    "motion-code-card",
+    "代码打字机卡片 (Code Card)",
+    "macOS 窗口风代码展示卡（逐字符打字机揭示+行号）：title=顶部窗口文件名（默认 snippet.ts），body=多行代码字符串（用 \\n 换行），anchor=锚点，accentColor=边框强调色，scale=单卡缩放倍率。",
+    ["motion", "science", "code", "snippet", "typewriter"],
+    CARD_COMMON_PARAMS,
+    "code-card",
+  ),
+  official(
+    "motion",
+    "motion-flow-steps",
+    "步骤流程图 (Flow Steps)",
+    "横向多步流程图（随卡片进度依次高亮节点与连线箭头）：title=主标题，subtitle=副标题（可选），items[].label=步骤名，items[].detail=步骤说明（可选），items[].icon=可选步骤矢量图标 ID，scale=单卡缩放倍率。",
+    ["motion", "science", "flow", "steps", "pipeline"],
+    CARD_COMMON_PARAMS,
+    "flow-steps",
+  ),
+  official(
+    "motion",
+    "motion-metric-bars",
+    "横向柱状对比条 (Metric Bars)",
+    "紧凑横向柱状对比卡（数字递增+进度条增长）：title=图表标题，items[].label=条目名，items[].value=数值（决定条形长度比例），items[].highlight=是否用主题强调色高亮，items[].icon=可选条目图标 ID，scale=单卡缩放倍率。",
+    ["motion", "science", "chart", "bars", "metrics"],
+    CARD_COMMON_PARAMS,
+    "metric-bars",
+  ),
 
   // Geopack (opt-in map data pack, NOT forced on non-map projects)
   {
@@ -416,44 +467,46 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
   },
 
   // Themes
-  {
-    schemaVersion: 1,
-    id: "theme-gemini-obsidian",
-    kind: "theme",
-    name: "Gemini 极客暗调主题",
-    version: "1.0.0",
-    description: "黑曜石底色 #131314 + 柔蓝强调色 #a8c7fa，适合 AI 与技术科普视频。",
-    author: "Pie AICut Official",
-    license: "GPL-3.0-or-later",
-    tags: ["gemini", "dark", "tech"],
-    trustLevel: "builtin",
-    source: "official",
-    uri: "asset://official/theme-gemini-obsidian",
-    installed: true,
-    builtin: true,
-  },
-  {
-    schemaVersion: 1,
-    id: "theme-parchment-antique",
-    kind: "theme",
-    name: "羊皮纸古图主题",
-    version: "1.0.0",
-    description: "暖羊皮纸与墨棕晕渲配色，适合古代史与地理纪录片。",
-    author: "Pie AICut Official",
-    license: "GPL-3.0-or-later",
-    tags: ["parchment", "history", "antique"],
-    trustLevel: "builtin",
-    source: "official",
-    uri: "asset://official/theme-parchment-antique",
-    installed: true,
-    builtin: true,
-  },
+  official(
+    "theme",
+    "theme-gemini-obsidian",
+    "Gemini 极客暗调主题",
+    "黑曜石底色 #131314 + 柔蓝强调色 #a8c7fa，适合 AI 与技术科普视频。可通过 project.themeOverrides 局部覆盖下述 paramsSchema 令牌。",
+    ["gemini", "dark", "tech"],
+    themeParamsSchema("theme-gemini-obsidian"),
+  ),
+  official(
+    "theme",
+    "theme-parchment-antique",
+    "羊皮纸古图主题",
+    "暖羊皮纸与墨棕晕渲配色，适合古代史与地理纪录片。可通过 project.themeOverrides 局部覆盖下述 paramsSchema 令牌。",
+    ["parchment", "history", "antique"],
+    themeParamsSchema("theme-parchment-antique"),
+  ),
 
   // ───────────────────────── Official Presets · Wave 1 & Wave 2 ─────────────────────────
   ...OFFICIAL_PRESETS_WAVE1(),
   ...OFFICIAL_PRESETS_WAVE2(),
   ...OFFICIAL_COURSE_FOCUS_KIT(),
 ];
+
+function themeParamsSchema(themeId: string): Record<string, AssetParamDef> {
+  const tok = OFFICIAL_THEME_TOKENS[themeId] ?? DEFAULT_THEME_TOKENS;
+  return {
+    canvas: { type: "color", label: "无地图画布底色", default: tok.canvas },
+    surface: { type: "string", label: "卡片主背景 (rgba/hex)", default: tok.surface },
+    text: { type: "color", label: "主文字色", default: tok.text },
+    accent: { type: "color", label: "主强调色", default: tok.accent },
+    accent2: { type: "color", label: "次强调色", default: tok.accent2 },
+    radius: { type: "number", label: "卡片圆角 (1080p px)", default: tok.radius, min: 0, max: 36, step: 1 },
+    borderWidth: { type: "number", label: "卡片描边宽度 (1080p px)", default: tok.borderWidth, min: 0, max: 6, step: 0.5 },
+    cardScale: { type: "number", label: "全局卡片尺寸倍率", default: tok.cardScale, min: 0.7, max: 1.5, step: 0.05 },
+    fontScale: { type: "number", label: "卡片内字号倍率", default: tok.fontScale, min: 0.75, max: 1.5, step: 0.05 },
+    captionScale: { type: "number", label: "底部字幕字号倍率", default: tok.captionScale, min: 0.7, max: 1.6, step: 0.05 },
+    fontDisplay: { type: "string", label: "标题显示字体栈", default: tok.fontDisplay },
+    quoteFont: { type: "select", label: "引文字体风格", default: tok.quoteFont, options: ["serif", "sans"] },
+  };
+}
 
 function official(
   kind: AssetKind,
@@ -490,9 +543,7 @@ function official(
  * author cards directly from `assets_list` without reading source code.
  */
 function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
-  const ACCENT_PARAM: Record<string, AssetParamDef> = {
-    accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" },
-  };
+  const ACCENT_PARAM = CARD_COMMON_PARAMS;
   return [
     // Motion · Editorial pack (card.template = entry)
     official(
@@ -566,6 +617,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "编辑室纸白主题",
       "暖白纸张底 #f3efe6 + 墨黑衬线标题 + 编辑红强调 #d6402b，Vox / 经济学人式数据解读风格。建议搭配 effect-paper-texture。",
       ["light", "editorial", "paper", "data"],
+      themeParamsSchema("theme-editorial-paper"),
     ),
     official(
       "theme",
@@ -573,6 +625,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "纪录片暗金主题",
       "近黑底 + 古金 #c9a45c 细描边 + 衬线大标题，几乎直角卡片，适合历史与人文纪录片。建议搭配暖调、胶片颗粒、暗角与遮幅。",
       ["dark", "documentary", "history", "gold"],
+      themeParamsSchema("theme-documentary-noir"),
     ),
     official(
       "theme",
@@ -580,6 +633,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "黑板学术蓝主题",
       "黑板深灰底 + 数学蓝 #58c4dd / 粉笔黄 #f4d35e 双强调色 + 衬线标题，适合论文拆解、数学与理工科普。",
       ["dark", "academic", "math", "science"],
+      themeParamsSchema("theme-blackboard-math"),
     ),
     official(
       "theme",
@@ -587,6 +641,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "瑞士极简主题",
       "纯白底 + 黑色粗体无衬线 + 瑞士红 #e30613，零圆角零阴影的国际主义排版，适合竖屏知识与品牌短视频。",
       ["light", "swiss", "minimal", "vertical"],
+      themeParamsSchema("theme-swiss-mono"),
     ),
     official(
       "theme",
@@ -594,6 +649,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "Apple 发布会亮白主题",
       "浅灰白底 #f5f5f7 + 纯白大圆角卡片（22px）+ 柔和弥散阴影 + Apple 系统蓝 #0071e3，适合产品发布、软件录屏演示与科技评测。",
       ["light", "apple", "keynote", "product", "tutorial", "clean"],
+      themeParamsSchema("theme-apple-keynote"),
     ),
     official(
       "theme",
@@ -601,6 +657,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "Apple Pro 暗黑主题",
       "纯黑底 #000000 + 深钛灰卡片 #1d1d1f + 亮蓝 #2997ff / 极光紫点缀 + 大圆角高对比白字，适合 AI/硬件发布会与深色 IDE 代码演示。",
       ["dark", "apple", "pro", "keynote", "tech", "code"],
+      themeParamsSchema("theme-apple-pro-dark"),
     ),
     official(
       "theme",
@@ -608,6 +665,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "Linear 极客暗夜主题",
       "极暗底 #09090b + 1px 细高光描边 + 紫蓝微光（#818cf8 / #c084fc），适合开发者工具、SaaS 录屏与系统架构讲解。",
       ["dark", "linear", "saas", "developer", "modern", "tech"],
+      themeParamsSchema("theme-linear-midnight"),
     ),
     official(
       "theme",
@@ -615,6 +673,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "Notion 暖白笔记主题",
       "暖白底 #fbfbfa + 柔和暖灰卡片 #f3f2ee + 珊瑚红与淡黄荧光笔标记，适合知识口播、读书笔记与方法论分享。",
       ["light", "notion", "notes", "knowledge", "warm", "talking-head"],
+      themeParamsSchema("theme-notion-warm"),
     ),
     official(
       "theme",
@@ -622,6 +681,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "Vox 信息图杂志主题",
       "暖米报刊底 #f7f4eb + 炭黑超粗标题 + 标志性亮黄 #f4d03f 荧光笔与硬朗小圆角，适合科普、商业故事与数据新闻。",
       ["light", "vox", "journal", "explainer", "infographic", "data"],
+      themeParamsSchema("theme-vox-journal"),
     ),
     official(
       "theme",
@@ -629,6 +689,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "霓虹数据科技主题",
       "深靛底 #070b18 + 霓虹青 #00f0ff / 玫红 #ff2e93 高饱和对比，适合短视频开场钩子、性能跑分对比与 AI 热点快讯。",
       ["dark", "cyber", "neon", "benchmark", "shorts", "ai"],
+      themeParamsSchema("theme-cyber-neon"),
     ),
 
     // Templates
@@ -793,7 +854,7 @@ function OFFICIAL_COURSE_FOCUS_KIT(): AssetRecord[] {
       "快捷键徽章 (Keystroke Badge)",
       "软件/编程教程快捷键提示：items[].label=按键（如 Ctrl / Shift / P；cmd/shift/option/enter 等自动换成 ⌘ ⇧ ⌥ ↵ 符号），title=动作说明（如「打开命令面板」），kicker=软件名。键帽依次弹出后整体「按下」并点亮强调色；默认底部居中，竖屏自动堆叠。",
       ["keystroke", "shortcut", "keyboard", "tutorial", "software", "course"],
-      { accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" } },
+      CARD_COMMON_PARAMS,
       "keystroke-badge",
     ),
     official(
@@ -802,7 +863,10 @@ function OFFICIAL_COURSE_FOCUS_KIT(): AssetRecord[] {
       "光标点击演示 (Cursor Click)",
       "动画鼠标按 points 顺序平滑划过：points[].x/y=归一化坐标（0..1），click=到达时是否点击（默认 true，带双层涟漪与按压缩放），label=停留时的气泡提示。时间自动按卡片时长均分，带淡色轨迹虚线。常与 effect-focus-zoom 的 toX/toY 搭配做镜头跟随。",
       ["cursor", "click", "mouse", "tutorial", "screen-recording", "course"],
-      { accentColor: { type: "color", label: "涟漪颜色（留空跟随主题）", default: "" } },
+      {
+        accentColor: { type: "color", label: "涟漪颜色（留空跟随主题）", default: "" },
+        scale: { type: "number", label: "单卡缩放倍率", default: 1, min: 0.6, max: 1.6, step: 0.05 },
+      },
       "cursor-click",
     ),
     official(
@@ -811,7 +875,10 @@ function OFFICIAL_COURSE_FOCUS_KIT(): AssetRecord[] {
       "手绘标注笔 (Pen Annotate)",
       "老师红笔式手绘标注，笔画逐步勾勒：penShape=circle|box|underline|arrow|check|cross；circle/box 用 points[0..1] 作为对角（或 target+targetRadius），underline/arrow 用 points[0]→points[1]，check/cross 用 points[0] 为中心；title=手写风批注文字（箭头时写在箭尾）。默认使用主题警示色。",
       ["pen", "annotate", "marker", "circle", "arrow", "underline", "course"],
-      { accentColor: { type: "color", label: "笔迹颜色（留空跟随主题）", default: "" } },
+      {
+        accentColor: { type: "color", label: "笔迹颜色（留空跟随主题）", default: "" },
+        scale: { type: "number", label: "单卡缩放倍率", default: 1, min: 0.6, max: 1.6, step: 0.05 },
+      },
       "pen-annotate",
     ),
     official(
@@ -832,9 +899,7 @@ function OFFICIAL_COURSE_FOCUS_KIT(): AssetRecord[] {
 }
 
 function OFFICIAL_PRESETS_WAVE2(): AssetRecord[] {
-  const ACCENT_PARAM: Record<string, AssetParamDef> = {
-    accentColor: { type: "color", label: "强调色（留空跟随主题）", default: "" },
-  };
+  const ACCENT_PARAM = CARD_COMMON_PARAMS;
   return [
     official(
       "motion",

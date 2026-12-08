@@ -210,12 +210,16 @@ export interface AgentBridgeHost {
   }) => Promise<unknown>;
   listTtsVoices?: () => Promise<unknown>;
   synthesizeVoice?: (opts: {
-    text: string;
+    text?: string;
+    segments?: string[];
     outputPath?: string;
     voiceId?: string;
     speed?: number;
     modelId?: string;
     returnBase64?: boolean;
+    returnCaptions?: boolean;
+    captionMaxChars?: number;
+    sentencePauseMs?: number;
   }) => Promise<unknown>;
   ensureVideoProxy?: (path: string) => Promise<unknown>;
   getCurrentTimeSec: () => number;
@@ -241,6 +245,11 @@ export interface AgentBridgeHost {
     totalDurationSec: number;
     filePath: string;
   }>;
+  createProjectFile?: (opts: {
+    path: string;
+    content: string;
+    overwrite?: boolean;
+  }) => Promise<string>;
   inspectLayout?: (
     timeSec: number,
     opts?: { aspect?: "16:9" | "9:16"; width?: number },
@@ -1058,6 +1067,120 @@ export async function executeAgentBridgeCommandAsync(
     }
   }
 
+  if (command === "project_create") {
+    if (!host.createProjectFile) {
+      return { ok: false, error: "当前宿主未启用工程文件创建能力" };
+    }
+    const filePath = typeof params.path === "string" ? params.path.trim() : "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数" };
+
+    const templateName =
+      typeof params.template === "string" && params.template.trim()
+        ? params.template.trim()
+        : "template-blank-studio";
+    const base = createProjectFromTemplate(templateName);
+    if (!base) {
+      return {
+        ok: false,
+        error: `未知模板: ${templateName}（可用: ${Object.keys(OFFICIAL_TEMPLATE_FACTORIES).join(", ")}）`,
+      };
+    }
+
+    const next: MappieProject = structuredClone(base);
+    if (typeof params.title === "string" && params.title.trim()) {
+      next.meta.title = params.title.trim();
+    }
+    if (typeof params.id === "string" && params.id.trim()) {
+      next.meta.id = params.id.trim();
+    } else if (templateName.replace(/^asset:\/\/official\//i, "").toLowerCase() === "template-blank-studio") {
+      const stem = filePath
+        .split(/[\\/]/)
+        .pop()
+        ?.replace(/\.mappie\.json$/i, "")
+        .replace(/\.json$/i, "") ?? "";
+      const rawHint = stem || next.meta.title;
+      const slug = rawHint
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      if (slug) next.meta.id = slug;
+    }
+
+    const aspectMap: Record<"16:9" | "9:16" | "4:3" | "3:4", [number, number]> = {
+      "16:9": [1920, 1080],
+      "9:16": [1080, 1920],
+      "4:3": [1440, 1080],
+      "3:4": [1080, 1440],
+    };
+    if (
+      params.aspect === "16:9" ||
+      params.aspect === "9:16" ||
+      params.aspect === "4:3" ||
+      params.aspect === "3:4"
+    ) {
+      if (next.meta.aspect !== params.aspect) {
+        next.meta.aspect = params.aspect;
+        next.meta.resolution = aspectMap[params.aspect];
+      }
+    }
+
+    if (typeof params.fps === "number" && Number.isFinite(params.fps)) {
+      next.meta.fps = Math.max(15, Math.min(120, Math.round(params.fps)));
+    }
+
+    if (typeof params.theme === "string") {
+      const rawTheme = params.theme.trim();
+      if (rawTheme) {
+        next.theme = rawTheme.startsWith("asset://") ? rawTheme : `asset://official/${rawTheme}`;
+      } else {
+        delete next.theme;
+      }
+    }
+
+    if (params.themeOverrides && typeof params.themeOverrides === "object" && !Array.isArray(params.themeOverrides)) {
+      next.themeOverrides = params.themeOverrides as ThemeOverrides;
+    }
+
+    let validated: MappieProject;
+    try {
+      validated = MappieProjectSchema.parse(next);
+    } catch (err) {
+      return { ok: false, error: `工程骨架校验失败: ${String(err)}` };
+    }
+
+    try {
+      const writtenPath = await host.createProjectFile({
+        path: filePath,
+        content: `${JSON.stringify(validated, null, 2)}\n`,
+        overwrite: params.overwrite === true,
+      });
+      let openedInStudio = false;
+      if (params.openInStudio === true && host.openProjectFile) {
+        await host.openProjectFile(writtenPath);
+        openedInStudio = true;
+      }
+      return {
+        ok: true,
+        data: {
+          filePath: writtenPath,
+          id: validated.meta.id,
+          title: validated.meta.title,
+          template: templateName,
+          aspect: validated.meta.aspect,
+          resolution: validated.meta.resolution,
+          fps: validated.meta.fps,
+          theme: validated.theme ?? null,
+          scenes: validated.scenes.length,
+          openedInStudio,
+          project: validated,
+        },
+        summary: `创建工程文件 ${validated.meta.title} (${writtenPath}${openedInStudio ? ", 已在客户端打开" : ""})`,
+      };
+    } catch (err) {
+      return { ok: false, error: `创建工程文件失败: ${String(err)}` };
+    }
+  }
+
   if (command === "media_probe") {
     if (!host.probeMedia) {
       return { ok: false, error: "当前宿主未启用媒体文件探测能力" };
@@ -1221,7 +1344,15 @@ export async function executeAgentBridgeCommandAsync(
       return { ok: false, error: "当前宿主未启用本地语音合成能力" };
     }
     const text = typeof params.text === "string" ? params.text.trim() : "";
-    if (!text) return { ok: false, error: "缺少 text 参数" };
+    const segments = Array.isArray(params.segments)
+      ? params.segments
+          .filter((s): s is string => typeof s === "string")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    if (!text && (!segments || segments.length === 0)) {
+      return { ok: false, error: "缺少 text 或非空 segments 参数" };
+    }
     const outputPath = typeof params.outputPath === "string" && params.outputPath.trim()
       ? params.outputPath.trim()
       : undefined;
@@ -1235,19 +1366,41 @@ export async function executeAgentBridgeCommandAsync(
       ? params.modelId.trim()
       : undefined;
     const returnBase64 = typeof params.returnBase64 === "boolean" ? params.returnBase64 : undefined;
+    const returnCaptions = typeof params.returnCaptions === "boolean" ? params.returnCaptions : undefined;
+    const captionMaxChars =
+      typeof params.captionMaxChars === "number" && Number.isFinite(params.captionMaxChars)
+        ? Math.round(params.captionMaxChars)
+        : undefined;
+    const sentencePauseMs =
+      typeof params.sentencePauseMs === "number" && Number.isFinite(params.sentencePauseMs)
+        ? Math.round(params.sentencePauseMs)
+        : undefined;
     try {
       const result = (await host.synthesizeVoice({
-        text,
+        ...(text ? { text } : {}),
+        ...(segments && segments.length > 0 ? { segments } : {}),
         outputPath,
         voiceId,
         speed,
         modelId,
         returnBase64,
-      })) as { path?: string; durationSec?: number; engine?: string; voiceId?: string };
+        ...(returnCaptions !== undefined ? { returnCaptions } : {}),
+        ...(captionMaxChars !== undefined ? { captionMaxChars } : {}),
+        ...(sentencePauseMs !== undefined ? { sentencePauseMs } : {}),
+      })) as {
+        path?: string;
+        durationSec?: number;
+        engine?: string;
+        voiceId?: string;
+        captions?: unknown[];
+        captionAlignment?: string;
+      };
+      const capCount = Array.isArray(result?.captions) ? result.captions.length : 0;
+      const capSuffix = capCount > 0 ? `, ${capCount} 条字幕(${result?.captionAlignment ?? "auto"})` : "";
       return {
         ok: true,
         data: result,
-        summary: `配音合成完成 (${result?.engine ?? "tts"}, ${result?.voiceId ?? voiceId ?? "default"}, ${Number(result?.durationSec ?? 0).toFixed(2)}s): ${result?.path ?? ""}`,
+        summary: `配音合成完成 (${result?.engine ?? "tts"}, ${result?.voiceId ?? voiceId ?? "default"}, ${Number(result?.durationSec ?? 0).toFixed(2)}s${capSuffix}): ${result?.path ?? ""}`,
       };
     } catch (err) {
       return { ok: false, error: `语音合成失败: ${String(err)}` };

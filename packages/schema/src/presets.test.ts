@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_OFFICIAL_ASSETS,
@@ -37,18 +39,33 @@ describe("official presets wave 1 — catalog integrity", () => {
     expect(count("effect")).toBe(10);
     expect(count("theme")).toBe(12);
     expect(count("template")).toBe(8);
-    expect(count("motion")).toBe(20);
+    expect(count("motion")).toBe(25);
     expect(count("media")).toBe(2);
-    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(63);
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(68);
   });
 
-  it("maps every editorial motion template (wave 1 + wave 2) to a motion asset via `entry`", () => {
-    const entries = new Set(BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === "motion").map((a) => a.entry));
-    const editorial = MotionTemplateSchema.options.filter(
-      (t) => !["title-hero", "formula-callout", "code-card", "flow-steps", "metric-bars"].includes(t),
+  it("maps every single motion template (science + wave 1 + wave 2 + course) to an individual documented motion asset", () => {
+    const motionByEntry = new Map(
+      BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === "motion" && a.entry).map((a) => [a.entry!, a]),
     );
-    expect(editorial).toHaveLength(15);
-    for (const t of editorial) expect(entries.has(t), `missing motion asset for ${t}`).toBe(true);
+    expect(MotionTemplateSchema.options).toHaveLength(20);
+    for (const t of MotionTemplateSchema.options) {
+      const asset = motionByEntry.get(t);
+      expect(asset, `missing individual motion asset for ${t}`).toBeDefined();
+      expect(asset!.description.trim().length, `empty description for ${t}`).toBeGreaterThan(20);
+      expect(asset!.paramsSchema?.scale, `missing scale param for ${t}`).toBeDefined();
+    }
+  });
+
+  it("exposes themeOverrides defaults (including cardScale/fontScale/captionScale) on every theme asset", () => {
+    for (const a of BUILTIN_OFFICIAL_ASSETS.filter((x) => x.kind === "theme")) {
+      expect(a.paramsSchema, `paramsSchema missing for ${a.id}`).toBeDefined();
+      expect(a.paramsSchema!.canvas?.type).toBe("color");
+      expect(a.paramsSchema!.accent?.type).toBe("color");
+      expect(a.paramsSchema!.cardScale?.default).toBe(1);
+      expect(a.paramsSchema!.fontScale?.default).toBe(1);
+      expect(a.paramsSchema!.captionScale?.default).toBe(1);
+    }
   });
 
   it("ships real tokens for every official theme asset", () => {
@@ -144,6 +161,80 @@ describe("theme token resolution", () => {
     expect(t.shadowBlur).toBe(OFFICIAL_THEME_TOKENS["theme-documentary-noir"]!.shadowBlur);
     expect(t.canvasGlow).toBeNull();
     expect((t as unknown as Record<string, unknown>).bogus).toBeUndefined();
+  });
+
+  it("resolves and clamps cardScale, fontScale, and captionScale overrides", () => {
+    expect(DEFAULT_THEME_TOKENS.cardScale).toBe(1);
+    expect(DEFAULT_THEME_TOKENS.fontScale).toBe(1);
+    expect(DEFAULT_THEME_TOKENS.captionScale).toBe(1);
+
+    const scaled = resolveThemeTokens("asset://official/theme-apple-keynote", {
+      cardScale: 1.25,
+      fontScale: 1.15,
+      captionScale: 1.3,
+    });
+    expect(scaled.cardScale).toBe(1.25);
+    expect(scaled.fontScale).toBe(1.15);
+    expect(scaled.captionScale).toBe(1.3);
+
+    const clamped = resolveThemeTokens("theme-apple-keynote", {
+      cardScale: 99,
+      fontScale: 0.1,
+      captionScale: -5,
+    });
+    expect(clamped.cardScale).toBe(1.5);
+    expect(clamped.fontScale).toBe(0.75);
+    expect(clamped.captionScale).toBe(0.7);
+  });
+
+  it("allows omitting map and scene.camera (or passing map:{enabled:false}) for non-map projects", () => {
+    const minimal = MappieProjectSchema.parse({
+      schemaVersion: 1,
+      meta: { id: "no-map", title: "无地图工程" },
+      map: { enabled: false },
+      scenes: [
+        {
+          id: "S01",
+          voice: { durationSec: 3.0 },
+          motionCards: [
+            {
+              id: "mc1",
+              template: "code-card",
+              title: "app.ts",
+              body: "console.log('hi');",
+              scale: 1.25,
+              from: { sec: 0 },
+              to: { sec: 2.5 },
+            },
+          ],
+        },
+      ],
+    });
+    expect(minimal.map.enabled).toBe(false);
+    expect(minimal.map.projection.type).toBe("laea");
+    expect(minimal.scenes[0]!.camera).toHaveLength(1);
+    expect(minimal.scenes[0]!.motionCards![0]!.scale).toBe(1.25);
+
+    const omittedMap = MappieProjectSchema.parse({
+      schemaVersion: 1,
+      meta: { id: "no-map-2", title: "省略地图字段" },
+      scenes: [{ id: "S01", voice: { durationSec: 2.0 } }],
+    });
+    expect(omittedMap.map.enabled).toBe(false);
+    expect(omittedMap.scenes[0]!.camera).toHaveLength(1);
+  });
+
+  it("keeps the minimal .mappie.json example in docs/AGENT_API_CONTRACT.md strictly schema-valid", () => {
+    const contractPath = resolve(import.meta.dirname, "../../../docs/AGENT_API_CONTRACT.md");
+    const md = readFileSync(contractPath, "utf-8");
+    const match = md.match(
+      /<!-- minimal-mappie-project-example:start -->\s*```json\s*([\s\S]*?)```\s*<!-- minimal-mappie-project-example:end -->/,
+    );
+    expect(match, "minimal .mappie.json block missing from docs/AGENT_API_CONTRACT.md").not.toBeNull();
+    const parsed = MappieProjectSchema.parse(JSON.parse(match![1]!));
+    expect(parsed.schemaVersion).toBe(1);
+    expect(parsed.scenes.length).toBeGreaterThanOrEqual(1);
+    expect(parsed.themeOverrides?.cardScale).toBe(1.15);
   });
 
   it("keeps old projects valid: accentColor is optional and theme is optional", () => {

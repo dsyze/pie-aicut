@@ -190,6 +190,7 @@ import {
 import {
   cancelExportSession,
   checkMediaFilesExist,
+  createProjectFile,
   detectAudioSilences,
   detectHostPlatform,
   ensureVideoProxy,
@@ -2363,6 +2364,8 @@ export default function App() {
             filePath,
           };
         },
+        createProjectFile: ({ path, content, overwrite }) =>
+          createProjectFile(path, content, overwrite),
         inspectLayout: (tSec, opts) => {
           if (!engineRef.current) {
             throw new Error("WebGPU engine not initialized");

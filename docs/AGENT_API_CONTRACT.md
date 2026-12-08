@@ -15,7 +15,7 @@
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
-- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 30 个核心工具 + 已安装伴生插件动态注册的 `plugin__*` 工具）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 31 个核心工具 + 已安装伴生插件动态注册的 `plugin__*` 工具）
 - **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
@@ -32,12 +32,13 @@
 
 ---
 
-## 3. 接口总览（30 项核心 MCP 工具 ↔ REST 路由 + 动态插件扩展）
+## 3. 接口总览（31 项核心 MCP 工具 ↔ REST 路由 + 动态插件扩展）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
 | — | `GET /api/contract`<br>`GET /llms.txt`<br>`GET /`（桌面端） | 无 | 本文档（`text/markdown; charset=utf-8`） |
 | `studio_health` | `GET /api/health`（支持 `?refresh=1`） | `refresh`（可选布尔值，装完 FFmpeg 后传 `true` / `?refresh=1` 可免重启强制重探） | 工程 ID/标题、场次数、总时长、播放头、画幅、待改备注数、碰撞数，以及 `environment` 运行环境诊断（FFmpeg/FFprobe 路径、编码器、渲染后端，以及 `localAi` 内置 Qwen2.5-VL / whisper.cpp / Kokoro 就绪状态与推荐工具） |
+| `project_create` | `POST /api/project/create` | `{ "path": "D:/videos/ep01/project.mappie.json", "template"?: "template-blank-studio", "title"?: "...", "id"?: "...", "aspect"?: "16:9"\|"9:16", "fps"?: 30, "theme"?: "theme-apple-keynote", "themeOverrides"?: {...}, "overwrite"?: false, "openInStudio"?: false }` | 在工作目录**非破坏性**新建合法 `.mappie.json` 骨架并返回 `{ filePath, id, title, template, aspect, resolution, fps, theme, scenes, openedInStudio, project }`；默认 `openInStudio=false` **绝不覆盖**当前客户端正在编辑的工程 |
 | `project_open_file` | `POST /api/project/open` | `{ "path": "D:/videos/ep01/project.mappie.json" }` | 按路径直读外部工作目录工程并建立热重载关联（零媒体拷贝） |
 | `review_list_notes` | `GET /api/review/notes?status=open` | `status`: `"open" \| "resolved" \| "approved" \| "all"`（默认 `"open"`） | 审片备注数组（含时间码、场次、字幕摘要、`regionBox`、状态） |
 | `project_get_context` | `GET /api/project/context?t=10&sceneId=S01` | `timeSec`（REST `t`）或 `sceneId` | 场次配置、镜头关键帧、可见地名、路线、阵营与时间窗 |
@@ -50,7 +51,7 @@
 | `qc_check` | `GET /api/qc?t=10` | `timeSec`（可选，REST `t`） | `{ collisionCount, polyphoneCount, highRiskCount, polyphones }` |
 | `project_apply_patch` | `POST /api/project/patch` | JSON Body: `{ "ops": ProjectPatchOp[], "summary"?: string }` | `{ ok, appliedCount, collisionCount, summary }`（自动进 `Ctrl+Z` 撤销栈，失败返 Zod 明细） |
 | `review_mark_resolved` | `POST /api/review/notes/{noteId}/resolve` | `noteId`、`reply`、`status`（默认 `"resolved"`，可选 `"open" \| "approved"`） | 更新后的 `ReviewNote`（时间轴旗标变绿待人类验收） |
-| `project_export_v2` | `GET /api/project/v2` | 无 | Schema v2 多轨对象与已求值的 DAG 时间轴 |
+| `project_export_v2` | `GET /api/project/v2` | 无 | **只读时间轴视图**：Schema v2 多轨对象与已求值的 DAG 时间轴（**非** `.mappie.json` 保存格式；主工程文件格式见下方 §4.1） |
 | `assets_list` | `GET /api/assets?kind=&source=&q=` | `kind`（7 类资产）、`source`（`official\|local\|community`）、`q` | `{ count, assets: AssetRecord[] }`（含 `asset://` URI 与 `paramsSchema`） |
 | `assets_install` | `POST /api/assets/install` | `{ source?: "official"\|"community", namespace?, manifest, downloadUrl?, sha256? }` | 安装后的 `AssetRecord`（写入 `~/.pie-aicut/assets/` 并执行 SHA-256 校验） |
 | `assets_create_local` | `POST /api/assets/local` | `{ manifest, files?: Array<{ name, content }> }`（兼容扁平 `{ id, name, kind, ... }`） | 在 `~/.pie-aicut/assets/local/<id>/` 创建跨项目可复用资产 |
@@ -62,7 +63,7 @@
 | `media_index_visual` | `GET/POST /api/media/visual-index?path=` | `path`、`profile`（`"talking-head" \| "general"`）、`windowSec`（默认 `24`）、`maxWindows`（默认 `90`）、`force` | **本地多模态视觉内容索引（带缓存）**：FFmpeg 抽取 2×2 关键帧拼图（自动优先采长静音中点防止误剪静默演示），由内置 `llama.cpp`（Qwen2.5-VL，Metal 懒加载按需启停，或自定义 OpenAI 接口）打标 `{ shotType, speakerState, keepHint, summary, ocrKeywords }` 与 `compactVisualScript` |
 | `media_analyze_talking_head` | `GET/POST /api/media/analyze-talking-head?path=` | `path`、`subtitlePath`、`language`、`asrModel`、`includeVisual`（默认 `true`）、`windowSec`、`maxWindows`、`thresholdDb`、`minSilenceSec`、`force` | **音视融合口播废片分析（一站式预处理）**：并联静音检测 + 本地语音转写 + 本地 VLM 视觉打标，输出融合版 `fusedCompactTimeline`，清晰标注 `ng-cut`（口误/低头找词）与 `silent-demo-keep`（重要静默录屏演示） |
 | `tts_list_voices` | `GET /api/tts/voices` | 无 | **查询本地配音音色与引擎就绪状态**：返回 `{ ttsBackendMode, ttsRuntimeAvailable, ttsReady, activeTtsModelId, activeTtsVoiceId, ttsSpeed, models, voices }`（含 Kokoro 中文/英文精选音色及动态识别的 speaker 清单） |
-| `media_synthesize_voice` | `POST /api/media/synthesize` | `text`（必填）、`outputPath`（可选 WAV 路径）、`voiceId`、`speed`（0.5–2.0）、`modelId`、`returnBase64` | **本地 Kokoro / 自定义 OpenAI 旁白配音合成**：免 Python 原生推理（支持长句自动分段拼接 PCM16 WAV），返回 `{ ok, path, durationSec, sampleRate, engine, modelId, voiceId, speed, chunkCount }`，可直接填入口播/场景旁白轨 `audioFile` |
+| `media_synthesize_voice` | `POST /api/media/synthesize` | `text`（与 `segments` 二选一）、`segments`（推荐：预分句字符串数组，逐条精确对齐字幕）、`outputPath`、`voiceId`、`speed`（0.5–2.0）、`modelId`、`returnBase64`、`returnCaptions`（默认 `true`）、`captionMaxChars`（默认 `26`）、`sentencePauseMs`（句间停顿 ms，默认 `220`） | **本地 Kokoro / 自定义 OpenAI 旁白配音合成**：免 Python 原生推理，返回 `{ ok, path, durationSec, sampleRate, engine, modelId, voiceId, speed, chunkCount, captions, captionAlignment }`；`captions[]` 可直接填入 `scene.voice.captions`（传 `segments` 时为采样级零误差 `"exact-segment"`，传 `text` 时为句边界硬锚定+能量谷点 `"chunk-energy"`） |
 | `media_ensure_proxy` | `GET/POST /api/media/proxy?path=` | `path`（长原始相机 MP4/MOV） | **短 GOP 代理转码（720p H.264+AAC, `-g 15`, 带缓存）**：返回 `{ sourcePath, proxyPath, cached }`，填入 `videoClips[].proxyFile` 让预览/跳剪拖动丝滑不卡顿，最终导出与音频混音仍严格使用原片 `file` |
 | `project_export_video` | `POST /api/export/video` | `outputPath`（可选 `.mp4`，默认落盘至工程目录 `exports/` 或系统视频目录）、`aspect`、`width`（320–3840，默认 1920/1080）、`height`、`fps`（10–60）、`startSec`/`endSec`（默认全片）、`withAudio`（默认 `true`）、`alsoExportNoBgm`、`encoder`、`wait`（默认 `false` 异步返回） | **全片/区间成片导出（硬件加速二进制流式编码 + 两遍 EBU R128 响度混音）**：含旁白、BGM 自动闪避、DSP 音效与实拍原声，默认异步返回 `{ jobId, status: "running", outputPath, encoder, totalFrames }` 避免长片超时 |
 | `export_status` | `GET/POST /api/export/status?jobId=`<br>`POST /api/export/cancel` | `jobId`（可选，省略查最新任务）、`cancel`（设为 `true` 取消导出） | **成片导出进度查询与取消**：返回 `{ jobId, status: "running"\|"muxing"\|"done"\|"failed"\|"cancelled", renderedFrames, totalFrames, percent, elapsedSec, etaSec, outputPath, outNoBgmPath, bytes, integratedLufs, truePeakDb, error }` |
@@ -71,7 +72,7 @@
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 30 个核心工具及所有已安装插件动态暴露的 JSON Schema
+- `tools/list` → 返回以上全部 31 个核心工具及所有已安装插件动态暴露的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -94,7 +95,7 @@ type ProjectPatchOp =
   | { op: "update_camera_keyframe"; sceneId: string; index: number; aspect?: "16:9" | "9:16"; patch: { at?: TimeAnchor; center?: [number, number]; widthKm?: number; pitchDeg?: number; bearingDeg?: number; ease?: "linear" | "easeInOutCubic" } }
   | { op: "update_faction"; factionId: string; patch: { name?: string; fill?: string; stroke?: string; legend?: boolean } }
   | { op: "update_lighting"; patch: { renderMode?: "2d" | "2.5d"; stylePreset?: "mappie-classic-dark" | "parchment-antique" | "tactical-slate"; sunAzimuthDeg?: number; sunAltitudeDeg?: number; exaggeration?: number; reliefHeightKm?: number; shadowSoftness?: number; ambientOcclusion?: number } }
-  | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: MotionTemplate; title?: string; subtitle?: string; body?: string; kicker?: string; footnote?: string; unit?: string; columns?: string[] /* compare-split 2 列，data-table 2–6 列 */; target?: [number, number] /* callout-spotlight 归一化焦点 0..1 */; targetRadius?: number /* 0.02..0.45 */; points?: Array<[number, number]> /* cursor-click 路径停靠点 / pen-annotate 起止或折线控制点，归一化 0..1 */; penShape?: "circle" | "box" | "underline" | "arrow" | "check" | "cross" /* pen-annotate 形状 */; listStyle?: "numbered" | "check" | "bullet" /* bullet-list */; icon?: string; sfx?: string /* 入场音效 ID */; sfxVolume?: number; items?: Array<{ label: string; value?: number; unit?: string; highlight?: boolean; detail?: string; cells?: string[] /* data-table 后续各列 */; side?: "left" | "right"; icon?: string }>; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; accentColor?: string /* 省略则跟随主题 */; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
+  | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: MotionTemplate; title?: string; subtitle?: string; body?: string; kicker?: string; footnote?: string; unit?: string; columns?: string[] /* compare-split 2 列，data-table 2–6 列 */; target?: [number, number] /* callout-spotlight 归一化焦点 0..1 */; targetRadius?: number /* 0.02..0.45 */; points?: Array<[number, number]> /* cursor-click 路径停靠点 / pen-annotate 起止或折线控制点，归一化 0..1 */; penShape?: "circle" | "box" | "underline" | "arrow" | "check" | "cross" /* pen-annotate 形状 */; listStyle?: "numbered" | "check" | "bullet" /* bullet-list */; icon?: string; sfx?: string /* 入场音效 ID */; sfxVolume?: number; items?: Array<{ label: string; value?: number; unit?: string; highlight?: boolean; detail?: string; cells?: string[] /* data-table 后续各列 */; side?: "left" | "right"; icon?: string }>; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; scale?: number /* 单卡尺寸缩放 0.6..1.6，与 themeOverrides.cardScale 相乘 */; accentColor?: string /* 省略则跟随主题 */; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
   | { op: "upsert_icon_sticker"; sceneId: string; sticker: { id: string; icon: string /* 来自 icons_search 的 ID，或 path:/fill:/<svg> */; x?: number /* 0..1 */; y?: number /* 0..1 */; size?: number /* 0.02..0.6 */; color?: string; bgColor?: string /* hex 或 theme-surface / theme-accent */; bgShape?: "none" | "circle" | "rounded" | "pill"; strokeWidth?: number; rotationDeg?: number; opacity?: number; label?: string; animation?: "pop" | "fade" | "draw" | "float" | "pulse" | "none"; sfx?: string /* 弹出音效 ID */; sfxVolume?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_icon_sticker"; sceneId: string; stickerId: string }
@@ -130,7 +131,153 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 ```
 
 ### 官方预设速查（完整字段语义见 `assets_list` 中各资产 `description`）
-- **主题 (`project.theme`，共 12 套)**：`asset://official/theme-gemini-obsidian`、`theme-parchment-antique`、`theme-editorial-paper`（浅色）、`theme-documentary-noir`、`theme-blackboard-math`、`theme-swiss-mono`（浅色）、`theme-apple-keynote`（浅色，Apple 发布会亮白）、`theme-apple-pro-dark`（Apple Pro 暗黑）、`theme-linear-midnight`（Linear 极客暗夜）、`theme-notion-warm`（浅色，Notion 暖白笔记）、`theme-vox-journal`（浅色，Vox 信息图杂志）、`theme-cyber-neon`（霓虹数据科技）。主题统一驱动动效卡、字幕、无地图画布底色与转场幕色；`themeOverrides` 可局部覆盖 `accent`、`radius`、`fontDisplay` 等令牌。
+- **主题 (`project.theme`，共 12 套)**：`asset://official/theme-gemini-obsidian`、`theme-parchment-antique`、`theme-editorial-paper`（浅色）、`theme-documentary-noir`、`theme-blackboard-math`、`theme-swiss-mono`（浅色）、`theme-apple-keynote`（浅色，Apple 发布会亮白）、`theme-apple-pro-dark`（Apple Pro 暗黑）、`theme-linear-midnight`（Linear 极客暗夜）、`theme-notion-warm`（浅色，Notion 暖白笔记）、`theme-vox-journal`（浅色，Vox 信息图杂志）、`theme-cyber-neon`（霓虹数据科技）。主题统一驱动动效卡、字幕、无地图画布底色与转场幕色；`themeOverrides` 可局部覆盖 `cardScale`、`fontScale`、`captionScale`、`accent`、`radius`、`fontDisplay` 等令牌（完整令牌表见 §4.3，或调 `assets_list(kind="theme")` 查看每个主题 `paramsSchema` 默认值）。
+
+---
+
+## 4.1 主工程格式（`.mappie.json`，Schema v1 最小可运行示例）
+
+> **注意区分**：本地保存与 `project_open_file` 读取的主工程文件固定为 **`schemaVersion: 1`**（而非只读视图 `project_export_v2` 的 `schemaVersion: 2`）。也可直接调用 `project_create` 在工作目录生成合法骨架，**非地图工程无需写 `map` 和 `scene.camera`**（系统会自动填入禁用地图默认值与静态相机）。
+
+<!-- minimal-mappie-project-example:start -->
+```json
+{
+  "schemaVersion": 1,
+  "meta": {
+    "id": "demo-explainer",
+    "title": "AI 推理加速入门",
+    "fps": 30,
+    "aspect": "16:9",
+    "resolution": [1920, 1080]
+  },
+  "theme": "asset://official/theme-apple-keynote",
+  "themeOverrides": {
+    "accent": "#0071e3",
+    "cardScale": 1.15,
+    "captionScale": 1.05
+  },
+  "scenes": [
+    {
+      "id": "S01",
+      "title": "开场",
+      "leadSec": 0.25,
+      "tailSec": 0.4,
+      "voice": {
+        "file": "vo_s01.wav",
+        "durationSec": 4.2,
+        "narration": "欢迎来到 Pie AICut。今天我们用三分钟讲清楚推理加速。",
+        "captions": [
+          { "text": "欢迎来到 Pie AICut。", "start": 0.0, "end": 1.8 },
+          { "text": "今天我们用三分钟讲清楚推理加速。", "start": 2.02, "end": 4.2 }
+        ]
+      },
+      "motionCards": [
+        {
+          "id": "mc_hero",
+          "template": "title-hero",
+          "title": "推理加速三件事",
+          "subtitle": "量化 · 批处理 · KV Cache",
+          "anchor": "center",
+          "scale": 1.1,
+          "from": { "pct": 0.05 },
+          "to": { "pct": 0.95 }
+        }
+      ],
+      "transitionOut": {
+        "asset": "asset://official/transition-crossfade",
+        "durationSec": 0.4
+      }
+    },
+    {
+      "id": "S02",
+      "title": "核心代码",
+      "voice": {
+        "durationSec": 3.5,
+        "narration": "核心内核只需要三行矩阵计算。",
+        "captions": [
+          { "text": "核心内核只需要三行矩阵计算。", "start": 0.0, "end": 3.5 }
+        ]
+      },
+      "motionCards": [
+        {
+          "id": "mc_code",
+          "template": "code-card",
+          "title": "kernel.ts",
+          "body": "const scores = matmul(Q, transpose(K));\nconst scaled = mulScalar(scores, 1 / Math.sqrt(dk));\nreturn matmul(softmax(scaled), V);",
+          "anchor": "center",
+          "from": { "sec": 0.1 },
+          "to": { "pct": 0.95 }
+        }
+      ]
+    }
+  ],
+  "audio": {
+    "targetLufs": -14.0,
+    "truePeakDb": -1.5
+  }
+}
+```
+<!-- minimal-mappie-project-example:end -->
+
+- 顶层可选字段：`map`（默认关闭，`{ "enabled": false }` 也可省略内部字段）、`effects`（全局特效数组）、`audio.bgm`（`{ file, loop, duckGain, openGain, fadeSec }`）、`factions` / `places` / `routes` / `media`（历史地图工程使用）。
+- 场景时间总长计算：`durationSec = leadSec + voice.durationSec + tailSec`；若场景包含更长的 `videoClips`，以最长媒体为准。`voice.captions` 里的 `start`/`end` 相对 `voice` 起播时刻（即场景局部 `leadSec` 之后）。
+
+---
+
+## 4.2 全部 20 个动效卡片模板字段速查 (`card.template`)
+
+所有模板共用可选字段：`id`、`template`、`anchor`（`"center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"`）、`scale`（`0.6..1.6`）、`accentColor`（`#rrggbb`）、`backdropDim`（`0..0.9`）、`icon`、`sfx`、`sfxVolume`、`from`、`to`。
+
+| 分类 | `template` | 核心正文字段 | `items[]` / 专用字段说明 |
+|---|---|---|---|
+| **AI 科普包** | `title-hero` | `title` 主标题、`subtitle` 副标题、`icon` | 无 `items`（开场/概念大标题卡） |
+| **AI 科普包** | `formula-callout` | `title`、`subtitle`（右上角出处）、`body`（居中公式） | `items[].label`（符号）+ `detail`（解释） |
+| **AI 科普包** | `code-card` | `title`（窗口文件名）、`body`（`\n` 换行代码） | 无 `items`（打字机逐字揭示 + 行号） |
+| **AI 科普包** | `flow-steps` | `title`、`subtitle` | `items[].label`（步骤）+ `detail`（说明）+ `icon` |
+| **AI 科普包** | `metric-bars` | `title` | `items[].label` + `value`（条形长度）+ `highlight` + `icon` |
+| **编辑包 W1** | `chapter-card` | `kicker`（章节号水印）、`title`、`subtitle` | `anchor="center"` 为全屏页；其他锚点为紧凑角标 |
+| **编辑包 W1** | `lower-third` | `kicker`（顶部标签）、`title`（姓名/地名）、`subtitle`（头衔）、`icon` | 自动避让字幕，适合人物/地点介绍 |
+| **编辑包 W1** | `quote-highlight` | `title`、`kicker`（署名）、`body`（引文正文）、`footnote` | `items[].label`（需要荧光笔划出的原文片段） |
+| **编辑包 W1** | `kpi-counter` | `title`、`unit`、`footnote` | `items[].label` + `value` + `unit` + `detail`（`+`/`−` 自动着色）+ `highlight` + `icon` |
+| **编辑包 W1** | `compare-split` | `title`、`subtitle`、`footnote` | `columns: [左标题, 右标题]`；`items[].side="left"\|"right"` + `label` + `detail` + `value` |
+| **编辑包 W1** | `timeline-axis` | `title`、`subtitle` | `items[].label`（年份/时间）+ `detail`（事件）+ `highlight`（呼吸光环） |
+| **编辑包 W1** | `line-chart` | `title`、`subtitle`、`unit`、`footnote` | `items[].label`（X 轴）+ `value`（数值）+ `highlight`/`detail`（气泡标注） |
+| **编辑包 W2** | `callout-spotlight` | `kicker`、`title`、`subtitle`/`body`、`footnote`、`icon` | `target: [x, y]`（0..1）、`targetRadius`（0.02..0.45）、`items`（1–3 条参数） |
+| **编辑包 W2** | `bullet-list` | `kicker`、`title`、`subtitle`、`footnote`、`icon` | `listStyle: "numbered"\|"check"\|"bullet"`；`items[].label` + `detail` + `value` + `highlight` |
+| **编辑包 W2** | `donut-chart` | `kicker`、`title`、`subtitle`、`unit`、`footnote` | `items[].label` + `value` + `detail` + `highlight`（突出扇区） |
+| **编辑包 W2** | `data-table` | `kicker`、`title`、`subtitle`、`footnote` | `columns: string[]`（2–6 列）；`items[].label`（首列）+ `cells: string[]`（其余列）+ `highlight` |
+| **编辑包 W2** | `kinetic-callout` | `kicker`（药丸标签）、`title`（2–12 字爆字）、`subtitle`/`body`、`icon` | 无底框高对比大字，适合实拍与竖屏口播 |
+| **课程包** | `keystroke-badge` | `kicker`（软件名）、`title`（动作说明） | `items[].label`（按键如 `Ctrl`/`Shift`/`P`） |
+| **课程包** | `cursor-click` | — | `points: [{ x, y, click?, label? }]`（0..1 归一化坐标路径） |
+| **课程包** | `pen-annotate` | `title`（批注文字） | `penShape: "circle"\|"box"\|"underline"\|"arrow"\|"check"\|"cross"` + `points` / `target` |
+
+---
+
+## 4.3 主题可调令牌表 (`project.themeOverrides`)
+
+在选定 `project.theme` 后，可通过 `themeOverrides`（或 `set_project_theme`）按需覆写以下任意令牌（也可调用 `assets_list(kind="theme")` 读取每个主题 `paramsSchema` 中的当前默认值）：
+
+| 分组 | 令牌键名 | 类型与范围 | 作用说明 |
+|---|---|---|---|
+| **尺寸缩放** | `cardScale` | `number` (`0.7..1.5`，默认 `1`) | 全局放大/缩小所有动效卡片尺寸与内边距，放大时自动保持在安全区内 |
+| **尺寸缩放** | `fontScale` | `number` (`0.75..1.5`，默认 `1`) | 额外放大/缩小卡片内文字字号（如嫌 Apple 主题卡片字号偏小可设为 `1.15..1.25`） |
+| **尺寸缩放** | `captionScale` | `number` (`0.7..1.6`，默认 `1`) | 底部对白/旁白字幕字号倍率（放大时自动抬高卡片底部安全边距防重叠） |
+| **画布与主色** | `mode` | `"dark" \| "light"` | 控制阴影方向与亮暗适配策略 |
+| **画布与主色** | `canvas` | `#rrggbb` | 无地图模式下的画布底色 |
+| **画布与主色** | `canvasGlow` | `"r, g, b" \| null` | 角落环境柔光色晕 RGB 三元组（传 `null` 关闭） |
+| **画布与主色** | `accent` / `accent2` | `#rrggbb` | 主强调色 / 次强调色（双栏对比 A 侧、流程图连线等） |
+| **画布与主色** | `positive` / `negative` | `#rrggbb` | 涨跌与正负指标语义色 |
+| **画布与主色** | `highlight` | `rgba(...)` | `quote-highlight` 荧光笔底色 |
+| **卡片表面** | `surface` / `surfaceRaised` / `surfaceChip` | `rgba(...)` / `#rrggbb` | 卡片主底面 / 浮起嵌套底面 / 标签芯片底色 |
+| **卡片表面** | `hairline` / `track` | `rgba(...)` | 卡片描边分割线 / 图表空轨道底色 |
+| **卡片表面** | `radius` / `borderWidth` | `number`（1080p 像素） | 卡片圆角半径（如 Apple 22、Swiss 0）/ 描边线宽 |
+| **卡片表面** | `shadow` / `shadowBlur` / `scrim` | `rgba(...)` / `number` / `"r, g, b"` | 卡片投影颜色与模糊半径 / `backdropDim` 压暗幕基色 |
+| **文字与排版** | `text` / `textMuted` / `textFaint` / `onAccent` | `#rrggbb` | 主文字 / 次文字 / 脚注淡字 / 实心强调块反白字 |
+| **文字与排版** | `fontDisplay` / `fontSans` / `fontMono` / `fontSerif` | `string`（CSS 字体栈） | 标题大字 / 正文 / 等宽代码数字 / 衬线字体 |
+| **文字与排版** | `displayWeight` / `quoteFont` | `number` / `"serif" \| "sans"` | 大标题字重（如 `700`–`900`）/ 引文卡正文字体风格 |
+| **底部字幕** | `captionFill` / `captionStroke` | `#rrggbb` / `rgba(...)` | 字幕填充色 / 字幕描边色 |
+
+---
 - **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：
 
 | 创作场景 | 推荐官方示例模板 | 适用特点与内置范式 |

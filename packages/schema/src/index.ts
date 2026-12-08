@@ -13,9 +13,9 @@ export const TimeAnchorSchema = z.union([
 export type TimeAnchor = z.infer<typeof TimeAnchorSchema>;
 
 export const ProjectionSchema = z.object({
-  type: z.literal("laea"),
-  lon0: z.number().min(-180).max(180),
-  lat0: z.number().min(-90).max(90),
+  type: z.literal("laea").default("laea"),
+  lon0: z.number().min(-180).max(180).default(104.5),
+  lat0: z.number().min(-90).max(90).default(35.0),
 });
 export type ProjectionConfig = z.infer<typeof ProjectionSchema>;
 
@@ -240,6 +240,8 @@ export const MotionCardItemSchema = z.object({
   icon: z.string().min(1).optional(),
   items: z.array(MotionCardItemSpecSchema).default([]),
   anchor: MotionAnchorSchema.default("center"),
+  /** Optional card-level geometry scale multiplier (0.6..1.6, multiplies with theme cardScale). */
+  scale: z.number().min(0.6).max(1.6).optional(),
   /** Optional: when omitted the active project theme accent is used. */
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   backdropDim: z.number().min(0).max(0.9).default(0),
@@ -517,6 +519,10 @@ export const EffectItemSchema = z.object({
 });
 export type EffectItem = z.infer<typeof EffectItemSchema>;
 
+const DEFAULT_STATIC_CAMERA: CameraKeyframe[] = [
+  { at: { pct: 0 }, center: [104.5, 35.0], widthKm: 3600, pitchDeg: 0, bearingDeg: 0, ease: "easeInOutCubic" },
+];
+
 export const SceneSchema = z.object({
   id: z.string().min(1),
   title: z.string().default(""),
@@ -530,7 +536,7 @@ export const SceneSchema = z.object({
     narration: z.string().default(""),
     captions: z.array(CaptionCueSchema).default([]),
   }),
-  camera: z.array(CameraKeyframeSchema).min(1),
+  camera: z.array(CameraKeyframeSchema).min(1).default(DEFAULT_STATIC_CAMERA),
   camera916: z.array(CameraKeyframeSchema).optional(),
   territoryChanges: z.array(TerritoryChangeSchema).default([]),
   routeEvents: z.array(RouteEventSchema).default([]),
@@ -568,10 +574,15 @@ const MapLayerConfigSchema = z.object({
   enabled: z.boolean().default(true),
   geopack: z.string().optional(),
   bakedBasemap: BakedBasemapSchema.optional(),
-  projection: ProjectionSchema,
-  bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
-  elevation: ElevationConfigSchema,
-  lighting: LightingConfigSchema,
+  projection: ProjectionSchema.default({ type: "laea", lon0: 104.5, lat0: 35.0 }),
+  bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]).default([72, 16, 136, 54]),
+  elevation: ElevationConfigSchema.default({ source: "terrarium", exaggeration: 2.0, reliefHeightKm: 20.0 }),
+  lighting: LightingConfigSchema.default({
+    sunAzimuthDeg: 315,
+    sunAltitudeDeg: 35,
+    shadowSoftness: 0.45,
+    ambientOcclusion: 0.55,
+  }),
   stylePreset: StylePresetSchema.default("mappie-classic-dark"),
   rivers: z
     .object({

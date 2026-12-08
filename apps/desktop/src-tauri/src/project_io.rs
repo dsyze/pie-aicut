@@ -190,6 +190,37 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
     .map_err(|e| format!("read_text_file task failed: {e}"))?
 }
 
+/// Writes a UTF-8 file, failing if it already exists unless `overwrite` is true.
+/// Returns the written path string without touching any open project state in the UI.
+#[tauri::command]
+pub async fn create_project_file(
+    path: String,
+    content: String,
+    overwrite: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || create_project_file_sync(&path, &content, overwrite))
+        .await
+        .map_err(|e| format!("create_project_file task failed: {e}"))?
+}
+
+fn create_project_file_sync(path: &str, content: &str, overwrite: bool) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("目标工程路径不能为空".to_string());
+    }
+    let p = Path::new(trimmed);
+    if !overwrite && p.exists() {
+        return Err(format!(
+            "目标工程文件已存在: {trimmed}（如需覆盖请传 overwrite: true）"
+        ));
+    }
+    if let Some(parent) = p.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败 ({trimmed}): {e}"))?;
+    }
+    fs::write(p, content).map_err(|e| format!("写入工程文件失败 ({trimmed}): {e}"))?;
+    Ok(trimmed.to_string())
+}
+
 /// Writes the file and returns its new mtime (ms), so callers can record their own write without a
 /// second round-trip that the hot-reload watcher could race against.
 #[tauri::command]
@@ -359,6 +390,27 @@ mod tests {
         assert!(!res[3].exists);
         assert_eq!(res[3].resolved_path, None);
         assert!(!res[4].exists);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn creates_project_file_without_overwriting_unless_requested() {
+        let base = std::env::temp_dir().join(format!("mappie-create-proj-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let target = base.join("nested").join("demo.mappie.json");
+        let target_str = target.to_string_lossy().to_string();
+
+        let written = create_project_file_sync(&target_str, "{\"v\":1}", false).unwrap();
+        assert_eq!(written, target_str);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":1}");
+
+        let err = create_project_file_sync(&target_str, "{\"v\":2}", false).unwrap_err();
+        assert!(err.contains("已存在"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":1}");
+
+        create_project_file_sync(&target_str, "{\"v\":2}", true).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":2}");
 
         let _ = fs::remove_dir_all(&base);
     }

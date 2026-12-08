@@ -108,6 +108,8 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
         "restEndpoints": [
             "GET /api/contract",
             "GET /api/health",
+            "POST /api/project/create",
+            "POST /api/project/open",
             "GET /api/review/notes?status=open",
             "GET /api/project/context?t=241.6",
             "GET /api/frame?t=241.6&noteId=r-001&format=png",
@@ -220,6 +222,7 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
         "render_strip"
         | "render_frame_at"
         | "project_apply_patch"
+        | "project_create"
         | "project_open_file"
         | "render_audio_clip"
         | "tts_list_voices" => 30,
@@ -880,18 +883,21 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "media_synthesize_voice",
-            "description": "Synthesize narration/voiceover WAV using built-in zero-Python Kokoro TTS (sherpa-onnx) or custom OpenAI /v1/audio/speech endpoint. Supports automatic sentence splitting and PCM16 WAV concatenation, returning { ok, path, durationSec, sampleRate, engine, modelId, voiceId, speed, chunkCount }.",
+            "description": "Synthesize narration/voiceover WAV using built-in zero-Python Kokoro TTS (sherpa-onnx) or custom OpenAI /v1/audio/speech endpoint. Accepts either `text` or pre-split `segments[]` (recommended for sample-exact per-caption boundaries). Returns { ok, path, durationSec, sampleRate, engine, modelId, voiceId, speed, chunkCount, captions, captionAlignment } where `captions[]` can be pasted directly into `scene.voice.captions`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "Narration script to synthesize (supports Chinese & English)" },
+                    "text": { "type": "string", "description": "Narration script to synthesize (required unless `segments` is provided; supports Chinese & English)" },
+                    "segments": { "type": "array", "items": { "type": "string" }, "description": "Optional pre-split subtitle sentences; each element is synthesized separately with `sentencePauseMs` gaps and yields sample-exact `captions[]` timestamps" },
                     "outputPath": { "type": "string", "description": "Optional target WAV path (defaults to cached file inside ~/.pie-aicut/local-ai/tts-cache/)" },
                     "voiceId": { "type": "string", "description": "Voice preset id or speaker name e.g. 'zf_001', 'zm_010', 'af_maple'" },
                     "speed": { "type": "number", "description": "Speech speed multiplier (0.5 - 2.0, default: configured speed or 1.0)", "default": 1.0 },
                     "modelId": { "type": "string", "description": "Optional Kokoro model preset id e.g. 'kokoro-v1.1-zh-int8'" },
-                    "returnBase64": { "type": "boolean", "default": false }
-                },
-                "required": ["text"]
+                    "returnBase64": { "type": "boolean", "default": false },
+                    "returnCaptions": { "type": "boolean", "default": true, "description": "Whether to return aligned `captions[]` for `scene.voice.captions`" },
+                    "captionMaxChars": { "type": "integer", "default": 26, "description": "Max characters per auto-split subtitle cue when using `text` (12..80)" },
+                    "sentencePauseMs": { "type": "integer", "default": 220, "description": "Silence gap inserted between synthesized segments in milliseconds (0..1000)" }
+                }
             }
         },
         {
@@ -912,6 +918,26 @@ pub fn mcp_tools_schema() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "project_create",
+            "description": "Create a new valid .mappie.json project file on disk from an official template without overwriting the project currently open in Studio (unless openInStudio=true).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Target .mappie.json disk path inside the Agent working directory" },
+                    "template": { "type": "string", "description": "Official template ID (default 'template-blank-studio')", "default": "template-blank-studio" },
+                    "title": { "type": "string", "description": "Optional project title override" },
+                    "id": { "type": "string", "description": "Optional project meta.id override" },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16", "4:3", "3:4"] },
+                    "fps": { "type": "integer", "description": "Optional frame rate (15..120)" },
+                    "theme": { "type": "string", "description": "Optional theme ID or asset:// URI" },
+                    "themeOverrides": { "type": "object", "description": "Optional ThemeTokens overrides (e.g. { cardScale: 1.2, accent: '#0071e3' })" },
+                    "overwrite": { "type": "boolean", "default": false },
+                    "openInStudio": { "type": "boolean", "default": false }
                 },
                 "required": ["path"]
             }
@@ -1472,6 +1498,11 @@ where
         return rest_reply(dispatch("project_open_file", params));
     }
 
+    if method.eq_ignore_ascii_case("POST") && path == "/api/project/create" {
+        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        return rest_reply(dispatch("project_create", params));
+    }
+
     if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
         && path == "/api/media/probe"
     {
@@ -1637,6 +1668,15 @@ where
             }
             if q.get("returnBase64").map(|s| s == "true").unwrap_or(false) {
                 m.insert("returnBase64".to_string(), json!(true));
+            }
+            if let Some(rc) = q.get("returnCaptions").map(|s| s == "true" || s == "1") {
+                m.insert("returnCaptions".to_string(), json!(rc));
+            }
+            if let Some(mc) = q.get("captionMaxChars").and_then(|s| s.parse::<u64>().ok()) {
+                m.insert("captionMaxChars".to_string(), json!(mc));
+            }
+            if let Some(sp) = q.get("sentencePauseMs").and_then(|s| s.parse::<u64>().ok()) {
+                m.insert("sentencePauseMs".to_string(), json!(sp));
             }
             Value::Object(m)
         };
@@ -1939,7 +1979,8 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 30);
+        assert_eq!(tools.len(), 31);
+        assert!(tools.iter().any(|t| t["name"] == "project_create"));
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
         assert!(tools.iter().any(|t| t["name"] == "media_probe"));
         assert!(tools.iter().any(|t| t["name"] == "media_detect_silences"));
@@ -1984,6 +2025,23 @@ mod tests {
             },
         );
         assert_eq!(synth.status_code, 200);
+
+        let create_proj = handle_http_request(
+            "POST",
+            "/api/project/create",
+            r#"{"path":"D:/work/demo.mappie.json","template":"template-blank-studio","openInStudio":false}"#.as_bytes(),
+            &|cmd, params| {
+                assert_eq!(cmd, "project_create");
+                assert_eq!(params["path"], "D:/work/demo.mappie.json");
+                assert_eq!(params["openInStudio"], false);
+                BridgeReply {
+                    ok: true,
+                    data: json!({"filePath": "D:/work/demo.mappie.json", "openedInStudio": false}),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(create_proj.status_code, 200);
     }
 
     #[test]
@@ -2315,7 +2373,7 @@ mod tests {
         assert_eq!(list_out.status_code, 200);
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 31);
+        assert_eq!(tools.len(), 32);
         assert!(tools.iter().any(|t| t["name"] == "plugin__beat_lab__analyze_beats"));
 
         let call_out = handle_http_request_with_plugins(

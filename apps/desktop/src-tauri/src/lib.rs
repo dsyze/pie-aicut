@@ -307,6 +307,7 @@ pub fn run() {
             local_ai::local_ai_tts_list_voices,
             local_ai::media_synthesize_voice,
             project_io::read_text_file,
+            project_io::create_project_file,
             project_io::write_text_file,
             project_io::get_file_mtime,
             project_io::check_media_files_exist,

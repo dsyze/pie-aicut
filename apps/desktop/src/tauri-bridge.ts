@@ -405,6 +405,35 @@ export async function readTextFile(path: string): Promise<string> {
   return invoke<string>("read_text_file", { path });
 }
 
+/**
+ * Create a new project file on disk without altering the currently open project in Studio.
+ * Fails if the file already exists unless `overwrite` is true.
+ */
+export async function createProjectFile(path: string, content: string, overwrite = false): Promise<string> {
+  const trimmed = path.trim();
+  if (!trimmed) throw new Error("目标工程路径不能为空");
+  if (isTauriRuntime()) {
+    return invoke<string>("create_project_file", { path: trimmed, content, overwrite });
+  }
+  const resp = await fetch("/__bridge/write-file", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: trimmed, content, overwrite }),
+  });
+  if (!resp.ok) {
+    let message = await resp.text();
+    try {
+      const parsed = JSON.parse(message) as { error?: string };
+      if (parsed.error) message = parsed.error;
+    } catch {
+      // keep raw text
+    }
+    throw new Error(message || `创建工程文件失败 (${resp.status})`);
+  }
+  const payload = (await resp.json()) as { path?: string };
+  return payload.path || trimmed;
+}
+
 // `write_text_file` runs on a background blocking thread, so two writes to the same file could
 // otherwise land out of order. Chain writes per path to keep "last call wins" semantics.
 const pendingFileWrites = new Map<string, Promise<number>>();
@@ -1525,12 +1554,22 @@ export interface TtsVoicesListDto {
 }
 
 export interface TtsSynthesizeOptions {
-  text: string;
+  text?: string;
+  segments?: string[];
   outputPath?: string;
   voiceId?: string;
   speed?: number;
   modelId?: string;
   returnBase64?: boolean;
+  returnCaptions?: boolean;
+  captionMaxChars?: number;
+  sentencePauseMs?: number;
+}
+
+export interface TtsCaptionCueDto {
+  text: string;
+  start: number;
+  end: number;
 }
 
 export interface TtsSynthesizeResultDto {
@@ -1543,6 +1582,8 @@ export interface TtsSynthesizeResultDto {
   voiceId: string;
   speed: number;
   chunkCount: number;
+  captions?: TtsCaptionCueDto[];
+  captionAlignment?: string;
   audioBase64?: string | null;
 }
 

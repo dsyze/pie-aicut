@@ -15,6 +15,7 @@ import {
   niceTicks,
   resolveCardBox,
   roundedRect,
+  scaledWidthCap,
   setFont,
   setTracking,
   traceMonotonePath,
@@ -106,7 +107,7 @@ function renderChapterCard(f: MotionFrame, active: EditorialActive): EditorialBo
     const titleW = ctx.measureText(card.title).width;
     setFont(ctx, 600, 15 * s, theme.fontMono);
     const kickW = card.kicker ? ctx.measureText(card.kicker).width + 30 * s : 0;
-    const w = Math.min(width * 0.6, Math.max(titleW, kickW) + 64 * s);
+    const w = Math.min(scaledWidthCap(f, 0.6), Math.max(titleW, kickW) + 64 * s);
     const h = (card.kicker ? 96 : 72) * s;
     const [x, y0] = resolveCardBox(f, card.anchor, w, h);
     const e = easeOutCubic(clock.at(0, 0.55));
@@ -187,7 +188,7 @@ function renderChapterCard(f: MotionFrame, active: EditorialActive): EditorialBo
   const titlePx = portrait ? 84 * s : 92 * s;
   setFont(ctx, theme.displayWeight, titlePx, theme.fontDisplay);
   const lines = wrapText(ctx, card.title, maxW, 3);
-  const lineH = titlePx * 1.18;
+  const lineH = titlePx * 1.18 * Math.max(1, f.fontScale);
   lines.forEach((ln, i) => {
     const e = easeOutCubic(clock.at(0.28 + i * 0.1, 0.75));
     ctx.save();
@@ -208,7 +209,7 @@ function renderChapterCard(f: MotionFrame, active: EditorialActive): EditorialBo
     setFont(ctx, 500, 30 * s, theme.fontSans);
     ctx.fillStyle = theme.textMuted;
     wrapText(ctx, card.subtitle, Math.min(maxW, 1100 * s), 3).forEach((ln, i) => {
-      ctx.fillText(ln.text, x0, y + i * 30 * s * 1.5 + (1 - sA) * 10 * s);
+      ctx.fillText(ln.text, x0, y + i * 30 * s * 1.5 * Math.max(1, f.fontScale) + (1 - sA) * 10 * s);
     });
     ctx.restore();
   }
@@ -236,7 +237,7 @@ function renderLowerThird(f: MotionFrame, active: EditorialActive): EditorialBou
   const nameW = ctx.measureText(card.title).width;
   setFont(ctx, 500, rolePx, theme.fontSans);
   const roleW = card.subtitle ? ctx.measureText(card.subtitle).width : 0;
-  const w = Math.min(width * (f.portrait ? 0.86 : 0.6), Math.max(nameW, roleW) + padX * 2 + barW + ltIconGap);
+  const w = Math.min(f.portrait ? width * 0.86 : scaledWidthCap(f, 0.6), Math.max(nameW, roleW) + padX * 2 + barW + ltIconGap);
   const h = (24 + 40 * 1.15 + (card.subtitle ? 10 + 22 * 1.35 : 0) + 22) * s;
   const anchor = card.anchor === "center" || card.anchor === "lower-third" ? "bottom-left" : card.anchor;
   const [x, y0lt] = resolveCardBox(f, anchor, w, h);
@@ -321,9 +322,9 @@ function renderQuoteHighlight(f: MotionFrame, active: EditorialActive): Editoria
   const body = card.body || card.title;
 
   const pad = 56 * s;
-  const cardW = portrait ? width * 0.86 : Math.min(width * 0.64, 1180 * s);
+  const cardW = portrait ? width * 0.86 : Math.min(scaledWidthCap(f, 0.64), 1180 * s);
   const quotePx = (portrait ? 42 : 38) * s;
-  const lineH = quotePx * 1.62;
+  const lineH = quotePx * 1.62 * Math.max(1, f.fontScale);
   const family = theme.quoteFont === "serif" ? theme.fontSerif : theme.fontSans;
   setFont(ctx, 600, quotePx, family);
   const lines = wrapText(ctx, body, cardW - pad * 2, 8);
@@ -437,7 +438,7 @@ function renderKpiCounter(f: MotionFrame, active: EditorialActive): EditorialBou
   const numPxBase = (n === 1 ? 168 : n === 2 ? 120 : n === 3 ? 100 : 84) * s;
 
   const vertical = portrait && n > 1;
-  const cardW = portrait ? width * 0.86 : Math.min(width * 0.86, (n === 1 ? 760 : 440 * n) * s);
+  const cardW = portrait ? width * 0.86 : Math.min(scaledWidthCap(f, 0.86), (n === 1 ? 760 : 440 * n) * s);
   const tileW = vertical ? cardW - pad * 2 : (cardW - pad * 2) / n;
   const tileH = (numPxBase / s + 22 + 30 + 62) * s;
   const cardH = pad + headerH + (vertical ? tileH * n : tileH) + footH + pad * 0.6;
@@ -573,7 +574,7 @@ function renderCompareSplit(f: MotionFrame, active: EditorialActive): EditorialB
 
   const pad = 44 * s;
   const gutter = 96 * s;
-  const cardW = portrait ? width * 0.86 : Math.min(width * 0.8, 1400 * s);
+  const cardW = portrait ? width * 0.86 : Math.min(scaledWidthCap(f, 0.8), 1400 * s);
   const titleH = card.title ? (card.subtitle ? 96 : 66) * s : 0;
   const headH = 64 * s;
   const rowH = (card.items.some((it) => it.detail) ? 84 : 60) * s;
@@ -764,7 +765,7 @@ function renderTimelineAxis(f: MotionFrame, active: EditorialActive): EditorialB
         ctx.fillStyle = theme.textMuted;
         ctx.textBaseline = "top";
         wrapText(ctx, it.detail, cardW - pad * 2 - 54 * s, 3).forEach((ln, li) => {
-          ctx.fillText(ln.text, axX + 40 * s, nodeY(i) + 30 * s + li * 34 * s);
+          ctx.fillText(ln.text, axX + 40 * s, nodeY(i) + 30 * s + li * 34 * s * Math.max(1, f.fontScale));
         });
       }
       ctx.restore();
@@ -772,10 +773,10 @@ function renderTimelineAxis(f: MotionFrame, active: EditorialActive): EditorialB
     return box(card, x, y, cardW, cardH);
   }
 
-  const cardW = Math.min(width * 0.86, 1520 * s);
+  const cardW = Math.min(scaledWidthCap(f, 0.86), 1520 * s);
   const colW = (cardW - pad * 2) / n;
   const detailPx = 19 * s;
-  const detailLH = detailPx * 1.45;
+  const detailLH = detailPx * 1.45 * Math.max(1, f.fontScale);
   setFont(ctx, 500, detailPx, theme.fontSans);
   const wrapped = items.map((it) => (it.detail ? wrapText(ctx, it.detail, colW - 24 * s, 3) : []));
   const maxLines = Math.max(1, ...wrapped.map((w) => w.length));
@@ -883,8 +884,10 @@ function renderLineChart(f: MotionFrame, active: EditorialActive): EditorialBoun
   const n = items.length;
 
   const pad = 40 * s;
-  const cardW = portrait ? width * 0.86 : Math.min(width * 0.62, 1080 * s);
-  const cardH = portrait ? cardW * 0.95 : Math.min(f.height * 0.62, 600 * s);
+  const cardW = portrait ? width * 0.86 : Math.min(scaledWidthCap(f, 0.62), 1080 * s);
+  const cardH = portrait
+    ? cardW * 0.95
+    : Math.min(f.height * (f.cardScale > 1 ? Math.min(0.84, 0.62 * f.cardScale) : 0.62), 600 * s);
   const [x, y0] = resolveCardBox(f, card.anchor, cardW, cardH);
   const y = y0 + (1 - easeOutCubic(clock.at(0, 0.5))) * 16 * s;
   drawCardSurface(f, x, y, cardW, cardH);

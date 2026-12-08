@@ -17,10 +17,34 @@ export interface MotionFrame {
   ctx: CanvasRenderingContext2D;
   width: number;
   height: number;
-  /** Layout scale relative to the 1920×1080 (landscape) or 1080-wide (portrait) reference. */
+  /** Unscaled layout factor relative to 1920×1080 (landscape) or 1080-wide (portrait). */
+  baseS: number;
+  /** Effective card layout scale (`baseS * cardScale`). */
   s: number;
+  /** Applied card geometry multiplier (`theme.cardScale * card.scale`). */
+  cardScale: number;
+  /** Applied card text size multiplier (`theme.fontScale`). */
+  fontScale: number;
   portrait: boolean;
   theme: ThemeTokens;
+}
+
+let currentFontScale = 1;
+
+/** Temporarily apply `fontScale` to all `setFont` calls within `fn`. */
+export function withFontScale<T>(scale: number, fn: () => T): T {
+  const prev = currentFontScale;
+  currentFontScale = Number.isFinite(scale) ? Math.max(0.75, Math.min(1.5, scale)) : 1;
+  try {
+    return fn();
+  } finally {
+    currentFontScale = prev;
+  }
+}
+
+function clampScale(val: number | undefined, lo: number, hi: number): number {
+  if (typeof val !== "number" || !Number.isFinite(val)) return 1;
+  return Math.max(lo, Math.min(hi, val));
 }
 
 export function createMotionFrame(
@@ -28,11 +52,22 @@ export function createMotionFrame(
   width: number,
   height: number,
   theme: ThemeTokens,
+  cardScaleOverride = 1,
 ): MotionFrame {
   const portrait = height > width;
   // Portrait (9:16) gets a 1.2× type boost: phone viewers read at arm's length on a narrow frame.
-  const s = portrait ? (width / 1080) * 1.2 : Math.min(width / 1920, height / 1080);
-  return { ctx, width, height, s, portrait, theme };
+  const baseS = portrait ? (width / 1080) * 1.2 : Math.min(width / 1920, height / 1080);
+  const themeCardScale = clampScale(theme.cardScale, 0.7, 1.5);
+  const itemScale = clampScale(cardScaleOverride, 0.6, 1.6);
+  const cardScale = clampScale(themeCardScale * itemScale, 0.6, 1.75);
+  const fontScale = clampScale(theme.fontScale, 0.75, 1.5);
+  const s = baseS * cardScale;
+  return { ctx, width, height, baseS, s, cardScale, fontScale, portrait, theme };
+}
+
+/** Expand width fraction cap smoothly when `cardScale > 1`, clamped at `maxFrac` (default 92%). */
+export function scaledWidthCap(f: MotionFrame, baseFrac: number, maxFrac = 0.92): number {
+  return f.width * (f.cardScale > 1 ? Math.min(maxFrac, baseFrac * f.cardScale) : baseFrac);
 }
 
 export const clamp01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t);
@@ -109,7 +144,8 @@ export function withAlpha(color: string, alpha: number): string {
 }
 
 export function setFont(ctx: CanvasRenderingContext2D, weight: number | string, px: number, family: string): void {
-  ctx.font = `${weight} ${Math.max(1, Math.round(px))}px ${family}`;
+  const effPx = Math.max(1, Math.round(px * currentFontScale));
+  ctx.font = `${weight} ${effPx}px ${family}`;
 }
 
 export function setTracking(ctx: CanvasRenderingContext2D, px: number): void {
@@ -205,11 +241,16 @@ export interface SafePads {
 }
 
 export function safePads(f: MotionFrame): SafePads {
-  const { width, height, s, portrait } = f;
+  const { width, height, baseS, portrait, theme } = f;
   if (portrait) {
     return { padX: Math.round(width * 0.07), padTop: Math.round(height * 0.12), padBottom: Math.round(height * 0.22) };
   }
-  return { padX: Math.round(52 * s), padTop: Math.round(54 * s), padBottom: Math.round(126 * s) };
+  const capFactor = Math.max(1, theme.captionScale ?? 1);
+  return {
+    padX: Math.round(52 * baseS),
+    padTop: Math.round(54 * baseS),
+    padBottom: Math.round((80 + 46 * capFactor) * baseS),
+  };
 }
 
 export function resolveCardBox(
@@ -220,12 +261,32 @@ export function resolveCardBox(
 ): [number, number] {
   const { width, height } = f;
   const { padX, padTop, padBottom } = safePads(f);
-  if (anchor === "top-left") return [padX, padTop];
-  if (anchor === "top-right") return [width - padX - cardW, padTop];
-  if (anchor === "bottom-right") return [width - padX - cardW, height - padBottom - cardH];
-  if (anchor === "bottom-left") return [padX, height - padBottom - cardH];
-  if (anchor === "lower-third") return [(width - cardW) / 2, height - padBottom - cardH];
-  return [(width - cardW) / 2, Math.max(padTop, (height - padBottom - cardH) * (f.portrait ? 0.5 : 0.48) + (f.portrait ? padTop * 0.35 : 0))];
+  let x: number;
+  let y: number;
+  if (anchor === "top-left") {
+    x = padX;
+    y = padTop;
+  } else if (anchor === "top-right") {
+    x = width - padX - cardW;
+    y = padTop;
+  } else if (anchor === "bottom-right") {
+    x = width - padX - cardW;
+    y = height - padBottom - cardH;
+  } else if (anchor === "bottom-left") {
+    x = padX;
+    y = height - padBottom - cardH;
+  } else if (anchor === "lower-third") {
+    x = (width - cardW) / 2;
+    y = height - padBottom - cardH;
+  } else {
+    x = (width - cardW) / 2;
+    y = Math.max(padTop, (height - padBottom - cardH) * (f.portrait ? 0.5 : 0.48) + (f.portrait ? padTop * 0.35 : 0));
+  }
+  if (f.cardScale > 1) {
+    if (cardW <= width - padX * 2) x = Math.max(padX, Math.min(width - padX - cardW, x));
+    if (cardH <= height - padTop - padBottom) y = Math.max(padTop, Math.min(height - padBottom - cardH, y));
+  }
+  return [x, y];
 }
 
 /** Standard themed card surface (fill + optional shadow + outline). */

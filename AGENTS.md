@@ -6,7 +6,7 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认本地地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **双协议入口**：
-  - MCP JSON-RPC 2.0：`POST <url>/mcp`（30 项核心工具 + 已安装伴生插件动态注册的 `plugin__*` 扩展工具）
+  - MCP JSON-RPC 2.0：`POST <url>/mcp`（31 项核心工具 + 已安装伴生插件动态注册的 `plugin__*` 扩展工具）
   - REST API：`<url>/api/*`（含 `/api/plugins/tools` 动态插件工具发现）
 
 ## 2. 接口契约（操作前请先读）
@@ -16,7 +16,7 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 
 ## 3. 工作目录归属与多模态处理流程
 1. **先探环境再动手**：调用 `studio_health` / `GET /api/health` 查看当前工程、FFmpeg 编码器与内置本地 AI 状态（`environment.localAi`，含 **Qwen2.5-VL 视觉索引**、**whisper.cpp 语音转写**、**Kokoro 配音** 的就绪状态与推荐工具名）。
-2. **素材与工程留在你的工作目录**：直接用 `project_open_file(path)` 打开外部 `.mappie.json`，Pie AICut 绝不拷贝囤积项目媒体；剪辑实拍 MP4 前可先调 `media_probe(path)` 探测时长、宽高与音轨。
+2. **素材与工程留在你的工作目录**：需要新建独立工程时用 `project_create(path, ...)`（默认 `openInStudio: false` 不打断当前工程），再用 `project_open_file(path)` 打开外部 `.mappie.json`，Pie AICut 绝不拷贝囤积项目媒体；剪辑实拍 MP4 前可先调 `media_probe(path)` 探测时长、宽高与音轨。
 3. **长原始素材 / 口播去 NG 优先用内置本地 AI 插件**：
    - 若 `environment.localAi.vlm.ready` 为 `true`，**优先调用 `media_index_visual(path)`（`POST /api/media/visual-index`）或一站式 `media_analyze_talking_head(path)`（`POST /api/media/analyze-talking-head`）**，由本机内置 `Qwen2.5-VL (llama.cpp)` 完成 2×2 关键帧抽帧与结构化视觉打标（带磁盘缓存、极省 token），无需手动调 ffmpeg 抽帧硬看；
    - 语音转写调 `media_transcribe(path)`，旁白配音调 `tts_list_voices` + `media_synthesize_voice`。

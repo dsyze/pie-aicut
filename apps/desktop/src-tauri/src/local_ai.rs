@@ -214,15 +214,29 @@ pub struct LocalAiStatusDto {
     pub disk_usage_bytes: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsCaptionCue {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TtsSynthesizeOptions {
+    #[serde(default)]
     pub text: String,
+    #[serde(default)]
+    pub segments: Option<Vec<String>>,
     pub output_path: Option<String>,
     pub voice_id: Option<String>,
     pub speed: Option<f64>,
     pub model_id: Option<String>,
     pub return_base64: Option<bool>,
+    pub return_captions: Option<bool>,
+    pub caption_max_chars: Option<usize>,
+    pub sentence_pause_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,6 +251,9 @@ pub struct TtsSynthesizeResult {
     pub voice_id: String,
     pub speed: f64,
     pub chunk_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub captions: Vec<TtsCaptionCue>,
+    pub caption_alignment: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_base64: Option<String>,
 }
@@ -835,6 +852,7 @@ pub fn build_kokoro_voice_presets(speaker_names: Option<&[String]>) -> Vec<TtsVo
     voices
 }
 
+#[allow(dead_code)]
 pub fn split_tts_sentences(text: &str, max_chars: usize) -> Vec<String> {
     let max_len = max_chars.max(24);
     let normalized = text
@@ -976,11 +994,11 @@ pub fn read_wav_info(path: &Path) -> Option<(f64, u32)> {
     Some(((duration_sec * 1000.0).round() / 1000.0, parsed.sample_rate))
 }
 
-pub fn concat_pcm16_wavs(
+pub fn concat_pcm16_wavs_with_timings(
     wav_paths: &[PathBuf],
     gap_ms: u32,
     out_path: &Path,
-) -> Result<(f64, u32), String> {
+) -> Result<(f64, u32, Vec<(f64, f64)>), String> {
     if wav_paths.is_empty() {
         return Err("没有可拼接的 WAV 分段".to_string());
     }
@@ -988,6 +1006,10 @@ pub fn concat_pcm16_wavs(
     let mut ref_rate = 24000u32;
     let mut combined_pcm: Vec<u8> = Vec::new();
     let mut gap_bytes_len = 0usize;
+    let mut gap_frames_len = 0usize;
+    let mut bytes_per_frame = 2usize;
+    let mut cursor_frames = 0usize;
+    let mut timings: Vec<(f64, f64)> = Vec::with_capacity(wav_paths.len());
 
     for (idx, p) in wav_paths.iter().enumerate() {
         let raw = fs::read(p).map_err(|e| format!("读取 WAV 分段失败: {e}"))?;
@@ -995,13 +1017,20 @@ pub fn concat_pcm16_wavs(
         if idx == 0 {
             ref_channels = parsed.channels;
             ref_rate = parsed.sample_rate;
-            let gap_frames = (ref_rate as u64 * gap_ms as u64) / 1000;
-            gap_bytes_len = (gap_frames as usize) * (ref_channels as usize) * 2;
+            bytes_per_frame = (ref_channels as usize).saturating_mul(2).max(2);
+            gap_frames_len = ((ref_rate as u64 * gap_ms as u64) / 1000) as usize;
+            gap_bytes_len = gap_frames_len * bytes_per_frame;
         } else if parsed.channels != ref_channels || parsed.sample_rate != ref_rate {
             return Err("WAV 分段采样率或声道数不一致".to_string());
         } else if gap_bytes_len > 0 {
             combined_pcm.resize(combined_pcm.len() + gap_bytes_len, 0);
+            cursor_frames += gap_frames_len;
         }
+        let start_sec = round_ms(cursor_frames as f64 / ref_rate.max(1) as f64);
+        let chunk_frames = parsed.pcm_data.len() / bytes_per_frame;
+        cursor_frames += chunk_frames;
+        let end_sec = round_ms(cursor_frames as f64 / ref_rate.max(1) as f64);
+        timings.push((start_sec, end_sec.max(start_sec + 0.001)));
         combined_pcm.extend_from_slice(&parsed.pcm_data);
     }
 
@@ -1031,9 +1060,354 @@ pub fn concat_pcm16_wavs(
     header.extend_from_slice(&combined_pcm);
 
     fs::write(out_path, &header).map_err(|e| format!("写入拼接 WAV 失败: {e}"))?;
-    let frames = combined_pcm.len() / ((ref_channels as usize) * 2).max(2);
-    let dur = (frames as f64 / ref_rate.max(1) as f64 * 1000.0).round() / 1000.0;
-    Ok((dur, ref_rate))
+    let frames = combined_pcm.len() / bytes_per_frame;
+    let dur = round_ms(frames as f64 / ref_rate.max(1) as f64);
+    Ok((dur, ref_rate, timings))
+}
+
+#[allow(dead_code)]
+pub fn concat_pcm16_wavs(
+    wav_paths: &[PathBuf],
+    gap_ms: u32,
+    out_path: &Path,
+) -> Result<(f64, u32), String> {
+    let (dur, sr, _) = concat_pcm16_wavs_with_timings(wav_paths, gap_ms, out_path)?;
+    Ok((dur, sr))
+}
+
+fn round_ms(sec: f64) -> f64 {
+    (sec * 1000.0).round() / 1000.0
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF
+    )
+}
+
+fn cue_speech_weight(text: &str) -> f64 {
+    let mut w = 0.0f64;
+    for ch in text.chars() {
+        if matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';') {
+            w += 2.6;
+        } else if matches!(ch, '，' | ',' | '、' | '：' | ':') {
+            w += 2.0;
+        } else if ch.is_whitespace() {
+            w += 0.15;
+        } else if is_cjk_char(ch) {
+            w += 1.0;
+        } else if ch.is_ascii_alphanumeric() {
+            w += 0.45;
+        } else {
+            w += 0.8;
+        }
+    }
+    w.max(1.0)
+}
+
+pub fn split_caption_cues(text: &str, max_chars: usize) -> Vec<String> {
+    let max_len = max_chars.clamp(12, 80);
+    let normalized = text
+        .replace("\r\n", "\n")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+
+    let mut sentences = Vec::new();
+    let mut cur = String::new();
+    for ch in normalized.chars() {
+        cur.push(ch);
+        if matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';' | '\n') {
+            let trimmed = cur.trim();
+            if !trimmed.is_empty() {
+                sentences.push(trimmed.to_string());
+            }
+            cur.clear();
+        }
+    }
+    if !cur.trim().is_empty() {
+        sentences.push(cur.trim().to_string());
+    }
+
+    let mut cues: Vec<String> = Vec::new();
+    for sentence in sentences {
+        if sentence.chars().count() <= max_len {
+            cues.push(sentence);
+            continue;
+        }
+        // Split on clause punctuation first, preserving punctuation with preceding clause
+        let mut clause_parts = Vec::new();
+        let mut sub = String::new();
+        for ch in sentence.chars() {
+            sub.push(ch);
+            if matches!(ch, '，' | ',' | '、' | '：' | ':') {
+                let t = sub.trim();
+                if !t.is_empty() {
+                    clause_parts.push(t.to_string());
+                }
+                sub.clear();
+            }
+        }
+        if !sub.trim().is_empty() {
+            clause_parts.push(sub.trim().to_string());
+        }
+
+        // Merge short adjacent clauses up to max_len, and hard-wrap any still-overlong clause
+        let mut packed: Vec<String> = Vec::new();
+        for part in clause_parts {
+            if let Some(last) = packed.last_mut() {
+                let sep = if last.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())
+                    && part.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+                {
+                    " "
+                } else {
+                    ""
+                };
+                if last.chars().count() + sep.len() + part.chars().count() <= max_len {
+                    last.push_str(sep);
+                    last.push_str(&part);
+                    continue;
+                }
+            }
+            if part.chars().count() <= max_len {
+                packed.push(part);
+            } else {
+                // Hard-wrap respecting ASCII words when possible
+                let mut line = String::new();
+                for tok in part.split_inclusive(|c: char| c.is_whitespace() || is_cjk_char(c)) {
+                    if line.chars().count() + tok.chars().count() > max_len && !line.trim().is_empty()
+                    {
+                        packed.push(line.trim().to_string());
+                        line.clear();
+                    }
+                    if tok.chars().count() > max_len {
+                        for ch in tok.chars() {
+                            line.push(ch);
+                            if line.chars().count() >= max_len {
+                                packed.push(line.trim().to_string());
+                                line.clear();
+                            }
+                        }
+                    } else {
+                        line.push_str(tok);
+                    }
+                }
+                if !line.trim().is_empty() {
+                    packed.push(line.trim().to_string());
+                }
+            }
+        }
+
+        // Avoid orphan 1-4 char trailing fragment inside the same sentence when possible
+        if packed.len() >= 2 {
+            let last_len = packed.last().map(|s| s.chars().count()).unwrap_or(0);
+            if last_len <= 4 {
+                if let Some(last_item) = packed.pop() {
+                    if let Some(prev) = packed.last_mut() {
+                        if prev.chars().count() + last_len <= max_len + 4 {
+                            prev.push_str(&last_item);
+                        } else {
+                            packed.push(last_item);
+                        }
+                    }
+                }
+            }
+        }
+        cues.extend(packed);
+    }
+    cues
+}
+
+pub fn group_sentences_for_tts(
+    text: &str,
+    caption_max_chars: usize,
+    synth_max_chars: usize,
+) -> Vec<(String, Vec<String>)> {
+    let synth_limit = synth_max_chars.max(24);
+    let raw_units = split_caption_cues(text, synth_limit);
+    let mut sentence_units: Vec<String> = Vec::new();
+    // Re-group consecutive short cues that belong to the same sentence (didn't end with terminal punctuation)
+    for unit in raw_units {
+        let should_attach_to_prev = sentence_units.last().is_some_and(|prev| {
+            let prev_ended = prev
+                .chars()
+                .last()
+                .is_some_and(|c| matches!(c, '。' | '！' | '？' | '!' | '?' | '；' | ';'));
+            !prev_ended && prev.chars().count() + 1 + unit.chars().count() <= synth_limit
+        });
+        if should_attach_to_prev {
+            if let Some(prev) = sentence_units.last_mut() {
+                if prev.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())
+                    && unit.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+                {
+                    prev.push(' ');
+                }
+                prev.push_str(&unit);
+            }
+        } else {
+            sentence_units.push(unit);
+        }
+    }
+
+    // Merge tiny <4 char fragments (e.g. "1." or "A.") into neighbor so TTS doesn't synthesize stubs
+    let mut merged: Vec<String> = Vec::new();
+    for u in sentence_units {
+        let non_punct = u
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation() && !matches!(c, '。' | '，' | '！' | '？' | '；' | '：' | '、'))
+            .count();
+        if non_punct <= 1 {
+            if let Some(prev) = merged.last_mut() {
+                prev.push(' ');
+                prev.push_str(&u);
+                continue;
+            }
+        }
+        merged.push(u);
+    }
+
+    merged
+        .into_iter()
+        .map(|synth_text| {
+            let sub = split_caption_cues(&synth_text, caption_max_chars);
+            let final_sub = if sub.is_empty() {
+                vec![synth_text.clone()]
+            } else {
+                sub
+            };
+            (synth_text, final_sub)
+        })
+        .collect()
+}
+
+pub fn align_sub_cues_with_pcm16(
+    cues: &[String],
+    chunk_start: f64,
+    chunk_end: f64,
+    pcm16: Option<(&[u8], u16, u32)>,
+) -> (Vec<TtsCaptionCue>, &'static str) {
+    if cues.is_empty() {
+        return (Vec::new(), "exact-segment");
+    }
+    let end_clamped = chunk_end.max(chunk_start + 0.01);
+    if cues.len() == 1 {
+        return (
+            vec![TtsCaptionCue {
+                text: cues[0].clone(),
+                start: round_ms(chunk_start),
+                end: round_ms(end_clamped),
+            }],
+            "exact-segment",
+        );
+    }
+
+    let weights: Vec<f64> = cues.iter().map(|c| cue_speech_weight(c)).collect();
+    let total_w: f64 = weights.iter().sum::<f64>().max(1.0);
+    let total_dur = end_clamped - chunk_start;
+    let mut cum_w = 0.0f64;
+    let mut targets: Vec<f64> = Vec::with_capacity(cues.len() - 1);
+    for w in weights.iter().take(cues.len() - 1) {
+        cum_w += *w;
+        targets.push(chunk_start + total_dur * (cum_w / total_w));
+    }
+
+    // Compute 20ms-frame RMS energy when raw PCM16 samples are available
+    let frame_sec = 0.02f64;
+    let rms_frames: Option<Vec<f64>> = pcm16.and_then(|(bytes, channels, sample_rate)| {
+        if total_dur < 0.4 || bytes.len() < 4 || sample_rate == 0 {
+            return None;
+        }
+        let ch = (channels as usize).max(1);
+        let frame_samples = ((sample_rate as usize) / 50).max(1) * ch;
+        let frame_bytes = frame_samples * 2;
+        let mut rms = Vec::with_capacity(bytes.len() / frame_bytes + 1);
+        for frame in bytes.chunks(frame_bytes) {
+            if frame.len() < 2 {
+                continue;
+            }
+            let mut sum_sq = 0.0f64;
+            let mut cnt = 0usize;
+            for pair in frame.chunks_exact(2) {
+                let s = i16::from_le_bytes([pair[0], pair[1]]) as f64 / 32768.0;
+                sum_sq += s * s;
+                cnt += 1;
+            }
+            rms.push(if cnt > 0 { (sum_sq / cnt as f64).sqrt() } else { 0.0 });
+        }
+        if rms.len() >= 4 {
+            Some(rms)
+        } else {
+            None
+        }
+    });
+
+    let mut boundaries: Vec<f64> = Vec::with_capacity(cues.len() + 1);
+    boundaries.push(round_ms(chunk_start));
+    let used_energy = rms_frames.is_some();
+
+    for (i, &t_target) in targets.iter().enumerate() {
+        let prev_t = *boundaries.last().unwrap_or(&chunk_start);
+        let next_t = if i + 1 < targets.len() {
+            targets[i + 1]
+        } else {
+            end_clamped
+        };
+        let remaining = (cues.len() - 1 - i) as f64;
+        let min_bound = prev_t + 0.12;
+        let max_bound = (end_clamped - 0.12 * remaining).max(min_bound);
+
+        let chosen = if let Some(ref rms) = rms_frames {
+            let win_lo = (t_target - (t_target - prev_t) * 0.25).max(min_bound);
+            let win_hi = (t_target + (next_t - t_target) * 0.25).min(max_bound);
+            if win_hi > win_lo {
+                let idx_lo = (((win_lo - chunk_start) / frame_sec).floor() as isize)
+                    .clamp(0, (rms.len() - 1) as isize) as usize;
+                let idx_hi = (((win_hi - chunk_start) / frame_sec).ceil() as isize)
+                    .clamp(idx_lo as isize, (rms.len() - 1) as isize) as usize;
+                let slice = &rms[idx_lo..=idx_hi];
+                let mean_rms = slice.iter().sum::<f64>() / slice.len().max(1) as f64;
+                let (min_rel, &min_rms) = slice
+                    .iter()
+                    .enumerate()
+                    .min_by(|a, b| a.1.total_cmp(b.1))
+                    .unwrap_or((0, &mean_rms));
+                if mean_rms > 1e-6 && min_rms < mean_rms * 0.55 {
+                    let snapped = chunk_start + ((idx_lo + min_rel) as f64 + 0.5) * frame_sec;
+                    snapped.clamp(min_bound, max_bound)
+                } else {
+                    t_target.clamp(min_bound, max_bound)
+                }
+            } else {
+                t_target.clamp(min_bound, max_bound)
+            }
+        } else {
+            t_target.clamp(min_bound, max_bound)
+        };
+        boundaries.push(round_ms(chosen));
+    }
+    boundaries.push(round_ms(end_clamped));
+
+    let out = cues
+        .iter()
+        .enumerate()
+        .map(|(i, text)| TtsCaptionCue {
+            text: text.clone(),
+            start: boundaries[i],
+            end: boundaries[i + 1].max(boundaries[i] + 0.01),
+        })
+        .collect();
+    (
+        out,
+        if used_energy {
+            "chunk-energy"
+        } else {
+            "proportional"
+        },
+    )
 }
 
 fn prune_old_tts_previews(dir: &Path, keep_max: usize) {
@@ -1063,14 +1437,69 @@ fn prune_old_tts_previews(dir: &Path, keep_max: usize) {
     }
 }
 
+fn call_openai_tts_wav(
+    endpoint: &str,
+    api_key: Option<&str>,
+    model_name: &str,
+    voice_name: &str,
+    speed: f64,
+    text: &str,
+) -> Result<Vec<u8>, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(120))
+        .build();
+    let mut req = agent
+        .post(endpoint)
+        .set("Content-Type", "application/json");
+    if let Some(key) = api_key.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.set("Authorization", &format!("Bearer {key}"));
+    }
+    let payload = json!({
+        "model": model_name,
+        "input": text,
+        "voice": voice_name,
+        "speed": speed,
+        "response_format": "wav",
+    });
+    let resp = req
+        .send_string(&payload.to_string())
+        .map_err(|e| format!("调用自定义 OpenAI TTS 接口失败: {e}"))?;
+    let mut wav_bytes = Vec::new();
+    resp.into_reader()
+        .take(64 * 1024 * 1024)
+        .read_to_end(&mut wav_bytes)
+        .map_err(|e| format!("读取自定义 TTS 音频响应失败: {e}"))?;
+    if wav_bytes.is_empty() {
+        return Err("自定义 TTS 服务返回空音频".to_string());
+    }
+    Ok(wav_bytes)
+}
+
 pub fn media_synthesize_voice_impl_in(
     base: &Path,
     options: TtsSynthesizeOptions,
 ) -> Result<TtsSynthesizeResult, String> {
+    let explicit_segments: Vec<String> = options
+        .segments
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     let clean_text = options.text.trim();
-    if clean_text.is_empty() {
-        return Err("待合成文案 text 不能为空".to_string());
+    if clean_text.is_empty() && explicit_segments.is_empty() {
+        return Err("待合成文案 text 或 segments 不能为空".to_string());
     }
+    let joined_text = if !clean_text.is_empty() {
+        clean_text.to_string()
+    } else {
+        explicit_segments.join(" ")
+    };
+
+    let want_captions = options.return_captions.unwrap_or(true);
+    let cap_max = options.caption_max_chars.unwrap_or(26).clamp(12, 80);
+    let pause_ms = options.sentence_pause_ms.unwrap_or(220).min(1000);
 
     let cfg = load_config_in(base);
     let speed = options.speed.unwrap_or(cfg.tts_speed).clamp(0.5, 2.0);
@@ -1093,82 +1522,161 @@ pub fn media_synthesize_voice_impl_in(
         preview_dir.join(format!("preview-{now_ms}.wav"))
     };
 
-    let (engine_label, model_id_used, voice_used, chunk_count, duration_sec, sample_rate) =
-        if cfg.tts_backend_mode.eq_ignore_ascii_case("custom") {
-            let raw_base = cfg
-                .tts_custom_base_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-                .ok_or_else(|| "自定义 TTS 服务地址无效（需以 http:// 或 https:// 开头）".to_string())?
-                .trim_end_matches('/');
-            let endpoint = if raw_base.ends_with("/audio/speech") {
-                raw_base.to_string()
-            } else if raw_base.ends_with("/v1") {
-                format!("{raw_base}/audio/speech")
-            } else {
-                format!("{raw_base}/v1/audio/speech")
-            };
-            let model_name = cfg
-                .tts_custom_model_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("kokoro")
-                .to_string();
-            let voice_name = options
-                .voice_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .or_else(|| {
-                    cfg.tts_custom_voice_name
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(|s| s.to_string())
-                })
-                .unwrap_or_else(|| cfg.active_tts_voice_id.clone());
+    let (
+        engine_label,
+        model_id_used,
+        voice_used,
+        chunk_count,
+        duration_sec,
+        sample_rate,
+        captions,
+        caption_alignment,
+    ) = if cfg.tts_backend_mode.eq_ignore_ascii_case("custom") {
+        let raw_base = cfg
+            .tts_custom_base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .ok_or_else(|| "自定义 TTS 服务地址无效（需以 http:// 或 https:// 开头）".to_string())?
+            .trim_end_matches('/');
+        let endpoint = if raw_base.ends_with("/audio/speech") {
+            raw_base.to_string()
+        } else if raw_base.ends_with("/v1") {
+            format!("{raw_base}/audio/speech")
+        } else {
+            format!("{raw_base}/v1/audio/speech")
+        };
+        let model_name = cfg
+            .tts_custom_model_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("kokoro")
+            .to_string();
+        let voice_name = options
+            .voice_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                cfg.tts_custom_voice_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| cfg.active_tts_voice_id.clone());
 
-            let agent = ureq::AgentBuilder::new()
-                .timeout_connect(Duration::from_secs(10))
-                .timeout_read(Duration::from_secs(120))
-                .build();
-            let mut req = agent
-                .post(&endpoint)
-                .set("Content-Type", "application/json");
-            if let Some(key) = cfg.tts_custom_api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                req = req.set("Authorization", &format!("Bearer {key}"));
+        let api_key = cfg.tts_custom_api_key.as_deref();
+
+        // When explicit segments (>1) are supplied and the custom endpoint yields PCM16 WAVs,
+        // concatenate per segment so each caption gets sample-exact boundaries.
+        let mut seg_concat_done = None;
+        if explicit_segments.len() > 1 {
+            let mut seg_paths = Vec::with_capacity(explicit_segments.len());
+            let mut all_pcm16_wav = true;
+            for (idx, seg_text) in explicit_segments.iter().enumerate() {
+                let bytes = call_openai_tts_wav(
+                    &endpoint,
+                    api_key,
+                    &model_name,
+                    &voice_name,
+                    speed,
+                    seg_text,
+                )?;
+                if parse_pcm16_wav_bytes(&bytes).is_err() {
+                    all_pcm16_wav = false;
+                    break;
+                }
+                let seg_wav = preview_dir.join(format!("custom-seg-{now_ms}-{idx}.wav"));
+                fs::write(&seg_wav, &bytes)
+                    .map_err(|e| format!("写入自定义 TTS 分段失败: {e}"))?;
+                seg_paths.push(seg_wav);
             }
-            let payload = json!({
-                "model": model_name,
-                "input": clean_text,
-                "voice": voice_name,
-                "speed": speed,
-                "response_format": "wav",
-            });
-            let resp = req
-                .send_string(&payload.to_string())
-                .map_err(|e| format!("调用自定义 OpenAI TTS 接口失败: {e}"))?;
-            let mut wav_bytes = Vec::new();
-            resp.into_reader()
-                .take(64 * 1024 * 1024)
-                .read_to_end(&mut wav_bytes)
-                .map_err(|e| format!("读取自定义 TTS 音频响应失败: {e}"))?;
-            if wav_bytes.is_empty() {
-                return Err("自定义 TTS 服务返回空音频".to_string());
+            if all_pcm16_wav {
+                let concat_res = concat_pcm16_wavs_with_timings(&seg_paths, pause_ms, &final_output_path);
+                for p in &seg_paths {
+                    let _ = fs::remove_file(p);
+                }
+                if let Ok((dur, sr, timings)) = concat_res {
+                    let caps = if want_captions {
+                        explicit_segments
+                            .iter()
+                            .zip(timings.iter())
+                            .map(|(text, (start, end))| TtsCaptionCue {
+                                text: text.clone(),
+                                start: *start,
+                                end: *end,
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let align_kind = if want_captions { "exact-segment" } else { "none" }.to_string();
+                    seg_concat_done = Some((
+                        format!("custom-openai:{model_name}"),
+                        model_name.clone(),
+                        voice_name.clone(),
+                        explicit_segments.len(),
+                        dur,
+                        sr,
+                        caps,
+                        align_kind,
+                    ));
+                }
+            } else {
+                for p in &seg_paths {
+                    let _ = fs::remove_file(p);
+                }
             }
+        }
+
+        if let Some(done) = seg_concat_done {
+            done
+        } else {
+            let wav_bytes = call_openai_tts_wav(
+                &endpoint,
+                api_key,
+                &model_name,
+                &voice_name,
+                speed,
+                &joined_text,
+            )?;
             fs::write(&final_output_path, &wav_bytes)
                 .map_err(|e| format!("写入配音文件失败: {e}"))?;
 
             let (dur, sr) = read_wav_info(&final_output_path).unwrap_or_else(|| {
                 if let Ok(pr) = probe_media_path(&final_output_path.to_string_lossy()) {
-                    (pr.duration_sec.unwrap_or(0.0), pr.audio_sample_rate.unwrap_or(24000) as u32)
+                    (
+                        pr.duration_sec.unwrap_or(0.0),
+                        pr.audio_sample_rate.unwrap_or(24000) as u32,
+                    )
                 } else {
                     (0.0, 24000)
                 }
             });
+
+            let (caps, align_kind) = if !want_captions || dur <= 0.0 {
+                (Vec::new(), "none".to_string())
+            } else {
+                let cues = if !explicit_segments.is_empty() {
+                    explicit_segments.clone()
+                } else {
+                    split_caption_cues(&joined_text, cap_max)
+                };
+                let parsed_pcm = parse_pcm16_wav_bytes(&wav_bytes).ok();
+                let (aligned, mode) = align_sub_cues_with_pcm16(
+                    &cues,
+                    0.0,
+                    dur,
+                    parsed_pcm
+                        .as_ref()
+                        .map(|p| (p.pcm_data.as_slice(), p.channels, p.sample_rate)),
+                );
+                (aligned, mode.to_string())
+            };
+
             (
                 format!("custom-openai:{model_name}"),
                 model_name,
@@ -1176,122 +1684,183 @@ pub fn media_synthesize_voice_impl_in(
                 1usize,
                 dur,
                 sr,
+                caps,
+                align_kind,
             )
-        } else {
-            let bin = resolve_sherpa_tts_path_in(base).ok_or_else(|| {
-                "未安装本地配音引擎 (sherpa-onnx)。请先在「插件中心 -> 本地配音合成」安装引擎。".to_string()
+        }
+    } else {
+        let bin = resolve_sherpa_tts_path_in(base).ok_or_else(|| {
+            "未安装本地配音引擎 (sherpa-onnx)。请先在「插件中心 -> 本地配音合成」安装引擎。".to_string()
+        })?;
+        let preferred_model = options
+            .model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&cfg.active_tts_model_id);
+        let (model_id_used, kokoro) =
+            resolve_active_kokoro_model_in(base, preferred_model).ok_or_else(|| {
+                "未安装 Kokoro 本地语音包。请先在「插件中心 -> 本地配音合成」下载模型。".to_string()
             })?;
-            let preferred_model = options
-                .model_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&cfg.active_tts_model_id);
-            let (model_id_used, kokoro) =
-                resolve_active_kokoro_model_in(base, preferred_model).ok_or_else(|| {
-                    "未安装 Kokoro 本地语音包。请先在「插件中心 -> 本地配音合成」下载模型。".to_string()
-                })?;
 
-            let speaker_names = extract_kokoro_speaker_names_from_onnx(&kokoro.model_onnx);
-            let voice_used = options
-                .voice_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&cfg.active_tts_voice_id)
-                .to_string();
-            let sid = resolve_kokoro_sid(&voice_used, speaker_names.as_deref());
+        let speaker_names = extract_kokoro_speaker_names_from_onnx(&kokoro.model_onnx);
+        let voice_used = options
+            .voice_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&cfg.active_tts_voice_id)
+            .to_string();
+        let sid = resolve_kokoro_sid(&voice_used, speaker_names.as_deref());
 
-            let chunks = split_tts_sentences(clean_text, 140);
-            if chunks.is_empty() {
-                return Err("待合成文本为空".to_string());
+        let synth_units: Vec<(String, Vec<String>)> = if !explicit_segments.is_empty() {
+            explicit_segments
+                .iter()
+                .map(|seg| (seg.clone(), vec![seg.clone()]))
+                .collect()
+        } else {
+            group_sentences_for_tts(&joined_text, cap_max, 80)
+        };
+        if synth_units.is_empty() {
+            return Err("待合成文本为空".to_string());
+        }
+
+        let bin_dir = bin.parent().unwrap_or(base);
+        let lexicon_arg = kokoro
+            .lexicons
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let fsts_arg = kokoro
+            .rule_fsts
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+
+        let mut chunk_wavs = Vec::with_capacity(synth_units.len());
+        for (idx, (chunk_text, _)) in synth_units.iter().enumerate() {
+            let chunk_wav = preview_dir.join(format!("chunk-{now_ms}-{idx}.wav"));
+            let mut cmd = Command::new(&bin);
+            cmd.current_dir(bin_dir);
+            #[cfg(target_os = "windows")]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            #[cfg(target_os = "macos")]
+            if let Some(lib_dir) = bin_dir.parent().map(|p| p.join("lib")).filter(|p| p.is_dir()) {
+                cmd.env("DYLD_LIBRARY_PATH", lib_dir);
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if let Some(lib_dir) = bin_dir.parent().map(|p| p.join("lib")).filter(|p| p.is_dir()) {
+                cmd.env("LD_LIBRARY_PATH", lib_dir);
             }
 
-            let bin_dir = bin.parent().unwrap_or(base);
-            let lexicon_arg = kokoro
-                .lexicons
-                .iter()
-                .map(|p| p.to_string_lossy().to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-            let fsts_arg = kokoro
-                .rule_fsts
-                .iter()
-                .map(|p| p.to_string_lossy().to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-
-            let mut chunk_wavs = Vec::with_capacity(chunks.len());
-            for (idx, chunk_text) in chunks.iter().enumerate() {
-                let chunk_wav = preview_dir.join(format!("chunk-{now_ms}-{idx}.wav"));
-                let mut cmd = Command::new(&bin);
-                cmd.current_dir(bin_dir);
-                #[cfg(target_os = "windows")]
-                cmd.creation_flags(CREATE_NO_WINDOW);
-                #[cfg(target_os = "macos")]
-                if let Some(lib_dir) = bin_dir.parent().map(|p| p.join("lib")).filter(|p| p.is_dir()) {
-                    cmd.env("DYLD_LIBRARY_PATH", lib_dir);
-                }
-                #[cfg(all(unix, not(target_os = "macos")))]
-                if let Some(lib_dir) = bin_dir.parent().map(|p| p.join("lib")).filter(|p| p.is_dir()) {
-                    cmd.env("LD_LIBRARY_PATH", lib_dir);
-                }
-
-                cmd.arg(format!("--kokoro-model={}", kokoro.model_onnx.to_string_lossy()))
-                    .arg(format!("--kokoro-voices={}", kokoro.voices_bin.to_string_lossy()))
-                    .arg(format!("--kokoro-tokens={}", kokoro.tokens_txt.to_string_lossy()))
-                    .arg("--num-threads=4")
-                    .arg(format!("--sid={sid}"))
-                    .arg(format!("--speed={speed:.2}"))
-                    .arg(format!("--output-filename={}", chunk_wav.to_string_lossy()));
-                if !lexicon_arg.is_empty() {
-                    cmd.arg(format!("--kokoro-lexicon={lexicon_arg}"));
-                }
-                if !fsts_arg.is_empty() {
-                    cmd.arg(format!("--tts-rule-fsts={fsts_arg}"));
-                }
-                cmd.arg(chunk_text);
-
-                let out = cmd
-                    .output()
-                    .map_err(|e| format!("启动 sherpa-onnx-offline-tts 失败: {e}"))?;
-                if !out.status.success() || !chunk_wav.is_file() {
-                    for p in &chunk_wavs {
-                        let _ = fs::remove_file(p);
-                    }
-                    let _ = fs::remove_file(&chunk_wav);
-                    let err_msg = String::from_utf8_lossy(&out.stderr);
-                    return Err(format!(
-                        "语音合成失败 ({}): {}",
-                        out.status,
-                        err_msg.lines().last().unwrap_or("unknown error")
-                    ));
-                }
-                chunk_wavs.push(chunk_wav);
+            cmd.arg(format!("--kokoro-model={}", kokoro.model_onnx.to_string_lossy()))
+                .arg(format!("--kokoro-voices={}", kokoro.voices_bin.to_string_lossy()))
+                .arg(format!("--kokoro-tokens={}", kokoro.tokens_txt.to_string_lossy()))
+                .arg("--num-threads=4")
+                .arg(format!("--sid={sid}"))
+                .arg(format!("--speed={speed:.2}"))
+                .arg(format!("--output-filename={}", chunk_wav.to_string_lossy()));
+            if !lexicon_arg.is_empty() {
+                cmd.arg(format!("--kokoro-lexicon={lexicon_arg}"));
             }
+            if !fsts_arg.is_empty() {
+                cmd.arg(format!("--tts-rule-fsts={fsts_arg}"));
+            }
+            cmd.arg(chunk_text);
 
-            let (dur, sr) = if chunk_wavs.len() == 1 {
-                fs::copy(&chunk_wavs[0], &final_output_path)
-                    .map_err(|e| format!("复制合成 WAV 失败: {e}"))?;
-                let _ = fs::remove_file(&chunk_wavs[0]);
-                read_wav_info(&final_output_path).unwrap_or((0.0, 24000))
-            } else {
-                let res = concat_pcm16_wavs(&chunk_wavs, 220, &final_output_path);
+            let out = cmd
+                .output()
+                .map_err(|e| format!("启动 sherpa-onnx-offline-tts 失败: {e}"))?;
+            if !out.status.success() || !chunk_wav.is_file() {
                 for p in &chunk_wavs {
                     let _ = fs::remove_file(p);
                 }
-                res?
-            };
+                let _ = fs::remove_file(&chunk_wav);
+                let err_msg = String::from_utf8_lossy(&out.stderr);
+                return Err(format!(
+                    "语音合成失败 ({}): {}",
+                    out.status,
+                    err_msg.lines().last().unwrap_or("unknown error")
+                ));
+            }
+            chunk_wavs.push(chunk_wav);
+        }
 
-            (
-                "sherpa-onnx:kokoro".to_string(),
-                model_id_used,
-                voice_used,
-                chunks.len(),
-                dur,
-                sr,
-            )
+        // Read sub-cue PCM16 buffers only when needed for energy alignment before cleanup
+        let mut chunk_pcm_cache: Vec<Option<ParsedPcm16Wav>> = Vec::with_capacity(chunk_wavs.len());
+        for (idx, p) in chunk_wavs.iter().enumerate() {
+            if want_captions && synth_units[idx].1.len() > 1 {
+                let parsed = fs::read(p)
+                    .ok()
+                    .and_then(|bytes| parse_pcm16_wav_bytes(&bytes).ok());
+                chunk_pcm_cache.push(parsed);
+            } else {
+                chunk_pcm_cache.push(None);
+            }
+        }
+
+        let (dur, sr, chunk_timings) = if chunk_wavs.len() == 1 {
+            fs::copy(&chunk_wavs[0], &final_output_path)
+                .map_err(|e| format!("复制合成 WAV 失败: {e}"))?;
+            let _ = fs::remove_file(&chunk_wavs[0]);
+            let (d, r) = read_wav_info(&final_output_path).unwrap_or((0.0, 24000));
+            (d, r, vec![(0.0, d)])
+        } else {
+            let res = concat_pcm16_wavs_with_timings(&chunk_wavs, pause_ms, &final_output_path);
+            for p in &chunk_wavs {
+                let _ = fs::remove_file(p);
+            }
+            res?
         };
+
+        let (caps, align_kind) = if !want_captions {
+            (Vec::new(), "none".to_string())
+        } else {
+            let mut all_cues = Vec::new();
+            let mut used_energy = false;
+            let mut used_prop = false;
+            for ((_, sub_cues), (&(c_start, c_end), pcm_opt)) in synth_units
+                .iter()
+                .zip(chunk_timings.iter().zip(chunk_pcm_cache.iter()))
+            {
+                let (aligned, mode) = align_sub_cues_with_pcm16(
+                    sub_cues,
+                    c_start,
+                    c_end,
+                    pcm_opt
+                        .as_ref()
+                        .map(|p| (p.pcm_data.as_slice(), p.channels, p.sample_rate)),
+                );
+                if mode == "chunk-energy" {
+                    used_energy = true;
+                } else if mode == "proportional" {
+                    used_prop = true;
+                }
+                all_cues.extend(aligned);
+            }
+            let overall_mode = if used_energy {
+                "chunk-energy"
+            } else if used_prop {
+                "proportional"
+            } else {
+                "exact-segment"
+            };
+            (all_cues, overall_mode.to_string())
+        };
+
+        (
+            "sherpa-onnx:kokoro".to_string(),
+            model_id_used,
+            voice_used,
+            synth_units.len(),
+            dur,
+            sr,
+            caps,
+            align_kind,
+        )
+    };
 
     let audio_base64 = if options.return_base64 == Some(true) {
         fs::metadata(&final_output_path)
@@ -1313,6 +1882,8 @@ pub fn media_synthesize_voice_impl_in(
         voice_id: voice_used,
         speed,
         chunk_count,
+        captions,
+        caption_alignment,
         audio_base64,
     })
 }
@@ -3290,14 +3861,48 @@ mod tests {
         fs::write(&w1, make_pcm16_wav_bytes(24000, 12000, 1200)).unwrap(); // 0.5s
         fs::write(&w2, make_pcm16_wav_bytes(24000, 12000, -1200)).unwrap(); // 0.5s
 
-        let (dur, sr) = concat_pcm16_wavs(&[w1, w2], 250, &merged).unwrap();
+        let (dur, sr, timings) = concat_pcm16_wavs_with_timings(&[w1, w2], 250, &merged).unwrap();
         assert_eq!(sr, 24000);
         assert!((dur - 1.25).abs() < 0.01);
+        assert_eq!(timings.len(), 2);
+        assert!((timings[0].0 - 0.0).abs() < 0.005);
+        assert!((timings[0].1 - 0.5).abs() < 0.005);
+        assert!((timings[1].0 - 0.75).abs() < 0.005);
+        assert!((timings[1].1 - 1.25).abs() < 0.005);
         let (read_dur, read_sr) = read_wav_info(&merged).unwrap();
         assert_eq!(read_sr, 24000);
         assert!((read_dur - 1.25).abs() < 0.01);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn aligns_sub_cues_to_pcm16_energy_valley() {
+        // Construct 1.0s mono 24kHz PCM16: loud during [0..0.60s], silent valley [0.60..0.72s], loud [0.72..1.00s]
+        let sr = 24000usize;
+        let mut pcm = Vec::with_capacity(sr * 2);
+        for i in 0..sr {
+            let val: i16 = if i >= (0.60 * sr as f64) as usize && i < (0.72 * sr as f64) as usize {
+                0
+            } else if i % 2 == 0 {
+                6000
+            } else {
+                -6000
+            };
+            pcm.extend_from_slice(&val.to_le_bytes());
+        }
+        // Two cues of equal weight -> naive midpoint is 0.50s, but ±25% search covers [0.375..0.625] -> snaps into valley >=0.60s!
+        let cues = vec![
+            "第一句稍微长一点的描述，".to_string(),
+            "第二句紧接在停顿之后。".to_string(),
+        ];
+        let (aligned, mode) = align_sub_cues_with_pcm16(&cues, 0.0, 1.0, Some((&pcm, 1, 24000)));
+        assert_eq!(mode, "chunk-energy");
+        assert_eq!(aligned.len(), 2);
+        assert_eq!(aligned[0].start, 0.0);
+        assert!(aligned[0].end >= 0.58 && aligned[0].end <= 0.65, "boundary={}", aligned[0].end);
+        assert_eq!(aligned[1].start, aligned[0].end);
+        assert_eq!(aligned[1].end, 1.0);
     }
 
     #[test]
@@ -3379,8 +3984,8 @@ mod tests {
                 output_path: Some(out_wav.to_string_lossy().to_string()),
                 voice_id: Some("zf_001".to_string()),
                 speed: Some(1.05),
-                model_id: None,
                 return_base64: Some(true),
+                ..TtsSynthesizeOptions::default()
             },
         )
         .unwrap();
@@ -3391,6 +3996,91 @@ mod tests {
         assert_eq!(res.sample_rate, 24000);
         assert!((res.duration_sec - 1.0).abs() < 0.01);
         assert!(res.audio_base64.is_some());
+        assert_eq!(res.captions.len(), 1);
+        assert_eq!(res.captions[0].text, "测试配音生成");
+        assert_eq!(res.caption_alignment, "exact-segment");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn synthesizes_segments_with_exact_caption_timings_on_mock_openai_server() {
+        let tmp = std::env::temp_dir().join(format!("pie-tts-segs-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let wav1 = make_pcm16_wav_bytes(24000, 12000, 700); // 0.5s
+        let wav2 = make_pcm16_wav_bytes(24000, 24000, -700); // 1.0s
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = thread::spawn(move || {
+            for wav in [wav1, wav2] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                reader.read_line(&mut req_line).unwrap();
+                let mut content_len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = line.trim().split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("Content-Length") {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if content_len > 0 {
+                    let mut body_buf = vec![0u8; content_len];
+                    reader.read_exact(&mut body_buf).unwrap();
+                }
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    wav.len()
+                );
+                stream.write_all(hdr.as_bytes()).unwrap();
+                stream.write_all(&wav).unwrap();
+            }
+        });
+
+        let home = tmp.join("home");
+        save_config_in(
+            &home,
+            &LocalAiConfig {
+                tts_backend_mode: "custom".to_string(),
+                tts_custom_base_url: Some(format!("http://127.0.0.1:{port}")),
+                tts_custom_model_name: Some("kokoro-test".to_string()),
+                ..LocalAiConfig::default()
+            },
+        )
+        .unwrap();
+
+        let out_wav = tmp.join("project").join("voice-segs.wav");
+        let res = media_synthesize_voice_impl_in(
+            &home,
+            TtsSynthesizeOptions {
+                segments: Some(vec!["第一句旁白。".to_string(), "第二句稍长一些。".to_string()]),
+                output_path: Some(out_wav.to_string_lossy().to_string()),
+                sentence_pause_ms: Some(250),
+                ..TtsSynthesizeOptions::default()
+            },
+        )
+        .unwrap();
+        srv.join().unwrap();
+
+        assert!(res.ok);
+        assert_eq!(res.chunk_count, 2);
+        assert!((res.duration_sec - 1.75).abs() < 0.01);
+        assert_eq!(res.caption_alignment, "exact-segment");
+        assert_eq!(res.captions.len(), 2);
+        assert_eq!(res.captions[0].text, "第一句旁白。");
+        assert!((res.captions[0].start - 0.0).abs() < 0.005);
+        assert!((res.captions[0].end - 0.5).abs() < 0.005);
+        assert_eq!(res.captions[1].text, "第二句稍长一些。");
+        assert!((res.captions[1].start - 0.75).abs() < 0.005);
+        assert!((res.captions[1].end - 1.75).abs() < 0.005);
 
         let _ = fs::remove_dir_all(&tmp);
     }

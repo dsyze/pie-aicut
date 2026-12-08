@@ -119,7 +119,8 @@ export function renderOverlayChrome(
   ctx.save();
   // Portrait frames always keep captions above the short-video UI danger zone (bottom ~19%).
   const portraitCap = height > width;
-  const capFont = Math.round((portraitCap ? 38 : 48) * scale);
+  const capScale = Math.max(0.7, Math.min(1.6, state.theme?.captionScale ?? 1));
+  const capFont = Math.round((portraitCap ? 38 : 48) * scale * capScale);
   ctx.font = `700 ${capFont}px ${state.theme?.fontSans ?? SANS_FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
@@ -127,7 +128,7 @@ export function renderOverlayChrome(
   const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 24 * scale);
   const capH = capFont * 1.25;
   ctx.lineJoin = "round";
-  ctx.lineWidth = 8.5 * scale;
+  ctx.lineWidth = 8.5 * scale * capScale;
   ctx.strokeStyle = state.theme?.captionStroke ?? "rgba(8, 10, 15, 0.94)";
   ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
   ctx.shadowBlur = 10 * scale;

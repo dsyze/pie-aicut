@@ -1,13 +1,18 @@
-import { MotionCardItemSchema } from "@mappie/schema";
+import { DEFAULT_THEME_TOKENS, MotionCardItemSchema } from "@mappie/schema";
 import { describe, expect, it } from "vitest";
 import {
   countDecimals,
+  createMotionFrame,
   detectSentiment,
   formatNumber,
   monotoneTangents,
   motionClock,
   niceTicks,
+  safePads,
+  scaledWidthCap,
+  setFont,
   withAlpha,
+  withFontScale,
   wrapText,
 } from "./motion-kit.js";
 import {
@@ -86,6 +91,46 @@ describe("motion-kit", () => {
   it("motion clock prefers absolute engine time and falls back to progress", () => {
     expect(motionClock({ progress: 0.5, elapsedSec: 1, durationSec: 10 }).at(0, 2)).toBe(0.5);
     expect(motionClock({ progress: 0.5 }).elapsed).toBe(3);
+  });
+
+  it("scales card geometry via theme.cardScale * card.scale while keeping safePads anchored to baseS", () => {
+    const ctx = fakeCtx();
+    const baseFrame = createMotionFrame(ctx, 1920, 1080, DEFAULT_THEME_TOKENS);
+    expect(baseFrame.baseS).toBe(1);
+    expect(baseFrame.s).toBe(1);
+    expect(scaledWidthCap(baseFrame, 0.48)).toBeCloseTo(1920 * 0.48, 5);
+
+    const enlargedTheme = { ...DEFAULT_THEME_TOKENS, cardScale: 1.25, fontScale: 1.2, captionScale: 1.4 };
+    const scaledFrame = createMotionFrame(ctx, 1920, 1080, enlargedTheme, 1.1);
+    expect(scaledFrame.baseS).toBe(1);
+    expect(scaledFrame.cardScale).toBeCloseTo(1.375, 5);
+    expect(scaledFrame.s).toBeCloseTo(1.375, 5);
+    expect(scaledWidthCap(scaledFrame, 0.48)).toBeCloseTo(1920 * 0.48 * 1.375, 5);
+    expect(scaledWidthCap(scaledFrame, 0.84)).toBeCloseTo(1920 * 0.92, 5);
+
+    const pads = safePads(scaledFrame);
+    expect(pads.padX).toBe(52);
+    expect(pads.padBottom).toBeGreaterThan(126);
+  });
+
+  it("applies scoped fontScale in setFont and restores cleanly on throw", () => {
+    const ctx = { font: "" } as unknown as CanvasRenderingContext2D;
+    setFont(ctx, 600, 20, "sans-serif");
+    expect(ctx.font).toBe("600 20px sans-serif");
+
+    withFontScale(1.25, () => {
+      setFont(ctx, 600, 20, "sans-serif");
+      expect(ctx.font).toBe("600 25px sans-serif");
+    });
+
+    expect(() =>
+      withFontScale(1.4, () => {
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+
+    setFont(ctx, 600, 20, "sans-serif");
+    expect(ctx.font).toBe("600 20px sans-serif");
   });
 });
 

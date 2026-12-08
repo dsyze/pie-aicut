@@ -5,8 +5,10 @@ import {
   easeOutCubic,
   resolveCardBox,
   roundedRect,
+  scaledWidthCap,
   setFont,
   withAlpha,
+  withFontScale,
   type MotionFrame,
 } from "./motion-kit.js";
 import { drawVectorIcon } from "./icon-renderer.js";
@@ -73,15 +75,21 @@ export function renderMotionGraphicsLayer(
 
   for (const active of cards) {
     if (active.opacity <= 0.01) continue;
+    const cardF =
+      active.card.scale && active.card.scale !== 1
+        ? createMotionFrame(ctx, width, height, theme, active.card.scale)
+        : f;
     ctx.save();
     ctx.globalAlpha = active.opacity;
-    const bounds = EDITORIAL_TEMPLATES.has(active.card.template)
-      ? renderEditorialCard(f, active)
-      : WAVE2_TEMPLATES.has(active.card.template)
-        ? renderWave2Card(f, active)
-        : COURSE_TEMPLATES.has(active.card.template)
-          ? renderCourseCard(f, active)
-          : renderSciencePackCard(f, active);
+    const bounds = withFontScale(cardF.fontScale, () =>
+      EDITORIAL_TEMPLATES.has(active.card.template)
+        ? renderEditorialCard(cardF, active)
+        : WAVE2_TEMPLATES.has(active.card.template)
+          ? renderWave2Card(cardF, active)
+          : COURSE_TEMPLATES.has(active.card.template)
+            ? renderCourseCard(cardF, active)
+            : renderSciencePackCard(cardF, active),
+    );
     ctx.restore();
     if (bounds) renderedBounds.push({ ...bounds, opacity: active.opacity });
   }
@@ -101,8 +109,8 @@ function boundsOf(card: MotionCardItem, x: number, y: number, w: number, h: numb
 function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBox | null {
   const { ctx, width, theme } = f;
   const { card, progress, opacity } = active;
-  // Science pack keeps its original landscape scale for pixel-compatibility.
-  const scale = f.portrait ? Math.min(width / 1920, f.height / 1080) : f.s;
+  // Science pack keeps its original landscape scale for pixel-compatibility when cardScale === 1.
+  const scale = f.portrait ? Math.min(width / 1920, f.height / 1080) * f.cardScale : f.s;
   const accent = card.accentColor || theme.accent;
   const enter = easeOutCubic(Math.min(1, progress * 3.5));
   const liftY = (1 - enter) * 18 * scale;
@@ -110,7 +118,7 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
   const R = theme.radius;
 
   if (card.template === "title-hero") {
-    const cardW = Math.round(Math.min(width * 0.62, 820 * scale));
+    const cardW = Math.round(Math.min(scaledWidthCap(sf, 0.62), 820 * scale));
     const cardH = Math.round(176 * scale);
     const [cx, cy0] = resolveCardBox(sf, card.anchor, cardW, cardH);
     const cy = cy0 + liftY;
@@ -150,7 +158,7 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
   }
 
   if (card.template === "formula-callout") {
-    const cardW = Math.round(Math.min(width * 0.66, 940 * scale));
+    const cardW = Math.round(Math.min(scaledWidthCap(sf, 0.66), 940 * scale));
     const cardH = Math.round((card.items.length > 0 ? 310 : 230) * scale);
     const [cx, cy0] = resolveCardBox(sf, card.anchor, cardW, cardH);
     const cy = cy0 + liftY;
@@ -223,7 +231,7 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
 
   if (card.template === "flow-steps") {
     const steps = card.items;
-    const cardW = Math.round(Math.min(width * 0.84, 1340 * scale));
+    const cardW = Math.round(Math.min(scaledWidthCap(sf, 0.84), 1340 * scale));
     const cardH = Math.round(310 * scale);
     const [cx, cy0] = resolveCardBox(sf, card.anchor, cardW, cardH);
     const cy = cy0 + liftY;
@@ -309,7 +317,7 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
 
   if (card.template === "metric-bars") {
     const items = card.items;
-    const cardW = Math.round(Math.min(width * 0.44, 680 * scale));
+    const cardW = Math.round(Math.min(scaledWidthCap(sf, 0.44), 680 * scale));
     const rowH = Math.round(74 * scale);
     const cardH = Math.round(92 * scale + items.length * rowH);
     const [cx, cy0] = resolveCardBox(sf, card.anchor, cardW, cardH);
@@ -367,8 +375,9 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
 
   if (card.template === "code-card") {
     const lines = (card.body ?? "").split("\n");
-    const cardW = Math.round(Math.min(width * 0.48, 760 * scale));
-    const cardH = Math.round((110 + Math.max(3, lines.length) * 38) * scale);
+    const lineStep = 36 * scale * Math.max(1, f.fontScale);
+    const cardW = Math.round(Math.min(scaledWidthCap(sf, 0.48), 760 * scale));
+    const cardH = Math.round(110 * scale + Math.max(3, lines.length) * (lineStep + 2 * scale));
     const [cx, cy0] = resolveCardBox(sf, card.anchor, cardW, cardH);
     const cy = cy0 + liftY;
 
@@ -408,7 +417,7 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
       if (remaining <= 0) return;
       const chunk = ln.slice(0, remaining);
       remaining -= ln.length + 1;
-      const ly = cy + (62 + idx * 36) * scale;
+      const ly = cy + 62 * scale + idx * lineStep;
 
       ctx.fillStyle = withAlpha(theme.textFaint, 0.7);
       ctx.fillText(String(idx + 1).padStart(2, " "), cx + 20 * scale, ly);

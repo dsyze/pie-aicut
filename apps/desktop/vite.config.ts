@@ -653,6 +653,31 @@ const MCP_TOOLS_SCHEMA = [
     },
   },
   {
+    name: "project_create",
+    description:
+      "Create a new valid .mappie.json project file on disk from an official template without overwriting the project currently open in Studio (unless openInStudio=true).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Target .mappie.json disk path inside the Agent working directory" },
+        template: {
+          type: "string",
+          description: "Official template ID (default: 'template-blank-studio', e.g. 'template-data-explainer', 'template-paper-breakdown', 'template-vertical-knowledge', 'template-course-tutorial', 'template-talking-head')",
+          default: "template-blank-studio",
+        },
+        title: { type: "string", description: "Optional project title override" },
+        id: { type: "string", description: "Optional project meta.id override" },
+        aspect: { type: "string", enum: ["16:9", "9:16", "4:3", "3:4"], description: "Optional aspect ratio override" },
+        fps: { type: "integer", description: "Optional frame rate override (15..120)" },
+        theme: { type: "string", description: "Optional official theme ID or asset:// URI (e.g. 'theme-apple-keynote')" },
+        themeOverrides: { type: "object", description: "Optional partial ThemeTokens overrides (e.g. { cardScale: 1.2, accent: '#0071e3' })" },
+        overwrite: { type: "boolean", default: false, description: "Overwrite if target file already exists" },
+        openInStudio: { type: "boolean", default: false, description: "Open the created file in Studio immediately (default false preserves current Studio project)" },
+      },
+      required: ["path"],
+    },
+  },
+  {
     name: "layout_dump",
     description:
       "L0 vision-free spatial layout inspection: returns exact pixel and normalized [0..1] bounding boxes of all motion cards, video layers, captions, and map labels, plus overlap IoU and warnings.",
@@ -1245,6 +1270,7 @@ function agentBridgePreviewPlugin(): Plugin {
                   command === "render_frame_at" ||
                   command === "project_apply_patch" ||
                   command === "project_open_file" ||
+                  command === "project_create" ||
                   command === "render_audio_clip"
                 ? 30000
                 : 15000;
@@ -1348,6 +1374,31 @@ function agentBridgePreviewPlugin(): Plugin {
           return sendJson(res, 404, { ok: false, error: `File not found: ${fp}` });
         }
         return sendJson(res, 200, { ok: true, content: readFileSync(fp, "utf-8") });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/write-file") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          path?: string;
+          content?: string;
+          overwrite?: boolean;
+        };
+        const fp = String(body.path ?? "").trim();
+        if (!fp) {
+          return sendJson(res, 400, { ok: false, error: "目标工程路径不能为空" });
+        }
+        if (body.overwrite !== true && existsSync(fp)) {
+          return sendJson(res, 409, {
+            ok: false,
+            error: `目标工程文件已存在: ${fp}（如需覆盖请传 overwrite: true）`,
+          });
+        }
+        mkdirSync(dirname(fp), { recursive: true });
+        writeFileSync(fp, String(body.content ?? ""), "utf-8");
+        return sendJson(res, 200, { ok: true, path: fp });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: String(err) });
       }
@@ -2453,6 +2504,11 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
     if (req.method === "POST" && path === "/api/project/open") {
       const body = JSON.parse((await readBodyText(req)) || "{}");
       const reply = await dispatchToBrowser("project_open_file", body);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if (req.method === "POST" && path === "/api/project/create") {
+      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const reply = await dispatchToBrowser("project_create", body);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/media/probe") {
