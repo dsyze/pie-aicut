@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SceneMapKitSchema } from "./map-kit.js";
 import { ThemeOverridesSchema } from "./themes.js";
 
 export const TimeAnchorSchema = z.union([
@@ -57,6 +58,8 @@ export const FactionSchema = z.object({
   name: z.string().min(1),
   fill: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   stroke: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  fillOpacity: z.number().min(0).max(1).optional(),
+  hatched: z.boolean().optional(),
   legend: z.boolean().default(true),
 });
 export type Faction = z.infer<typeof FactionSchema>;
@@ -76,10 +79,18 @@ export type Place = z.infer<typeof PlaceSchema>;
 
 export const RouteSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(["attack", "retreat", "dashed", "railway"]).default("attack"),
+  kind: z.enum(["attack", "retreat", "dashed", "railway", "blockade", "frontline", "trail"]).default("attack"),
   faction: z.string().min(1),
   waypoints: z.array(z.tuple([z.number(), z.number()])).min(2),
   widthPx: z.number().min(1).max(24).default(5.0),
+  label: z
+    .object({
+      text: z.string().min(1),
+      at: z.enum(["start", "end"]).default("start"),
+      dx: z.number().default(0),
+      dy: z.number().default(0),
+    })
+    .optional(),
 });
 export type Route = z.infer<typeof RouteSchema>;
 
@@ -531,6 +542,8 @@ export const SceneSchema = z.object({
   transform: TransformSpecSchema.optional(),
   transitionOut: SceneTransitionSchema.optional(),
   effects: z.array(EffectItemSchema).optional(),
+  /** Optional Historical Map Presentation Kit (`pie-map-kit`) semantic shots, notes, ripples, ranges & tone. */
+  mapKit: SceneMapKitSchema.optional(),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
@@ -617,6 +630,7 @@ export const MappieProjectSchema = z.object({
 export type MappieProject = z.infer<typeof MappieProjectSchema>;
 
 export * from "./assets.js";
+export * from "./map-kit.js";
 export * from "./icons.js";
 export * from "./sfx.js";
 export * from "./themes.js";

@@ -37,6 +37,7 @@ import { renderPostEffects, renderSceneTransitionOverlay } from "./effects-pipel
 import { collectActiveFocusEffects, renderFocusEffects } from "./focus-effects.js";
 import type { ActiveIconSticker } from "./icon-renderer.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
+import { resolveSemanticMapCameraKeyframes } from "./map-kit/index.js";
 import {
   renderOverlay2D,
   renderOverlayChrome,
@@ -206,6 +207,7 @@ export class MapPieEngine {
 
   private currentTimeSec = 0;
   private activeAspect: "16:9" | "9:16" = "16:9";
+  private semanticCameraCache = new Map<string, MappieProject["scenes"][number]["camera"]>();
   private manualOverride: ManualCameraOverride | null = null;
   private showCollisions = true;
   private showSafeZone = false;
@@ -307,6 +309,7 @@ export class MapPieEngine {
   ): Promise<ElevationGrid> {
     this.project = project;
     this.timeline = computeProjectTimeline(project);
+    this.semanticCameraCache.clear();
     this.manualOverride = null;
 
     if (project.map.enabled === false) {
@@ -476,6 +479,7 @@ export class MapPieEngine {
   syncProject(project: MappieProject): EngineStatus {
     this.project = project;
     this.timeline = computeProjectTimeline(project);
+    this.semanticCameraCache.clear();
     const mapEnabled = project.map.enabled !== false;
     this.threeScene.background = new Color(mapEnabled ? "#0b121c" : this.themeOf(project).canvas);
     if (this.terrainMesh) {
@@ -685,6 +689,31 @@ export class MapPieEngine {
   private getActiveCameraTrack(scene: MappieProject["scenes"][number]) {
     if (this.activeAspect === "9:16" && scene.camera916 && scene.camera916.length > 0) {
       return scene.camera916;
+    }
+    if (scene.mapKit?.shots && scene.mapKit.shots.length > 0 && this.project && this.timeline) {
+      const cacheKey = `${this.project.meta.id}:${scene.id}:${this.activeAspect}`;
+      const cached = this.semanticCameraCache.get(cacheKey);
+      if (cached) return cached;
+      const idx = this.timeline.scenes.findIndex((s) => s.scene.id === scene.id);
+      const timed = idx >= 0 ? this.timeline.scenes[idx] : undefined;
+      const prevTimed = idx > 0 ? this.timeline.scenes[idx - 1] : undefined;
+      let prevEndCam: { center: [number, number]; widthKm: number } | null = null;
+      if (prevTimed) {
+        const prevTrack = this.getActiveCameraTrack(prevTimed.scene);
+        const lastKf = prevTrack[prevTrack.length - 1];
+        if (lastKf) prevEndCam = { center: lastKf.center, widthKm: lastKf.widthKm };
+      }
+      const resolved = resolveSemanticMapCameraKeyframes(
+        this.project,
+        scene,
+        timed?.durationSec ?? Math.max(1, scene.leadSec + scene.voice.durationSec + scene.tailSec),
+        prevEndCam,
+        this.activeAspect === "9:16" ? 9 / 16 : 16 / 9,
+      );
+      if (resolved && resolved.length > 0) {
+        this.semanticCameraCache.set(cacheKey, resolved);
+        return resolved;
+      }
     }
     return scene.camera;
   }
@@ -939,6 +968,9 @@ export class MapPieEngine {
       twHex: regionColors["tw"]?.hex ?? this.project.factions["jpl"]?.fill ?? "#d9508a",
     };
 
+    const sceneIdx = this.timeline.scenes.findIndex((s) => s.scene.id === timed.scene.id);
+    const prevScene = sceneIdx > 0 ? this.timeline.scenes[sceneIdx - 1]?.scene ?? null : null;
+
     const ovRes = renderOverlay2D(
       this.overlayCtx,
       this.width,
@@ -946,6 +978,8 @@ export class MapPieEngine {
       {
         project: this.project,
         scene: timed.scene,
+        prevScene,
+        sceneDurSec: timed.durationSec,
         localSec,
         timeSec: this.currentTimeSec,
         widthKm: pose.widthKm,

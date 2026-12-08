@@ -901,30 +901,6 @@ function OFFICIAL_PRESETS_WAVE2(): AssetRecord[] {
  * (Cycles-baked geopacks, SIL OFL 1.1 open-source fonts, and CC-BY 4.0 documentary BGM).
  */
 export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
-  {
-    schemaVersion: 1,
-    id: "geopack-china-cycles-8k",
-    kind: "geopack",
-    name: "中国全景 Cycles 8K 烘焙底图",
-    version: "1.0.0",
-    description:
-      "Blender Cycles 路径追踪离线烘焙的中国及东亚全景 8K 地形光影底图（8192×5174 WebP，5.87 MB，LAEA 104°E/35°N 像素级对齐）。",
-    author: "Pie AICut Official",
-    license: "GPL-3.0-or-later",
-    attribution: "Copernicus GLO-30/90 · Natural Earth · Blender Cycles Baked",
-    entry: "basemap.webp",
-    previewUrl: "/geodata/china-cycles-8k-preview.webp",
-    sizeBytes: 6151782,
-    tags: ["map", "china", "east-asia", "cycles", "8k", "baked", "history"],
-    trustLevel: "data",
-    sha256: "9194dcae5d692c27640546abbe151acbde18515f2f321c28f3f9fd2f1bd8d9d4",
-    downloadUrl:
-      "https://github.com/dsyze/pie-aicut-assets/releases/download/geopack-china-cycles-8k-v1.0.0/basemap.webp",
-    source: "official",
-    uri: "asset://official/geopack-china-cycles-8k",
-    installed: false,
-    builtin: false,
-  },
   // Open-source SIL OFL 1.1 Fonts (WOFF2)
   {
     schemaVersion: 1,
@@ -1224,31 +1200,6 @@ export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
       "https://github.com/dsyze/pie-aicut-assets/releases/download/bgm-cc-by-v1.0.0/heroic-age.mp3",
     source: "official",
     uri: "asset://official/bgm-km-heroic-age",
-    installed: false,
-    builtin: false,
-  },
-  {
-    schemaVersion: 1,
-    id: "media-xinhai-audio-pack",
-    kind: "media",
-    name: "《辛亥革命》39 场完整旁白 + 纪录片配乐包",
-    version: "1.0.0",
-    description:
-      "《辛亥革命全景》39 场中文旁白（S01–S39.mp3）与 Kevin MacLeod 经典纪录片配乐《Crusade - Heavy Industry》（CC-BY 4.0）完整音频包，下载后自动解压到资产目录。",
-    author: "Pie AICut Official & Kevin MacLeod",
-    license: "CC-BY-4.0",
-    attribution:
-      "Narration: Pie AICut Sample · BGM: Crusade - Heavy Industry by Kevin MacLeod (incompetech.com) — CC BY 4.0",
-    entry: "S01.mp3",
-    durationSec: 794,
-    sizeBytes: 23596714,
-    tags: ["xinhai", "voiceover", "narration", "bgm", "history", "documentary", "sample"],
-    trustLevel: "data",
-    sha256: "dfce8cca6bb38b68205ef942e21b2c8b6c87aea12e7728a48063619c982cad9e",
-    downloadUrl:
-      "https://github.com/dsyze/pie-aicut-assets/releases/download/media-xinhai-audio-pack-v1.0.0/xinhai-audio-pack.zip",
-    source: "official",
-    uri: "asset://official/media-xinhai-audio-pack",
     installed: false,
     builtin: false,
   },

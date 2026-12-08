@@ -37,6 +37,9 @@ const ROUTE_KIND_EN: Record<Route["kind"], string> = {
   retreat: "Retreat",
   dashed: "Dashed",
   railway: "Railway",
+  blockade: "Blockade",
+  frontline: "Frontline",
+  trail: "Trail",
 };
 
 const QUALITY_LABELS_EN: Record<QualityPreset, string> = {

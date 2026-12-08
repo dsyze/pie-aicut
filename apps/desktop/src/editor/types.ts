@@ -46,4 +46,7 @@ export const ROUTE_KIND_LABELS: Record<Route["kind"], string> = {
   retreat: "虚线撤退",
   dashed: "虚线行军",
   railway: "铁路线",
+  blockade: "封锁线",
+  frontline: "战线",
+  trail: "行军尾迹",
 };

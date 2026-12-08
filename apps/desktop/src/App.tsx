@@ -17,6 +17,7 @@ import {
   createChinaStarterProject,
   createProjectFromTemplate,
   findSceneAtTime,
+  MAP_KIT_ASSETS,
   MappieProjectSchema,
   resolveTimeAnchor,
   type Faction,
@@ -788,12 +789,17 @@ export default function App() {
         void (async () => {
           try {
             const installed = await listInstalledAssets();
+            const installedById = new Map(installed.map((a) => [a.id, a]));
             const requiredIds = ["geopack-china-cycles-8k", "media-xinhai-audio-pack"];
             const missing = requiredIds
-              .map((id) => installed.find((a) => a.id === id))
+              .map((id) => {
+                const diskRec = installedById.get(id);
+                if (diskRec?.installed) return null;
+                return diskRec ?? MAP_KIT_ASSETS.find((a) => a.id === id) ?? null;
+              })
               .filter((a): a is NonNullable<typeof a> => Boolean(a && !a.installed && a.downloadUrl));
             if (missing.length === 0) return;
-            showToast(
+            setHotReloadStatus(
               missing.length === 2
                 ? "正在按需下载《辛亥革命》Cycles 8K 底图与 39 场配音包…"
                 : `正在按需下载「${missing[0]!.name}」…`,
@@ -820,12 +826,12 @@ export default function App() {
                 await applyProjectToEngine(
                   historyRef.current.present,
                   geo,
-                  syncPathsRef.current ?? undefined,
+                  undefined,
                   "/examples/xinhai-imported",
                   { recordRecent: false },
                 );
               }
-              showToast("《辛亥革命》配音与高清底图已就绪，点击播放即可收听");
+              setHotReloadStatus("《辛亥革命》配音与高清底图已就绪，点击播放即可收听");
             }
           } catch {
             // Offline graceful fallback; user can install manually in Assets Hub

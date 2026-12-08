@@ -47,6 +47,9 @@ const ROUTE_KIND_LABELS_EN: Record<Route["kind"], string> = {
   retreat: "Retreat",
   dashed: "Dashed",
   railway: "Railway",
+  blockade: "Blockade",
+  frontline: "Frontline",
+  trail: "Trail",
 };
 
 export function FloatingToolbar(props: FloatingToolbarProps) {

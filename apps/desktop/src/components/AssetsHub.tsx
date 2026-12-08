@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BUILTIN_OFFICIAL_ASSETS,
   DOWNLOADABLE_OFFICIAL_ASSETS,
+  MAP_KIT_ASSETS,
   type AssetKind,
   type AssetRecord,
   type AssetSource,
@@ -39,18 +40,18 @@ import {
   uninstallAsset,
 } from "../editor/asset-manager";
 
-const KIND_TABS: Array<{ id: "all" | "icons" | "sfx" | AssetKind; label: [string, string] }> = [
-  { id: "all", label: ["全部", "All"] },
+const KIND_TABS: Array<{ id: "all" | "icons" | "sfx" | "map-kit" | AssetKind; label: [string, string] }> = [
+  { id: "all", label: ["全部通用", "All General"] },
   { id: "icons", label: ["SVG 图标", "SVG Icons"] },
   { id: "sfx", label: ["音效库", "SFX"] },
   { id: "transition", label: ["转场", "Transitions"] },
   { id: "effect", label: ["特效与调色", "Effects"] },
   { id: "motion", label: ["动效组件", "Motion"] },
-  { id: "geopack", label: ["地理包", "Geopacks"] },
   { id: "font", label: ["字体", "Fonts"] },
   { id: "template", label: ["模板", "Templates"] },
   { id: "media", label: ["公共素材", "Media"] },
   { id: "theme", label: ["主题", "Themes"] },
+  { id: "map-kit", label: ["历史地图套件", "Historical Map Kit"] },
 ];
 
 const SOURCE_TABS: Array<{ id: "all" | AssetSource; label: [string, string] }> = [
@@ -109,7 +110,7 @@ export function AssetsHub() {
   const [registries, setRegistries] = useState<RegistrySourceConfig[]>(() => cachedRegistries);
   const [rootDir, setRootDir] = useState(() => cachedRootDir);
 
-  const [kindFilter, setKindFilter] = useState<"all" | "icons" | "sfx" | AssetKind>("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "icons" | "sfx" | "map-kit" | AssetKind>("all");
   const [sourceFilter, setSourceFilter] = useState<"all" | AssetSource>("all");
   const [query, setQuery] = useState("");
   const [iconQuery, setIconQuery] = useState("");
@@ -178,13 +179,39 @@ export function AssetsHub() {
   }, [refreshAll]);
 
   const mergedAssets = useMemo(() => {
-    // Preserve stable built-in/installed insertion order so async remote registry sync
-    // never jumps downloadable cards from bottom to top and causes a visual flash.
+    const isMapKitItem = (a: AssetRecord): boolean =>
+      a.registryId === "pie-map-kit" ||
+      a.kind === "geopack" ||
+      a.tags.includes("map-kit") ||
+      a.id === "media-xinhai-audio-pack" ||
+      a.id === "geopack-china-cycles-8k";
+
+    // Dedicated isolated view for the Historical Map Presentation Kit (`pie-map-kit`)
+    if (kindFilter === "map-kit") {
+      const mapByUri = new Map<string, AssetRecord>();
+      for (const mk of MAP_KIT_ASSETS) {
+        mapByUri.set(mk.uri, mk);
+      }
+      for (const inst of installedAssets) {
+        if (isMapKitItem(inst) || mapByUri.has(inst.uri)) {
+          const base = mapByUri.get(inst.uri);
+          mapByUri.set(inst.uri, base ? { ...base, ...inst } : inst);
+        }
+      }
+      return filterAssets(Array.from(mapByUri.values()), {
+        source: sourceFilter === "all" ? undefined : sourceFilter,
+        query,
+      });
+    }
+
+    // Preserve stable built-in/installed insertion order and keep general Assets Hub 100% free of map-kit items.
     const map = new Map<string, AssetRecord>();
     for (const inst of installedAssets) {
+      if (isMapKitItem(inst)) continue;
       map.set(inst.uri, inst);
     }
     for (const r of remoteAssets) {
+      if (isMapKitItem(r)) continue;
       const existing = map.get(r.uri);
       if (!existing) {
         map.set(r.uri, r);
@@ -476,7 +503,7 @@ export function AssetsHub() {
                 onChange={(e) => setNewKind(e.target.value as AssetKind)}
                 className="rounded-full border border-white/[0.08] bg-[#131314] px-3.5 py-2 text-xs text-[#e3e3e3] outline-none focus:border-[#a8c7fa] sm:col-span-2"
               >
-                {KIND_TABS.filter((tab) => tab.id !== "all" && tab.id !== "icons" && tab.id !== "sfx").map((tab) => (
+                {KIND_TABS.filter((tab) => tab.id !== "all" && tab.id !== "icons" && tab.id !== "sfx" && tab.id !== "map-kit").map((tab) => (
                   <option key={tab.id} value={tab.id}>
                     {t(tab.label[0], tab.label[1])}
                   </option>

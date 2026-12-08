@@ -14,6 +14,11 @@ import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipel
 import { renderIconStickersLayer, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
+import {
+  renderMapKitOverlays,
+  renderMapKitTacticalEffects,
+  renderMapKitTone,
+} from "./map-kit/index.js";
 import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
 
 export interface ActiveRouteState {
@@ -55,6 +60,8 @@ export interface EditorOverlayHints {
 export interface OverlayRenderState {
   project: MappieProject;
   scene: Scene;
+  prevScene?: Scene | null;
+  sceneDurSec?: number;
   localSec: number;
   timeSec?: number;
   widthKm: number;
@@ -323,6 +330,17 @@ export function renderOverlay2D(
   const activeRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }> = [];
   const drawnRouteIds = new Set<string>();
 
+  // 0. Historical Map Kit basemap-only atmosphere tint (night / haze)
+  if (scene.mapKit?.tone) {
+    renderMapKitTone(ctx, {
+      scene,
+      prevScene: state.prevScene,
+      localSec: state.localSec,
+      width,
+      height,
+    });
+  }
+
   // 1. Draw animated marching routes
   for (const { route, progress } of state.activeRoutes) {
     if (progress <= 0.01) continue;
@@ -346,6 +364,24 @@ export function renderOverlay2D(
       true,
       editorHints?.selectedRouteId === route.id,
     );
+  }
+
+  // 1b. Historical Map Kit tactical geo effects (expanding golden ripples & dashed range circles)
+  if (scene.mapKit && (scene.mapKit.ripples?.length || scene.mapKit.ranges?.length)) {
+    renderMapKitTacticalEffects(ctx, {
+      project,
+      scene,
+      prevScene: state.prevScene,
+      localSec: state.localSec,
+      sceneDurSec: state.sceneDurSec ?? Math.max(1, scene.leadSec + scene.voice.durationSec + scene.tailSec),
+      width,
+      height,
+      projectToScreen: (lon, lat) => {
+        const [xKm, yKm] = lonLatToLaeaKm(lon, lat, lon0, lat0);
+        const [sx, sy] = laeaToScreen(xKm, yKm, is25D ? 0.6 : 0.0);
+        return [sx, sy];
+      },
+    });
   }
 
   // Ensure selected route & its editable waypoint handles are visible even outside active event window
@@ -575,7 +611,10 @@ export function renderOverlay2D(
     const padY = Math.round((state.showSafeZone && height > width ? 115 : 36) * scale);
     ctx.save();
     let curY = padY;
-    if (scene.yearLabel) {
+    if (scene.mapKit) {
+      // Reserve vertical space for the Map Kit rolling year counter (rendered below)
+      curY += Math.round((scene.mapKit.brandLabel ? 195 : 160) * scale);
+    } else if (scene.yearLabel) {
       const yearFont = Math.round(52 * scale);
       ctx.font = `700 ${yearFont}px ${SERIF_FONT}`;
       ctx.textBaseline = "top";
@@ -588,7 +627,7 @@ export function renderOverlay2D(
       curY += yearFont + 10 * scale;
     }
 
-    if (scene.dateLabel) {
+    if (!scene.mapKit && scene.dateLabel) {
       const dateFont = Math.round(18 * scale);
       ctx.font = `600 ${dateFont}px ${SANS_FONT}`;
       ctx.textBaseline = "top";
@@ -619,6 +658,24 @@ export function renderOverlay2D(
       curY += 24 * scale;
     }
     ctx.restore();
+  }
+
+  // 3a-kit. Historical Map Kit screen-space overlays (rolling year, documentary notes + 「补注」, counter, off-screen pointers)
+  if (scene.mapKit) {
+    renderMapKitOverlays(ctx, {
+      project,
+      scene,
+      prevScene: state.prevScene,
+      localSec: state.localSec,
+      sceneDurSec: state.sceneDurSec ?? Math.max(1, scene.leadSec + scene.voice.durationSec + scene.tailSec),
+      width,
+      height,
+      projectToScreen: (lon, lat) => {
+        const [xKm, yKm] = lonLatToLaeaKm(lon, lat, lon0, lat0);
+        const [sx, sy] = laeaToScreen(xKm, yKm, is25D ? 0.6 : 0.0);
+        return [sx, sy];
+      },
+    });
   }
 
   // 3b. Linked South China Sea Inset Box (for wide 16:9 views when project.map.inset.enabled)
