@@ -438,7 +438,8 @@ export function AssetPreviewModal({ asset, onClose }: AssetPreviewModalProps) {
               </div>
             )}
 
-            {asset.kind === "media" && asset.id.startsWith("bgm-") && (
+            {asset.kind === "media" &&
+              (asset.id.startsWith("bgm-") || Boolean(asset.entry && /\.(mp3|wav|ogg|m4a)$/i.test(asset.entry))) && (
               <div className="flex flex-col gap-2 rounded-2xl border border-white/[0.06] bg-[#131314] px-4 py-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="flex items-center gap-1.5 font-medium text-[#e3e3e3]">

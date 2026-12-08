@@ -378,6 +378,119 @@ pub fn assets_create_local(
     create_local_asset_in(&pie_home_dir(), manifest, files.unwrap_or_default())
 }
 
+/// Safely extracts a flat ZIP archive (supporting STORE=0 and DEFLATE=8) into `target_dir`.
+/// Rejects path traversal (`..`, absolute paths, nested slashes) and caps total extracted size.
+pub fn extract_zip_to_dir(bytes: &[u8], target_dir: &Path) -> Result<usize, String> {
+    const EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+    const CD_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
+    const LFH_SIG: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
+    const MAX_EXTRACTED_BYTES: usize = 256 * 1024 * 1024;
+
+    if bytes.len() < 22 {
+        return Err("无效的 ZIP 归档（文件过小）".to_string());
+    }
+    let search_start = bytes.len().saturating_sub(65_557);
+    let mut eocd_pos = None;
+    for i in (search_start..=bytes.len() - 22).rev() {
+        if bytes[i..i + 4] == EOCD_SIG {
+            eocd_pos = Some(i);
+            break;
+        }
+    }
+    let eocd = eocd_pos.ok_or_else(|| "无效的 ZIP 归档（未找到 EOCD）".to_string())?;
+    let entry_count = u16::from_le_bytes([bytes[eocd + 10], bytes[eocd + 11]]) as usize;
+    let cd_size = u32::from_le_bytes([
+        bytes[eocd + 12],
+        bytes[eocd + 13],
+        bytes[eocd + 14],
+        bytes[eocd + 15],
+    ]) as usize;
+    let cd_offset = u32::from_le_bytes([
+        bytes[eocd + 16],
+        bytes[eocd + 17],
+        bytes[eocd + 18],
+        bytes[eocd + 19],
+    ]) as usize;
+    if cd_offset.saturating_add(cd_size) > bytes.len() {
+        return Err("无效的 ZIP 归档（中央目录越界）".to_string());
+    }
+
+    let mut pos = cd_offset;
+    let mut total_written = 0usize;
+    let mut extracted_files = 0usize;
+    for _ in 0..entry_count {
+        if pos + 46 > bytes.len() || bytes[pos..pos + 4] != CD_SIG {
+            return Err("无效的 ZIP 中央目录条目".to_string());
+        }
+        let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
+        let comp_size = u32::from_le_bytes([
+            bytes[pos + 20],
+            bytes[pos + 21],
+            bytes[pos + 22],
+            bytes[pos + 23],
+        ]) as usize;
+        let name_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([bytes[pos + 32], bytes[pos + 33]]) as usize;
+        let lfh_offset = u32::from_le_bytes([
+            bytes[pos + 42],
+            bytes[pos + 43],
+            bytes[pos + 44],
+            bytes[pos + 45],
+        ]) as usize;
+
+        if pos + 46 + name_len > bytes.len() {
+            return Err("ZIP 文件名越界".to_string());
+        }
+        let raw_name = std::str::from_utf8(&bytes[pos + 46..pos + 46 + name_len])
+            .map_err(|_| "ZIP 文件名非 UTF-8".to_string())?;
+        pos += 46 + name_len + extra_len + comment_len;
+
+        if raw_name.ends_with('/') {
+            continue;
+        }
+        let clean_name = raw_name.rsplit('/').next().unwrap_or(raw_name);
+        if !is_safe_segment(clean_name) || raw_name.contains("..") {
+            return Err(format!("ZIP 包含非法路径条目: {raw_name}"));
+        }
+        if lfh_offset + 30 > bytes.len() || bytes[lfh_offset..lfh_offset + 4] != LFH_SIG {
+            return Err(format!("ZIP 条目头损坏: {raw_name}"));
+        }
+        let lfh_name_len = u16::from_le_bytes([bytes[lfh_offset + 26], bytes[lfh_offset + 27]]) as usize;
+        let lfh_extra_len = u16::from_le_bytes([bytes[lfh_offset + 28], bytes[lfh_offset + 29]]) as usize;
+        let data_start = lfh_offset + 30 + lfh_name_len + lfh_extra_len;
+        let data_end = data_start.saturating_add(comp_size);
+        if data_end > bytes.len() {
+            return Err(format!("ZIP 数据段越界: {raw_name}"));
+        }
+        let slice = &bytes[data_start..data_end];
+        let payload: Vec<u8> = match method {
+            0 => slice.to_vec(),
+            8 => {
+                use std::io::Read;
+                let dec = flate2::read::DeflateDecoder::new(slice);
+                let mut out = Vec::new();
+                dec.take((MAX_EXTRACTED_BYTES - total_written + 1) as u64)
+                    .read_to_end(&mut out)
+                    .map_err(|e| format!("解压 ZIP 条目 {clean_name} 失败: {e}"))?;
+                out
+            }
+            other => return Err(format!("不支持的 ZIP 压缩方式 {other}: {clean_name}")),
+        };
+        total_written = total_written.saturating_add(payload.len());
+        if total_written > MAX_EXTRACTED_BYTES {
+            return Err("ZIP 解压总大小超过 256 MB 安全上限".to_string());
+        }
+        fs::write(target_dir.join(clean_name), &payload)
+            .map_err(|e| format!("写入解压文件 {clean_name} 失败: {e}"))?;
+        extracted_files += 1;
+    }
+    if extracted_files == 0 {
+        return Err("ZIP 归档中没有可解压的有效文件".to_string());
+    }
+    Ok(extracted_files)
+}
+
 #[tauri::command]
 pub async fn assets_install_remote(
     source: String,
@@ -438,13 +551,19 @@ pub async fn assets_install_remote(
                     ));
                 }
             }
-            let entry_name = manifest
-                .get("entry")
-                .and_then(|v| v.as_str())
-                .filter(|s| is_safe_segment(s))
-                .unwrap_or("payload.bin");
-            fs::write(target_dir.join(entry_name), &bytes)
-                .map_err(|e| format!("写入下载文件失败: {e}"))?;
+            let is_zip = url.to_ascii_lowercase().ends_with(".zip")
+                || bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04]);
+            if is_zip {
+                extract_zip_to_dir(&bytes, &target_dir)?;
+            } else {
+                let entry_name = manifest
+                    .get("entry")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| is_safe_segment(s))
+                    .unwrap_or("payload.bin");
+                fs::write(target_dir.join(entry_name), &bytes)
+                    .map_err(|e| format!("写入下载文件失败: {e}"))?;
+            }
             if let Some(obj) = manifest.as_object_mut() {
                 obj.insert("sha256".to_string(), json!(actual_hash));
             }

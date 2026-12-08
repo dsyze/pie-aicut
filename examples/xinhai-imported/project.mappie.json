@@ -1371,7 +1371,7 @@
       "leadSec": 1,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S01.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S01.mp3",
         "durationSec": 17.162,
         "narration": "一九一一年十月十日晚上，武昌城里，新军工程第八营的士兵起事，冲向楚望台的军械库。第二天，起义军占了武昌全城。四个月后，清朝皇帝宣布退位。",
         "captions": [
@@ -1501,7 +1501,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S02.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S02.mp3",
         "durationSec": 21.917,
         "narration": "这就是辛亥革命。一九一一年是农历辛亥年。从武昌起义到清帝退位，前后四个月，十几个省先后宣布独立，南京成立了临时政府。当时的中国，内地十八个省，加上东北三省和新疆，一共二十二个行省。",
         "captions": [
@@ -1621,7 +1621,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S03.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S03.mp3",
         "durationSec": 18.207,
         "narration": "故事要从六年前说起。一九〇五年八月，孙中山、黄兴等人在日本东京成立中国同盟会，孙中山任总理。此后几年，同盟会和各地的革命团体，在南方各省接连发动起义。",
         "captions": [
@@ -1762,7 +1762,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S04.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S04.mp3",
         "durationSec": 20.506,
         "narration": "一九〇六年冬天，湖南、江西交界的萍浏醴起义；一九〇七年底，广西镇南关起义；此外还有广东、云南等地的多次起事。这些起义规模都不大，几天到几十天之内，都被清军镇压下去。",
         "captions": [
@@ -1882,7 +1882,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S05.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S05.mp3",
         "durationSec": 19.122,
         "narration": "一九一一年四月二十七日，黄兴带领一百多人，在广州攻打两广总督衙署，起义当天失败。事后收殓的遇难者，七十二人合葬在城外的黄花岗，后来查明姓名的有八十多人。",
         "captions": [
@@ -1987,7 +1987,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S06.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S06.mp3",
         "durationSec": 24.477,
         "narration": "十来天后，一九一一年五月八日，清廷成立了新内阁，十三名国务大臣里，皇族就有七人，当时人称「皇族内阁」。第二天，清廷宣布铁路干线收归国有，原来由各省商民集股修建的川汉、粤汉铁路，都在其中。",
         "captions": [
@@ -2131,7 +2131,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S07.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S07.mp3",
         "durationSec": 24.059,
         "narration": "四川的股款最多，反对也最激烈。各地成立保路同志会，罢市罢课。九月七日，四川总督赵尔丰在成都扣押保路同志会的领头人，请愿的人群聚到总督衙门前，清兵开枪，打死三十多人。四川各地的同志军随即起事。",
         "captions": [
@@ -2251,7 +2251,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S08.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S08.mp3",
         "durationSec": 21.577,
         "narration": "清廷调湖北新军的一部分，跟着端方入川。武汉的新军里，有文学社、共进会两个革命团体，他们原来定在十月初起事，因为准备不足，一再推迟。同盟会中部总会这时也在上海筹划长江一带的起事。",
         "captions": [
@@ -2376,7 +2376,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S09.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S09.mp3",
         "durationSec": 22.335,
         "narration": "十月九日，共进会的孙武在汉口俄租界宝善里配制炸弹，不慎爆炸，起义的名册、印信和文告被俄国巡捕搜去。湖广总督瑞澂下令全城搜捕，第二天清早，彭楚藩、刘复基、杨洪胜三人被杀。",
         "captions": [
@@ -2496,7 +2496,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S10.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S10.mp3",
         "durationSec": 18.756,
         "narration": "名册上的人，人人自危。十月十日晚上，工程第八营的士兵先动手，带头的有熊秉坤等人，占了城南楚望台的军械库，城内外的新军各营陆续响应，连夜攻打总督衙门。",
         "captions": [
@@ -2625,7 +2625,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S11.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S11.mp3",
         "durationSec": 13.793,
         "narration": "湖广总督瑞澂从衙署后墙出走，逃上长江里的兵舰；第八镇统制张彪也退出武昌。到十一日上午，武昌全城都在起义军手里。",
         "captions": [
@@ -2749,7 +2749,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S12.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S12.mp3",
         "durationSec": 16.849,
         "narration": "起义的发动者大多是下级军官和士兵，资历都浅。十一日，他们推举新军第二十一混成协协统黎元洪任都督，成立湖北军政府，用「中华民国」的名义通电各省。",
         "captions": [
@@ -2897,7 +2897,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S13.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S13.mp3",
         "durationSec": 21.264,
         "narration": "十一日夜里，汉阳的新军起事，占了汉阳和汉阳兵工厂；十二日，汉口也到了起义军手里。汉阳兵工厂是当时国内最大的兵工厂之一，起义军从此有了枪炮的来源。武汉三镇，三天之内都换了主人。",
         "captions": [
@@ -3012,7 +3012,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S14.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S14.mp3",
         "durationSec": 18.521,
         "narration": "清廷派陆军大臣荫昌带北洋军南下。十月十四日，又起用两年多前被罢免、回河南老家养病的袁世凯，任湖广总督。袁世凯借口足疾未愈，迟迟不动身，同时开出了条件。",
         "captions": [
@@ -3143,7 +3143,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S15.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S15.mp3",
         "durationSec": 22.936,
         "narration": "十月下旬，冯国璋带北洋军进攻汉口，起义军在汉口北面的刘家庙、大智门一线节节抵抗。十月二十七日，清廷授袁世凯钦差大臣，节制前线各军。十一月初，汉口失守，北洋军攻城时放火，汉口市区烧了几天。",
         "captions": [
@@ -3278,7 +3278,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S16.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S16.mp3",
         "durationSec": 21.264,
         "narration": "汉口打得最紧的时候，黄兴从香港、上海赶到武昌，接手前线指挥。黄兴在同盟会里主持军事，半年前的黄花岗起义，就是他带的队。十一月三日，黎元洪任命他为战时总司令，驻在汉阳。",
         "captions": [
@@ -3419,7 +3419,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S17.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S17.mp3",
         "durationSec": 20.193,
         "narration": "十一月中旬，黄兴组织反攻汉口，没有成功。冯国璋转攻汉阳，从西北面渡河，汉阳城外的山头阵地一处处失守。十一月二十七日，汉阳失守，黄兴退回武昌，随后去了上海。",
         "captions": [
@@ -3567,7 +3567,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S18.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S18.mp3",
         "durationSec": 25.391,
         "narration": "北洋军隔着长江，炮击武昌。袁世凯没有下令渡江，经英国驻汉口领事调停，十二月初，双方在武汉停战。阳夏一战前后四十来天，各方记载的伤亡出入很大，只是起义军一方，就有四千多人到一万多人的不同说法。",
         "captions": [
@@ -3697,7 +3697,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S19.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S19.mp3",
         "durationSec": 22.883,
         "narration": "就在汉口开战的同时，各省接连响应。十月二十二日，湖南、陕西同一天起事：长沙的新军推焦达峰为都督，西安的新军推张凤翙为都督。焦达峰是共进会员，不到十天，就在长沙的一场兵变中被杀。",
         "captions": [
@@ -3831,7 +3831,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S20.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S20.mp3",
         "durationSec": 18.651,
         "narration": "十月下旬，江西九江、南昌先后独立；山西太原的新军起事，阎锡山任都督；云南昆明的新军起事，推蔡锷为都督。这一天是农历九月初九，所以称为重九起义。",
         "captions": [
@@ -3974,7 +3974,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S21.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S21.mp3",
         "durationSec": 17.816,
         "narration": "十一月初，独立的消息连成一片。上海的同盟会员陈其美攻下江南制造局，成立沪军都督府；贵州、浙江相继独立；江苏巡抚程德全在苏州宣布独立，自任都督。",
         "captions": [
@@ -4123,7 +4123,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S22.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S22.mp3",
         "durationSec": 20.14,
         "narration": "接着是广西、安徽、广东、福建，有的是起义军起事，有的是巡抚、总督自己宣布独立。十一月九日，广东宣布独立，同盟会的胡汉民任都督；同一天，福州的新军也起事了。",
         "captions": [
@@ -4290,7 +4290,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S23.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S23.mp3",
         "durationSec": 19.226,
         "narration": "十一月十三日，山东巡抚孙宝琦宣布独立，十几天后又取消了。四川先是重庆成立蜀军政府，十一月二十七日，成都也宣布独立。这时离武昌起义，只有一个半月。",
         "captions": [
@@ -4428,7 +4428,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S24.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S24.mp3",
         "durationSec": 18.155,
         "narration": "北方各省没有跟着独立，但也不平静。十月二十九日，驻在直隶滦州的新军将领联名通电，要求清廷立宪法、开国会；吴禄贞准备在石家庄起事，十一月七日凌晨被刺杀。",
         "captions": [
@@ -4538,7 +4538,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S25.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S25.mp3",
         "durationSec": 23.223,
         "narration": "长江下游，南京还在两江总督张人骏和江南提督张勋手里。苏、浙、沪等地的军队组成江浙联军，十一月下旬围攻南京，先攻下城外紫金山上的天堡城。十二月二日，联军进城，张勋带残部向北退往徐州。",
         "captions": [
@@ -4686,7 +4686,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S26.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S26.mp3",
         "durationSec": 22.7,
         "narration": "到这时，内地十八个省里，已经有十四个宣布独立，另有山东宣布后又取消。北方只剩直隶、河南、甘肃等省和东北还在清廷手里。宣布独立的各省，都督有的是同盟会员，有的是新军军官，也有原来的清朝巡抚。",
         "captions": [
@@ -4811,7 +4811,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S27.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S27.mp3",
         "durationSec": 17.816,
         "narration": "北京这边，十一月一日，清廷任命袁世凯为内阁总理大臣。他十三日到北京，十六日组成新内阁；十二月六日，摄政王载沣辞去摄政。军政大权，都到了袁世凯手里。",
         "captions": [
@@ -4926,7 +4926,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S28.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S28.mp3",
         "durationSec": 19.461,
         "narration": "武汉停战以后，南北两方派代表谈判。十二月十八日，北方代表唐绍仪、南方代表伍廷芳，在上海英租界的市政厅开始议和。谈判的焦点，是清帝退位、实行共和。",
         "captions": [
@@ -5051,7 +5051,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S29.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S29.mp3",
         "durationSec": 14.158,
         "narration": "武昌起义的时候，孙中山正在美国的丹佛。他从报纸上得知消息，先去了伦敦、巴黎，争取各国的态度，十二月二十五日回到上海。",
         "captions": [
@@ -5177,7 +5177,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S30.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S30.mp3",
         "durationSec": 18.103,
         "narration": "十二月二十九日，十七个省的代表在南京开会，选举临时大总统，每省一票。孙中山得十六票，当选；另一票投给了黄兴。代表们此前已经议定，临时政府设在南京。",
         "captions": [
@@ -5292,7 +5292,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S31.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S31.mp3",
         "durationSec": 20.14,
         "narration": "一九一二年一月一日，孙中山在南京就任临时大总统，中华民国临时政府成立。临时政府宣布改用公历，这一年称为民国元年。一月二十八日，由各省代表组成的临时参议院在南京成立。",
         "captions": [
@@ -5397,7 +5397,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S32.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S32.mp3",
         "durationSec": 21.081,
         "narration": "南北之间的局面，一时僵持。孙中山公开表示，只要清帝退位、袁世凯宣布赞成共和，他就辞职，推举袁世凯。一月二十六日，段祺瑞等四十多名北洋将领联名致电清廷，请求立即实行共和。",
         "captions": [
@@ -5527,7 +5527,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S33.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S33.mp3",
         "durationSec": 21.029,
         "narration": "边疆这时也有变动。一九一一年十二月初，库伦的王公和上层喇嘛在俄国支持下宣布「独立」，把清朝的库伦办事大臣三多送出境外，月底拥立哲布尊丹巴为「皇帝」。清廷和此后的民国政府都不承认。",
         "captions": [
@@ -5627,7 +5627,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S34.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S34.mp3",
         "durationSec": 22.335,
         "narration": "西藏方面，拉萨的驻藏川军在内地变局传来后发生哗变，随后与藏军冲突，一九一二年八月议和，驻藏川军交出枪械，经印度撤回内地。新疆的伊犁，一九一二年一月七日新军起事，成立了新伊大都督府。",
         "captions": [
@@ -5752,7 +5752,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S35.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S35.mp3",
         "durationSec": 21.969,
         "narration": "南北之间谈的，还有退位以后怎样对待皇室。条件是：皇帝尊号不废，暂居宫中，民国每年拨给四百万两，改铸新币以后改为四百万元。二月初，退位诏书和优待条件，由南北双方反复商定。",
         "captions": [
@@ -5867,7 +5867,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S36.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S36.mp3",
         "durationSec": 19.54,
         "narration": "一九一二年二月十二日，隆裕太后以六岁的宣统皇帝溥仪的名义，颁布退位诏书。诏书里写明，把统治权交给全国，定为共和立宪国体，由袁世凯全权组织临时共和政府。",
         "captions": [
@@ -6065,7 +6065,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S37.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S37.mp3",
         "durationSec": 20.428,
         "narration": "第二天，孙中山向南京的临时参议院辞职，推荐袁世凯，同时提出：临时政府设在南京，新总统到南京就职，遵守参议院制定的约法。二月十五日，参议院选举袁世凯为临时大总统。",
         "captions": [
@@ -6185,7 +6185,7 @@
       "leadSec": 0.3,
       "tailSec": 0.7,
       "voice": {
-        "file": "voiceover/S38.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S38.mp3",
         "durationSec": 20.323,
         "narration": "南京派蔡元培等人到北京，迎接袁世凯南下。二月二十九日晚上，北京的北洋军第三镇发生兵变，城里多处被抢被烧，天津、保定也接连发生兵变。袁世凯以北方局势不稳为由，留在北京。",
         "captions": [
@@ -6310,7 +6310,7 @@
       "leadSec": 0.3,
       "tailSec": 2,
       "voice": {
-        "file": "voiceover/S39.mp3",
+        "file": "asset://official/media-xinhai-audio-pack/S39.mp3",
         "durationSec": 14.393,
         "narration": "三月八日，参议院通过了《中华民国临时约法》。三月十日，袁世凯在北京就任临时大总统。从武昌那个晚上算起，五个月。",
         "captions": [
@@ -6531,7 +6531,14 @@
     }
   ],
   "audio": {
-    "targetLufs": -14,
+    "bgm": {
+      "file": "asset://official/media-xinhai-audio-pack/bgm-crusade.mp3",
+      "loop": true,
+      "duckGain": 0.16,
+      "openGain": 0.42,
+      "fadeSec": 1.0
+    },
+    "targetLufs": -14.0,
     "truePeakDb": -1.5
   }
 }

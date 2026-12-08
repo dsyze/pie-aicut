@@ -782,6 +782,55 @@ export default function App() {
           recordRecent: true,
           sourceSample: "xinhai",
         });
+
+        // Auto-fetch required official Xinhai packs (Cycles 8K basemap + 39-scene audio pack)
+        // in the background if not yet cached locally, then hot-refresh audio/terrain.
+        void (async () => {
+          try {
+            const installed = await listInstalledAssets();
+            const requiredIds = ["geopack-china-cycles-8k", "media-xinhai-audio-pack"];
+            const missing = requiredIds
+              .map((id) => installed.find((a) => a.id === id))
+              .filter((a): a is NonNullable<typeof a> => Boolean(a && !a.installed && a.downloadUrl));
+            if (missing.length === 0) return;
+            showToast(
+              missing.length === 2
+                ? "正在按需下载《辛亥革命》Cycles 8K 底图与 39 场配音包…"
+                : `正在按需下载「${missing[0]!.name}」…`,
+            );
+            let installedAny = false;
+            let installedBasemap = false;
+            for (const item of missing) {
+              await installAssetFromSource({
+                source: "official",
+                manifest: item as unknown as Record<string, unknown>,
+                downloadUrl: item.downloadUrl,
+                sha256: item.sha256,
+              });
+              installedAny = true;
+              if (item.id === "geopack-china-cycles-8k") installedBasemap = true;
+            }
+            if (installedAny && historyRef.current.present.meta.id === parsed.meta.id) {
+              const resolver = buildProjectMediaResolver(
+                syncPathsRef.current?.projectPath,
+                "/examples/xinhai-imported",
+              );
+              audioPreviewRef.current?.prepareProject(historyRef.current.present, resolver);
+              if (installedBasemap) {
+                await applyProjectToEngine(
+                  historyRef.current.present,
+                  geo,
+                  syncPathsRef.current ?? undefined,
+                  "/examples/xinhai-imported",
+                  { recordRecent: false },
+                );
+              }
+              showToast("《辛亥革命》配音与高清底图已就绪，点击播放即可收听");
+            }
+          } catch {
+            // Offline graceful fallback; user can install manually in Assets Hub
+          }
+        })();
       }
     },
     [applyProjectToEngine],

@@ -1227,4 +1227,29 @@ export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     installed: false,
     builtin: false,
   },
+  {
+    schemaVersion: 1,
+    id: "media-xinhai-audio-pack",
+    kind: "media",
+    name: "《辛亥革命》39 场完整旁白 + 纪录片配乐包",
+    version: "1.0.0",
+    description:
+      "《辛亥革命全景》39 场中文旁白（S01–S39.mp3）与 Kevin MacLeod 经典纪录片配乐《Crusade - Heavy Industry》（CC-BY 4.0）完整音频包，下载后自动解压到资产目录。",
+    author: "Pie AICut Official & Kevin MacLeod",
+    license: "CC-BY-4.0",
+    attribution:
+      "Narration: Pie AICut Sample · BGM: Crusade - Heavy Industry by Kevin MacLeod (incompetech.com) — CC BY 4.0",
+    entry: "S01.mp3",
+    durationSec: 794,
+    sizeBytes: 23596714,
+    tags: ["xinhai", "voiceover", "narration", "bgm", "history", "documentary", "sample"],
+    trustLevel: "data",
+    sha256: "dfce8cca6bb38b68205ef942e21b2c8b6c87aea12e7728a48063619c982cad9e",
+    downloadUrl:
+      "https://github.com/dsyze/pie-aicut-assets/releases/download/media-xinhai-audio-pack-v1.0.0/xinhai-audio-pack.zip",
+    source: "official",
+    uri: "asset://official/media-xinhai-audio-pack",
+    installed: false,
+    builtin: false,
+  },
 ];

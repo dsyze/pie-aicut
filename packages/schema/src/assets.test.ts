@@ -61,13 +61,13 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
     expect(createAiScienceDemoProject().map.enabled).toBe(false);
   });
 
-  it("validates downloadable official catalog (geopack, SIL OFL fonts, CC-BY BGM)", () => {
-    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(13);
+  it("validates downloadable official catalog (geopack, SIL OFL fonts, CC-BY BGM & sample packs)", () => {
+    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(14);
     const fonts = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "font");
-    const bgm = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "media");
+    const media = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "media");
     const geopacks = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "geopack");
     expect(fonts).toHaveLength(6);
-    expect(bgm).toHaveLength(6);
+    expect(media).toHaveLength(7);
     expect(geopacks).toHaveLength(1);
     for (const item of DOWNLOADABLE_OFFICIAL_ASSETS) {
       expect(() => AssetManifestSchema.parse(item)).not.toThrow();

@@ -290,7 +290,7 @@ export function convertXinhaiProject(sourceDir: string): ImportResult {
       leadSec,
       tailSec,
       voice: {
-        file: `voiceover/${sid}.mp3`,
+        file: `asset://official/media-xinhai-audio-pack/${sid}.mp3`,
         durationSec: vo.duration,
         narration: vo.narration,
         captions: vo.captions,
@@ -378,7 +378,17 @@ export function convertXinhaiProject(sourceDir: string): ImportResult {
     routes,
     media,
     scenes,
-    audio: { targetLufs: -14.0, truePeakDb: -1.5 },
+    audio: {
+      bgm: {
+        file: "asset://official/media-xinhai-audio-pack/bgm-crusade.mp3",
+        loop: true,
+        duckGain: 0.16,
+        openGain: 0.42,
+        fadeSec: 1.0,
+      },
+      targetLufs: -14.0,
+      truePeakDb: -1.5,
+    },
   });
 
   return { project, territoriesGeoJson };

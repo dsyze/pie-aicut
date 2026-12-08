@@ -2,6 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
 import {
   createReadStream,
   existsSync,
@@ -1373,11 +1374,57 @@ function agentBridgePreviewPlugin(): Plugin {
               error: `SHA-256 mismatch: expected ${expected}, got ${actualHash}`,
             });
           }
-          const entryName =
-            typeof manifest.entry === "string" && SAFE_ASSET_SEG.test(manifest.entry) && !manifest.entry.includes("..")
-              ? manifest.entry
-              : "payload.bin";
-          writeFileSync(join(targetDir, entryName), buf);
+          const isZip =
+            /\.zip(\?|$)/i.test(url) ||
+            (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04);
+          if (isZip) {
+            let eocd = -1;
+            const searchStart = Math.max(0, buf.length - 65557);
+            for (let i = buf.length - 22; i >= searchStart; i--) {
+              if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) {
+                eocd = i;
+                break;
+              }
+            }
+            if (eocd < 0) {
+              return sendJson(res, 400, { ok: false, error: "Invalid ZIP archive (missing EOCD)" });
+            }
+            const entryCount = buf.readUInt16LE(eocd + 10);
+            let pos = buf.readUInt32LE(eocd + 16);
+            for (let idx = 0; idx < entryCount; idx++) {
+              if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+                return sendJson(res, 400, { ok: false, error: "Corrupt ZIP central directory" });
+              }
+              const method = buf.readUInt16LE(pos + 10);
+              const compSize = buf.readUInt32LE(pos + 20);
+              const nameLen = buf.readUInt16LE(pos + 28);
+              const extraLen = buf.readUInt16LE(pos + 30);
+              const commentLen = buf.readUInt16LE(pos + 32);
+              const lfhOffset = buf.readUInt32LE(pos + 42);
+              const rawName = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+              pos += 46 + nameLen + extraLen + commentLen;
+              if (rawName.endsWith("/")) continue;
+              const cleanName = rawName.split("/").pop() || rawName;
+              if (!SAFE_ASSET_SEG.test(cleanName) || rawName.includes("..")) {
+                return sendJson(res, 400, { ok: false, error: `Unsafe ZIP entry: ${rawName}` });
+              }
+              const lfhNameLen = buf.readUInt16LE(lfhOffset + 26);
+              const lfhExtraLen = buf.readUInt16LE(lfhOffset + 28);
+              const dataStart = lfhOffset + 30 + lfhNameLen + lfhExtraLen;
+              const slice = buf.subarray(dataStart, dataStart + compSize);
+              const payload = method === 0 ? slice : method === 8 ? inflateRawSync(slice) : null;
+              if (!payload) {
+                return sendJson(res, 400, { ok: false, error: `Unsupported ZIP method ${method}` });
+              }
+              writeFileSync(join(targetDir, cleanName), payload);
+            }
+          } else {
+            const entryName =
+              typeof manifest.entry === "string" && SAFE_ASSET_SEG.test(manifest.entry) && !manifest.entry.includes("..")
+                ? manifest.entry
+                : "payload.bin";
+            writeFileSync(join(targetDir, entryName), buf);
+          }
           manifest.sha256 = actualHash;
         }
         writeFileSync(join(targetDir, "asset.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
