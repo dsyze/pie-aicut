@@ -162,7 +162,7 @@ export async function getHubRuntimeInfo(): Promise<HubRuntimeInfoDto> {
         apiBaseOverride?: string | null;
       }>("get_hub_runtime_info");
       return {
-        version: info.version || "1.0.1",
+        version: info.version || "1.0.2",
         os: normalizeHubOs(info.os),
         arch: normalizeHubArch(info.arch),
         offlineEnv: Boolean(info.offlineEnv),
@@ -175,7 +175,7 @@ export async function getHubRuntimeInfo(): Promise<HubRuntimeInfoDto> {
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const isArm = /arm64|aarch64/i.test(ua);
   return {
-    version: "1.0.1",
+    version: "1.0.2",
     os: detectHostPlatform(),
     arch: isArm ? "aarch64" : "x86_64",
     offlineEnv: false,
