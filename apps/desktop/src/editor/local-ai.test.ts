@@ -80,15 +80,64 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
   });
 
   it("recommends hardware-appropriate presets and dispatches pubsub updates", () => {
+    const GiB = 1024 ** 3;
     expect(recommendLocalAiPresetId("vlm", { os: "macos", arch: "aarch64" })).toBe(
       "qwen2.5-vl-7b-q4",
     );
+    expect(
+      recommendLocalAiPresetId("vlm", {
+        os: "macos",
+        arch: "aarch64",
+        unifiedMemory: true,
+        totalRamBytes: 36 * GiB,
+      }),
+    ).toBe("qwen2.5-vl-7b-q8");
+    expect(
+      recommendLocalAiPresetId("vlm", {
+        os: "macos",
+        arch: "aarch64",
+        unifiedMemory: true,
+        totalRamBytes: 8 * GiB,
+      }),
+    ).toBe("qwen2.5-vl-3b-q4");
     expect(recommendLocalAiPresetId("vlm", { os: "macos", arch: "x86_64" })).toBe(
       "qwen2.5-vl-3b-q4",
     );
+    expect(
+      recommendLocalAiPresetId("vlm", {
+        os: "windows",
+        arch: "x86_64",
+        gpuVramBytes: 12 * GiB,
+        totalRamBytes: 64 * GiB,
+      }),
+    ).toBe("qwen2.5-vl-7b-q8");
+    expect(
+      recommendLocalAiPresetId("vlm", {
+        os: "windows",
+        arch: "x86_64",
+        gpuVramBytes: 8 * GiB,
+        totalRamBytes: 32 * GiB,
+      }),
+    ).toBe("qwen2.5-vl-7b-q4");
+    expect(
+      recommendLocalAiPresetId("vlm", {
+        os: "windows",
+        arch: "x86_64",
+        gpuVramBytes: 4 * GiB,
+        totalRamBytes: 16 * GiB,
+      }),
+    ).toBe("qwen2.5-vl-3b-q4");
     expect(recommendLocalAiPresetId("whisper", { os: "macos", arch: "aarch64" })).toBe(
       "whisper-large-v3-turbo-q5",
     );
+    expect(
+      recommendLocalAiPresetId("whisper", {
+        os: "windows",
+        arch: "x86_64",
+        totalRamBytes: 8 * GiB,
+        gpuVramBytes: 0,
+      }),
+    ).toBe("whisper-small-q5");
 
     const listener = vi.fn();
     const unsub = subscribeLocalAiChanged(listener);

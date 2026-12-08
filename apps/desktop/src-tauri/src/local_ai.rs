@@ -120,8 +120,20 @@ pub struct LocalModelPresetDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HostHardwareInfo {
+    pub os: String,
+    pub arch: String,
+    pub total_ram_bytes: u64,
+    pub gpu_name: Option<String>,
+    pub gpu_vram_bytes: u64,
+    pub unified_memory: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalAiStatusDto {
     pub config: LocalAiConfig,
+    pub hardware: HostHardwareInfo,
     pub llama_server_available: bool,
     pub llama_server_path: Option<String>,
     pub vlm_running: bool,
@@ -240,7 +252,7 @@ const VLM_PRESETS: &[PresetSpec] = &[
         id: "qwen2.5-vl-7b-q4",
         category: "vlm",
         name: "Qwen2.5-VL-7B (Q4_K_M + mmproj)",
-        description: "24G 统一内存 Mac 甜点位：中文口播神态/看稿/NG、录屏 OCR 与分镜打标最稳均衡",
+        description: "主流 8GB+ 显存 / 16–24GB 统一内存甜点位：中文口播神态/看稿/NG、录屏 OCR 与分镜打标最稳均衡",
         repo: "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
         license: "Apache-2.0",
         quantization: "Q4_K_M",
@@ -288,7 +300,7 @@ const WHISPER_PRESETS: &[PresetSpec] = &[
         id: "whisper-large-v3-turbo-q5",
         category: "whisper",
         name: "Whisper Large-v3 Turbo (Q5_0)",
-        description: "中英文口播准确率与速度最佳平衡，Apple Silicon Metal 加速跑长口播仅需数十秒",
+        description: "中英文口播准确率与速度最佳平衡，GPU / Metal 加速跑长口播仅需数十秒",
         repo: "ggerganov/whisper.cpp",
         license: "MIT",
         quantization: "Q5_0",
@@ -1525,6 +1537,200 @@ pub fn media_analyze_talking_head_impl_in(
     })
 }
 
+#[cfg(target_os = "windows")]
+fn probe_total_ram_bytes() -> u64 {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+    extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+    let mut ms = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut ms) };
+    if ok != 0 {
+        ms.ull_total_phys
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn probe_total_ram_bytes() -> u64 {
+    Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "linux")]
+fn probe_total_ram_bytes() -> u64 {
+    let Ok(text) = fs::read_to_string("/proc/meminfo") else {
+        return 0;
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            let kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            return kb.saturating_mul(1024);
+        }
+    }
+    0
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn probe_total_ram_bytes() -> u64 {
+    0
+}
+
+fn probe_nvidia_smi() -> Option<(String, u64)> {
+    let mut cmd = Command::new("nvidia-smi");
+    cmd.args([
+        "--query-gpu=name,memory.total",
+        "--format=csv,noheader,nounits",
+    ]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut best: Option<(String, u64)> = None;
+    for line in text.lines() {
+        let mut parts = line.splitn(2, ',');
+        let name = parts.next()?.trim().to_string();
+        let mib = parts.next()?.trim().parse::<u64>().ok()?;
+        let bytes = mib.saturating_mul(1024 * 1024);
+        if best.as_ref().map(|(_, b)| bytes > *b).unwrap_or(true) {
+            best = Some((name, bytes));
+        }
+    }
+    best
+}
+
+#[cfg(target_os = "windows")]
+fn probe_windows_registry_gpu() -> Option<(String, u64)> {
+    let script = r#"
+$bestName = ''; $bestMem = 0;
+Get-ItemProperty -Path 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' -ErrorAction SilentlyContinue | ForEach-Object {
+  $m = $_.'HardwareInformation.qwMemorySize'
+  if ($m -is [uint64] -or $m -is [int64] -or $m -is [int]) {
+    $mv = [uint64]$m
+    if ($mv -gt $bestMem -and $_.DriverDesc) {
+      $bestMem = $mv
+      $bestName = [string]$_.DriverDesc
+    }
+  }
+}
+if ($bestMem -gt 0) { Write-Output "$bestName|$bestMem" }
+"#;
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (name, bytes_str) = line.split_once('|')?;
+    let bytes = bytes_str.trim().parse::<u64>().ok()?;
+    if bytes > 0 && !name.trim().is_empty() {
+        Some((name.trim().to_string(), bytes))
+    } else {
+        None
+    }
+}
+
+pub fn detect_host_hardware() -> HostHardwareInfo {
+    static CACHE: OnceLock<HostHardwareInfo> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let os = std::env::consts::OS.to_string();
+            let arch = std::env::consts::ARCH.to_string();
+            let total_ram_bytes = probe_total_ram_bytes();
+
+            #[cfg(target_os = "macos")]
+            {
+                let unified_memory = arch == "aarch64";
+                let gpu_name = Command::new("sysctl")
+                    .args(["-n", "machdep.cpu.brand_string"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let gpu_vram_bytes = if unified_memory { total_ram_bytes } else { 0 };
+                HostHardwareInfo {
+                    os,
+                    arch,
+                    total_ram_bytes,
+                    gpu_name,
+                    gpu_vram_bytes,
+                    unified_memory,
+                }
+            }
+
+            #[cfg(target_os = "windows")]
+            {
+                let gpu = probe_nvidia_smi().or_else(probe_windows_registry_gpu);
+                let (gpu_name, gpu_vram_bytes) = match gpu {
+                    Some((n, b)) => (Some(n), b),
+                    None => (None, 0),
+                };
+                HostHardwareInfo {
+                    os,
+                    arch,
+                    total_ram_bytes,
+                    gpu_name,
+                    gpu_vram_bytes,
+                    unified_memory: false,
+                }
+            }
+
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                let (gpu_name, gpu_vram_bytes) = match probe_nvidia_smi() {
+                    Some((n, b)) => (Some(n), b),
+                    None => (None, 0),
+                };
+                HostHardwareInfo {
+                    os,
+                    arch,
+                    total_ram_bytes,
+                    gpu_name,
+                    gpu_vram_bytes,
+                    unified_memory: false,
+                }
+            }
+        })
+        .clone()
+}
+
 pub fn build_status_in(base: &Path) -> LocalAiStatusDto {
     let config = load_config_in(base);
     let llama_bin = resolve_llama_server_path_in(base);
@@ -1555,9 +1761,11 @@ pub fn build_status_in(base: &Path) -> LocalAiStatusDto {
 
     let root_dir = local_ai_root_in(base);
     let disk_usage_bytes = dir_size_bytes(&root_dir);
+    let hardware = detect_host_hardware();
 
     LocalAiStatusDto {
         config,
+        hardware,
         llama_server_available: llama_bin.is_some(),
         llama_server_path: llama_bin.map(|p| p.to_string_lossy().to_string()),
         vlm_running,

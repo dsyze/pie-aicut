@@ -26,6 +26,7 @@ import {
   useDownloadByKey,
 } from "../editor/download-manager";
 import {
+  formatHostHardwareBadge,
   formatKeepHintLabel,
   formatShotTypeLabel,
   localAiModelDownloadKey,
@@ -286,14 +287,17 @@ export function LocalAiPluginPanel({
     }
   };
 
-  const recommendedVlmId = recommendLocalAiPresetId("vlm", {
-    os: hubRuntime?.os ?? detectHostPlatform(),
-    arch: hubRuntime?.arch ?? "aarch64",
-  });
-  const recommendedWhisperId = recommendLocalAiPresetId("whisper", {
-    os: hubRuntime?.os ?? detectHostPlatform(),
-    arch: hubRuntime?.arch ?? "aarch64",
-  });
+  const hardwareEnv = {
+    os: status?.hardware?.os ?? hubRuntime?.os ?? detectHostPlatform(),
+    arch: status?.hardware?.arch ?? hubRuntime?.arch ?? "aarch64",
+    totalRamBytes: status?.hardware?.totalRamBytes,
+    gpuVramBytes: status?.hardware?.gpuVramBytes,
+    unifiedMemory: status?.hardware?.unifiedMemory,
+    gpuName: status?.hardware?.gpuName,
+  };
+  const recommendedVlmId = recommendLocalAiPresetId("vlm", hardwareEnv);
+  const recommendedWhisperId = recommendLocalAiPresetId("whisper", hardwareEnv);
+  const hardwareBadge = formatHostHardwareBadge(status?.hardware);
 
   const handleRunScan = async () => {
     const cleanPath = scanPath.trim();
@@ -373,7 +377,9 @@ export function LocalAiPluginPanel({
                   )}
                 </h3>
                 <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#9aa0a6]">
-                  {t("免 Ollama · 懒加载 Metal GPU", "No Ollama · Lazy Metal GPU")}
+                  {isMac
+                    ? t("免 Ollama · 懒加载 Metal GPU", "No Ollama · Lazy Metal GPU")
+                    : t("免 Ollama · 懒加载 GPU", "No Ollama · Lazy GPU")}
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-[#9aa0a6]">
@@ -451,6 +457,12 @@ export function LocalAiPluginPanel({
                         )
                       : t("休眠省内存（扫片时按需秒启）", "Idle (0 MB RAM)")}
                   </span>
+
+                  {hardwareBadge && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-[#9aa0a6]">
+                      {hardwareBadge}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -884,7 +896,9 @@ export function LocalAiPluginPanel({
                   )}
                 </h3>
                 <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-[#9aa0a6]">
-                  {t("Metal / CPU 原生词级时间戳", "Native Word Timestamps")}
+                  {isMac
+                    ? t("Metal / CPU 原生词级时间戳", "Native Metal / CPU Word Timestamps")
+                    : t("GPU / CPU 原生词级时间戳", "Native GPU / CPU Word Timestamps")}
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-[#9aa0a6]">

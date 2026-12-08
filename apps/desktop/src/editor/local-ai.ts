@@ -133,19 +133,71 @@ export function summarizeVisualWindows(
   };
 }
 
+export interface HardwareRecommendInput {
+  os?: string;
+  arch?: string;
+  totalRamBytes?: number;
+  gpuVramBytes?: number;
+  unifiedMemory?: boolean;
+  gpuName?: string | null;
+}
+
 export function recommendLocalAiPresetId(
   category: "vlm" | "whisper",
-  env: { os?: string; arch?: string },
+  env: HardwareRecommendInput,
 ): string {
+  const GiB = 1024 ** 3;
+  const ramGb = (env.totalRamBytes ?? 0) / GiB;
+  const vramGb = (env.gpuVramBytes ?? 0) / GiB;
+
   if (category === "whisper") {
+    if (ramGb > 0 && ramGb < 16 && vramGb < 4) {
+      return "whisper-small-q5";
+    }
     return "whisper-large-v3-turbo-q5";
   }
-  // Apple Silicon (24GB unified memory sweet spot) or desktop GPUs default to Qwen2.5-VL-7B-Q4;
-  // fallback x86 macOS laptops without Apple Silicon work faster with 3B-Q4.
+
+  // Intel Mac without Apple Silicon unified memory runs much faster with 3B-Q4.
   if (env.os === "macos" && env.arch === "x86_64") {
     return "qwen2.5-vl-3b-q4";
   }
+
+  // Apple Silicon unified memory tiers
+  if (env.unifiedMemory) {
+    if (ramGb >= 31) return "qwen2.5-vl-7b-q8";
+    if (ramGb >= 15) return "qwen2.5-vl-7b-q4";
+    if (ramGb > 0) return "qwen2.5-vl-3b-q4";
+  }
+
+  // Discrete GPU VRAM tiers (Windows / Linux)
+  if (vramGb > 0) {
+    if (vramGb >= 11) return "qwen2.5-vl-7b-q8";
+    if (vramGb >= 7) return "qwen2.5-vl-7b-q4";
+    return "qwen2.5-vl-3b-q4";
+  }
+
+  // CPU / integrated-only fallback when RAM is known
+  if (ramGb > 0) {
+    return ramGb >= 24 ? "qwen2.5-vl-7b-q4" : "qwen2.5-vl-3b-q4";
+  }
+
   return "qwen2.5-vl-7b-q4";
+}
+
+export function formatHostHardwareBadge(hw?: HardwareRecommendInput | null): string | null {
+  if (!hw) return null;
+  const GiB = 1024 ** 3;
+  const ramGb = hw.totalRamBytes ? Math.round(hw.totalRamBytes / GiB) : 0;
+  const vramGb = hw.gpuVramBytes ? Math.round(hw.gpuVramBytes / GiB) : 0;
+  const parts: string[] = [];
+  if (hw.gpuName) parts.push(hw.gpuName);
+  if (hw.unifiedMemory && ramGb > 0) {
+    parts.push(`${ramGb} GB 统一内存`);
+  } else {
+    if (vramGb > 0) parts.push(`${vramGb} GB VRAM`);
+    if (ramGb > 0) parts.push(`${ramGb} GB RAM`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 type LocalAiChangeListener = () => void;

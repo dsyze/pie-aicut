@@ -1242,8 +1242,18 @@ export interface LocalModelPresetDto {
   actualBytes: number;
 }
 
+export interface HostHardwareInfoDto {
+  os: string;
+  arch: string;
+  totalRamBytes: number;
+  gpuName?: string | null;
+  gpuVramBytes: number;
+  unifiedMemory: boolean;
+}
+
 export interface LocalAiStatusDto {
   config: LocalAiConfig;
+  hardware?: HostHardwareInfoDto;
   llamaServerAvailable: boolean;
   llamaServerPath?: string | null;
   vlmRunning: boolean;
