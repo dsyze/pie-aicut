@@ -346,7 +346,7 @@ fn starts_with_bzip2_magic(path: &Path) -> bool {
     f.read_exact(&mut magic).is_ok() && &magic == b"BZh"
 }
 
-fn find_file_recursive(root: &Path, candidate_names: &[String], max_depth: usize) -> Option<PathBuf> {
+fn find_single_file_recursive(root: &Path, candidate: &str, max_depth: usize) -> Option<PathBuf> {
     if !root.is_dir() {
         return None;
     }
@@ -358,7 +358,7 @@ fn find_file_recursive(root: &Path, candidate_names: &[String], max_depth: usize
         let p = entry.path();
         if p.is_file() {
             if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                if candidate_names.iter().any(|c| name.eq_ignore_ascii_case(c)) {
+                if name.eq_ignore_ascii_case(candidate) {
                     return Some(p);
                 }
             }
@@ -367,7 +367,19 @@ fn find_file_recursive(root: &Path, candidate_names: &[String], max_depth: usize
         }
     }
     for sub in subdirs {
-        if let Some(found) = find_file_recursive(&sub, candidate_names, max_depth - 1) {
+        if let Some(found) = find_single_file_recursive(&sub, candidate, max_depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_file_recursive(root: &Path, candidate_names: &[String], max_depth: usize) -> Option<PathBuf> {
+    // Respect `candidate_names` priority order across the entire tree so e.g.
+    // `whisper-cli.exe` always wins over the deprecated `main.exe` stub even
+    // when NTFS directory iteration visits `main.exe` first alphabetically.
+    for candidate in candidate_names {
+        if let Some(found) = find_single_file_recursive(root, candidate, max_depth) {
             return Some(found);
         }
     }

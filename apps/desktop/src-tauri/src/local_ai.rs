@@ -1332,7 +1332,7 @@ pub fn tts_list_voices_impl_in(base: &Path) -> Value {
     })
 }
 
-fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
+fn find_single_bin_recursive(root: &Path, target: &str, depth: usize) -> Option<PathBuf> {
     if !root.is_dir() {
         return None;
     }
@@ -1344,7 +1344,7 @@ fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathB
         let p = entry.path();
         if p.is_file() {
             if let Some(n) = p.file_name().and_then(|s| s.to_str()) {
-                if names.iter().any(|c| n.eq_ignore_ascii_case(c)) {
+                if n.eq_ignore_ascii_case(target) {
                     return Some(p);
                 }
             }
@@ -1353,7 +1353,16 @@ fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathB
         }
     }
     for sub in subdirs {
-        if let Some(found) = find_bin_recursive(&sub, names, depth - 1) {
+        if let Some(found) = find_single_bin_recursive(&sub, target, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
+    for &target in names {
+        if let Some(found) = find_single_bin_recursive(root, target, depth) {
             return Some(found);
         }
     }

@@ -421,7 +421,7 @@ fn whisper_cli_candidates() -> Vec<String> {
     list
 }
 
-fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
+fn find_single_bin_recursive(root: &Path, target: &str, depth: usize) -> Option<PathBuf> {
     if !root.is_dir() {
         return None;
     }
@@ -433,7 +433,7 @@ fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathB
         let p = entry.path();
         if p.is_file() {
             if let Some(n) = p.file_name().and_then(|s| s.to_str()) {
-                if names.iter().any(|c| n.eq_ignore_ascii_case(c)) {
+                if n.eq_ignore_ascii_case(target) {
                     return Some(p);
                 }
             }
@@ -442,7 +442,17 @@ fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathB
         }
     }
     for sub in subdirs {
-        if let Some(found) = find_bin_recursive(&sub, names, depth - 1) {
+        if let Some(found) = find_single_bin_recursive(&sub, target, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_bin_recursive(root: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
+    // Search in priority order so `whisper-cli.exe` always wins over deprecated `main.exe`.
+    for &target in names {
+        if let Some(found) = find_single_bin_recursive(root, target, depth) {
             return Some(found);
         }
     }
@@ -474,6 +484,26 @@ pub fn resolve_whisper_cpp_path() -> Option<PathBuf> {
             if let Some(bp) = val.get("binaryPath").and_then(|v| v.as_str()) {
                 let p = PathBuf::from(bp);
                 if p.is_file() {
+                    // Auto-heal legacy installs where `runtime.json` recorded the
+                    // deprecated `main.exe` / `main` stub instead of `whisper-cli`.
+                    let is_deprecated_main = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.eq_ignore_ascii_case("main.exe") || n.eq_ignore_ascii_case("main"))
+                        .unwrap_or(false);
+                    if is_deprecated_main {
+                        let preferred = if cfg!(target_os = "windows") {
+                            "whisper-cli.exe"
+                        } else {
+                            "whisper-cli"
+                        };
+                        if let Some(sibling) = p.parent().map(|d| d.join(preferred)).filter(|s| s.is_file()) {
+                            return Some(sibling);
+                        }
+                        if let Some(found) = find_bin_recursive(&runtime_dir, whisper_cpp_bin_names(), 3) {
+                            return Some(found);
+                        }
+                    }
                     return Some(p);
                 }
             }
@@ -688,7 +718,15 @@ fn try_run_whisper_cpp(
         }
         Ok(o) => {
             let stderr = String::from_utf8_lossy(&o.stderr);
-            Err(format!("whisper-cli failed: {}", stderr.trim()))
+            let stdout = String::from_utf8_lossy(&o.stdout);
+            let detail = if !stderr.trim().is_empty() {
+                stderr.trim().to_string()
+            } else if !stdout.trim().is_empty() {
+                stdout.trim().to_string()
+            } else {
+                format!("exit status {:?}, json exists={}", o.status.code(), json_path.is_file())
+            };
+            Err(format!("whisper-cli failed ({}): {detail}", bin.display()))
         }
         Err(e) => Err(format!("whisper-cli exec failed: {e}")),
     };
