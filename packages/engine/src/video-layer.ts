@@ -456,11 +456,18 @@ export class VideoLayerManager {
 
           ctx.font = `600 ${Math.round(18 * scale)}px ${SANS_FONT}`;
           ctx.fillStyle = "#f6d6d3";
-          ctx.fillText("视频素材文件缺失", lx + 16 * scale, ly + 46 * scale, lw - 32 * scale);
+          // Diagnostic copy follows the clip's own language (its caption); Chinese by default.
+          const zh = (clip.caption === undefined || /[\u3400-\u9fff]/.test(clip.caption));
+          ctx.fillText(zh ? "视频素材文件缺失" : "Video file missing", lx + 16 * scale, ly + 46 * scale, lw - 32 * scale);
 
           ctx.font = `500 ${Math.round(13 * scale)}px ${SANS_FONT}`;
           ctx.fillStyle = "#d9a6a1";
-          ctx.fillText("文件不存在或无法读取，请检查路径或重新定位", lx + 16 * scale, ly + 78 * scale, lw - 32 * scale);
+          ctx.fillText(
+            zh ? "文件不存在或无法读取，请检查路径或重新定位" : "The file is missing or unreadable; check or relink the path",
+            lx + 16 * scale,
+            ly + 78 * scale,
+            lw - 32 * scale,
+          );
           return;
         }
 

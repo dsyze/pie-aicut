@@ -1,6 +1,7 @@
 import type { MotionAnchor, MotionCardItem, ThemeTokens } from "@mappie/schema";
 import { drawVectorIcon } from "./icon-renderer.js";
 import {
+  cardTextIsCjk,
   clamp01,
   countDecimals,
   detectSentiment,
@@ -316,7 +317,8 @@ export function resolveTableModel(card: MotionCardItem): ResolvedTableModel {
 
   const headers: string[] = [];
   for (let c = 0; c < colCount; c++) {
-    headers.push(card.columns?.[c] ?? (c === 0 ? "项目" : `指标 ${c}`));
+    const zh = cardTextIsCjk(card.title, card.subtitle, card.items?.[0]?.label);
+    headers.push(card.columns?.[c] ?? (c === 0 ? (zh ? "项目" : "Item") : zh ? `指标 ${c}` : `Metric ${c}`));
   }
 
   const rows: ResolvedTableRow[] = parsedRows.map((r) => {

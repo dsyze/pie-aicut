@@ -38,7 +38,7 @@
 |---|---|---|---|
 | — | `GET /api/contract`<br>`GET /llms.txt`<br>`GET /`（桌面端） | 无 | 本文档（`text/markdown; charset=utf-8`） |
 | `studio_health` | `GET /api/health`（支持 `?refresh=1`） | `refresh`（可选布尔值，装完 FFmpeg 后传 `true` / `?refresh=1` 可免重启强制重探） | 工程 ID/标题、场次数、总时长、播放头、画幅、待改备注数、碰撞数，以及 `environment` 运行环境诊断（FFmpeg/FFprobe 路径、编码器、渲染后端，以及 `localAi` 内置 Qwen2.5-VL / whisper.cpp / Kokoro 就绪状态与推荐工具） |
-| `project_create` | `POST /api/project/create` | `{ "path": "D:/videos/ep01/project.mappie.json", "template"?: "template-blank-studio", "title"?: "...", "id"?: "...", "aspect"?: "16:9"\|"9:16", "fps"?: 30, "theme"?: "theme-apple-keynote", "themeOverrides"?: {...}, "overwrite"?: false, "openInStudio"?: false }` | 在工作目录**非破坏性**新建合法 `.mappie.json` 骨架并返回 `{ filePath, id, title, template, aspect, resolution, fps, theme, scenes, openedInStudio, project }`；默认 `openInStudio=false` **绝不覆盖**当前客户端正在编辑的工程 |
+| `project_create` | `POST /api/project/create` | `{ "path": "D:/videos/ep01/project.mappie.json", "template"?: "template-blank-studio", "title"?: "...", "locale"?: "zh"\|"en", "id"?: "...", "aspect"?: "16:9"\|"9:16", "fps"?: 30, "theme"?: "theme-apple-keynote", "themeOverrides"?: {...}, "overwrite"?: false, "openInStudio"?: false }` | 在工作目录**非破坏性**新建合法 `.mappie.json` 骨架并返回 `{ filePath, id, title, template, aspect, resolution, fps, theme, scenes, openedInStudio, project }`；默认 `openInStudio=false` **绝不覆盖**当前客户端正在编辑的工程；`locale` 决定模板文案语言（标题、卡片、字幕、旁白），省略时跟随 Studio 界面语言，`template-history-documentary` 仅中文 |
 | `project_open_file` | `POST /api/project/open` | `{ "path": "D:/videos/ep01/project.mappie.json" }` | 按路径直读外部工作目录工程并建立热重载关联（零媒体拷贝） |
 | `review_list_notes` | `GET /api/review/notes?status=open` | `status`: `"open" \| "resolved" \| "approved" \| "all"`（默认 `"open"`） | 审片备注数组（含时间码、场次、字幕摘要、`regionBox`、状态） |
 | `project_get_context` | `GET /api/project/context?t=10&sceneId=S01` | `timeSec`（REST `t`）或 `sceneId` | 场次配置、镜头关键帧、可见地名、路线、阵营与时间窗 |
@@ -113,7 +113,7 @@ type ProjectPatchOp =
   | { op: "kinetic_sequence"; sceneId: string; id?: string /* 卡片 id，重复调用同 id 则整体替换（含生成的音效与特效） */; mode?: KineticTypeMode /* 默认 "word-slam" */; words: Array<string | { text: string; at?: TimeAnchor; highlight?: boolean; detail?: string; value?: number; unit?: string; sfx?: string }>; title?: string /* swap 的固定前缀 / stagger、mask 的整句 */; kicker?: string; subtitle?: string; backdrop?: KineticBackdrop; accentColor?: string; tempo?: number; anchor?: string; startBeat?: number /* 第 i 个词落在 beat startBeat + i*beatsPerWord（需 beatGrid） */; beatsPerWord?: number /* 默认 1 */; from?: TimeAnchor; to?: TimeAnchor /* 无节拍时在 from..to 内均分 */; sfx?: string /* 每词音效，如 "click-crisp" */; sfxVolume?: number; hitEffects?: Array<"flash" | "shake" | "zoom-punch" | "strobe"> /* 每词卡点特效 */; hitEvery?: number /* 每 n 个词触发一次，默认 1 */ }
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown>; from?: TimeAnchor; to?: TimeAnchor }> }
   | { op: "set_project_theme"; theme: string | null; overrides?: Record<string, string | number | null> | null }
-  | { op: "load_template"; template: string /* 如 "template-data-explainer" */ }
+  | { op: "load_template"; template: string /* 如 "template-data-explainer" */; locale?: "zh" | "en" /* 模板文案语言，省略=跟随 Studio 界面语言 */ }
   | { op: "replace_project"; project: Record<string, unknown> };
 
 type MotionTemplate =

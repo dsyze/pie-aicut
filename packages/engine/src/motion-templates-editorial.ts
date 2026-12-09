@@ -1,6 +1,7 @@
 import type { MotionCardItem, MotionCardItemSpec } from "@mappie/schema";
 import { drawVectorIcon } from "./icon-renderer.js";
 import {
+  cardTextIsCjk,
   clamp01,
   countDecimals,
   detectSentiment,
@@ -911,7 +912,8 @@ function renderLineChart(f: MotionFrame, active: EditorialActive): EditorialBoun
     setFont(ctx, 600, 15 * s, theme.fontMono);
     ctx.fillStyle = theme.textFaint;
     ctx.textAlign = "right";
-    ctx.fillText(`单位 · ${card.unit}`, x + cardW - pad, y + pad + 8 * s);
+    const unitLabel = cardTextIsCjk(card.title, card.subtitle, card.footnote) ? "单位" : "Unit";
+    ctx.fillText(`${unitLabel} · ${card.unit}`, x + cardW - pad, y + pad + 8 * s);
     ctx.textAlign = "left";
   }
   if (n === 0) return box(card, x, y, cardW, cardH);

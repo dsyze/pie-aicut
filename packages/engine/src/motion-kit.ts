@@ -161,6 +161,14 @@ export interface WrappedLine {
   width: number;
 }
 
+/**
+ * True when a card's own copy is CJK: built-in chrome labels (e.g. "单位" / "Unit") follow the
+ * language the card is written in, so a card never mixes languages.
+ */
+export function cardTextIsCjk(...texts: Array<string | undefined>): boolean {
+  return texts.some((t) => typeof t === "string" && /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(t));
+}
+
 const CJK_CLASS = "\\u2E80-\\u9FFF\\uF900-\\uFAFF\\uFF00-\\uFFEF\\u3000-\\u303F\\u2018-\\u201F\\u2014\\u2026";
 const TOKEN_RE = new RegExp(`[${CJK_CLASS}]|[^\\s${CJK_CLASS}]+\\s*|\\s+`, "g");
 const NO_LINE_START = /^[，。、；：！？）》」』”’,.;:!?)\]…—]/;

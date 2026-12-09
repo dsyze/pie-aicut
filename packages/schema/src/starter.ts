@@ -1,4 +1,5 @@
 import { MappieProjectSchema, type MappieProject } from "./index.js";
+import { localePicker, type TemplateOptions } from "./template-locale.js";
 
 /**
  * Built-in 16-second 2-scene starter project covering East Asia / China.
@@ -161,12 +162,13 @@ export function createChinaStarterProject(): MappieProject {
  * Built-in 28-second 3-scene AI Science documentary demo ("Why Attention Works")
  * demonstrating mixed WebGPU basemap + MotionGraphicsLayer + VideoLayer in v1.0.
  */
-export function createAiScienceDemoProject(): MappieProject {
+export function createAiScienceDemoProject(opts: TemplateOptions = {}): MappieProject {
+  const L = localePicker(opts.locale);
   return MappieProjectSchema.parse({
     schemaVersion: 1,
     meta: {
       id: "ai-science-transformer",
-      title: "AI 科普演示：Transformer 为什么需要注意力机制",
+      title: L("AI 科普演示：Transformer 为什么需要注意力机制", "AI Explainer: Why Transformers Need Attention"),
       fps: 30,
       aspect: "16:9",
       resolution: [1920, 1080],
@@ -206,17 +208,17 @@ export function createAiScienceDemoProject(): MappieProject {
     scenes: [
       {
         id: "S01",
-        title: "并行注意力流水线",
+        title: L("并行注意力流水线", "Parallel attention pipeline"),
         yearLabel: "",
         dateLabel: "",
         leadSec: 0.1,
         tailSec: 0.2,
         voice: {
           durationSec: 5.8,
-          narration: "告别传统 RNN 串行瓶颈，自注意力机制让任意两个词元在一步矩阵运算中直接建立语义关联。",
+          narration: L("告别传统 RNN 串行瓶颈，自注意力机制让任意两个词元在一步矩阵运算中直接建立语义关联。", "Leaving the serial RNN bottleneck behind, self-attention links any two tokens in a single matrix operation."),
           captions: [
-            { text: "告别 RNN 串行瓶颈：一步建立全局语义关联", start: 0.0, end: 2.9 },
-            { text: "Q · K · V 三矩阵投影驱动现代大模型基座", start: 2.9, end: 5.8 },
+            { text: L("告别 RNN 串行瓶颈：一步建立全局语义关联", "Beyond the RNN bottleneck: global context in one step"), start: 0.0, end: 2.9 },
+            { text: L("Q · K · V 三矩阵投影驱动现代大模型基座", "Q · K · V projections power modern LLMs"), start: 2.9, end: 5.8 },
           ],
         },
         camera: [
@@ -250,8 +252,8 @@ export function createAiScienceDemoProject(): MappieProject {
           {
             id: "mc_hero",
             template: "title-hero",
-            title: "为什么大模型必须用注意力机制？",
-            subtitle: "第一性原理 · 从 O(N) 串行递推到 O(1) 全局路径",
+            title: L("为什么大模型必须用注意力机制？", "Why do LLMs need attention?"),
+            subtitle: L("第一性原理 · 从 O(N) 串行递推到 O(1) 全局路径", "First principles · from O(N) recurrence to O(1) paths"),
             anchor: "top-left",
             accentColor: "#e8c87a",
             backdropDim: 0.45,
@@ -262,13 +264,13 @@ export function createAiScienceDemoProject(): MappieProject {
           {
             id: "mc_flow",
             template: "flow-steps",
-            title: "Scaled Dot-Product Attention 计算流",
-            subtitle: "实时张量管线可视化",
+            title: L("Scaled Dot-Product Attention 计算流", "Scaled Dot-Product Attention Flow"),
+            subtitle: L("实时张量管线可视化", "Live tensor pipeline"),
             items: [
-              { label: "1. Input Tokens", detail: "词嵌入向量 X" },
-              { label: "2. Q / K / V 投影", detail: "线性映射到子空间" },
-              { label: "3. Attention 权重", detail: "softmax(QKᵀ / √d_k)" },
-              { label: "4. 上下文输出", detail: "加权汇总全局语义" },
+              { label: "1. Input Tokens", detail: L("词嵌入向量 X", "Embeddings X") },
+              { label: L("2. Q / K / V 投影", "2. Q / K / V projection"), detail: L("线性映射到子空间", "Linear maps to subspaces") },
+              { label: L("3. Attention 权重", "3. Attention weights"), detail: "softmax(QKᵀ / √d_k)" },
+              { label: L("4. 上下文输出", "4. Context output"), detail: L("加权汇总全局语义", "Weighted global context") },
             ],
             anchor: "center",
             accentColor: "#86d0c2",
@@ -281,17 +283,17 @@ export function createAiScienceDemoProject(): MappieProject {
       },
       {
         id: "S02",
-        title: "核心公式与路径复杂度对比",
+        title: L("核心公式与路径复杂度对比", "Core formula & path complexity"),
         yearLabel: "",
         dateLabel: "",
         leadSec: 0.1,
         tailSec: 0.2,
         voice: {
           durationSec: 5.2,
-          narration: "点积后除以根号 dk 防止梯度消失，长程依赖信息直达耗时缩短至常数级。",
+          narration: L("点积后除以根号 dk 防止梯度消失，长程依赖信息直达耗时缩短至常数级。", "Dividing dot products by √dk keeps gradients alive, and long-range dependencies connect in constant steps."),
           captions: [
-            { text: "缩放因子 √d_k 避免 Softmax 落入饱和区", start: 0.0, end: 2.6 },
-            { text: "任意词元间最大通信路径缩短为 O(1)", start: 2.6, end: 5.2 },
+            { text: L("缩放因子 √d_k 避免 Softmax 落入饱和区", "The √d_k scale keeps softmax out of saturation"), start: 0.0, end: 2.6 },
+            { text: L("任意词元间最大通信路径缩短为 O(1)", "Any two tokens are O(1) steps apart"), start: 2.6, end: 5.2 },
           ],
         },
         camera: [
@@ -328,13 +330,13 @@ export function createAiScienceDemoProject(): MappieProject {
           {
             id: "mc_formula",
             template: "formula-callout",
-            title: "核心缩放点积注意力公式",
+            title: L("核心缩放点积注意力公式", "Scaled Dot-Product Attention"),
             subtitle: "Vaswani et al., 2017",
             body: "Attention(Q, K, V) = softmax( (Q · Kᵀ) / √d_k ) · V",
             items: [
-              { label: "Q · Kᵀ", detail: "成对相似度打分" },
-              { label: "÷ √d_k", detail: "方差稳定防梯度消失" },
-              { label: "× V", detail: "动态汇聚上下文特征" },
+              { label: "Q · Kᵀ", detail: L("成对相似度打分", "Pairwise similarity") },
+              { label: "÷ √d_k", detail: L("方差稳定防梯度消失", "Stable variance, healthy gradients") },
+              { label: "× V", detail: L("动态汇聚上下文特征", "Gathers context dynamically") },
             ],
             anchor: "top-left",
             accentColor: "#e8c87a",
@@ -346,11 +348,11 @@ export function createAiScienceDemoProject(): MappieProject {
           {
             id: "mc_bars",
             template: "metric-bars",
-            title: "GPU 并行吞吐相对效率（千 Token/s）",
+            title: L("GPU 并行吞吐相对效率（千 Token/s）", "Relative GPU Throughput (k tokens/s)"),
             items: [
-              { label: "RNN / LSTM 串行", value: 18, detail: "受限于时间步依赖" },
-              { label: "1D Conv 局部窗口", value: 52, detail: "需堆叠多层扩展视野" },
-              { label: "Self-Attention 全局", value: 96, highlight: true, detail: "全序列矩阵并算" },
+              { label: L("RNN / LSTM 串行", "RNN / LSTM (serial)"), value: 18, detail: L("受限于时间步依赖", "Bound by time steps") },
+              { label: L("1D Conv 局部窗口", "1D conv (local window)"), value: 52, detail: L("需堆叠多层扩展视野", "Needs deep stacks for range") },
+              { label: L("Self-Attention 全局", "Self-attention (global)"), value: 96, highlight: true, detail: L("全序列矩阵并算", "Whole sequence in parallel") },
             ],
             anchor: "bottom-right",
             accentColor: "#3f9a8c",
@@ -362,17 +364,17 @@ export function createAiScienceDemoProject(): MappieProject {
       },
       {
         id: "S03",
-        title: "极简内核实现与算力实测合成",
+        title: L("极简内核实现与算力实测合成", "Minimal kernel + benchmark footage"),
         yearLabel: "",
         dateLabel: "",
         leadSec: 0.1,
         tailSec: 0.25,
         voice: {
           durationSec: 5.2,
-          narration: "映射到工程代码只有核心几行张量乘法，同时叠加实拍或仿真视频片段完成一条完整的科普出片。",
+          narration: L("映射到工程代码只有核心几行张量乘法，同时叠加实拍或仿真视频片段完成一条完整的科普出片。", "In code it's just a few tensor multiplies, layered with real or simulated footage into one finished explainer."),
           captions: [
-            { text: "映射至工程代码只需核心几行矩阵乘加", start: 0.0, end: 2.6 },
-            { text: "同一审片流直接支持图表 + 代码 + 视频混合出片", start: 2.6, end: 5.2 },
+            { text: L("映射至工程代码只需核心几行矩阵乘加", "In code, it's only a few matrix multiplies"), start: 0.0, end: 2.6 },
+            { text: L("同一审片流直接支持图表 + 代码 + 视频混合出片", "One review flow mixes charts, code and video"), start: 2.6, end: 5.2 },
           ],
         },
         camera: [
@@ -403,7 +405,7 @@ export function createAiScienceDemoProject(): MappieProject {
             id: "mc_code",
             template: "code-card",
             title: "attention_kernel.ts",
-            subtitle: "打字机逐行揭示",
+            subtitle: L("打字机逐行揭示", "Typewriter line reveal"),
             body: [
               "const scores = matmul(Q, transpose(K));",
               "const scaled = mulScalar(scores, 1 / Math.sqrt(dk));",
@@ -421,7 +423,7 @@ export function createAiScienceDemoProject(): MappieProject {
             id: "mc_run_keys",
             template: "keystroke-badge",
             kicker: "WebGPU Bench",
-            title: "运行张量算子基准",
+            title: L("运行张量算子基准", "Run tensor benchmark"),
             items: [{ label: "Ctrl" }, { label: "Enter" }],
             anchor: "lower-third",
             sfx: "click-crisp",
@@ -433,7 +435,7 @@ export function createAiScienceDemoProject(): MappieProject {
           {
             id: "v_demo",
             file: "gpu-cluster-broll.mp4",
-            caption: "算力集群推理实录 (VideoLayer)",
+            caption: L("算力集群推理实录 (VideoLayer)", "GPU cluster inference footage (VideoLayer)"),
             layout: "pip-right",
             trimInSec: 0,
             opacity: 1,
@@ -460,12 +462,13 @@ export function createAiScienceDemoProject(): MappieProject {
 /**
  * Pure dark studio canvas starter without DEM map tiles (instant 0ms open for AI-driven video editing).
  */
-export function createBlankStudioProject(): MappieProject {
+export function createBlankStudioProject(opts: TemplateOptions = {}): MappieProject {
+  const L = localePicker(opts.locale);
   return MappieProjectSchema.parse({
     schemaVersion: 1,
     meta: {
       id: "blank-studio",
-      title: "空白视频工程",
+      title: L("空白视频工程", "Blank Video Project"),
       fps: 30,
       aspect: "16:9",
       resolution: [1920, 1080],
@@ -493,7 +496,7 @@ export function createBlankStudioProject(): MappieProject {
     scenes: [
       {
         id: "S01",
-        title: "开场画布",
+        title: L("开场画布", "Opening canvas"),
         yearLabel: "",
         dateLabel: "",
         leadSec: 0.2,
@@ -517,8 +520,8 @@ export function createBlankStudioProject(): MappieProject {
           {
             id: "mc_blank_ready",
             template: "title-hero",
-            title: "空白画布已就绪",
-            subtitle: "通过本地 AI 端口推入脚本、动效卡片、视频片段或地图图层即可开始审片",
+            title: L("空白画布已就绪", "Blank canvas ready"),
+            subtitle: L("通过本地 AI 端口推入脚本、动效卡片、视频片段或地图图层即可开始审片", "Push scripts, motion cards, clips or map layers through the local AI port to start reviewing"),
             anchor: "center",
             accentColor: "#a8c7fa",
             backdropDim: 0,

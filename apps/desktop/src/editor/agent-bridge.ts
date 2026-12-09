@@ -1,4 +1,6 @@
 import {
+  normalizeTemplateLocale,
+  type TemplateLocale,
   anchorContextFor,
   BUILTIN_OFFICIAL_ASSETS,
   computeProjectTimeline,
@@ -138,7 +140,7 @@ export type ProjectPatchOp =
   | KineticSequenceOp
   | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
-  | { op: "load_template"; template: string }
+  | { op: "load_template"; template: string; /** "zh" | "en"; omitted = the Studio UI language */ locale?: string }
   | { op: "replace_project"; project: MappieProject };
 
 export interface BridgeActivityEntry {
@@ -151,6 +153,8 @@ export interface BridgeActivityEntry {
 
 export interface AgentBridgeHost {
   getProject: () => MappieProject;
+  /** Current Studio UI language: the default copy language of official templates. */
+  getUiLocale?: () => TemplateLocale;
   commitProject: (next: MappieProject, summary?: string) => void | Promise<void>;
   getAutoAvoidOffsets: () => Record<string, LabelOffset>;
   getCollisionCount: () => number;
@@ -325,6 +329,7 @@ export function applyProjectPatchOps(
   project: MappieProject,
   ops: ProjectPatchOp[],
   getAutoAvoidOffsets?: () => Record<string, LabelOffset>,
+  defaultTemplateLocale: TemplateLocale = "zh",
 ): { ok: true; project: MappieProject; appliedCount: number } | { ok: false; error: string } {
   let cur = project;
   for (const op of ops) {
@@ -753,7 +758,9 @@ export function applyProjectPatchOps(
       else if (op.overrides) next.themeOverrides = op.overrides;
       cur = next;
     } else if (op.op === "load_template") {
-      const tpl = createProjectFromTemplate(op.template);
+      const tpl = createProjectFromTemplate(op.template, {
+        locale: op.locale ? normalizeTemplateLocale(op.locale) : defaultTemplateLocale,
+      });
       if (!tpl) {
         return {
           ok: false,
@@ -973,7 +980,7 @@ export function executeAgentBridgeCommand(
     if (ops.length === 0) {
       return { ok: false, error: "ops 数组不能为空" };
     }
-    const patched = applyProjectPatchOps(project, ops, host.getAutoAvoidOffsets);
+    const patched = applyProjectPatchOps(project, ops, host.getAutoAvoidOffsets, host.getUiLocale?.() ?? "zh");
     if (!patched.ok) {
       return patched;
     }
@@ -1116,7 +1123,11 @@ export async function executeAgentBridgeCommandAsync(
       typeof params.template === "string" && params.template.trim()
         ? params.template.trim()
         : "template-blank-studio";
-    const base = createProjectFromTemplate(templateName);
+    const templateLocale =
+      typeof params.locale === "string" && params.locale.trim()
+        ? normalizeTemplateLocale(params.locale)
+        : (host.getUiLocale?.() ?? "zh");
+    const base = createProjectFromTemplate(templateName, { locale: templateLocale });
     if (!base) {
       return {
         ok: false,
@@ -1513,7 +1524,7 @@ export async function executeAgentBridgeCommandAsync(
     if (ops.length === 0) {
       return { ok: false, error: "ops 数组不能为空" };
     }
-    const patched = applyProjectPatchOps(project, ops, host.getAutoAvoidOffsets);
+    const patched = applyProjectPatchOps(project, ops, host.getAutoAvoidOffsets, host.getUiLocale?.() ?? "zh");
     if (!patched.ok) {
       return patched;
     }

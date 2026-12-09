@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { resolveAssetStoreUrl } from "../editor/font-loader";
+import { useI18n } from "../i18n";
 import {
   applyFocusEffectsInPlace,
   applyMotionTransitionInPlace,
@@ -25,6 +26,7 @@ import {
   type MediaMask,
   type MediaTransitionKind,
   type MotionCardItem,
+  type TemplateLocale,
   type ThemeTokens,
 } from "@mappie/schema";
 
@@ -473,18 +475,21 @@ function buildKineticTypeSample(
   }
 }
 
+/** Template previews follow the UI language (set by the mounted preview components). */
+let previewTemplateLocale: TemplateLocale = "zh";
 const templateProjectCache = new Map<string, MappieProject | null>();
 function getTemplateProject(assetId: string): MappieProject | null {
-  if (!templateProjectCache.has(assetId)) {
+  const key = `${previewTemplateLocale}:${assetId}`;
+  if (!templateProjectCache.has(key)) {
     let project: MappieProject | null = null;
     try {
-      project = createProjectFromTemplate(assetId);
+      project = createProjectFromTemplate(assetId, { locale: previewTemplateLocale });
     } catch {
       project = null;
     }
-    templateProjectCache.set(assetId, project);
+    templateProjectCache.set(key, project);
   }
-  return templateProjectCache.get(assetId) ?? null;
+  return templateProjectCache.get(key) ?? null;
 }
 
 let cachedSamplePhotoCanvas: HTMLCanvasElement | null = null;
@@ -1502,6 +1507,8 @@ export function AssetPreviewCanvas({
   className = "",
 }: AssetPreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { locale } = useI18n();
+  previewTemplateLocale = locale;
   const onProgressChangeRef = useRef(onProgressChange);
   onProgressChangeRef.current = onProgressChange;
   const [geoReady, setGeoReady] = useState<boolean>(() => Boolean(cachedAsiaWaterPack));
@@ -1603,7 +1610,7 @@ export function AssetPreviewCanvas({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [asset, params, playing, progressOverride, splitCompare, width, height, isImageUrl, isVideoUrl, geoReady, hasEnteredViewport]);
+  }, [asset, params, playing, progressOverride, splitCompare, width, height, isImageUrl, isVideoUrl, geoReady, hasEnteredViewport, locale]);
 
   if (isVideoUrl && resolvedPreviewUrl) {
     return (

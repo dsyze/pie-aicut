@@ -946,6 +946,7 @@ pub fn mcp_tools_schema() -> Value {
                     "path": { "type": "string", "description": "Target .mappie.json disk path inside the Agent working directory" },
                     "template": { "type": "string", "description": "Official template ID (default 'template-blank-studio')", "default": "template-blank-studio" },
                     "title": { "type": "string", "description": "Optional project title override" },
+                    "locale": { "type": "string", "enum": ["zh", "en"], "description": "Language of the template copy (titles, cards, captions, narration). Defaults to the Studio UI language. template-history-documentary is Chinese-only." },
                     "id": { "type": "string", "description": "Optional project meta.id override" },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16", "4:3", "3:4"] },
                     "fps": { "type": "integer", "description": "Optional frame rate (15..120)" },

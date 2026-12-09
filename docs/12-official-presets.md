@@ -128,4 +128,6 @@
 | Patch `set_beat_grid` / `kinetic_sequence` | 见 [AGENT_API_CONTRACT.md §4](AGENT_API_CONTRACT.md) | 一条 op 生成整段卡点爆字（卡片 + 每词音效 + 每词卡点特效），同 id 重跑整体替换 |
 | `template-fast-cut-launch` | 8 场 · 16:9 · `theme-apple-pro-dark` · BGM `Heroic Age`（内嵌检测好的 130.4 BPM 节拍网格） | 「如何使用 Pie AICut」：一拍一词钩子 → 镂空揭幕 → 定位 → 轮换词 → 巨型数字 → 3 步上手（卡拉 OK 字幕） → 能力快切 → 收尾；每个场景边界都在小节重拍上 |
 
+> **中英双语模板**：除 `template-history-documentary`（仅中文）外，所有官方模板（含 `template-blank-studio` 与 AI 科普演示）都提供中文与英文两套文案，结构、时长、卡点与锚点完全一致。语言在**创建工程时**确定：项目首页与素材库预览跟随界面语言，`project_create` / `load_template` 省略 `locale` 时同样跟随界面语言；生成后的工程是用户数据，切换界面语言不会改写。新增模板请用 `localePicker(locale)` 的 `L("中文", "English")` 并排书写文案，[template-locale.test.ts](../packages/schema/src/template-locale.test.ts) 会拦截英文版残留的中文。
+
 > **为什么不是「双画面叠化」**：确定性渲染要求每帧只解码一个场景的视频，真双场景合成会让导出时的视频解码与内存翻倍。快切包改为在切点两侧各自做带动态模糊的重投影，运动峰值落在切点，视觉上与双画面甩镜/穿梭一致，且预览与导出逐帧一致。

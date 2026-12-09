@@ -20,7 +20,7 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 3. **长原始素材 / 口播去 NG 优先用内置本地 AI 插件**：
    - 若 `environment.localAi.vlm.ready` 为 `true`，**优先调用 `media_index_visual(path)`（`POST /api/media/visual-index`）或一站式 `media_analyze_talking_head(path)`（`POST /api/media/analyze-talking-head`）**，由本机内置 `Qwen2.5-VL (llama.cpp)` 完成 2×2 关键帧抽帧与结构化视觉打标（带磁盘缓存、极省 token），无需手动调 ffmpeg 抽帧硬看；
    - 语音转写调 `media_transcribe(path)`，旁白配音调 `tts_list_voices` + `media_synthesize_voice`。
-4. **优先参考官方示例模板**：在编排视频结构、设计节奏或处理实拍/口播去 NG 流程时，如果你没有非常清晰的更好做法，优先调用 `assets_list(kind="template")` 或 `load_template` 参考官方预设示例模板（如实拍/口播去 NG 用 `template-talking-head`、数据解读用 `template-data-explainer`、课程录屏用 `template-course-tutorial`、快切/发布会卡点用 `template-fast-cut-launch` 等），再替换素材与文案。
+4. **优先参考官方示例模板**：在编排视频结构、设计节奏或处理实拍/口播去 NG 流程时，如果你没有非常清晰的更好做法，优先调用 `assets_list(kind="template")` 或 `load_template` 参考官方预设示例模板（如实拍/口播去 NG 用 `template-talking-head`、数据解读用 `template-data-explainer`、课程录屏用 `template-course-tutorial`、快切/发布会卡点用 `template-fast-cut-launch` 等），再替换素材与文案。模板文案默认跟随 Studio 界面语言，需要指定时传 `locale: "zh" | "en"`（`template-history-documentary` 仅中文）。
 5. **读取待改意见**：调用 `review_list_notes(status="open")` / `GET /api/review/notes?status=open`。
 6. **按自身模态能力选择审片检视工具**：
    - 原生视频+音频模态：`render_preview_clip(startSec, endSec)` 审看轻量 H.264+AAC 短片；

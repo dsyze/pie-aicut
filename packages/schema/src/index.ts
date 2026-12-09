@@ -772,4 +772,5 @@ export * from "./themes.js";
 export * from "./timing.js";
 export * from "./starter.js";
 export * from "./presets.js";
+export * from "./template-locale.js";
 export * from "./v2.js";

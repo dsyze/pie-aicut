@@ -1,3 +1,4 @@
+import { localePicker, type TemplateOptions } from "./template-locale.js";
 import { MappieProjectSchema, type EffectItem, type MappieProject, type MotionCardItem, type SfxEvent, type TimeAnchor } from "./index.js";
 
 /**
@@ -109,20 +110,22 @@ function slam(
   return { card, sfx, effects };
 }
 
-export function createFastCutLaunchProject(): MappieProject {
-  // S01 · Hook: one word per beat, black ↔ white alternating.
+export function createFastCutLaunchProject(opts: TemplateOptions = {}): MappieProject {
+  const L = localePicker(opts.locale);
+  // S01 · Hook: one word per beat, black ↔ white alternating. Words 5 and 8 are the hits.
+  const hookWords = L(
+    ["剪视频", "还在", "复制", "粘贴", "提示词？", "让 AI", "自己", "动手"],
+    ["Still", "copy-", "pasting", "your", "prompts?", "Let", "AI", "cut it."],
+  );
   const s01 = slam(
     "kt_hook",
-    [
-      { text: "剪视频", beat: 0 },
-      { text: "还在", beat: 1 },
-      { text: "复制", beat: 2 },
-      { text: "粘贴", beat: 3 },
-      { text: "提示词？", beat: 4, highlight: true, sfx: "boom-hit", fx: ["flash", "shake"] },
-      { text: "让 AI", beat: 5 },
-      { text: "自己", beat: 6 },
-      { text: "动手", beat: 7, highlight: true, sfx: "boom-hit", fx: ["flash", "zoom-punch"] },
-    ],
+    hookWords.map((text, i): SlamWord =>
+      i === 4
+        ? { text, beat: i, highlight: true, sfx: "boom-hit", fx: ["flash", "shake"] }
+        : i === 7
+          ? { text, beat: i, highlight: true, sfx: "boom-hit", fx: ["flash", "zoom-punch"] }
+          : { text, beat: i },
+    ),
     { backdrop: "alternate", sfx: "click-crisp", fx: ["zoom-punch"] },
   );
 
@@ -130,36 +133,30 @@ export function createFastCutLaunchProject(): MappieProject {
   const s06 = slam(
     "kt_steps",
     [
-      { text: "① 启动", beat: 40, detail: "本机端口 127.0.0.1:17420 自动就绪" },
-      { text: "② 连接 AI", beat: 44, detail: "顶部「连接 AI」复制一句话接入提示词" },
-      { text: "③ 审片", beat: 48, detail: "B 键红框批注 · AI 改完标绿待验" },
-      { text: "一键导出", beat: 52, highlight: true, detail: "NVENC / VideoToolbox / AMF 硬件编码", fx: ["flash", "zoom-punch"] },
+      { text: L("① 启动", "① Launch"), beat: 40, detail: L("本机端口 127.0.0.1:17420 自动就绪", "Local port 127.0.0.1:17420 comes up on its own") },
+      { text: L("② 连接 AI", "② Connect AI"), beat: 44, detail: L("顶部「连接 AI」复制一句话接入提示词", "Copy one prompt from the Connect AI button") },
+      { text: L("③ 审片", "③ Review"), beat: 48, detail: L("B 键红框批注 · AI 改完标绿待验", "Press B to draw a red box · AI fixes it and marks it green") },
+      { text: L("一键导出", "Export"), beat: 52, highlight: true, detail: L("NVENC / VideoToolbox / AMF 硬件编码", "NVENC / VideoToolbox / AMF hardware encoding"), fx: ["flash", "zoom-punch"] },
     ],
-    { backdrop: "canvas", kicker: "3 步开始协作", sfx: "boom-hit", fx: ["zoom-punch"] },
+    { backdrop: "canvas", kicker: L("3 步开始协作", "3 STEPS TO START"), sfx: "boom-hit", fx: ["zoom-punch"] },
   );
 
   // S07 · Capability machine-gun: two beats per word, alternating backdrop.
-  const caps = [
-    "WebGPU 渲染",
-    "所见即所得",
-    "-14 LUFS 混音",
-    "本地 ASR 字幕",
-    "Qwen2.5-VL 视觉",
-    "Kokoro 配音",
-    "资产库",
-    "插件生态",
-  ];
+  const caps = L(
+    ["WebGPU 渲染", "所见即所得", "-14 LUFS 混音", "本地 ASR 字幕", "Qwen2.5-VL 视觉", "Kokoro 配音", "资产库", "插件生态"],
+    ["WebGPU render", "WYSIWYG", "-14 LUFS mix", "Local ASR", "Qwen2.5-VL vision", "Kokoro voice", "Asset library", "Plugins"],
+  );
   const s07 = slam(
     "kt_caps",
     caps.map((text, i) => ({ text, beat: 56 + i * 2, ...(i === caps.length - 1 ? { highlight: true, fx: ["strobe", "zoom-punch"] as Hit[] } : {}) })),
-    { backdrop: "alternate", kicker: "内置能力", sfx: "click-crisp", fx: ["zoom-punch"] },
+    { backdrop: "alternate", kicker: L("内置能力", "BUILT IN"), sfx: "click-crisp", fx: ["zoom-punch"] },
   );
 
   return MappieProjectSchema.parse({
     schemaVersion: 1,
     meta: {
       id: "tpl-fast-cut-launch",
-      title: "快切发布会模板：如何使用 Pie AICut",
+      title: L("快切发布会模板：如何使用 Pie AICut", "Fast-Cut Launch Template: How to Use Pie AICut"),
       fps: 30,
       aspect: "16:9",
       resolution: [1920, 1080],
@@ -172,10 +169,10 @@ export function createFastCutLaunchProject(): MappieProject {
     scenes: [
       {
         id: "S01",
-        title: "钩子：一拍一词",
+        title: L("钩子：一拍一词", "Hook: one word per beat"),
         leadSec: 0,
         tailSec: 0,
-        voice: { durationSec: span(-1, 8), narration: "剪视频还在复制粘贴提示词？让 AI 自己动手。", captions: [] },
+        voice: { durationSec: span(-1, 8), narration: L("剪视频还在复制粘贴提示词？让 AI 自己动手。", "Still copy-pasting your prompts? Let AI cut it."), captions: [] },
         camera: STATIC_CAMERA,
         motionCards: [s01.card],
         sfxEvents: s01.sfx,
@@ -184,7 +181,7 @@ export function createFastCutLaunchProject(): MappieProject {
       },
       {
         id: "S02",
-        title: "揭幕：镂空大字穿梭",
+        title: L("揭幕：镂空大字穿梭", "Reveal: knockout title fly-through"),
         leadSec: 0,
         tailSec: 0,
         voice: { durationSec: span(8, 16), narration: "Pie AICut", captions: [] },
@@ -197,7 +194,7 @@ export function createFastCutLaunchProject(): MappieProject {
             kineticMode: "mask",
             backdrop: "canvas",
             title: "PIE\nAICUT",
-            subtitle: "给你的 AI 装上手、眼、耳",
+            subtitle: L("给你的 AI 装上手、眼、耳", "Give your AI hands, eyes and ears"),
             items: [],
             anchor: "center",
             backdropDim: 0,
@@ -216,10 +213,10 @@ export function createFastCutLaunchProject(): MappieProject {
       },
       {
         id: "S03",
-        title: "定位：我们不做 AI",
+        title: L("定位：我们不做 AI", "Positioning: we don't build AI"),
         leadSec: 0,
         tailSec: 0,
-        voice: { durationSec: span(16, 24), narration: "我们不做 AI，只为 AI 提供最好用的剪辑工具。", captions: [] },
+        voice: { durationSec: span(16, 24), narration: L("我们不做 AI，只为 AI 提供最好用的剪辑工具。", "We don't build AI. We build the best editing tools for it."), captions: [] },
         camera: STATIC_CAMERA,
         motionCards: [
           {
@@ -227,9 +224,9 @@ export function createFastCutLaunchProject(): MappieProject {
             template: "kinetic-type",
             kineticMode: "stagger",
             kicker: "POSITIONING",
-            title: "我们不做 AI，\n只为 AI 提供最好用的剪辑工具",
-            subtitle: "不内置大模型 · 不收 API Key · 不卖 Token",
-            items: [{ label: "不做 AI" }, { label: "最好用" }],
+            title: L("我们不做 AI，\n只为 AI 提供最好用的剪辑工具", "We don't build AI.\nWe build the best editing tools for it."),
+            subtitle: L("不内置大模型 · 不收 API Key · 不卖 Token", "No bundled model · no API keys · no tokens sold"),
+            items: L([{ label: "不做 AI" }, { label: "最好用" }], [{ label: "don't build AI" }, { label: "best" }]),
             anchor: "center",
             backdropDim: 0,
             enter: "cut",
@@ -252,10 +249,10 @@ export function createFastCutLaunchProject(): MappieProject {
       },
       {
         id: "S04",
-        title: "轮换词：让 AI ___",
+        title: L("轮换词：让 AI ___", "Swap: Let AI ___"),
         leadSec: 0,
         tailSec: 0,
-        voice: { durationSec: span(24, 32), narration: "让 AI 看画面、听混音、改工程、出成片。", captions: [] },
+        voice: { durationSec: span(24, 32), narration: L("让 AI 看画面、听混音、改工程、出成片。", "Let AI see the frame, hear the mix, edit the project and ship the video."), captions: [] },
         camera: STATIC_CAMERA,
         background: { colors: ["#1d1d1f", "#000000"], kind: "radial", angleDeg: 90 },
         motionCards: [
@@ -263,13 +260,13 @@ export function createFastCutLaunchProject(): MappieProject {
             id: "kt_swap",
             template: "kinetic-type",
             kineticMode: "swap",
-            kicker: "手 · 眼 · 耳",
-            title: "让 AI",
+            kicker: L("手 · 眼 · 耳", "HANDS · EYES · EARS"),
+            title: L("让 AI", "Let AI"),
             items: [
-              { label: "看画面", at: beat(24), detail: "render_frame_at · render_strip · layout_dump" },
-              { label: "听混音", at: beat(26), detail: "render_audio_clip · audio_qc_check" },
-              { label: "改工程", at: beat(28), detail: "project_apply_patch · Ctrl+Z 撤销栈" },
-              { label: "出成片", at: beat(30), detail: "project_export_video · EBU R128 混音" },
+              { label: L("看画面", "see"), at: beat(24), detail: "render_frame_at · render_strip · layout_dump" },
+              { label: L("听混音", "hear"), at: beat(26), detail: "render_audio_clip · audio_qc_check" },
+              { label: L("改工程", "edit"), at: beat(28), detail: L("project_apply_patch · Ctrl+Z 撤销栈", "project_apply_patch · Ctrl+Z undo") },
+              { label: L("出成片", "ship"), at: beat(30), detail: L("project_export_video · EBU R128 混音", "project_export_video · EBU R128 mix") },
             ],
             anchor: "center",
             backdropDim: 0,
@@ -289,10 +286,10 @@ export function createFastCutLaunchProject(): MappieProject {
       },
       {
         id: "S05",
-        title: "巨型数字",
+        title: L("巨型数字", "Hero numbers"),
         leadSec: 0,
         tailSec: 0,
-        voice: { durationSec: span(32, 40), narration: "32 项本地工具，0 份素材副本。", captions: [] },
+        voice: { durationSec: span(32, 40), narration: L("32 项本地工具，0 份素材副本。", "32 local tools, zero copies of your media."), captions: [] },
         camera: STATIC_CAMERA,
         motionCards: [
           {
@@ -302,8 +299,8 @@ export function createFastCutLaunchProject(): MappieProject {
             kicker: "BY THE NUMBERS",
             title: "",
             items: [
-              { label: "本地 MCP + REST 工具", value: 32, unit: "项", at: beat(32) },
-              { label: "素材副本 · 工程永远留在你的目录", value: 0, unit: "份", at: beat(36), highlight: true },
+              { label: L("本地 MCP + REST 工具", "local MCP + REST endpoints"), value: 32, unit: L("项", "tools"), at: beat(32) },
+              { label: L("素材副本 · 工程永远留在你的目录", "of your media · projects stay in your folder"), value: 0, unit: L("份", "copies"), at: beat(36), highlight: true },
             ],
             anchor: "center",
             backdropDim: 0,
@@ -321,31 +318,55 @@ export function createFastCutLaunchProject(): MappieProject {
       },
       {
         id: "S06",
-        title: "3 步开始协作",
+        title: L("3 步开始协作", "3 STEPS TO START"),
         leadSec: 0,
         tailSec: 0,
         voice: {
           durationSec: span(40, 56),
-          narration: "第一步启动客户端，第二步一句话接入你的 AI，第三步你审片批注、AI 改片自检，满意了一键导出。",
-          captions: [
-            {
-              text: "第一步：启动客户端，本机端口自动就绪",
-              start: 0.05,
-              end: 1.82,
-              words: [
-                { text: "第一步：", start: 0.05, end: 0.4 },
-                { text: "启动", start: 0.4, end: 0.62 },
-                { text: "客户端，", start: 0.62, end: 0.98 },
-                { text: "本机", start: 0.98, end: 1.18 },
-                { text: "端口", start: 1.18, end: 1.38 },
-                { text: "自动", start: 1.38, end: 1.58 },
-                { text: "就绪", start: 1.58, end: 1.82 },
-              ],
-            },
-            { text: "第二步：一句话把你的 AI 接进来", start: 1.86, end: 3.66 },
-            { text: "第三步：你审片批注，AI 改片自检", start: 3.7, end: 5.5 },
-            { text: "满意了，一键硬件编码导出", start: 5.53, end: 7.3 },
-          ],
+          narration: L("第一步启动客户端，第二步一句话接入你的 AI，第三步你审片批注、AI 改片自检，满意了一键导出。", "Step one, launch the app. Step two, plug in your AI with one prompt. Step three, you review while the AI fixes and self-checks, then export in one click."),
+          captions: L(
+            [
+              {
+                text: "第一步：启动客户端，本机端口自动就绪",
+                start: 0.05,
+                end: 1.82,
+                words: [
+                  { text: "第一步：", start: 0.05, end: 0.4 },
+                  { text: "启动", start: 0.4, end: 0.62 },
+                  { text: "客户端，", start: 0.62, end: 0.98 },
+                  { text: "本机", start: 0.98, end: 1.18 },
+                  { text: "端口", start: 1.18, end: 1.38 },
+                  { text: "自动", start: 1.38, end: 1.58 },
+                  { text: "就绪", start: 1.58, end: 1.82 },
+                ],
+              },
+              { text: "第二步：一句话把你的 AI 接进来", start: 1.86, end: 3.66 },
+              { text: "第三步：你审片批注，AI 改片自检", start: 3.7, end: 5.5 },
+              { text: "满意了，一键硬件编码导出", start: 5.53, end: 7.3 },
+            ],
+            [
+              {
+                text: "Step one: launch the app, the local port is ready",
+                start: 0.05,
+                end: 1.82,
+                words: [
+                  { text: "Step", start: 0.05, end: 0.24 },
+                  { text: "one:", start: 0.24, end: 0.46 },
+                  { text: "launch", start: 0.46, end: 0.7 },
+                  { text: "the", start: 0.7, end: 0.8 },
+                  { text: "app,", start: 0.8, end: 1.02 },
+                  { text: "the", start: 1.02, end: 1.12 },
+                  { text: "local", start: 1.12, end: 1.32 },
+                  { text: "port", start: 1.32, end: 1.48 },
+                  { text: "is", start: 1.48, end: 1.58 },
+                  { text: "ready", start: 1.58, end: 1.82 },
+                ],
+              },
+              { text: "Step two: plug in your AI with one prompt", start: 1.86, end: 3.66 },
+              { text: "Step three: you review, the AI fixes and self-checks", start: 3.7, end: 5.5 },
+              { text: "Happy? Export with hardware encoding in one click", start: 5.53, end: 7.3 },
+            ],
+          ),
         },
         camera: STATIC_CAMERA,
         motionCards: [s06.card],
@@ -360,10 +381,10 @@ export function createFastCutLaunchProject(): MappieProject {
       },
       {
         id: "S07",
-        title: "能力快切",
+        title: L("能力快切", "Capability rapid-fire"),
         leadSec: 0,
         tailSec: 0,
-        voice: { durationSec: span(56, 72), narration: caps.join("、"), captions: [] },
+        voice: { durationSec: span(56, 72), narration: L(caps.join("、"), caps.join(", ")), captions: [] },
         camera: STATIC_CAMERA,
         motionCards: [s07.card],
         sfxEvents: s07.sfx,
@@ -372,10 +393,10 @@ export function createFastCutLaunchProject(): MappieProject {
       },
       {
         id: "S08",
-        title: "收尾",
+        title: L("收尾", "Outro"),
         leadSec: 0,
         tailSec: 1.2,
-        voice: { durationSec: span(72, 84), narration: "把剪辑交给你的 AI。", captions: [] },
+        voice: { durationSec: span(72, 84), narration: L("把剪辑交给你的 AI。", "Hand the edit to your AI."), captions: [] },
         camera: STATIC_CAMERA,
         background: { colors: ["#000000", "#0a1a33", "#2997ff"], kind: "linear", angleDeg: 90 },
         motionCards: [
@@ -384,9 +405,9 @@ export function createFastCutLaunchProject(): MappieProject {
             template: "kinetic-type",
             kineticMode: "stagger",
             kicker: "PIE AICUT",
-            title: "把剪辑交给你的 AI",
-            subtitle: "本地优先 · 素材零拷贝 · GPL-3.0 开源",
-            items: [{ label: "你的 AI" }],
+            title: L("把剪辑交给你的 AI", "Hand the edit to your AI"),
+            subtitle: L("本地优先 · 素材零拷贝 · GPL-3.0 开源", "Local-first · zero media copies · GPL-3.0 open source"),
+            items: [{ label: L("你的 AI", "your AI") }],
             anchor: "center",
             backdropDim: 0,
             enter: "cut",

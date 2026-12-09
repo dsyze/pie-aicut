@@ -643,6 +643,9 @@ type DragInteraction =
 
 export default function App() {
   const { locale, t } = useI18n();
+  /** Read by async callbacks (hub samples, Agent bridge) that create projects from official templates. */
+  const uiLocaleRef = useRef(locale);
+  uiLocaleRef.current = locale;
   const stageOuterRef = useRef<HTMLElement | null>(null);
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
@@ -665,7 +668,7 @@ export default function App() {
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(() => loadRecentProjects());
 
   const [history, setHistory] = useState<HistoryState<MappieProject>>(() =>
-    createHistory(createBlankStudioProject()),
+    createHistory(createBlankStudioProject({ locale })),
   );
   const project = history.present;
   const [ready, setReady] = useState(false);
@@ -706,7 +709,7 @@ export default function App() {
   // Milestone 5: Minimal Director Review Studio (default workspace mode)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
   const [reviewDoc, setReviewDoc] = useState<ReviewNotesDocument>(() =>
-    createEmptyReviewDoc(createBlankStudioProject()),
+    createEmptyReviewDoc(createBlankStudioProject({ locale })),
   );
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
@@ -1264,7 +1267,7 @@ export default function App() {
       viewRef.current = "studio";
       setView("studio");
       if (key === "blank-studio") {
-        await applyProjectToEngine(createBlankStudioProject(), null, undefined, "", {
+        await applyProjectToEngine(createBlankStudioProject({ locale: uiLocaleRef.current }), null, undefined, "", {
           recordRecent: true,
           sourceSample: "blank-studio",
         });
@@ -1274,12 +1277,14 @@ export default function App() {
           sourceSample: "starter",
         });
       } else if (key === "ai-science") {
-        await applyProjectToEngine(createAiScienceDemoProject(), null, undefined, "", {
+        await applyProjectToEngine(createAiScienceDemoProject({ locale: uiLocaleRef.current }), null, undefined, "", {
           recordRecent: true,
           sourceSample: "ai-science",
         });
       } else if (key in PRESET_TEMPLATE_ASSET_IDS) {
-        const preset = createProjectFromTemplate(PRESET_TEMPLATE_ASSET_IDS[key as PresetTemplateKey]);
+        const preset = createProjectFromTemplate(PRESET_TEMPLATE_ASSET_IDS[key as PresetTemplateKey], {
+          locale: uiLocaleRef.current,
+        });
         if (preset) {
           const aspect = preset.meta.aspect === "9:16" ? "9:16" : "16:9";
           aspectRef.current = aspect;
@@ -1775,7 +1780,7 @@ export default function App() {
         return;
       }
       if (projectLoadSeqRef.current === 0) {
-        const blankStarter = createBlankStudioProject();
+        const blankStarter = createBlankStudioProject({ locale: uiLocaleRef.current });
         await applyProjectToEngine(blankStarter, null, undefined, "", { recordRecent: false });
       }
 
@@ -2239,6 +2244,7 @@ export default function App() {
           if (st) publishEngineStatus(st);
         },
         getAutoAvoidOffsets: () => engineRef.current?.computeAutoAvoidOffsets() ?? {},
+        getUiLocale: () => uiLocaleRef.current,
         getCollisionCount: () => engineRef.current?.getStatus().collisionCount ?? 0,
         getReviewDoc: () => reviewDocRef.current,
         updateReviewStatus: (noteId, nextStatus, agentReply) => {
