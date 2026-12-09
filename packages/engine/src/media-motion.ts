@@ -116,6 +116,14 @@ export interface MediaFrameStyleOptions {
   defaultBorderColor?: string;
   defaultBorderWidth?: number;
   theme?: ThemeTokens;
+  /** Optional clip-local source pixel crop rect (e.g. `videoClip.zoomTracks`) applied inside the mask clip. */
+  srcCrop?: { sx: number; sy: number; sw: number; sh: number } | null;
+  /** Optional hook invoked inside the clipped frame right after drawing the source (e.g. vector cursor overlay). */
+  afterDrawSource?: (
+    ctx: CanvasRenderingContext2D,
+    dest: { dx: number; dy: number; dw: number; dh: number },
+    canvasScale: number,
+  ) => void;
 }
 
 const SANS_FONT = `"Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif`;
@@ -704,7 +712,20 @@ export function drawFramedMediaSource(
     ctx.filter = filterStr;
   }
 
+  let drawnDest: { dx: number; dy: number; dw: number; dh: number } | null = null;
   if (source && srcW > 0 && srcH > 0) {
+    const crop = opts.srcCrop && opts.srcCrop.sw > 0 && opts.srcCrop.sh > 0 ? opts.srcCrop : null;
+    const effSrcW = crop ? crop.sw : srcW;
+    const effSrcH = crop ? crop.sh : srcH;
+    const drawImg = (dx: number, dy: number, dw: number, dh: number) => {
+      drawnDest = { dx, dy, dw, dh };
+      if (crop) {
+        ctx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, dx, dy, dw, dh);
+      } else {
+        ctx.drawImage(source, dx, dy, dw, dh);
+      }
+    };
+
     const fit = opts.fit;
     if (fit === "fill") {
       const z = pose.innerScale;
@@ -712,26 +733,26 @@ export function drawFramedMediaSource(
       const dh = h * z;
       const dx = -dw / 2 + pose.innerPanX * w;
       const dy = -dh / 2 + pose.innerPanY * h;
-      ctx.drawImage(source, dx, dy, dw, dh);
+      drawImg(dx, dy, dw, dh);
     } else if (fit === "scroll-y") {
       const dstW = w * pose.innerScale;
-      const scaledH = (srcH / Math.max(1, srcW)) * dstW;
+      const scaledH = (effSrcH / Math.max(1, effSrcW)) * dstW;
       const dx = -dstW / 2 + pose.innerPanX * w;
       if (scaledH <= h) {
         const dy = -scaledH / 2;
-        ctx.drawImage(source, dx, dy, dstW, scaledH);
+        drawImg(dx, dy, dstW, scaledH);
       } else {
         const travel = scaledH - h;
         const scrollT = easeInOutCubic(pose.progress);
         const dy = y - travel * scrollT;
-        ctx.drawImage(source, dx, dy, dstW, scaledH);
+        drawImg(dx, dy, dstW, scaledH);
       }
     } else if (fit === "contain") {
       if (opts.opaqueContainMatte) {
         ctx.fillStyle = "#080c12";
         ctx.fillRect(x, y, w, h);
       }
-      const srcAspect = srcW / Math.max(1, srcH);
+      const srcAspect = effSrcW / Math.max(1, effSrcH);
       const dstAspect = w / Math.max(1, h);
       let dw = w;
       let dh = h;
@@ -744,10 +765,10 @@ export function drawFramedMediaSource(
       dh *= pose.innerScale;
       const dx = -dw / 2 + pose.innerPanX * w;
       const dy = -dh / 2 + pose.innerPanY * h;
-      ctx.drawImage(source, dx, dy, dw, dh);
+      drawImg(dx, dy, dw, dh);
     } else {
       // cover + inner Ken Burns / Pan
-      const srcAspect = srcW / Math.max(1, srcH);
+      const srcAspect = effSrcW / Math.max(1, effSrcH);
       const dstAspect = w / Math.max(1, h);
       let baseW = w;
       let baseH = h;
@@ -762,7 +783,7 @@ export function drawFramedMediaSource(
       const maxShiftY = Math.max(0, (dh - h) / 2);
       const shiftX = Math.max(-maxShiftX, Math.min(maxShiftX, pose.innerPanX * w));
       const shiftY = Math.max(-maxShiftY, Math.min(maxShiftY, pose.innerPanY * h));
-      ctx.drawImage(source, -dw / 2 + shiftX, -dh / 2 + shiftY, dw, dh);
+      drawImg(-dw / 2 + shiftX, -dh / 2 + shiftY, dw, dh);
     }
   } else if (drawPlaceholder) {
     drawPlaceholder(x, y, w, h, scale);
@@ -770,6 +791,10 @@ export function drawFramedMediaSource(
 
   if (filterStr !== "none" && "filter" in ctx) {
     ctx.filter = "none";
+  }
+
+  if (drawnDest && opts.afterDrawSource) {
+    opts.afterDrawSource(ctx, drawnDest, scale);
   }
 
   // Optional caption strip inside clipped frame (for non-fullscreen framed clips)

@@ -344,15 +344,22 @@ export const MotionCardItemSchema = z.object({
    * `cursor-click`: ordered cursor waypoints (normalized 0..1, `click` = ripple at that stop, `label` = tooltip).
    * `pen-annotate`: shape geometry — circle/box use points[0..1] as opposite corners (or `target`+`targetRadius`),
    * underline/arrow use points[0] → points[1], check/cross use points[0] as center.
+   * Accepts either `{ x, y, click?, label? }` objects or `[x, y]` numeric tuples (auto-normalized to `{ x, y }`).
    */
   points: z
     .array(
-      z.object({
-        x: z.number().min(0).max(1),
-        y: z.number().min(0).max(1),
-        click: z.boolean().optional(),
-        label: z.string().optional(),
-      }),
+      z.preprocess(
+        (val) =>
+          Array.isArray(val) && val.length >= 2 && typeof val[0] === "number" && typeof val[1] === "number"
+            ? { x: val[0], y: val[1] }
+            : val,
+        z.object({
+          x: z.number().min(0).max(1),
+          y: z.number().min(0).max(1),
+          click: z.boolean().optional(),
+          label: z.string().optional(),
+        }),
+      ),
     )
     .max(12)
     .optional(),
@@ -523,6 +530,60 @@ const MEDIA_MOTION_AND_STYLE_FIELDS = {
   sfxVolume: z.number().min(0).max(2).optional(),
 };
 
+/**
+ * Clip-local smooth camera push-in / pan window (e.g. screen-recording zoom onto a UI button).
+ * Applied strictly inside the video clip's clipped frame so overlay motion cards, captions,
+ * and camera PiP are NEVER zoomed or distorted.
+ */
+export const VideoZoomTrackSchema = z.object({
+  startSec: z.number().min(0),
+  endSec: z.number().positive(),
+  /** Target normalized focal point X in source video coordinates (0..1). */
+  x: z.number().min(0).max(1).default(0.5),
+  /** Target normalized focal point Y in source video coordinates (0..1). */
+  y: z.number().min(0).max(1).default(0.5),
+  /** Optional end focal X while held (pan during zoom). Defaults to `x`. */
+  toX: z.number().min(0).max(1).optional(),
+  /** Optional end focal Y while held (pan during zoom). Defaults to `y`. */
+  toY: z.number().min(0).max(1).optional(),
+  /** Zoom factor (1 = identity, 1.5..3.0 typical for screen recordings, max 5). */
+  zoom: z.number().min(1).max(5).default(1.8),
+  /** Ease-in / ease-out duration in seconds (0.05..3, default 0.35). */
+  easeSec: z.number().min(0.05).max(3).default(0.35),
+  /**
+   * Timebase of `startSec` / `endSec`:
+   * - `"media"` (default): matches source video timestamp (`mediaTimeSec`), stays aligned across jump cuts.
+   * - `"clip"`: relative to clip elapsed time (`0..clipDuration`).
+   */
+  timebase: z.enum(["media", "clip"]).default("media"),
+});
+export type VideoZoomTrack = z.infer<typeof VideoZoomTrackSchema>;
+
+/**
+ * Native screen-recording cursor renderer backed by `pie-recorder`'s `events.jsonl`
+ * (mouse_move, mouse_down, mouse_up, cursor_shape). Drawn inside the clip coordinate space
+ * so it tracks `zoomTracks` with sub-pixel accuracy in both live preview and final MP4 export.
+ */
+export const VideoCursorTrackSchema = z.object({
+  /** Path to recording `events.jsonl` (relative to project dir or absolute). */
+  file: z.string().min(1),
+  /** Cursor visual style. */
+  style: z.enum(["macos", "windows", "dot"]).default("macos"),
+  /** Cursor size multiplier (0.4..3.0, default 1.0). */
+  scale: z.number().min(0.4).max(3).default(1),
+  /** Draw expanding click ripple on `mouse_down` events (default true). */
+  clickRipple: z.boolean().default(true),
+  /** Optional hex color for click ripples (falls back to active theme accent). */
+  rippleColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  /** Temporal smoothing window in milliseconds to remove hand jitter (0..250, default 45). */
+  smoothMs: z.number().min(0).max(250).default(45),
+  /** Hide cursor after N seconds without movement/clicks (0 = always visible). */
+  hideIdleSec: z.number().min(0).max(30).default(0),
+  /** Optional time offset added when querying `events.jsonl` (seconds, default 0). */
+  timeOffsetSec: z.number().default(0),
+});
+export type VideoCursorTrack = z.infer<typeof VideoCursorTrackSchema>;
+
 export const VideoClipOverlaySchema = z.object({
   id: z.string().min(1),
   file: z.string().min(1),
@@ -540,6 +601,10 @@ export const VideoClipOverlaySchema = z.object({
   /** Anti-click audio edge micro-fade in seconds on jump cuts (0..0.5, default 0.03). */
   audioFadeSec: z.number().min(0).max(0.5).optional(),
   opacity: z.number().min(0).max(1).default(1),
+  /** Optional clip-local push-in / pan zoom segments (never zooms external motion cards or captions). */
+  zoomTracks: z.array(VideoZoomTrackSchema).optional(),
+  /** Optional native screen-recording cursor overlay backed by `events.jsonl`. */
+  cursorTrack: VideoCursorTrackSchema.optional(),
   ...MEDIA_MOTION_AND_STYLE_FIELDS,
   from: TimeAnchorSchema,
   to: TimeAnchorSchema,

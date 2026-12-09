@@ -129,6 +129,24 @@ pub fn inspect_scratch_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Dedicated persistent cache directory for synthesized builtin DSP SFX WAVs.
+/// Kept completely separate from `pie-aicut-inspect/` so `MAX_INSPECT_FILES` LRU pruning
+/// never deletes materialized SFX files needed by `inspect_render_audio_clip` or `mix_audio_and_mux`.
+pub fn sfx_cache_dir() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("pie-aicut-sfx-cache");
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create SFX cache dir: {e}"))?;
+    Ok(dir)
+}
+
+fn fnv1a_64_hex(input: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in input.as_bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
 pub fn prune_inspect_dir_with_limit(dir: &Path, max_files: usize) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
@@ -286,6 +304,57 @@ fn inspect_write_scratch_base64_sync(
     let file_path = dir.join(format!("{safe_prefix}-{}.{safe_ext}", unique_stamp()));
     fs::write(&file_path, &bytes).map_err(|e| format!("Failed to write scratch file: {e}"))?;
     prune_inspect_dir_with_limit(&dir, MAX_INSPECT_FILES);
+    Ok(ScratchFileResult {
+        file_path: file_path.to_string_lossy().to_string(),
+        bytes: bytes.len() as u64,
+    })
+}
+
+/// Deterministically materialize a synthesized builtin SFX WAV in `pie-aicut-sfx-cache/`.
+/// Reuses existing valid WAV on disk (>44 bytes) and is never pruned by `MAX_INSPECT_FILES`.
+#[tauri::command]
+pub async fn materialize_sfx_wav(
+    cache_key: String,
+    base64_data: String,
+) -> Result<ScratchFileResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        materialize_sfx_wav_sync(&cache_key, &base64_data)
+    })
+    .await
+    .map_err(|e| format!("materialize_sfx_wav task failed: {e}"))?
+}
+
+fn materialize_sfx_wav_sync(
+    cache_key: &str,
+    base64_data: &str,
+) -> Result<ScratchFileResult, String> {
+    let dir = sfx_cache_dir()?;
+    materialize_sfx_wav_in(&dir, cache_key, base64_data)
+}
+
+fn materialize_sfx_wav_in(
+    dir: &Path,
+    cache_key: &str,
+    base64_data: &str,
+) -> Result<ScratchFileResult, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Failed to create SFX cache dir: {e}"))?;
+    let hash = fnv1a_64_hex(cache_key.trim());
+    let file_path = dir.join(format!("sfx-{hash}.wav"));
+    if let Ok(meta) = fs::metadata(&file_path) {
+        if meta.is_file() && meta.len() > 44 {
+            return Ok(ScratchFileResult {
+                file_path: file_path.to_string_lossy().to_string(),
+                bytes: meta.len(),
+            });
+        }
+    }
+    let bytes = decode_base64(base64_data)?;
+    let tmp_path = dir.join(format!("sfx-{hash}-{}.tmp", unique_stamp()));
+    fs::write(&tmp_path, &bytes).map_err(|e| format!("Failed to write SFX cache wav: {e}"))?;
+    if fs::rename(&tmp_path, &file_path).is_err() {
+        fs::write(&file_path, &bytes).map_err(|e| format!("Failed to write SFX cache wav: {e}"))?;
+        let _ = fs::remove_file(&tmp_path);
+    }
     Ok(ScratchFileResult {
         file_path: file_path.to_string_lossy().to_string(),
         bytes: bytes.len() as u64,
@@ -1142,5 +1211,56 @@ mod tests {
 
         let _ = fs::remove_file(&sliced.file_path);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn materialize_sfx_wav_is_isolated_from_inspect_pruning_and_persists_many_cues() {
+        let base = std::env::temp_dir().join(format!("pie-sfx-cache-test-{}", unique_stamp()));
+        let sfx_dir = base.join("sfx-cache");
+        let inspect_dir = base.join("inspect");
+        fs::create_dir_all(&inspect_dir).unwrap();
+
+        // Build a valid minimal WAV (>44 bytes) and base64-encode it
+        let sample_wav_path = base.join("seed.wav");
+        write_silent_wav(&sample_wav_path, 0.1, 8000).unwrap();
+        let raw_wav = fs::read(&sample_wav_path).unwrap();
+        // Simple RFC 4648 base64 encoder for test fixture
+        const TBL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut b64 = String::new();
+        for chunk in raw_wav.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            b64.push(TBL[((n >> 18) & 63) as usize] as char);
+            b64.push(TBL[((n >> 12) & 63) as usize] as char);
+            b64.push(if chunk.len() > 1 { TBL[((n >> 6) & 63) as usize] as char } else { '=' });
+            b64.push(if chunk.len() > 2 { TBL[(n & 63) as usize] as char } else { '=' });
+        }
+
+        // Write 32 distinct SFX cues (> MAX_INSPECT_FILES = 24)
+        let mut paths = Vec::new();
+        for i in 0..32 {
+            let res = materialize_sfx_wav_in(&sfx_dir, &format!("whoosh-{i}|1.000|0.400|v0"), &b64).unwrap();
+            assert!(res.bytes > 44);
+            paths.push(PathBuf::from(res.file_path));
+        }
+
+        // Prune inspect dir aggressively; SFX cache must remain completely intact
+        for i in 0..30 {
+            let p = inspect_dir.join(format!("frame-{i}.png"));
+            fs::write(&p, b"png").unwrap();
+        }
+        prune_inspect_dir_with_limit(&inspect_dir, MAX_INSPECT_FILES);
+
+        for p in &paths {
+            assert!(p.is_file(), "SFX wav should survive inspect pruning: {}", p.display());
+        }
+
+        // Re-materializing an existing cache key reuses the same path without error
+        let again = materialize_sfx_wav_in(&sfx_dir, "whoosh-0|1.000|0.400|v0", &b64).unwrap();
+        assert_eq!(PathBuf::from(again.file_path), paths[0]);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

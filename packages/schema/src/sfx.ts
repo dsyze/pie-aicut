@@ -1206,8 +1206,16 @@ export function getSfxById(rawId: string | undefined | null): SfxPresetRecord | 
   if (id.startsWith("sfx://")) {
     const parts = id.slice("sfx://".length).split("/").filter(Boolean);
     id = parts[parts.length - 1] ?? "";
+  } else if (id.startsWith("asset://official/")) {
+    id = id.slice("asset://official/".length).split(/[/?#]/)[0] ?? "";
   }
-  return getSfxMap().get(id) ?? null;
+  const map = getSfxMap();
+  const direct = map.get(id);
+  if (direct) return direct;
+  if (id.startsWith("sfx-")) {
+    return map.get(id.slice(4)) ?? null;
+  }
+  return null;
 }
 
 export function listSfxCategories(

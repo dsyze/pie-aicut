@@ -211,6 +211,7 @@ export interface AgentBridgeHost {
     language?: string;
     model?: string;
     forceTranscribe?: boolean;
+    snapToSilence?: boolean;
   }) => Promise<unknown>;
   indexMediaVisual?: (opts: {
     path: string;
@@ -1021,6 +1022,7 @@ export function executeAgentBridgeCommand(
 
   if (command === "project_apply_patch") {
     const ops = Array.isArray(params.ops) ? (params.ops as ProjectPatchOp[]) : [];
+    const dryRun = params.dryRun === true;
     const summary =
       typeof params.summary === "string" && params.summary.trim()
         ? params.summary.trim()
@@ -1032,11 +1034,26 @@ export function executeAgentBridgeCommand(
     if (!patched.ok) {
       return patched;
     }
+    if (dryRun) {
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          dryRun: true,
+          appliedCount: patched.appliedCount,
+          sceneCount: patched.project.scenes.length,
+          collisionCount: host.getCollisionCount(),
+          summary,
+        },
+        summary: `[dryRun] ${summary}`,
+      };
+    }
     host.commitProject(patched.project, summary);
     return {
       ok: true,
       data: {
         ok: true,
+        dryRun: false,
         appliedCount: patched.appliedCount,
         collisionCount: host.getCollisionCount(),
         summary,
@@ -1395,6 +1412,7 @@ export async function executeAgentBridgeCommandAsync(
         language: typeof params.language === "string" ? params.language.trim() : undefined,
         model: typeof params.model === "string" ? params.model.trim() : undefined,
         forceTranscribe: params.forceTranscribe === true || params.force === true,
+        snapToSilence: params.snapToSilence === undefined ? undefined : params.snapToSilence !== false,
       })) as { engine?: string; segmentCount?: number; cached?: boolean };
       return {
         ok: true,
@@ -1698,6 +1716,7 @@ export async function executeAgentBridgeCommandAsync(
   if (command === "project_apply_patch") {
     const project = host.getProject();
     const ops = Array.isArray(params.ops) ? (params.ops as ProjectPatchOp[]) : [];
+    const dryRun = params.dryRun === true;
     const summary =
       typeof params.summary === "string" && params.summary.trim()
         ? params.summary.trim()
@@ -1709,11 +1728,26 @@ export async function executeAgentBridgeCommandAsync(
     if (!patched.ok) {
       return patched;
     }
+    if (dryRun) {
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          dryRun: true,
+          appliedCount: patched.appliedCount,
+          sceneCount: patched.project.scenes.length,
+          collisionCount: host.getCollisionCount(),
+          summary,
+        },
+        summary: `[dryRun] ${summary}`,
+      };
+    }
     await host.commitProject(patched.project, summary);
     return {
       ok: true,
       data: {
         ok: true,
+        dryRun: false,
         appliedCount: patched.appliedCount,
         collisionCount: host.getCollisionCount(),
         summary,

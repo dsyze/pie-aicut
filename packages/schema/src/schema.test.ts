@@ -118,4 +118,46 @@ describe("@mappie/schema", () => {
       }),
     ).toThrow();
   });
+
+  it("accepts both { x, y } objects and [x, y] tuples in motionCard.points and parses SceneBackground gradients", () => {
+    const project = createChinaStarterProject();
+    const s0 = project.scenes[0]!;
+    const parsed = MappieProjectSchema.parse({
+      ...project,
+      scenes: [
+        {
+          ...s0,
+          background: {
+            colors: ["#0f172a", "#1e293b"],
+            kind: "linear",
+            angleDeg: 135,
+          },
+          motionCards: [
+            {
+              id: "mc_pen",
+              template: "pen-annotate",
+              penShape: "arrow",
+              points: [
+                [0.2, 0.3],
+                { x: 0.7, y: 0.6, click: true, label: "Here" },
+              ],
+              from: { sec: 0 },
+              to: { sec: 2 },
+            },
+          ],
+        },
+        ...project.scenes.slice(1),
+      ],
+    });
+    const pts = parsed.scenes[0]!.motionCards![0]!.points!;
+    expect(pts).toEqual([
+      { x: 0.2, y: 0.3 },
+      { x: 0.7, y: 0.6, click: true, label: "Here" },
+    ]);
+    expect(parsed.scenes[0]!.background).toEqual({
+      colors: ["#0f172a", "#1e293b"],
+      kind: "linear",
+      angleDeg: 135,
+    });
+  });
 });

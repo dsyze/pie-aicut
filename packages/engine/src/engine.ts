@@ -364,6 +364,7 @@ export class MapPieEngine {
   private editorHints: EditorOverlayHints = {};
   private insetData: SouthChinaSeaInsetData | null = null;
   private mediaImages = new Map<string, HTMLImageElement>();
+  private mediaImageUrls = new Map<string, string>();
   private videoLayer = new VideoLayerManager();
   private imageLayer = new ImageLayerManager();
   private customMotionRegistry = new CustomMotionRegistry({
@@ -736,18 +737,36 @@ export class MapPieEngine {
         ? file
         : `${prefix}/${file}`;
     };
+    const activeMediaIds = new Set(project.media.map((m) => m.id));
+    for (const id of this.mediaImages.keys()) {
+      if (!activeMediaIds.has(id)) {
+        this.mediaImages.delete(id);
+        this.mediaImageUrls.delete(id);
+      }
+    }
     await Promise.all(
       project.media.map(
         (m) =>
           new Promise<void>((resolve) => {
             const url = resolveImageUrl(m.file);
+            const prevImg = this.mediaImages.get(m.id);
+            const prevUrl = this.mediaImageUrls.get(m.id);
+            if (prevImg && prevUrl === url && prevImg.complete && prevImg.naturalWidth > 0) {
+              resolve();
+              return;
+            }
             const img = new Image();
             img.crossOrigin = "anonymous";
             img.onload = () => {
               this.mediaImages.set(m.id, img);
+              this.mediaImageUrls.set(m.id, url);
               resolve();
             };
-            img.onerror = () => resolve();
+            img.onerror = () => {
+              this.mediaImages.delete(m.id);
+              this.mediaImageUrls.delete(m.id);
+              resolve();
+            };
             img.src = url;
           }),
       ),

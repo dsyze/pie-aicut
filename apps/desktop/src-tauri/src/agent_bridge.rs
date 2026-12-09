@@ -402,6 +402,7 @@ fn media_mime_for_path(path: &Path) -> Option<&'static str> {
         "gif" => Some("image/gif"),
         "svg" => Some("image/svg+xml"),
         "avif" => Some("image/avif"),
+        "jsonl" => Some("application/x-ndjson; charset=utf-8"),
         _ => None,
     }
 }
@@ -691,12 +692,13 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "project_apply_patch",
-            "description": "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack and refreshing the WebGPU canvas immediately).",
+            "description": "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack and refreshing the WebGPU canvas immediately). Set dryRun=true to validate ops and schema without committing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "ops": { "type": "array", "items": { "type": "object" } },
-                    "summary": { "type": "string" }
+                    "summary": { "type": "string" },
+                    "dryRun": { "type": "boolean", "description": "When true, validate and simulate ops without mutating or committing the live project." }
                 },
                 "required": ["ops"]
             }
@@ -839,7 +841,7 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "media_transcribe",
-            "description": "Transcribe a long talking-head MP4/audio (or parse a sibling/explicit .srt/.vtt/.whisper.json) with disk caching, returning timestamped segments, word timestamps, and an LLM-ready `compactScript` for fast NG/retake rough cutting.",
+            "description": "Transcribe a long talking-head MP4/audio (or parse a sibling/explicit .srt/.vtt/.whisper.json) with disk caching and built-in acoustic energy-curve silence snapping (corrects 0.3-2s ASR boundary drift so NG cuts land in true silence).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -847,7 +849,8 @@ pub fn mcp_tools_schema() -> Value {
                     "subtitlePath": { "type": "string", "description": "Optional explicit .srt/.vtt/.json transcript path" },
                     "language": { "type": "string", "description": "Language code e.g. 'zh', 'en', or 'auto'" },
                     "model": { "type": "string", "description": "Local Whisper model size e.g. 'base', 'small', 'medium', 'large-v3'", "default": "base" },
-                    "forceTranscribe": { "type": "boolean", "default": false }
+                    "forceTranscribe": { "type": "boolean", "default": false },
+                    "snapToSilence": { "type": "boolean", "default": true, "description": "Snap drifted segment boundaries onto nearby true acoustic silence valleys using the audio RMS energy curve." }
                 },
                 "required": ["path"]
             }
@@ -1676,6 +1679,13 @@ where
             }
             if q.get("forceTranscribe").map(|s| s == "true").unwrap_or(false) {
                 m.insert("forceTranscribe".to_string(), json!(true));
+            }
+            if let Some(snap) = q.get("snapToSilence") {
+                if snap == "false" || snap == "0" {
+                    m.insert("snapToSilence".to_string(), json!(false));
+                } else if snap == "true" || snap == "1" {
+                    m.insert("snapToSilence".to_string(), json!(true));
+                }
             }
             Value::Object(m)
         };

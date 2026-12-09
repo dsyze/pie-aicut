@@ -551,4 +551,69 @@ describe("Milestone 6 Agent Bridge command executor", () => {
     expect(cancelRes.ok).toBe(true);
     expect(calls).toEqual(["export:1280:30:true", "status:exp-101:false", "status:exp-101:true"]);
   });
+
+  it("supports dryRun on project_apply_patch without committing in both sync and async bridge", async () => {
+    const project = createChinaStarterProject();
+    const doc = createEmptyReviewDoc(project);
+    let committed = 0;
+
+    const host: AgentBridgeHost = {
+      getProject: () => project,
+      getReviewDoc: () => doc,
+      getAutoAvoidOffsets: () => ({}),
+      getCollisionCount: () => 0,
+      commitProject: () => {
+        committed += 1;
+      },
+      updateReviewStatus: () => null,
+      captureFrameForAgent: () => ({ base64: "", width: 1280, height: 720, collisionCount: 0 }),
+      captureStoryboardStrip: () => ({ base64: "", width: 1280, height: 720, timestamps: [] }),
+      getCurrentTimeSec: () => 0,
+      renderAt: () => 0,
+      getAspectMode: () => "16:9",
+      getWorkspaceMode: () => "review",
+    };
+
+    const sceneId = project.scenes[0]!.id;
+    const syncDry = executeAgentBridgeCommand(
+      "project_apply_patch",
+      {
+        dryRun: true,
+        ops: [{ op: "update_scene", sceneId, patch: { title: "Dry Run Title" } }],
+      },
+      host,
+    );
+    expect(syncDry.ok).toBe(true);
+    if (syncDry.ok) {
+      expect((syncDry.data as { dryRun?: boolean }).dryRun).toBe(true);
+    }
+    expect(committed).toBe(0);
+
+    const asyncDry = await executeAgentBridgeCommandAsync(
+      "project_apply_patch",
+      {
+        dryRun: true,
+        ops: [{ op: "update_scene", sceneId, patch: { title: "Dry Run Async" } }],
+      },
+      host,
+    );
+    expect(asyncDry.ok).toBe(true);
+    if (asyncDry.ok) {
+      expect((asyncDry.data as { dryRun?: boolean }).dryRun).toBe(true);
+    }
+    expect(committed).toBe(0);
+
+    const asyncReal = await executeAgentBridgeCommandAsync(
+      "project_apply_patch",
+      {
+        ops: [{ op: "update_scene", sceneId, patch: { title: "Committed Title" } }],
+      },
+      host,
+    );
+    expect(asyncReal.ok).toBe(true);
+    if (asyncReal.ok) {
+      expect((asyncReal.data as { dryRun?: boolean }).dryRun).toBe(false);
+    }
+    expect(committed).toBe(1);
+  });
 });

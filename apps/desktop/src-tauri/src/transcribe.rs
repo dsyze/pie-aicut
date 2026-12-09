@@ -28,6 +28,14 @@ pub struct TranscriptSegment {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<TranscriptWord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_start_sec: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_end_sec: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_silence_start: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_silence_end: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,6 +50,10 @@ pub struct TranscribeResult {
     pub segment_count: usize,
     pub segments: Vec<TranscriptSegment>,
     pub compact_script: String,
+    #[serde(default)]
+    pub energy_snapped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silence_gaps: Option<Vec<[f64; 2]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_path: Option<String>,
 }
@@ -54,6 +66,7 @@ pub struct TranscribeOptions {
     pub language: Option<String>,
     pub model: Option<String>,
     pub force_transcribe: Option<bool>,
+    pub snap_to_silence: Option<bool>,
 }
 
 fn round3(v: f64) -> f64 {
@@ -164,6 +177,10 @@ pub fn parse_srt_or_vtt(content: &str) -> Vec<TranscriptSegment> {
             end_sec: round3(end.max(start + 0.05)),
             text,
             words: None,
+            raw_start_sec: None,
+            raw_end_sec: None,
+            in_silence_start: None,
+            in_silence_end: None,
         });
     }
     segments
@@ -229,6 +246,10 @@ pub fn parse_whisper_json(raw: &str) -> Result<(String, Vec<TranscriptSegment>),
                 end_sec: round3(end.max(start + 0.05)),
                 text,
                 words: words.filter(|w| !w.is_empty()),
+                raw_start_sec: None,
+                raw_end_sec: None,
+                in_silence_start: None,
+                in_silence_end: None,
             });
         }
         return Ok((lang, out));
@@ -298,6 +319,10 @@ pub fn parse_whisper_json(raw: &str) -> Result<(String, Vec<TranscriptSegment>),
                 end_sec: round3((to_ms / 1000.0).max(from_ms / 1000.0 + 0.05)),
                 text,
                 words: words.filter(|w| !w.is_empty()),
+                raw_start_sec: None,
+                raw_end_sec: None,
+                in_silence_start: None,
+                in_silence_end: None,
             });
         }
         return Ok((cpp_lang, out));
@@ -839,6 +864,199 @@ fn try_run_openai_whisper_cli(
     parse_whisper_json(&raw)
 }
 
+/// Compute short-time RMS energy envelope in dBFS using `hop_ms` stride and `win_ms` window.
+pub fn compute_rms_db_envelope(
+    pcm: &[f32],
+    sample_rate: u32,
+    hop_ms: usize,
+    win_ms: usize,
+) -> Vec<f32> {
+    if pcm.is_empty() || sample_rate == 0 {
+        return Vec::new();
+    }
+    let hop = ((sample_rate as usize) * hop_ms / 1000).max(1);
+    let win = ((sample_rate as usize) * win_ms / 1000).max(hop);
+    let n_frames = pcm.len() / hop;
+    let mut out = Vec::with_capacity(n_frames);
+    for idx in 0..n_frames {
+        let start = idx * hop;
+        let end = (start + win).min(pcm.len());
+        let mut sum_sq = 0.0f64;
+        for &s in &pcm[start..end] {
+            let v = s as f64;
+            sum_sq += v * v;
+        }
+        let rms = (sum_sq / (end - start).max(1) as f64).sqrt();
+        let db = 20.0 * rms.max(1e-6).log10();
+        out.push(db as f32);
+    }
+    out
+}
+
+/// Detect true acoustic silence valleys from an RMS dBFS envelope using an adaptive noise floor.
+pub fn detect_energy_silence_gaps(envelope_db: &[f32], hop_sec: f64) -> Vec<(f64, f64)> {
+    if envelope_db.len() < 10 || hop_sec <= 0.0 {
+        return Vec::new();
+    }
+    let mut sorted = envelope_db.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p15 = sorted[(sorted.len() * 15) / 100];
+    let p85 = sorted[(sorted.len() * 85) / 100];
+    if p85 - p15 < 6.0 {
+        return Vec::new();
+    }
+    let upper_cap = (p85 - 8.0).clamp(-52.0, -24.0);
+    let threshold_db = (p15 + 8.0).clamp(-52.0, upper_cap);
+
+    let mut raw_runs: Vec<(usize, usize)> = Vec::new();
+    let mut in_run: Option<usize> = None;
+    for (i, &db) in envelope_db.iter().enumerate() {
+        if db <= threshold_db {
+            if in_run.is_none() {
+                in_run = Some(i);
+            }
+        } else if let Some(start) = in_run.take() {
+            raw_runs.push((start, i));
+        }
+    }
+    if let Some(start) = in_run {
+        raw_runs.push((start, envelope_db.len()));
+    }
+
+    // Merge silence runs separated by tiny <40ms clicks/breaths
+    let max_bridge = (0.040 / hop_sec).round().max(1.0) as usize;
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (s, e) in raw_runs {
+        if let Some(last) = merged.last_mut() {
+            if s.saturating_sub(last.1) <= max_bridge {
+                last.1 = e;
+                continue;
+            }
+        }
+        merged.push((s, e));
+    }
+
+    let min_frames = (0.060 / hop_sec).round().max(2.0) as usize;
+    merged
+        .into_iter()
+        .filter(|(s, e)| e.saturating_sub(*s) >= min_frames)
+        .map(|(s, e)| (round3(s as f64 * hop_sec), round3(e as f64 * hop_sec)))
+        .collect()
+}
+
+/// Snap drifted ASR segment boundaries onto nearby true silence valleys (within ±1.5s,
+/// never crossing neighbor midpoints or collapsing segments below 0.12s).
+pub fn snap_segments_to_silence(
+    segments: &mut [TranscriptSegment],
+    gaps: &[(f64, f64)],
+    audio_dur_sec: f64,
+) -> bool {
+    if segments.is_empty() || gaps.is_empty() {
+        return false;
+    }
+    let raw_starts: Vec<f64> = segments.iter().map(|s| s.start_sec).collect();
+    let raw_ends: Vec<f64> = segments.iter().map(|s| s.end_sec).collect();
+    let max_search_sec = 1.5;
+    let pre_roll_sec = 0.035;
+    let post_roll_sec = 0.050;
+    let min_seg_sec = 0.12;
+    let mut snapped_any = false;
+
+    for i in 0..segments.len() {
+        let raw_s = raw_starts[i];
+        let raw_e = raw_ends[i];
+        segments[i].raw_start_sec = Some(raw_s);
+        segments[i].raw_end_sec = Some(raw_e);
+
+        let prev_limit = if i > 0 {
+            segments[i - 1].end_sec.min(raw_s)
+        } else {
+            0.0
+        };
+        let next_limit = if i + 1 < segments.len() {
+            raw_starts[i + 1].max(raw_e)
+        } else {
+            audio_dur_sec.max(raw_e)
+        };
+
+        let start_lo = (raw_s - max_search_sec).max(prev_limit);
+        let start_hi = (raw_s + max_search_sec).min(raw_e - min_seg_sec);
+
+        let mut best_start: Option<(f64, f64)> = None;
+        for &(gs, ge) in gaps {
+            // Optimal cut before speech onset: ~35ms before the silence ends
+            let cut = (ge - pre_roll_sec).clamp(gs, ge);
+            if cut >= start_lo - 1e-6 && cut <= start_hi + 1e-6 {
+                let dist = (cut - raw_s).abs();
+                if best_start.map(|(bd, _)| dist < bd).unwrap_or(true) {
+                    best_start = Some((dist, cut));
+                }
+            }
+        }
+        if let Some((_, cut)) = best_start {
+            let clamped = round3(cut.max(if i > 0 { segments[i - 1].end_sec } else { 0.0 }));
+            if clamped < raw_e - min_seg_sec {
+                segments[i].start_sec = clamped;
+                segments[i].in_silence_start = Some(true);
+                snapped_any = true;
+            } else {
+                segments[i].in_silence_start = Some(false);
+            }
+        } else {
+            segments[i].in_silence_start = Some(false);
+        }
+
+        let cur_start = segments[i].start_sec;
+        let end_lo = (raw_e - max_search_sec).max(cur_start + min_seg_sec);
+        let end_hi = (raw_e + max_search_sec).min(next_limit);
+
+        let mut best_end: Option<(f64, f64)> = None;
+        for &(gs, ge) in gaps {
+            // Optimal cut after speech tail: ~50ms into the trailing silence
+            let cut = (gs + post_roll_sec).clamp(gs, ge);
+            if cut >= end_lo - 1e-6 && cut <= end_hi + 1e-6 {
+                let dist = (cut - raw_e).abs();
+                if best_end.map(|(bd, _)| dist < bd).unwrap_or(true) {
+                    best_end = Some((dist, cut));
+                }
+            }
+        }
+        if let Some((_, cut)) = best_end {
+            let clamped = round3(cut.max(cur_start + min_seg_sec));
+            segments[i].end_sec = clamped;
+            segments[i].in_silence_end = Some(true);
+            snapped_any = true;
+        } else {
+            segments[i].in_silence_end = Some(false);
+        }
+    }
+    snapped_any
+}
+
+fn try_snap_transcript_with_audio(
+    media_path: &str,
+    segments: &mut [TranscriptSegment],
+) -> (bool, Option<Vec<[f64; 2]>>) {
+    if segments.is_empty() {
+        return (false, None);
+    }
+    let Ok((pcm, sr)) = crate::audio_qc::decode_audio_to_mono_pcm(media_path) else {
+        return (false, None);
+    };
+    if pcm.is_empty() || sr == 0 {
+        return (false, None);
+    }
+    let hop_ms = 10usize;
+    let win_ms = 20usize;
+    let hop_sec = (hop_ms as f64) / 1000.0;
+    let audio_dur_sec = (pcm.len() as f64) / (sr as f64);
+    let env_db = compute_rms_db_envelope(&pcm, sr, hop_ms, win_ms);
+    let gaps = detect_energy_silence_gaps(&env_db, hop_sec);
+    let snapped = snap_segments_to_silence(segments, &gaps, audio_dur_sec);
+    let gap_pairs: Vec<[f64; 2]> = gaps.into_iter().map(|(s, e)| [s, e]).collect();
+    (snapped, if gap_pairs.is_empty() { None } else { Some(gap_pairs) })
+}
+
 pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult, String> {
     let raw_path = opts.path.trim();
     if raw_path.is_empty() {
@@ -850,6 +1068,7 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
     }
 
     let force = opts.force_transcribe.unwrap_or(false);
+    let snap_to_silence = opts.snap_to_silence.unwrap_or(true);
     let model = opts.model.as_deref().unwrap_or("base").trim();
     let lang_opt = opts.language.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
 
@@ -873,12 +1092,17 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let (language, segments, engine) = if ext == "json" {
+        let (language, mut segments, engine) = if ext == "json" {
             let (l, s) = parse_whisper_json(&raw)?;
             (l, s, "whisper-json".to_string())
         } else {
             let s = parse_srt_or_vtt(&raw);
             (lang_opt.unwrap_or("zh").to_string(), s, "srt-sidecar".to_string())
+        };
+        let (energy_snapped, silence_gaps) = if snap_to_silence {
+            try_snap_transcript_with_audio(raw_path, &mut segments)
+        } else {
+            (false, None)
         };
         let duration_sec = segments.last().map(|s| s.end_sec).unwrap_or(0.0);
         let compact_script = format_compact_script(&segments);
@@ -892,20 +1116,32 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
             segment_count: segments.len(),
             segments,
             compact_script,
+            energy_snapped,
+            silence_gaps,
             cache_path: Some(sub_path.to_string_lossy().to_string()),
         });
     }
 
     // 2. Check deterministic disk cache
-    let mtime_ms = fs::metadata(media_path)
-        .and_then(|m| m.modified())
-        .ok()
+    let meta = fs::metadata(media_path).ok();
+    let mtime_ms = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
+    let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let cache_dir = transcript_cache_dir();
     let _ = fs::create_dir_all(&cache_dir);
-    let cache_key = format!("{}|{}|{}|{}", raw_path, mtime_ms, model, lang_opt.unwrap_or("auto"));
+    let cache_key = format!(
+        "v2-energy-snap|{}|{}|{}|{}|{}|snap={}",
+        raw_path,
+        mtime_ms,
+        file_size,
+        model,
+        lang_opt.unwrap_or("auto"),
+        snap_to_silence
+    );
     let cache_file = cache_dir.join(format!("{}.json", fnv1a_hex(&cache_key)));
 
     if !force && cache_file.is_file() {
@@ -920,7 +1156,7 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
 
     // 3. Try local ASR backends: native whisper.cpp -> faster-whisper (Python) -> openai-whisper CLI
     let requested_model = opts.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let (engine, language, segments) = match try_run_whisper_cpp(raw_path, requested_model, lang_opt) {
+    let (engine, language, mut segments) = match try_run_whisper_cpp(raw_path, requested_model, lang_opt) {
         Ok((lang, segs)) => ("whisper.cpp".to_string(), lang, segs),
         Err(cpp_err) => match try_run_faster_whisper_python(raw_path, model, lang_opt) {
             Ok((lang, segs)) => ("faster-whisper".to_string(), lang, segs),
@@ -935,6 +1171,12 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
         },
     };
 
+    let (energy_snapped, silence_gaps) = if snap_to_silence {
+        try_snap_transcript_with_audio(raw_path, &mut segments)
+    } else {
+        (false, None)
+    };
+
     let duration_sec = segments.last().map(|s| s.end_sec).unwrap_or(0.0);
     let compact_script = format_compact_script(&segments);
     let result = TranscribeResult {
@@ -947,6 +1189,8 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
         segment_count: segments.len(),
         segments,
         compact_script,
+        energy_snapped,
+        silence_gaps,
         cache_path: Some(cache_file.to_string_lossy().to_string()),
     };
     if let Ok(json_str) = serde_json::to_string_pretty(&result) {
@@ -1050,6 +1294,7 @@ pub async fn transcribe_media(
     language: Option<String>,
     model: Option<String>,
     force_transcribe: Option<bool>,
+    snap_to_silence: Option<bool>,
 ) -> Result<TranscribeResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         transcribe_media_impl(TranscribeOptions {
@@ -1058,6 +1303,7 @@ pub async fn transcribe_media(
             language,
             model,
             force_transcribe,
+            snap_to_silence,
         })
     })
     .await
@@ -1145,5 +1391,67 @@ mod tests {
         assert_eq!(words.len(), 3);
         assert_eq!(words[0].text, "大家好");
         assert_eq!(words[2].text, "聊聊剪辑");
+    }
+
+    #[test]
+    fn snaps_drifted_asr_timestamps_into_true_energy_silence_valleys() {
+        // Synthesize 6.0s of 8kHz mono PCM:
+        //   [0.0, 1.0): silence
+        //   [1.0, 2.4): speech burst 1 (440 Hz tone at 0.25 amp)
+        //   [2.4, 3.2): silence valley
+        //   [3.2, 4.8): speech burst 2
+        //   [4.8, 6.0): silence
+        let sr = 8000u32;
+        let total = (6.0 * sr as f64) as usize;
+        let mut pcm = vec![0.0f32; total];
+        for i in 0..total {
+            let t = i as f64 / sr as f64;
+            if (t >= 1.0 && t < 2.4) || (t >= 3.2 && t < 4.8) {
+                pcm[i] = (0.25 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()) as f32;
+            }
+        }
+        let env = compute_rms_db_envelope(&pcm, sr, 10, 20);
+        let gaps = detect_energy_silence_gaps(&env, 0.01);
+        assert!(gaps.len() >= 3, "expected 3 silence valleys, got {:?}", gaps);
+
+        // Simulate drifted ASR timestamps (0.4s-0.8s off into speech)
+        let mut segs = vec![
+            TranscriptSegment {
+                id: 1,
+                start_sec: 1.45,
+                end_sec: 2.05,
+                text: "第一句".into(),
+                words: None,
+                raw_start_sec: None,
+                raw_end_sec: None,
+                in_silence_start: None,
+                in_silence_end: None,
+            },
+            TranscriptSegment {
+                id: 2,
+                start_sec: 3.60,
+                end_sec: 4.30,
+                text: "第二句".into(),
+                words: None,
+                raw_start_sec: None,
+                raw_end_sec: None,
+                in_silence_start: None,
+                in_silence_end: None,
+            },
+        ];
+
+        let snapped = snap_segments_to_silence(&mut segs, &gaps, 6.0);
+        assert!(snapped);
+        assert_eq!(segs[0].in_silence_start, Some(true));
+        assert_eq!(segs[0].in_silence_end, Some(true));
+        // Segment 1 start should snap near 1.0 - 0.035 = 0.965 (in [0.85, 1.02])
+        assert!(segs[0].start_sec >= 0.85 && segs[0].start_sec <= 1.02, "s0 start={}", segs[0].start_sec);
+        // Segment 1 end should snap near 2.4 + 0.05 = 2.45 (in [2.38, 2.55])
+        assert!(segs[0].end_sec >= 2.38 && segs[0].end_sec <= 2.55, "s0 end={}", segs[0].end_sec);
+        // Segment 2 start should snap near 3.2 - 0.035 = 3.165 (in [3.05, 3.22])
+        assert!(segs[1].start_sec >= 3.05 && segs[1].start_sec <= 3.22, "s1 start={}", segs[1].start_sec);
+        // Segment 2 end should snap near 4.8 + 0.05 = 4.85 (in [4.78, 4.95])
+        assert!(segs[1].end_sec >= 4.78 && segs[1].end_sec <= 4.95, "s1 end={}", segs[1].end_sec);
+        assert_eq!(segs[0].raw_start_sec, Some(1.45));
     }
 }

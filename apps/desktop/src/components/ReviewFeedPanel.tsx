@@ -65,6 +65,8 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
   const [undoDeletedNote, setUndoDeletedNote] = useState<ReviewNote | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const lastAutoScrolledIdRef = useRef<string | null>(null);
+  const pendingScrollIdRef = useRef<string | null>(null);
   const resizeDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   useEffect(() => {
@@ -75,20 +77,42 @@ export function ReviewFeedPanel(props: ReviewFeedPanelProps) {
     };
   }, []);
 
-  // Auto-unfilter & scroll selected card into view when selected from timeline
+  // Only auto-unfilter & scroll when selectedNoteId genuinely changes (e.g. picked from timeline),
+  // never when props.notes updates from card action buttons / hot-reload or when user switches filter tabs.
   useEffect(() => {
-    if (!props.selectedNoteId) return;
-    const match = props.notes.find((n) => n.id === props.selectedNoteId);
+    const selId = props.selectedNoteId;
+    if (!selId) {
+      lastAutoScrolledIdRef.current = null;
+      pendingScrollIdRef.current = null;
+      return;
+    }
+    if (lastAutoScrolledIdRef.current === selId) return;
+    lastAutoScrolledIdRef.current = selId;
+
+    const match = props.notes.find((n) => n.id === selId);
     if (!match) return;
     if (filter !== "all" && match.status !== filter) {
+      pendingScrollIdRef.current = selId;
       setFilter("all");
       return;
     }
-    const el = cardRefs.current.get(props.selectedNoteId);
+    const el = cardRefs.current.get(selId);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else {
+      pendingScrollIdRef.current = selId;
     }
-  }, [props.selectedNoteId, props.notes, filter]);
+  }, [props.selectedNoteId]);
+
+  useEffect(() => {
+    const pendingId = pendingScrollIdRef.current;
+    if (!pendingId) return;
+    const el = cardRefs.current.get(pendingId);
+    if (el) {
+      pendingScrollIdRef.current = null;
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [filter, props.notes]);
 
   const counts = {
     open: props.notes.filter((n) => n.status === "open").length,

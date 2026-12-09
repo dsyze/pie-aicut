@@ -71,9 +71,15 @@ describe("recording-bundle", () => {
     expect(project.map.enabled).toBe(false);
     expect(project.scenes[0]!.videoClips).toHaveLength(2);
     expect(project.scenes[0]!.videoClips![0]!.file).toBe("D:/videos/rec-20261208-150000/screen.mp4");
+    expect(project.scenes[0]!.videoClips![0]!.zoomTracks).toHaveLength(1);
+    expect(project.scenes[0]!.videoClips![0]!.cursorTrack).toMatchObject({
+      file: "D:/videos/rec-20261208-150000/events.jsonl",
+      style: "windows",
+      clickRipple: true,
+    });
     expect(project.scenes[0]!.videoClips![1]!.layout).toBe("pip-right");
     expect(project.scenes[0]!.voice.file).toBe("D:/videos/rec-20261208-150000/mic.m4a");
-    expect(project.scenes[0]!.effects?.[0]?.asset).toBe("asset://official/effect-focus-zoom");
+    expect(project.scenes[0]!.effects ?? []).toEqual([]);
     expect(project.scenes[0]!.motionCards?.[0]?.template).toBe("keystroke-badge");
     expect(reviewDoc.notes).toHaveLength(1);
     expect(reviewDoc.notes[0]!.comment).toContain("这里重录一句");

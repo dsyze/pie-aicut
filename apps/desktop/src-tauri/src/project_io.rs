@@ -24,6 +24,24 @@ pub struct MediaFileCheckItem {
     pub raw: String,
     pub resolved_path: Option<String>,
     pub exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mtime_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
+fn stat_file_fingerprint(path: &Path) -> (bool, Option<u64>, Option<u64>) {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let mtime_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
+            (true, mtime_ms, Some(meta.len()))
+        }
+        _ => (false, None, None),
+    }
 }
 
 pub fn check_media_files_exist_in(base: &Path, paths: Vec<String>) -> Vec<MediaFileCheckItem> {
@@ -36,29 +54,37 @@ pub fn check_media_files_exist_in(base: &Path, paths: Vec<String>) -> Vec<MediaF
                     raw,
                     resolved_path: None,
                     exists: false,
+                    mtime_ms: None,
+                    size_bytes: None,
                 };
             }
             if trimmed.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("asset://")) {
                 if let Some(disk_path) = resolve_asset_uri_to_disk_path_in(base, trimmed) {
-                    let exists = disk_path.is_file();
+                    let (exists, mtime_ms, size_bytes) = stat_file_fingerprint(&disk_path);
                     return MediaFileCheckItem {
                         raw,
                         resolved_path: Some(disk_path.to_string_lossy().to_string()),
                         exists,
+                        mtime_ms,
+                        size_bytes,
                     };
                 }
                 return MediaFileCheckItem {
                     raw,
                     resolved_path: None,
                     exists: false,
+                    mtime_ms: None,
+                    size_bytes: None,
                 };
             }
             let resolved = trimmed.to_string();
-            let exists = PathBuf::from(&resolved).is_file();
+            let (exists, mtime_ms, size_bytes) = stat_file_fingerprint(Path::new(&resolved));
             MediaFileCheckItem {
                 raw,
                 resolved_path: Some(resolved),
                 exists,
+                mtime_ms,
+                size_bytes,
             }
         })
         .collect()
@@ -381,8 +407,12 @@ mod tests {
 
         assert_eq!(res.len(), 5);
         assert!(res[0].exists);
+        assert_eq!(res[0].size_bytes, Some(3));
+        assert!(res[0].mtime_ms.is_some());
         assert!(!res[1].exists);
+        assert_eq!(res[1].size_bytes, None);
         assert!(res[2].exists);
+        assert_eq!(res[2].size_bytes, Some(4));
         assert_eq!(
             res[2].resolved_path.as_deref(),
             Some(asset_file.to_string_lossy().as_ref())
@@ -390,6 +420,11 @@ mod tests {
         assert!(!res[3].exists);
         assert_eq!(res[3].resolved_path, None);
         assert!(!res[4].exists);
+
+        // Overwriting same path with different bytes must change size_bytes fingerprint
+        fs::write(&existing_file, b"mp4-updated-content").unwrap();
+        let after = check_media_files_exist_in(&base, vec![existing_file.to_string_lossy().to_string()]);
+        assert_eq!(after[0].size_bytes, Some(19));
 
         let _ = fs::remove_dir_all(&base);
     }

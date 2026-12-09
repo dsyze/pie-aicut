@@ -213,6 +213,7 @@ import {
   inspectProbeMedia,
   inspectRenderAudioClip,
   inspectWriteScratchBase64,
+  materializeSfxWav,
   isMacOS,
   isTauriRuntime,
   listenBridgeRequests,
@@ -392,40 +393,52 @@ function resolveProjectAudioTracks(
 
 const materializedSfxWavCache = new Map<string, string>();
 
+async function materializeBuiltinSfxWav(cue: {
+  sfx: string;
+  pitch: number;
+  durationSec: number;
+  variant: number;
+}): Promise<string> {
+  const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}|v${cue.variant}`;
+  const pcm = synthesizeSfxPcm(cue.sfx, {
+    sampleRate: 48000,
+    pitch: cue.pitch,
+    durationSec: cue.durationSec,
+    variant: cue.variant,
+  });
+  if (!pcm) return "";
+  try {
+    // Always call backend materializeSfxWav (idempotent on disk in dedicated pie-aicut-sfx-cache/)
+    // so even if OS cleans %TEMP%, the WAV is guaranteed to exist before FFmpeg runs.
+    const b64 = encodePcmToWavBase64(pcm);
+    const written = await materializeSfxWav(cacheKey, b64);
+    materializedSfxWavCache.set(cacheKey, written.filePath);
+    return written.filePath;
+  } catch (err) {
+    console.warn(`[sfx] Failed to materialize builtin SFX "${cue.sfx}":`, err);
+    return materializedSfxWavCache.get(cacheKey) ?? "";
+  }
+}
+
 async function resolveProjectAudioTracksWithSfx(
   project: MappieProject,
   projectFilePath?: string,
+  range?: { startSec: number; endSec: number },
 ): Promise<AudioSliceTrackDto[]> {
   const tracks = resolveProjectAudioTracks(project, projectFilePath);
   const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
 
   const cues = collectProjectSfxCues(project);
-  const hasLocalSfxCue = cues.some((c) => !c.builtin && /^asset:\/\/(local|official|community)\//i.test(c.sfx));
+  const filteredCues = range
+    ? cues.filter((c) => c.timeSec + Math.max(0.05, c.durationSec) > range.startSec && c.timeSec < range.endSec)
+    : cues;
+  const hasLocalSfxCue = filteredCues.some((c) => !c.builtin && /^asset:\/\/(local|official|community)\//i.test(c.sfx));
   const localDurationMap = hasLocalSfxCue
     ? new Map((await listLocalSfxRecords()).map((s) => [s.id.toLowerCase(), s.durationSec]))
     : null;
-  for (const cue of cues) {
+  for (const cue of filteredCues) {
     if (cue.builtin) {
-      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}|v${cue.variant}`;
-      let wavPath = materializedSfxWavCache.get(cacheKey);
-      if (!wavPath) {
-        const pcm = synthesizeSfxPcm(cue.sfx, {
-          sampleRate: 48000,
-          pitch: cue.pitch,
-          durationSec: cue.durationSec,
-          variant: cue.variant,
-        });
-        if (pcm) {
-          try {
-            const b64 = encodePcmToWavBase64(pcm);
-            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}-v${cue.variant}`, "wav", b64);
-            wavPath = written.filePath;
-            materializedSfxWavCache.set(cacheKey, wavPath);
-          } catch {
-            // Skip if scratch disk write is unavailable
-          }
-        }
-      }
+      const wavPath = await materializeBuiltinSfxWav(cue);
       if (wavPath) {
         tracks.push({
           id: cue.id,
@@ -553,32 +566,7 @@ async function buildExportAudioMixConfig(
   const cues = collectProjectSfxCues(project);
   for (const cue of cues) {
     if (cue.timeSec < s0 - 0.01 || cue.timeSec >= s1) continue;
-    let file = "";
-    if (cue.builtin) {
-      const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}|v${cue.variant}`;
-      let wavPath = materializedSfxWavCache.get(cacheKey);
-      if (!wavPath) {
-        const pcm = synthesizeSfxPcm(cue.sfx, {
-          sampleRate: 48000,
-          pitch: cue.pitch,
-          durationSec: cue.durationSec,
-          variant: cue.variant,
-        });
-        if (pcm) {
-          try {
-            const b64 = encodePcmToWavBase64(pcm);
-            const written = await inspectWriteScratchBase64(`sfx-${cue.sfx}-v${cue.variant}`, "wav", b64);
-            wavPath = written.filePath;
-            materializedSfxWavCache.set(cacheKey, wavPath);
-          } catch {
-            // Skip if scratch disk write is unavailable
-          }
-        }
-      }
-      file = wavPath ?? "";
-    } else {
-      file = resolveFile(cue.sfx);
-    }
+    const file = cue.builtin ? await materializeBuiltinSfxWav(cue) : resolveFile(cue.sfx);
     if (file) {
       sfxClips.push({
         file,
@@ -949,6 +937,76 @@ export default function App() {
     return () => window.clearTimeout(handle);
   }, [project, ready]);
 
+  const mediaFingerprintsRef = useRef<Map<string, string>>(new Map());
+
+  const collectProjectLocalDiskPaths = useCallback(
+    (targetProject: MappieProject, projectFilePath?: string): string[] => {
+      const seen = new Set<string>();
+      const add = (raw?: string) => {
+        if (!raw) return;
+        const trimmed = raw.trim();
+        if (!trimmed) return;
+        if (/^(https?:|blob:|data:|asset:\/\/)/i.test(trimmed) || /^\/(examples|geodata|asset-store)\//i.test(trimmed)) {
+          return;
+        }
+        const diskPath = resolveProjectLocalPath(trimmed, projectFilePath);
+        if (diskPath) seen.add(diskPath);
+      };
+      for (const m of targetProject.media) add(m.file);
+      add(targetProject.audio?.bgm?.file);
+      add(targetProject.map?.bakedBasemap?.url);
+      for (const sc of targetProject.scenes) {
+        add(sc.voice.file);
+        for (const vc of sc.videoClips ?? []) {
+          add(vc.file);
+          add(vc.proxyFile);
+          add(vc.cursorTrack?.file);
+        }
+        for (const ic of sc.imageClips ?? []) {
+          add(ic.file);
+        }
+      }
+      for (const cue of collectProjectSfxCues(targetProject)) {
+        if (!cue.builtin) add(cue.sfx);
+      }
+      return Array.from(seen);
+    },
+    [],
+  );
+
+  const refreshMediaFingerprints = useCallback(
+    async (targetProject: MappieProject, projectFilePath?: string): Promise<boolean> => {
+      const paths = collectProjectLocalDiskPaths(targetProject, projectFilePath);
+      if (paths.length === 0) return false;
+      try {
+        const items = await checkMediaFilesExist(paths);
+        let changed = false;
+        for (const item of items) {
+          const normKey = (item.raw || item.resolvedPath || "").replace(/\\/g, "/");
+          if (!normKey) continue;
+          const nextFp =
+            item.exists && item.mtimeMs != null
+              ? `${item.mtimeMs}-${item.sizeBytes ?? 0}`
+              : "";
+          const prevFp = mediaFingerprintsRef.current.get(normKey) ?? "";
+          if (nextFp) {
+            if (prevFp !== nextFp) {
+              mediaFingerprintsRef.current.set(normKey, nextFp);
+              changed = true;
+            }
+          } else if (prevFp) {
+            mediaFingerprintsRef.current.delete(normKey);
+            changed = true;
+          }
+        }
+        return changed;
+      } catch {
+        return false;
+      }
+    },
+    [collectProjectLocalDiskPaths],
+  );
+
   const buildProjectMediaResolver = useCallback(
     (projectFilePath?: string, mediaBaseUrl = "") =>
       (file: string): string => {
@@ -969,9 +1027,28 @@ export default function App() {
         const bridgeOrigin = isTauriRuntime()
           ? (bridgeInfoRef.current?.url ?? "http://127.0.0.1:17420")
           : "";
-        return `${bridgeOrigin}/api/media/file?path=${encodeURIComponent(diskPath)}`;
+        const fp = mediaFingerprintsRef.current.get(diskPath.replace(/\\/g, "/"));
+        const vSuffix = fp ? `&v=${encodeURIComponent(fp)}` : "";
+        return `${bridgeOrigin}/api/media/file?path=${encodeURIComponent(diskPath)}${vSuffix}`;
       },
     [],
+  );
+
+  const ensureFreshProjectMedia = useCallback(
+    async (targetProject: MappieProject, projectFilePath?: string, mediaBaseUrl = ""): Promise<boolean> => {
+      const changed = await refreshMediaFingerprints(targetProject, projectFilePath);
+      if (!changed) return false;
+      const resolver = buildProjectMediaResolver(projectFilePath, mediaBaseUrl);
+      audioPreviewRef.current?.prepareProject(targetProject, resolver, true);
+      sharedSfxPlayer.setExternalUrlResolver(resolver);
+      sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(targetProject));
+      if (engineRef.current && (targetProject.media.length > 0 || hasProjectMediaClips(targetProject))) {
+        await engineRef.current.preloadProjectMedia(targetProject, resolver);
+        await engineRef.current.prepareVideosForTime(currentTimeRef.current);
+      }
+      return true;
+    },
+    [buildProjectMediaResolver, refreshMediaFingerprints],
   );
 
   const runMissingAssetsCheck = useCallback(
@@ -1014,6 +1091,7 @@ export default function App() {
     const curProj = historyRef.current.present;
     const filePath = syncPathsRef.current?.projectPath;
     const base = mediaBaseUrlRef.current;
+    await refreshMediaFingerprints(curProj, filePath);
     const resolver = buildProjectMediaResolver(filePath, base);
     if (engineRef.current) {
       await engineRef.current.preloadProjectMedia(curProj, resolver);
@@ -1023,7 +1101,7 @@ export default function App() {
     sharedSfxPlayer.setExternalUrlResolver(resolver);
     sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(curProj));
     await runMissingAssetsCheck(curProj, filePath, base);
-  }, [buildProjectMediaResolver, runMissingAssetsCheck]);
+  }, [buildProjectMediaResolver, refreshMediaFingerprints, runMissingAssetsCheck]);
 
   const handleRelinkMissingAsset = useCallback(
     async (item: MissingAssetEntry) => {
@@ -1049,6 +1127,7 @@ export default function App() {
       if (nextProject === historyRef.current.present) return;
       commitProject(nextProject);
       const filePath = syncPathsRef.current?.projectPath;
+      await refreshMediaFingerprints(nextProject, filePath);
       const resolver = buildProjectMediaResolver(filePath, mediaBaseUrlRef.current);
       if (engineRef.current) {
         await engineRef.current.preloadProjectMedia(nextProject, resolver);
@@ -1061,7 +1140,7 @@ export default function App() {
       setHotReloadStatus(`已重新定位资产：${chosen}`);
       await runMissingAssetsCheck(nextProject, filePath, mediaBaseUrlRef.current);
     },
-    [buildProjectMediaResolver, commitProject, runMissingAssetsCheck],
+    [buildProjectMediaResolver, commitProject, refreshMediaFingerprints, runMissingAssetsCheck],
   );
 
   const handleCopyMissingPrompt = useCallback(async () => {
@@ -1128,6 +1207,7 @@ export default function App() {
         },
       });
       if (loadSeq !== projectLoadSeqRef.current) return;
+      await refreshMediaFingerprints(nextProject, opts?.filePath);
       const mediaResolver = buildProjectMediaResolver(opts?.filePath, mediaBaseUrl);
       await engine.preloadProjectMedia(nextProject, mediaResolver);
       await engine.preloadCustomMotionCards(nextProject);
@@ -2279,8 +2359,9 @@ export default function App() {
           }
           commitProject(next);
           setRecentProjects(upsertRecentProject(next));
+          const fpChanged = await refreshMediaFingerprints(next, syncPathsRef.current?.projectPath);
           const patchMediaResolver = buildProjectMediaResolver(syncPathsRef.current?.projectPath);
-          audioPreviewRef.current?.prepareProject(next, patchMediaResolver);
+          audioPreviewRef.current?.prepareProject(next, patchMediaResolver, fpChanged);
           sharedSfxPlayer.setExternalUrlResolver(patchMediaResolver);
           sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(next));
           await engineRef.current?.preloadCustomMotionCards(next);
@@ -2312,6 +2393,11 @@ export default function App() {
           if (!engineRef.current) {
             throw new Error("WebGPU engine not initialized");
           }
+          await ensureFreshProjectMedia(
+            historyRef.current.present,
+            syncPathsRef.current?.projectPath,
+            mediaBaseUrlRef.current,
+          );
           return engineRef.current.captureFrameForAgentAsync(tSec, opts);
         },
         captureStoryboardStrip: (s0, s1, count, aspect) => {
@@ -2324,6 +2410,11 @@ export default function App() {
           if (!engineRef.current) {
             throw new Error("WebGPU engine not initialized");
           }
+          await ensureFreshProjectMedia(
+            historyRef.current.present,
+            syncPathsRef.current?.projectPath,
+            mediaBaseUrlRef.current,
+          );
           return engineRef.current.captureStoryboardStripAsync(s0, s1, count, aspect);
         },
         probeMedia: (rawPath) =>
@@ -2351,6 +2442,7 @@ export default function App() {
             language: opts.language,
             model: opts.model,
             forceTranscribe: opts.forceTranscribe,
+            snapToSilence: opts.snapToSilence,
           }),
         indexMediaVisual: (opts) =>
           mediaIndexVisual({
@@ -2516,6 +2608,7 @@ export default function App() {
           const tracks = await resolveProjectAudioTracksWithSfx(
             historyRef.current.present,
             syncPathsRef.current?.projectPath,
+            { startSec, endSec },
           );
           return inspectRenderAudioClip(tracks, startSec, endSec, sampleRate);
         },
@@ -2535,6 +2628,11 @@ export default function App() {
             const engine = engineRef.current;
             if (!engine) throw new Error("WebGPU engine not initialized");
             const curProj = historyRef.current.present;
+            await ensureFreshProjectMedia(
+              curProj,
+              syncPathsRef.current?.projectPath,
+              mediaBaseUrlRef.current,
+            );
             const tl = computeProjectTimeline(curProj);
             const safeFps = Math.max(5, Math.min(30, Math.round(fps ?? 15)));
             const targetAspect = aspect ?? aspectRef.current;
@@ -2553,6 +2651,7 @@ export default function App() {
               const tracks = await resolveProjectAudioTracksWithSfx(
                 curProj,
                 syncPathsRef.current?.projectPath,
+                { startSec: s0, endSec: s1 },
               );
               const audioSlice = await inspectRenderAudioClip(tracks, s0, s1, 24000);
               audioWavPath = audioSlice.filePath;
@@ -2651,6 +2750,7 @@ export default function App() {
           if (!engine) throw new Error("WebGPU engine not initialized");
           const curProj = historyRef.current.present;
           const projFilePath = syncPathsRef.current?.projectPath;
+          await ensureFreshProjectMedia(curProj, projFilePath, mediaBaseUrlRef.current);
           const tl = computeProjectTimeline(curProj);
           const targetAspect: "16:9" | "9:16" =
             opts.aspect ?? (curProj.meta.aspect === "9:16" ? "9:16" : aspectRef.current);

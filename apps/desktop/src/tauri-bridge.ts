@@ -496,11 +496,26 @@ export interface MediaFileCheckItemDto {
   raw: string;
   resolvedPath?: string | null;
   exists: boolean;
+  mtimeMs?: number | null;
+  sizeBytes?: number | null;
 }
 
 export async function checkMediaFilesExist(paths: string[]): Promise<MediaFileCheckItemDto[]> {
-  if (!isTauriRuntime() || paths.length === 0) return [];
-  return invoke<MediaFileCheckItemDto[]>("check_media_files_exist", { paths });
+  if (paths.length === 0) return [];
+  if (isTauriRuntime()) {
+    return invoke<MediaFileCheckItemDto[]>("check_media_files_exist", { paths });
+  }
+  try {
+    const resp = await fetch("/__bridge/check-media-files", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths }),
+    });
+    if (!resp.ok) return [];
+    return (await resp.json()) as MediaFileCheckItemDto[];
+  } catch {
+    return [];
+  }
 }
 
 export async function pickMediaFile(
@@ -596,6 +611,10 @@ export interface TranscriptSegmentDto {
   endSec: number;
   text: string;
   words?: TranscriptWordDto[];
+  rawStartSec?: number;
+  rawEndSec?: number;
+  inSilenceStart?: boolean;
+  inSilenceEnd?: boolean;
 }
 
 export interface TranscribeResultDto {
@@ -608,6 +627,8 @@ export interface TranscribeResultDto {
   segmentCount: number;
   segments: TranscriptSegmentDto[];
   compactScript: string;
+  energySnapped?: boolean;
+  silenceGaps?: Array<[number, number]>;
   cachePath?: string;
 }
 
@@ -706,6 +727,7 @@ export async function transcribeMedia(opts: {
   language?: string;
   model?: string;
   forceTranscribe?: boolean;
+  snapToSilence?: boolean;
 }): Promise<TranscribeResultDto> {
   if (isTauriRuntime()) {
     return invoke<TranscribeResultDto>("transcribe_media", {
@@ -714,6 +736,7 @@ export async function transcribeMedia(opts: {
       language: opts.language ?? null,
       model: opts.model ?? null,
       forceTranscribe: opts.forceTranscribe ?? null,
+      snapToSilence: opts.snapToSilence ?? null,
     });
   }
   const resp = await fetch("/__bridge/transcribe-media", {
@@ -1029,6 +1052,25 @@ export async function inspectWriteScratchBase64(
     body: JSON.stringify({ prefix, ext, base64 }),
   });
   if (!resp.ok) throw new Error(`inspect-write failed: ${await resp.text()}`);
+  return resp.json();
+}
+
+export async function materializeSfxWav(
+  cacheKey: string,
+  base64: string,
+): Promise<ScratchFileResultDto> {
+  if (isTauriRuntime()) {
+    return invoke<ScratchFileResultDto>("materialize_sfx_wav", {
+      cacheKey,
+      base64Data: base64,
+    });
+  }
+  const resp = await fetch("/__bridge/sfx-cache-write", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cacheKey, base64 }),
+  });
+  if (!resp.ok) throw new Error(`sfx-cache-write failed: ${await resp.text()}`);
   return resp.json();
 }
 

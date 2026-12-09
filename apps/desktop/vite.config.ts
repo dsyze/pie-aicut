@@ -587,12 +587,16 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "project_apply_patch",
     description:
-      "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack and refreshing the WebGPU canvas immediately).",
+      "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack and refreshing the WebGPU canvas immediately). Set dryRun=true to validate ops and schema without committing.",
     inputSchema: {
       type: "object",
       properties: {
         ops: { type: "array", items: { type: "object" } },
         summary: { type: "string" },
+        dryRun: {
+          type: "boolean",
+          description: "When true, validate and simulate ops without mutating or committing the live project.",
+        },
       },
       required: ["ops"],
     },
@@ -741,7 +745,7 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "media_transcribe",
     description:
-      "Transcribe a long talking-head MP4/audio (or parse a sibling/explicit .srt/.vtt/.whisper.json) with disk caching, returning timestamped segments, word timestamps, and an LLM-ready `compactScript` for fast NG/retake rough cutting.",
+      "Transcribe a long talking-head MP4/audio (or parse a sibling/explicit .srt/.vtt/.whisper.json) with disk caching and built-in acoustic energy-curve silence snapping (corrects 0.3-2s ASR boundary drift so NG cuts land in true silence).",
     inputSchema: {
       type: "object",
       properties: {
@@ -750,6 +754,11 @@ const MCP_TOOLS_SCHEMA = [
         language: { type: "string", description: "Language code e.g. 'zh', 'en', or 'auto'" },
         model: { type: "string", description: "Local Whisper model size e.g. 'base', 'small', 'medium', 'large-v3'", default: "base" },
         forceTranscribe: { type: "boolean", default: false },
+        snapToSilence: {
+          type: "boolean",
+          default: true,
+          description: "Snap drifted segment boundaries onto nearby true acoustic silence valleys using the audio RMS energy curve.",
+        },
       },
       required: ["path"],
     },
@@ -1033,6 +1042,7 @@ const MEDIA_MIME_BY_EXT: Record<string, string> = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
   ".avif": "image/avif",
+  ".jsonl": "application/x-ndjson; charset=utf-8",
 };
 
 function parseByteRange(header: string, totalLen: number): [number, number] | null {
@@ -1693,6 +1703,68 @@ function agentBridgePreviewPlugin(): Plugin {
         writeFileSync(outPath, raw);
         pruneInspectScratch(dir);
         return sendJson(res, 200, { filePath: outPath, bytes: raw.length });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/sfx-cache-write") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as {
+          cacheKey?: string;
+          base64?: string;
+        };
+        const cacheKey = String(body.cacheKey ?? "").trim();
+        if (!cacheKey) {
+          return sendJson(res, 400, { ok: false, error: "Missing cacheKey" });
+        }
+        const dir = join(tmpdir(), "pie-aicut-sfx-cache");
+        mkdirSync(dir, { recursive: true });
+        const hash = createHash("sha256").update(cacheKey).digest("hex").slice(0, 16);
+        const outPath = join(dir, `sfx-${hash}.wav`);
+        if (existsSync(outPath)) {
+          const st = statSync(outPath);
+          if (st.isFile() && st.size > 44) {
+            return sendJson(res, 200, { filePath: outPath, bytes: st.size });
+          }
+        }
+        const raw = Buffer.from(String(body.base64 ?? ""), "base64");
+        writeFileSync(outPath, raw);
+        return sendJson(res, 200, { filePath: outPath, bytes: raw.length });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "POST" && path === "/__bridge/check-media-files") {
+      try {
+        const body = JSON.parse(await readBodyText(req)) as { paths?: string[] };
+        const paths = Array.isArray(body.paths) ? body.paths : [];
+        const items = paths.map((raw) => {
+          const trimmed = String(raw ?? "").trim();
+          if (!trimmed) {
+            return { raw, resolvedPath: null, exists: false };
+          }
+          const fp = resolveInputFileRef(trimmed);
+          if (fp && existsSync(fp)) {
+            try {
+              const st = statSync(fp);
+              if (st.isFile()) {
+                return {
+                  raw,
+                  resolvedPath: fp,
+                  exists: true,
+                  mtimeMs: Math.round(st.mtimeMs),
+                  sizeBytes: st.size,
+                };
+              }
+            } catch {
+              // fall through
+            }
+          }
+          return { raw, resolvedPath: fp || trimmed, exists: false };
+        });
+        return sendJson(res, 200, items);
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: String(err) });
       }

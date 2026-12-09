@@ -317,6 +317,33 @@ export function buildDraftProjectFromRecordingBundle(
   const autoKeystroke = options?.autoKeystrokeBadges !== false;
   const dur = summary.durationSec;
 
+  const zoomTracks = autoZoom
+    ? summary.focusZooms.map((fz) => ({
+        startSec: fz.startSec,
+        endSec: fz.endSec,
+        x: fz.x,
+        y: fz.y,
+        zoom: fz.zoom,
+        easeSec: 0.35,
+        timebase: "media" as const,
+      }))
+    : undefined;
+
+  const cursorTrack =
+    !bundle.display.cursorBakedIn && bundle.events?.file
+      ? {
+          file: joinBundleMediaPath(bundleDir, bundle.events.file),
+          style: bundle.recorder.platform.toLowerCase().includes("win")
+            ? ("windows" as const)
+            : ("macos" as const),
+          scale: 1,
+          clickRipple: true,
+          smoothMs: 45,
+          hideIdleSec: 0,
+          timeOffsetSec: 0,
+        }
+      : undefined;
+
   const videoClips: VideoClipOverlay[] = [
     {
       id: "rec_screen_main",
@@ -330,6 +357,8 @@ export function buildDraftProjectFromRecordingBundle(
       muted: true,
       opacity: 1,
       zIndex: 0,
+      ...(zoomTracks && zoomTracks.length > 0 ? { zoomTracks } : {}),
+      ...(cursorTrack ? { cursorTrack } : {}),
       from: { sec: Number(Math.max(0, bundle.tracks.screen.startOffsetSec || 0).toFixed(3)) },
       to: { sec: dur },
     },
@@ -360,23 +389,9 @@ export function buildDraftProjectFromRecordingBundle(
     });
   }
 
+  // Zoom is now clip-local (`rec_screen_main.zoomTracks`) so overlay motion cards, captions,
+  // and camera PiP are never distorted when the screen recording pushes in.
   const effects: EffectItem[] = [];
-  if (autoZoom) {
-    for (const fz of summary.focusZooms) {
-      effects.push({
-        asset: "asset://official/effect-focus-zoom",
-        enabled: true,
-        params: {
-          x: fz.x,
-          y: fz.y,
-          zoom: fz.zoom,
-          easeSec: 0.35,
-        },
-        from: { sec: fz.startSec },
-        to: { sec: fz.endSec },
-      });
-    }
-  }
 
   const motionCards: MotionCardItem[] = [];
   if (autoKeystroke) {

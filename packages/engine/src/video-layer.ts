@@ -1,4 +1,11 @@
 import type { AnchorContext, CaptionCue, MappieProject, ThemeTokens, VideoClipOverlay } from "@mappie/schema";
+import {
+  computeClipZoomViewport,
+  drawVectorCursor,
+  evaluateCursorAtTime,
+  parseCursorTrackJsonl,
+  type ParsedCursorTrack,
+} from "./cursor-track.js";
 import { drawFramedMediaSource, evaluateMediaMotion, resolveMediaRect } from "./media-motion.js";
 
 export type VideoUrlResolver = string | ((file: string) => string);
@@ -75,6 +82,8 @@ export class VideoLayerManager {
   >();
   private clipPoolKey = new Map<string, string>();
   private failedPoolKeys = new Set<string>();
+  private cursorTracks = new Map<string, { url: string; track: ParsedCursorTrack }>();
+  private clipCursorUrl = new Map<string, string>();
   private onFrameReady: (() => void) | null = null;
 
   private clearPendingNotify(entry: { video: HTMLVideoElement; pendingNotify?: () => void }): void {
@@ -97,6 +106,8 @@ export class VideoLayerManager {
     if (typeof document === "undefined") return;
     const nextClipMap = new Map<string, string>();
     const requiredPool = new Map<string, { url: string; fallbackUrl?: string }>();
+    const nextCursorUrlMap = new Map<string, string>();
+    const requiredCursorUrls = new Set<string>();
     for (const s of project.scenes) {
       // Pool HTMLVideoElements per unique URL slot within a scene so 60 sequential
       // talking-head jump cuts referencing the same 30-min MP4/proxy share ONE decoder!
@@ -114,9 +125,22 @@ export class VideoLayerManager {
         if (!requiredPool.has(poolKey)) {
           requiredPool.set(poolKey, { url, fallbackUrl });
         }
+        if (vc.cursorTrack?.file) {
+          const cursorUrl = resolveMediaUrl(vc.cursorTrack.file, urlResolver);
+          if (cursorUrl) {
+            nextCursorUrlMap.set(vc.id, cursorUrl);
+            requiredCursorUrls.add(cursorUrl);
+          }
+        }
       }
     }
     this.clipPoolKey = nextClipMap;
+    this.clipCursorUrl = nextCursorUrlMap;
+    for (const cachedUrl of this.cursorTracks.keys()) {
+      if (!requiredCursorUrls.has(cachedUrl)) {
+        this.cursorTracks.delete(cachedUrl);
+      }
+    }
 
     for (const [poolKey, entry] of this.mediaPool.entries()) {
       if (!requiredPool.has(poolKey)) {
@@ -205,6 +229,23 @@ export class VideoLayerManager {
         }
       }),
     );
+
+    if (typeof fetch === "function" && requiredCursorUrls.size > 0) {
+      await Promise.all(
+        Array.from(requiredCursorUrls).map(async (cursorUrl) => {
+          if (this.cursorTracks.has(cursorUrl)) return;
+          try {
+            const resp = await fetch(cursorUrl);
+            if (!resp.ok) return;
+            const text = await resp.text();
+            const parsed = parseCursorTrackJsonl(text);
+            this.cursorTracks.set(cursorUrl, { url: cursorUrl, track: parsed });
+          } catch {
+            // Non-fatal: video still draws even if events.jsonl is unavailable
+          }
+        }),
+      );
+    }
   }
 
   async seekActiveVideos(clips: readonly ActiveVideoClip[], timeoutMs = 2000): Promise<void> {
@@ -415,11 +456,20 @@ export class VideoLayerManager {
       }
     }
 
+    const srcW = ready && video ? video.videoWidth : 0;
+    const srcH = ready && video ? video.videoHeight : 0;
+    const srcCrop =
+      srcW > 0 && srcH > 0
+        ? computeClipZoomViewport(clip.zoomTracks, mediaTimeSec, elapsedSec, srcW, srcH)
+        : null;
+    const cursorUrl = clip.cursorTrack ? this.clipCursorUrl.get(clip.id) : undefined;
+    const parsedCursor = cursorUrl ? this.cursorTracks.get(cursorUrl)?.track : undefined;
+
     drawFramedMediaSource(
       ctx,
       ready && video ? video : null,
-      ready && video ? video.videoWidth : 0,
-      ready && video ? video.videoHeight : 0,
+      srcW,
+      srcH,
       pose,
       width,
       height,
@@ -439,6 +489,21 @@ export class VideoLayerManager {
         defaultBorderColor: isFullscreen ? undefined : "#3f9a8c",
         defaultBorderWidth: isFullscreen ? 0 : 2.5,
         theme,
+        srcCrop,
+        afterDrawSource:
+          parsedCursor && clip.cursorTrack && srcW > 0 && srcH > 0
+            ? (drawCtx, dest, canvasScale) => {
+                const ct = clip.cursorTrack!;
+                const state = evaluateCursorAtTime(parsedCursor, mediaTimeSec, ct);
+                if (!state) return;
+                drawVectorCursor(drawCtx, state, srcW, srcH, srcCrop, dest, {
+                  style: ct.style ?? "macos",
+                  scale: ct.scale ?? 1,
+                  canvasScale,
+                  rippleColor: ct.rippleColor ?? theme?.accent ?? "#a8c7fa",
+                });
+              }
+            : undefined,
       },
       (lx, ly, lw, lh, scale) => {
         if (isMissing) {

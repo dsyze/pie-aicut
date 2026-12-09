@@ -32,3 +32,4 @@ Thumbs.db
 
 # Release metadata produced by scripts/sync-release-to-hub.py and tools/release-mac-local.sh
 dist-meta/
+dist-release/

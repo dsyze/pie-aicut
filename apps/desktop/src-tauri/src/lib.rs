@@ -335,6 +335,7 @@ pub fn run() {
             assets::assets_list_code_trust,
             assets::assets_set_code_trust,
             inspect_media::inspect_write_scratch_base64,
+            inspect_media::materialize_sfx_wav,
             inspect_media::inspect_probe_media,
             inspect_media::inspect_render_audio_clip,
             inspect_media::inspect_encode_preview_clip,

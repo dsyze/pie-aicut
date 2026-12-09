@@ -3565,6 +3565,7 @@ pub fn media_analyze_talking_head_impl_in(
             language: opts.language.clone(),
             model: opts.asr_model.clone(),
             force_transcribe: opts.force,
+            snap_to_silence: Some(true),
         }) {
             Ok(tr) => Some(tr),
             Err(err) => {
