@@ -176,6 +176,8 @@ export const MotionCardItemSpecSchema = z.object({
   side: z.enum(["left", "right"]).optional(),
   /** Per-item unit, overrides the card-level `unit`. */
   unit: z.string().optional(),
+  /** Fixed decimal places when formatting `value` (0..6). Overrides card-level `decimals` and auto-detection. */
+  decimals: z.number().int().min(0).max(6).optional(),
   /** Optional SVG icon ID from `icons_search` (e.g. "cpu", "trending-up", "solid-star") or inline `path:...` / `<svg>`. */
   icon: z.string().min(1).optional(),
   /** `data-table` only: remaining cell values for columns 2..N (falls back to splitting `detail` by `|`). */
@@ -188,7 +190,7 @@ export const MotionCardItemSpecSchema = z.object({
 });
 export type MotionCardItemSpec = z.infer<typeof MotionCardItemSpecSchema>;
 
-export const MotionTemplateSchema = z.enum([
+export const BuiltinMotionTemplateSchema = z.enum([
   // Science pack (v1.0)
   "title-hero",
   "formula-callout",
@@ -216,7 +218,24 @@ export const MotionTemplateSchema = z.enum([
   // Fast-cut / keynote kinetic typography kit
   "kinetic-type",
 ]);
+export type BuiltinMotionTemplate = z.infer<typeof BuiltinMotionTemplateSchema>;
+
+export const CustomMotionTemplateUriSchema = z
+  .string()
+  .regex(
+    /^asset:\/\/(local\/[a-zA-Z0-9._-]+|community\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)$/,
+    "Custom motion template must be asset://local/<id> or asset://community/<namespace>/<id>",
+  );
+
+export const MotionTemplateSchema = z.union([
+  BuiltinMotionTemplateSchema,
+  CustomMotionTemplateUriSchema,
+]);
 export type MotionTemplate = z.infer<typeof MotionTemplateSchema>;
+
+export function isCustomMotionTemplateUri(template: string): boolean {
+  return CustomMotionTemplateUriSchema.safeParse(template).success;
+}
 
 export const MotionAnchorSchema = z.enum([
   "top-right",
@@ -307,8 +326,12 @@ export const MotionCardItemSchema = z.object({
   kicker: z.string().optional(),
   /** Source / citation line rendered in the card footer. */
   footnote: z.string().optional(),
-  /** Unit suffix for numbers (`kpi-counter`, `line-chart`, `donut-chart`). */
+  /** Unit suffix for numbers (`kpi-counter`, `metric-bars`, `line-chart`, `donut-chart`). */
   unit: z.string().optional(),
+  /** Default decimal places for numeric items on this card (0..6). */
+  decimals: z.number().int().min(0).max(6).optional(),
+  /** Explicit upper axis / bar scale bound (`metric-bars`). */
+  maxValue: z.number().positive().optional(),
   /** Column headers (`compare-split`: 2 cols; `data-table`: 2–6 cols). */
   columns: z.array(z.string().min(1)).min(2).max(6).optional(),
   /** `callout-spotlight` only: normalized `[x, y]` focal point on canvas (0..1). */
@@ -360,6 +383,10 @@ export const MotionCardItemSchema = z.object({
   kineticMode: KineticTypeModeSchema.optional(),
   /** `kinetic-type` only: full-frame backdrop behind the type (default `none`; `mask` mode defaults to `canvas`). */
   backdrop: KineticBackdropSchema.optional(),
+  /** Layer stacking order across videoClips (0), imageClips (10), motionCards (15), iconStickers (30). Higher draws on top. */
+  zIndex: z.number().min(-100).max(100).optional(),
+  /** Custom parameters passed to `asset://local/...` or `asset://community/...` custom motion cards. */
+  params: z.record(z.string(), z.unknown()).optional(),
   /** Optional SFX ID from `sfx_search` (e.g. "pop-soft", "marker-swipe") triggered when the card enters. */
   sfx: z.string().min(1).optional(),
   sfxVolume: z.number().min(0).max(2).optional(),
@@ -402,6 +429,8 @@ export const IconStickerSchema = z.object({
   /** Optional short caption rendered beneath the sticker. */
   label: z.string().optional(),
   animation: IconStickerAnimationSchema.default("pop"),
+  /** Layer stacking order across videoClips (0), imageClips (10), motionCards (15), iconStickers (30). Higher draws on top. */
+  zIndex: z.number().min(-100).max(100).optional(),
   /** Optional SFX ID from `sfx_search` (e.g. "pop-soft", "ding-bright") triggered when the sticker appears. */
   sfx: z.string().min(1).optional(),
   sfxVolume: z.number().min(0).max(2).optional(),
@@ -461,7 +490,7 @@ export const MediaMaskSchema = z.enum(["rect", "rounded", "circle"]);
 export type MediaMask = z.infer<typeof MediaMaskSchema>;
 
 const MEDIA_MOTION_AND_STYLE_FIELDS = {
-  /** Layer stacking order across videoClips & imageClips (higher draws on top). */
+  /** Layer stacking order across videoClips (default 0), imageClips (default 10), motionCards (default 15), iconStickers (default 30). Higher draws on top. */
   zIndex: z.number().min(-100).max(100).optional(),
   /** Declarative entrance animation (shorthand string like "pop" / "slide-up" or object with durationSec/ease). */
   enter: MediaTransitionSpecSchema.optional(),
@@ -687,6 +716,8 @@ export const AudioConfigSchema = z.object({
       source: z.string().optional(),
     })
     .optional(),
+  /** Project-level TTS pronunciation overrides (`term` -> `spokenAlias` or `"ipa:<kokoro phonemes>"`). */
+  pronunciations: z.record(z.string(), z.string()).optional(),
 });
 export type AudioConfig = z.infer<typeof AudioConfigSchema>;
 

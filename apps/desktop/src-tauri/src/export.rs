@@ -3,9 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,9 @@ pub struct ExportConfig {
     #[serde(default)]
     pub out_path: String,
     pub encoder: Option<String>,
+    /// Optional encoding speed/quality profile ("fast" | "balanced" | "high").
+    #[serde(default)]
+    pub quality: Option<String>,
     /// Optional pre-mixed WAV/audio file to mux in a single FFmpeg pass (used by streaming `render_preview_clip`).
     pub audio_path: Option<String>,
     /// Faster encoding preset + auto-pruned temp scratch path when `out_path` is omitted.
@@ -49,34 +52,63 @@ struct ActiveExport {
     fps: u32,
     out_path: String,
     fast_preview: bool,
-    cancel: Arc<AtomicBool>,
+    accept_stop: Arc<AtomicBool>,
+    abort: Arc<AtomicBool>,
     frames_written: Arc<AtomicU64>,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
     child: Mutex<Option<Child>>,
     server_handle: Option<JoinHandle<()>>,
+    writer_handle: Option<JoinHandle<()>>,
     stderr_handle: Option<JoinHandle<String>>,
 }
 
 static EXPORT_STATE: Mutex<Option<ActiveExport>> = Mutex::new(None);
 
-fn encoder_args(encoder: &str, width: u32, height: u32, fast_preview: bool) -> Vec<&'static str> {
+enum ExportPipeMsg {
+    Frame(Vec<u8>),
+    Repeat(u32),
+    Finish,
+}
+
+fn encoder_args(
+    encoder: &str,
+    width: u32,
+    height: u32,
+    fast_preview: bool,
+    quality: Option<&str>,
+) -> Vec<&'static str> {
     let is_uhd = width >= 2560 || height >= 1440;
     if fast_preview {
         return match encoder {
-            "h264_nvenc" => vec!["-c:v", "h264_nvenc", "-preset", "p3", "-cq", "24", "-pix_fmt", "yuv420p"],
-            "h264_videotoolbox" => vec!["-c:v", "h264_videotoolbox", "-b:v", "5M", "-allow_sw", "1", "-pix_fmt", "yuv420p"],
-            "h264_amf" => vec!["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "24", "-qp_p", "26", "-pix_fmt", "yuv420p"],
-            "h264_qsv" => vec!["-c:v", "h264_qsv", "-global_quality", "24", "-pix_fmt", "yuv420p"],
-            _ => vec!["-c:v", "libx264", "-crf", "24", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
+            "h264_nvenc" => vec!["-sws_flags", "fast_bilinear", "-c:v", "h264_nvenc", "-preset", "p2", "-cq", "24", "-pix_fmt", "yuv420p"],
+            "h264_videotoolbox" => vec!["-sws_flags", "fast_bilinear", "-c:v", "h264_videotoolbox", "-b:v", "5M", "-allow_sw", "1", "-pix_fmt", "yuv420p"],
+            "h264_amf" => vec!["-sws_flags", "fast_bilinear", "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "24", "-qp_p", "26", "-pix_fmt", "yuv420p"],
+            "h264_qsv" => vec!["-sws_flags", "fast_bilinear", "-c:v", "h264_qsv", "-global_quality", "24", "-pix_fmt", "yuv420p"],
+            _ => vec!["-sws_flags", "fast_bilinear", "-c:v", "libx264", "-crf", "24", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
         };
     }
+    let profile = quality.unwrap_or("balanced").trim().to_ascii_lowercase();
+    let is_fast = profile == "fast";
+    let is_high = profile == "high";
     match encoder {
-        "h264_nvenc" => vec!["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p"],
+        "h264_nvenc" => vec![
+            "-sws_flags",
+            "fast_bilinear",
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            if is_fast { "p2" } else if is_high { "p6" } else { "p4" },
+            "-cq",
+            if is_fast { "21" } else if is_high { "16" } else { "18" },
+            "-pix_fmt",
+            "yuv420p",
+        ],
         "h264_videotoolbox" => vec![
+            "-sws_flags",
+            "fast_bilinear",
             "-c:v",
             "h264_videotoolbox",
             "-b:v",
-            if is_uhd { "32M" } else { "16M" },
+            if is_uhd { "32M" } else if is_fast { "12M" } else { "16M" },
             "-profile:v",
             "high",
             "-allow_sw",
@@ -85,21 +117,43 @@ fn encoder_args(encoder: &str, width: u32, height: u32, fast_preview: bool) -> V
             "yuv420p",
         ],
         "h264_amf" => vec![
+            "-sws_flags",
+            "fast_bilinear",
             "-c:v",
             "h264_amf",
             "-quality",
-            "quality",
+            if is_fast { "speed" } else if is_high { "quality" } else { "balanced" },
             "-rc",
             "cqp",
             "-qp_i",
-            "18",
+            if is_fast { "21" } else { "18" },
             "-qp_p",
-            "20",
+            if is_fast { "23" } else { "20" },
             "-pix_fmt",
             "yuv420p",
         ],
-        "h264_qsv" => vec!["-c:v", "h264_qsv", "-global_quality", "18", "-pix_fmt", "yuv420p"],
-        _ => vec!["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p"],
+        "h264_qsv" => vec![
+            "-sws_flags",
+            "fast_bilinear",
+            "-c:v",
+            "h264_qsv",
+            "-global_quality",
+            if is_fast { "21" } else { "18" },
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        _ => vec![
+            "-sws_flags",
+            "fast_bilinear",
+            "-c:v",
+            "libx264",
+            "-crf",
+            if is_fast { "21" } else if is_high { "15" } else { "17" },
+            "-preset",
+            if is_fast { "veryfast" } else if is_high { "medium" } else { "fast" },
+            "-pix_fmt",
+            "yuv420p",
+        ],
     }
 }
 
@@ -246,7 +300,13 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
         ]);
     }
 
-    for a in encoder_args(&encoder, safe_w, safe_h, config.fast_preview) {
+    for a in encoder_args(
+        &encoder,
+        safe_w,
+        safe_h,
+        config.fast_preview,
+        config.quality.as_deref(),
+    ) {
         args.push(a.to_string());
     }
 
@@ -305,36 +365,146 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
             .unwrap_or(0)
     );
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    let frames_written = Arc::new(AtomicU64::new(0));
     let expected_bytes = (safe_w as usize) * (safe_h as usize) * 4;
-    let stdin_arc = Arc::new(Mutex::new(Some(stdin)));
+    let pipe = spawn_export_server_and_writer(listener, stdin, expected_bytes, token.clone());
 
-    let token_clone = token.clone();
-    let cancel_clone = cancel.clone();
-    let frames_clone = frames_written.clone();
-    let stdin_ref = Arc::clone(&stdin_arc);
+    // Replace any stale session cleanly before storing the new one
+    let prev = {
+        let mut global = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
+        global.replace(ActiveExport {
+            port,
+            fps: safe_fps,
+            out_path: out_path.clone(),
+            fast_preview: config.fast_preview,
+            accept_stop: pipe.accept_stop,
+            abort: pipe.abort,
+            frames_written: pipe.frames_written,
+            child: Mutex::new(Some(child)),
+            server_handle: Some(pipe.server_handle),
+            writer_handle: Some(pipe.writer_handle),
+            stderr_handle,
+        })
+    };
+    if let Some(stale) = prev {
+        stale.accept_stop.store(true, Ordering::Relaxed);
+        stale.abort.store(true, Ordering::Relaxed);
+        poke_loopback_listener(stale.port);
+        if let Some(mut c) = stale.child.lock().unwrap().take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(h) = stale.server_handle {
+            let _ = h.join();
+        }
+        if let Some(h) = stale.writer_handle {
+            let _ = h.join();
+        }
+    }
+    let _ = config.total_frames;
 
-    let handle = thread::spawn(move || {
-        let mut frame_buf = vec![0u8; expected_bytes];
+    Ok(ExportSessionInfo {
+        port,
+        token,
+        encoder,
+        out_path,
+    })
+}
+
+struct ExportPipeHandles {
+    accept_stop: Arc<AtomicBool>,
+    abort: Arc<AtomicBool>,
+    frames_written: Arc<AtomicU64>,
+    server_handle: JoinHandle<()>,
+    writer_handle: JoinHandle<()>,
+}
+
+fn spawn_export_server_and_writer<W: Write + Send + 'static>(
+    listener: TcpListener,
+    mut writer: W,
+    expected_bytes: usize,
+    token: String,
+) -> ExportPipeHandles {
+    let accept_stop = Arc::new(AtomicBool::new(false));
+    let abort = Arc::new(AtomicBool::new(false));
+    let pipe_failed = Arc::new(AtomicBool::new(false));
+    let frames_written = Arc::new(AtomicU64::new(0));
+
+    let (tx, rx) = mpsc::sync_channel::<ExportPipeMsg>(6);
+    let (pool_tx, pool_rx) = mpsc::channel::<Vec<u8>>();
+
+    let writer_abort = Arc::clone(&abort);
+    let writer_pipe_failed = Arc::clone(&pipe_failed);
+    let writer_frames = Arc::clone(&frames_written);
+    let writer_handle = thread::spawn(move || {
+        let mut last_frame: Option<Vec<u8>> = None;
+        while let Ok(msg) = rx.recv() {
+            if writer_abort.load(Ordering::Relaxed) {
+                break;
+            }
+            match msg {
+                ExportPipeMsg::Frame(buf) => {
+                    if writer.write_all(&buf).is_err() {
+                        writer_pipe_failed.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    writer_frames.fetch_add(1, Ordering::Relaxed);
+                    if let Some(prev) = last_frame.replace(buf) {
+                        let _ = pool_tx.send(prev);
+                    }
+                }
+                ExportPipeMsg::Repeat(count) => {
+                    if let Some(ref last) = last_frame {
+                        let n = count.clamp(1, 600);
+                        let mut ok = true;
+                        for _ in 0..n {
+                            if writer_abort.load(Ordering::Relaxed) {
+                                ok = false;
+                                break;
+                            }
+                            if writer.write_all(last).is_err() {
+                                writer_pipe_failed.store(true, Ordering::Relaxed);
+                                ok = false;
+                                break;
+                            }
+                            writer_frames.fetch_add(1, Ordering::Relaxed);
+                        }
+                        if !ok {
+                            break;
+                        }
+                    } else {
+                        writer_pipe_failed.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+                ExportPipeMsg::Finish => break,
+            }
+        }
+        let _ = writer.flush();
+        drop(writer);
+    });
+
+    let srv_stop = Arc::clone(&accept_stop);
+    let srv_failed = Arc::clone(&pipe_failed);
+    let server_handle = thread::spawn(move || {
         'accept: for stream_res in listener.incoming() {
-            if cancel_clone.load(Ordering::Relaxed) {
+            if srv_stop.load(Ordering::Relaxed) {
                 break;
             }
             let Ok(mut stream) = stream_res else { break };
             // Disable Nagle's algorithm so HTTP/1.1 Keep-Alive frame ACKs return in <0.1ms on Windows loopback
             let _ = stream.set_nodelay(true);
             let Ok(stream_clone) = stream.try_clone() else { continue };
-            let mut reader = BufReader::with_capacity(64 * 1024, stream_clone);
+            let mut reader = BufReader::with_capacity(512 * 1024, stream_clone);
 
-            // HTTP/1.1 Keep-Alive loop: handle multiple POST /frame requests over one TCP socket
             loop {
-                if cancel_clone.load(Ordering::Relaxed) {
+                if srv_stop.load(Ordering::Relaxed) {
                     break 'accept;
                 }
                 let mut content_len: usize = 0;
+                let mut repeat_count: u32 = 0;
                 let mut auth_ok = false;
                 let mut is_finish = false;
+                let mut is_repeat = false;
                 let mut is_options = false;
                 let mut keep_alive = true;
                 let mut line = String::new();
@@ -348,9 +518,10 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
                         first = false;
                         if trimmed.starts_with("OPTIONS ") {
                             is_options = true;
-                        }
-                        if trimmed.contains("/finish") {
+                        } else if trimmed.contains("/finish") {
                             is_finish = true;
+                        } else if trimmed.contains("/repeat") {
+                            is_repeat = true;
                         }
                     }
                     if trimmed.is_empty() {
@@ -361,8 +532,10 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
                         let vt = v.trim();
                         if kl == "content-length" {
                             content_len = vt.parse().unwrap_or(0);
-                        } else if kl == "x-mappie-token" && vt == token_clone {
+                        } else if kl == "x-mappie-token" && vt == token {
                             auth_ok = true;
+                        } else if kl == "x-frame-repeat" {
+                            repeat_count = vt.parse().unwrap_or(0);
                         } else if kl == "connection" && vt.eq_ignore_ascii_case("close") {
                             keep_alive = false;
                         }
@@ -376,7 +549,7 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
 
                 if is_options {
                     let _ = stream.write_all(
-                        b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-Mappie-Token, Content-Type\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n",
+                        b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-Mappie-Token, Content-Type, X-Frame-Repeat\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n",
                     );
                     if !keep_alive {
                         break;
@@ -392,24 +565,48 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
                 }
 
                 if is_finish {
+                    let _ = tx.send(ExportPipeMsg::Finish);
                     let _ = stream.write_all(
                         b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
                     );
                     break 'accept;
                 }
 
+                if is_repeat {
+                    if repeat_count == 0 || repeat_count > 600 {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 400 Bad Request\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                        );
+                        break;
+                    }
+                    if srv_failed.load(Ordering::Relaxed) || tx.send(ExportPipeMsg::Repeat(repeat_count)).is_err() {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 500 Internal Server Error\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                        );
+                        break 'accept;
+                    }
+                    let resp = if keep_alive {
+                        b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n"
+                            .as_slice()
+                    } else {
+                        b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                            .as_slice()
+                    };
+                    if stream.write_all(resp).is_err() || !keep_alive {
+                        break;
+                    }
+                    continue;
+                }
+
                 if content_len == expected_bytes {
+                    let mut frame_buf = pool_rx.try_recv().unwrap_or_else(|_| vec![0u8; expected_bytes]);
+                    if frame_buf.len() != expected_bytes {
+                        frame_buf.resize(expected_bytes, 0);
+                    }
                     if reader.read_exact(&mut frame_buf).is_ok() {
-                        let mut write_ok = false;
-                        if let Ok(mut guard) = stdin_ref.lock() {
-                            if let Some(ref mut pipe) = *guard {
-                                if pipe.write_all(&frame_buf).is_ok() {
-                                    frames_clone.fetch_add(1, Ordering::Relaxed);
-                                    write_ok = true;
-                                }
-                            }
-                        }
-                        if !write_ok {
+                        if srv_failed.load(Ordering::Relaxed)
+                            || tx.send(ExportPipeMsg::Frame(frame_buf)).is_err()
+                        {
                             let _ = stream.write_all(
                                 b"HTTP/1.1 500 Internal Server Error\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
                             );
@@ -434,41 +631,16 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
                 break;
             }
         }
+        let _ = tx.send(ExportPipeMsg::Finish);
     });
 
-    // Replace any stale session cleanly before storing the new one
-    let prev = {
-        let mut global = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
-        global.replace(ActiveExport {
-            port,
-            fps: safe_fps,
-            out_path: out_path.clone(),
-            fast_preview: config.fast_preview,
-            cancel,
-            frames_written,
-            stdin: stdin_arc,
-            child: Mutex::new(Some(child)),
-            server_handle: Some(handle),
-            stderr_handle,
-        })
-    };
-    if let Some(stale) = prev {
-        stale.cancel.store(true, Ordering::Relaxed);
-        poke_loopback_listener(stale.port);
-        drop(stale.stdin.lock().unwrap().take());
-        if let Some(mut c) = stale.child.lock().unwrap().take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+    ExportPipeHandles {
+        accept_stop,
+        abort,
+        frames_written,
+        server_handle,
+        writer_handle,
     }
-    let _ = config.total_frames;
-
-    Ok(ExportSessionInfo {
-        port,
-        token,
-        encoder,
-        out_path,
-    })
 }
 
 #[tauri::command]
@@ -483,14 +655,13 @@ fn export_finish_sync() -> Result<ExportResult, String> {
         let mut guard = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
         guard.take().ok_or("No active export")?
     };
-    active.cancel.store(true, Ordering::Relaxed);
+    active.accept_stop.store(true, Ordering::Relaxed);
     poke_loopback_listener(active.port);
     if let Some(h) = active.server_handle {
         let _ = h.join();
     }
-    {
-        let mut s = active.stdin.lock().unwrap();
-        drop(s.take()); // close ffmpeg stdin to flush
+    if let Some(h) = active.writer_handle {
+        let _ = h.join();
     }
     let exit_status = if let Some(mut child) = active.child.lock().unwrap().take() {
         Some(child.wait().map_err(|e| e.to_string())?)
@@ -548,14 +719,17 @@ pub fn export_cancel() -> Result<(), String> {
         guard.take()
     };
     if let Some(active) = active {
-        active.cancel.store(true, Ordering::Relaxed);
+        active.accept_stop.store(true, Ordering::Relaxed);
+        active.abort.store(true, Ordering::Relaxed);
         poke_loopback_listener(active.port);
-        drop(active.stdin.lock().unwrap().take());
         if let Some(mut child) = active.child.lock().unwrap().take() {
             let _ = child.kill();
             let _ = child.wait();
         }
         if let Some(h) = active.server_handle {
+            let _ = h.join();
+        }
+        if let Some(h) = active.writer_handle {
             let _ = h.join();
         }
     }
@@ -576,5 +750,63 @@ mod tests {
         assert!(out.contains("exports"));
         assert!(out.ends_with(".mp4"));
         assert!(!out.contains(':').then_some(false).unwrap_or(true) || out.starts_with("E:"));
+    }
+
+    #[test]
+    fn decoupled_writer_handles_frame_repeat_and_finish_over_keepalive() {
+        struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+        impl Write for SharedBuf {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let out_bytes = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let pipe = spawn_export_server_and_writer(
+            listener,
+            SharedBuf(Arc::clone(&out_bytes)),
+            4,
+            "tok-1".to_string(),
+        );
+
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // Send 1 frame of 4 bytes: [1, 2, 3, 4]
+        let req1 = b"POST /frame HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Mappie-Token: tok-1\r\nContent-Length: 4\r\nConnection: keep-alive\r\n\r\n\x01\x02\x03\x04";
+        sock.write_all(req1).unwrap();
+        let mut hdr1 = [0u8; 256];
+        let n1 = sock.read(&mut hdr1).unwrap();
+        assert!(std::str::from_utf8(&hdr1[..n1]).unwrap().contains("200 OK"));
+
+        // Repeat it 3 times
+        let req2 = b"POST /repeat HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Mappie-Token: tok-1\r\nX-Frame-Repeat: 3\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n";
+        sock.write_all(req2).unwrap();
+        let mut hdr2 = [0u8; 256];
+        let n2 = sock.read(&mut hdr2).unwrap();
+        assert!(std::str::from_utf8(&hdr2[..n2]).unwrap().contains("200 OK"));
+
+        // Finish cleanly
+        let req3 = b"POST /finish HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Mappie-Token: tok-1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+        sock.write_all(req3).unwrap();
+        let mut hdr3 = [0u8; 256];
+        let n3 = sock.read(&mut hdr3).unwrap();
+        assert!(std::str::from_utf8(&hdr3[..n3]).unwrap().contains("200 OK"));
+
+        pipe.accept_stop.store(true, Ordering::Relaxed);
+        poke_loopback_listener(port);
+        pipe.server_handle.join().unwrap();
+        pipe.writer_handle.join().unwrap();
+
+        assert_eq!(pipe.frames_written.load(Ordering::Relaxed), 4);
+        let written = out_bytes.lock().unwrap();
+        assert_eq!(
+            written.as_slice(),
+            &[1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4]
+        );
     }
 }

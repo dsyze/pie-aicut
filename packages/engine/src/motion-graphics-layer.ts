@@ -1,8 +1,10 @@
-import { DEFAULT_THEME_TOKENS, type MotionCardItem, type ThemeTokens } from "@mappie/schema";
+import { DEFAULT_THEME_TOKENS, isCustomMotionTemplateUri, type MotionCardItem, type ThemeTokens } from "@mappie/schema";
 import {
+  countDecimals,
   createMotionFrame,
   drawCardSurface,
   easeOutCubic,
+  formatNumber,
   resolveCardBox,
   roundedRect,
   scaledWidthCap,
@@ -11,6 +13,7 @@ import {
   withFontScale,
   type MotionFrame,
 } from "./motion-kit.js";
+import type { CustomMotionRegistry } from "./custom-motion-registry.js";
 import { drawVectorIcon } from "./icon-renderer.js";
 import { renderEditorialCard } from "./motion-templates-editorial.js";
 import { COURSE_TEMPLATES, renderCourseCard } from "./motion-templates-course.js";
@@ -46,6 +49,7 @@ export interface RenderedCardBounds {
   width: number;
   height: number;
   opacity: number;
+  warning?: { code: string; message: string };
 }
 
 const EDITORIAL_TEMPLATES = new Set<string>([
@@ -58,17 +62,13 @@ const EDITORIAL_TEMPLATES = new Set<string>([
   "line-chart",
 ]);
 
-export function renderMotionGraphicsLayer(
+export function drawMotionBackdropScrim(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   cards: readonly ActiveMotionCard[],
   theme: ThemeTokens = DEFAULT_THEME_TOKENS,
-): RenderedCardBounds[] {
-  if (cards.length === 0) return [];
-  const f = createMotionFrame(ctx, width, height, theme);
-  const renderedBounds: RenderedCardBounds[] = [];
-
+): void {
   // Draw at most one shared backdrop dim scrim if any card specifies backdropDim > 0.
   // Skip callout-spotlight because it renders its own radial cutout scrim around the target.
   let maxDim = 0;
@@ -82,18 +82,32 @@ export function renderMotionGraphicsLayer(
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
   }
+}
 
-  for (const active of cards) {
-    if (active.opacity <= 0.01) continue;
-    const cardF =
-      active.card.scale && active.card.scale !== 1
-        ? createMotionFrame(ctx, width, height, theme, active.card.scale)
-        : f;
-    ctx.save();
-    ctx.globalAlpha = active.opacity;
-    if (active.transition) applyCardTransition(ctx, width, height, active.card.anchor, active.transition);
-    const bounds = withFontScale(cardF.fontScale, () =>
-      active.card.template === "kinetic-type"
+export function renderSingleMotionCard(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  active: ActiveMotionCard,
+  theme: ThemeTokens = DEFAULT_THEME_TOKENS,
+  baseFrame?: MotionFrame,
+  customMotionRegistry?: CustomMotionRegistry,
+): RenderedCardBounds | null {
+  if (active.opacity <= 0.01) return null;
+  const f = baseFrame ?? createMotionFrame(ctx, width, height, theme);
+  const cardF =
+    active.card.scale && active.card.scale !== 1
+      ? createMotionFrame(ctx, width, height, theme, active.card.scale)
+      : f;
+  ctx.save();
+  ctx.globalAlpha = active.opacity;
+  if (active.transition) applyCardTransition(ctx, width, height, active.card.anchor, active.transition);
+  const bounds = withFontScale(cardF.fontScale, () =>
+    isCustomMotionTemplateUri(active.card.template)
+      ? customMotionRegistry
+        ? customMotionRegistry.renderCardSync(cardF, active, theme)
+        : null
+      : active.card.template === "kinetic-type"
         ? renderKineticTypeCard(cardF, active)
         : EDITORIAL_TEMPLATES.has(active.card.template)
           ? renderEditorialCard(cardF, active)
@@ -102,9 +116,26 @@ export function renderMotionGraphicsLayer(
             : COURSE_TEMPLATES.has(active.card.template)
               ? renderCourseCard(cardF, active)
               : renderSciencePackCard(cardF, active),
-    );
-    ctx.restore();
-    if (bounds) renderedBounds.push({ ...bounds, opacity: active.opacity });
+  );
+  ctx.restore();
+  return bounds ? { ...bounds, opacity: active.opacity } : null;
+}
+
+export function renderMotionGraphicsLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  cards: readonly ActiveMotionCard[],
+  theme: ThemeTokens = DEFAULT_THEME_TOKENS,
+  customMotionRegistry?: CustomMotionRegistry,
+): RenderedCardBounds[] {
+  if (cards.length === 0) return [];
+  const f = createMotionFrame(ctx, width, height, theme);
+  const renderedBounds: RenderedCardBounds[] = [];
+  drawMotionBackdropScrim(ctx, width, height, cards, theme);
+  for (const active of cards) {
+    const bounds = renderSingleMotionCard(ctx, width, height, active, theme, f, customMotionRegistry);
+    if (bounds) renderedBounds.push(bounds);
   }
   return renderedBounds;
 }
@@ -369,14 +400,20 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
 
     const hasHighlight = items.some((it) => it.highlight);
     const baseBar = card.accentColor ?? (hasHighlight ? withAlpha(theme.textFaint, 0.7) : theme.accent);
-    const maxVal = Math.max(1, ...items.map((it) => it.value ?? 0));
+    const rawMax = Math.max(0, ...items.map((it) => Math.abs(it.value ?? 0)));
+    const maxVal = card.maxValue ?? (rawMax > 0 ? rawMax : 1);
+    const autoDecimals = Math.max(0, ...items.map((it) => countDecimals(it.value ?? 0)));
     const grow = easeOutCubic(Math.min(1, progress * 2.2));
     items.forEach((it, idx) => {
       const ry = cy + 72 * scale + idx * rowH;
       const barWMax = cardW - 52 * scale;
       const val = it.value ?? 0;
-      const fillW = Math.max(8 * scale, barWMax * (val / maxVal) * grow);
+      const ratio = maxVal > 0 ? Math.max(0, Math.min(1, val / maxVal)) : 0;
+      const fillW = val > 0 ? Math.max(8 * scale, barWMax * ratio * grow) : 0;
       const barColor = it.highlight ? theme.accent : baseBar;
+      const itemDec = it.decimals ?? card.decimals ?? autoDecimals;
+      const unitSuffix = it.unit ?? card.unit ?? "";
+      const shownText = `${formatNumber(val * grow, itemDec)}${unitSuffix}`;
 
       let labelX = cx + 26 * scale;
       if (it.icon) {
@@ -394,7 +431,7 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
       setFont(ctx, 700, 16 * scale, theme.fontMono);
       ctx.fillStyle = barColor;
       ctx.textAlign = "right";
-      ctx.fillText(`${Math.round(val * grow)}`, cx + cardW - 26 * scale, ry);
+      ctx.fillText(shownText, cx + cardW - 26 * scale, ry);
 
       const trackY = ry + 28 * scale;
       const trackH = Math.round(18 * scale);
@@ -402,9 +439,11 @@ function renderSciencePackCard(f: MotionFrame, active: ActiveMotionCard): CardBo
       ctx.fillStyle = theme.track;
       ctx.fill();
 
-      roundedRect(ctx, cx + 26 * scale, trackY, fillW, trackH, Math.min(R, 6) * scale);
-      ctx.fillStyle = barColor;
-      ctx.fill();
+      if (fillW > 0) {
+        roundedRect(ctx, cx + 26 * scale, trackY, fillW, trackH, Math.min(R, 6) * scale);
+        ctx.fillStyle = barColor;
+        ctx.fill();
+      }
     });
     return boundsOf(card, cx, cy, cardW, cardH);
   }

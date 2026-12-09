@@ -236,6 +236,10 @@ fn handle_local_asset_request(
         "audio/ogg"
     } else if lower.ends_with(".m4a") {
         "audio/mp4"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".mjs") || lower.ends_with(".js") {
+        "application/javascript; charset=utf-8"
     } else if lower.ends_with(".json") {
         "application/json; charset=utf-8"
     } else {

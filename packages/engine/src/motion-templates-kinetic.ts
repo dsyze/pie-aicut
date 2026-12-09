@@ -544,14 +544,15 @@ function renderHeroNumber(f: MotionFrame, active: KineticActive): EditorialBound
     const prevParsed = idx > 0 ? parseHeroValue(segs[idx - 1], card.title) : null;
     const from = prevParsed ? prevParsed.value : 0;
     const k = easeOutExpo(local / 0.9);
-    const decimals = countDecimals(parsed.value);
+    const decimals = seg.decimals ?? card.decimals ?? countDecimals(parsed.value);
     numText = `${parsed.prefix}${formatNumber(from + (parsed.value - from) * k, decimals)}${parsed.suffix}`;
   }
   const unit = seg.unit ?? card.unit ?? "";
   const weight = heavyWeight(theme);
   const maxW = width * (portrait ? 0.86 : 0.78);
   // Fit with the final value so the size does not breathe while counting.
-  const finalText = parsed ? `${parsed.prefix}${formatNumber(parsed.value, countDecimals(parsed.value))}${parsed.suffix}` : numText;
+  const finalDec = seg.decimals ?? card.decimals ?? (parsed ? countDecimals(parsed.value) : 0);
+  const finalText = parsed ? `${parsed.prefix}${formatNumber(parsed.value, finalDec)}${parsed.suffix}` : numText;
   setFont(ctx, weight, 100, theme.fontDisplay);
   const unitRatio = 0.38;
   let px = portrait ? width * 0.36 : height * 0.42;

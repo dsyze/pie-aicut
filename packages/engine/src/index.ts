@@ -17,3 +17,8 @@ export * from "./motion-transitions.js";
 export * from "./card-transitions.js";
 export * from "./caption-styles.js";
 export * from "./motion-templates-kinetic.js";
+export * from "./custom-motion-expr.js";
+export * from "./custom-motion-declarative.js";
+export * from "./custom-motion-svg.js";
+export * from "./custom-motion-sandbox.js";
+export * from "./custom-motion-registry.js";

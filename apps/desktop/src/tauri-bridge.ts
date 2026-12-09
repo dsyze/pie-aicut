@@ -260,6 +260,7 @@ export async function startExportSession(config: {
   totalFrames: number;
   outPath?: string;
   encoder?: string;
+  quality?: "fast" | "balanced" | "high";
   audioPath?: string;
   fastPreview?: boolean;
 }): Promise<ExportSessionInfo> {
@@ -285,18 +286,49 @@ export async function postExportFrame(
   session: ExportSessionInfo,
   rgba: Uint8Array,
 ): Promise<void> {
-  const copy = new Uint8Array(rgba.byteLength);
-  copy.set(rgba);
+  let payload: ArrayBuffer;
+  if (
+    rgba.buffer instanceof ArrayBuffer &&
+    rgba.byteOffset === 0 &&
+    rgba.byteLength === rgba.buffer.byteLength
+  ) {
+    payload = rgba.buffer;
+  } else {
+    const copy = new Uint8Array(rgba.byteLength);
+    copy.set(rgba);
+    payload = copy.buffer;
+  }
   const resp = await fetch(`http://127.0.0.1:${session.port}/frame`, {
     method: "POST",
     headers: {
       "X-Mappie-Token": session.token,
       "Content-Type": "application/octet-stream",
     },
-    body: copy.buffer,
+    body: payload,
   });
   if (!resp.ok) {
     throw new Error(`Export frame upload failed (${resp.status})`);
+  }
+}
+
+export async function postExportRepeat(
+  session: ExportSessionInfo,
+  count: number,
+): Promise<void> {
+  let remaining = Math.max(1, Math.round(count));
+  while (remaining > 0) {
+    const chunk = Math.min(600, remaining);
+    const resp = await fetch(`http://127.0.0.1:${session.port}/repeat`, {
+      method: "POST",
+      headers: {
+        "X-Mappie-Token": session.token,
+        "X-Frame-Repeat": String(chunk),
+      },
+    });
+    if (!resp.ok) {
+      throw new Error(`Export frame repeat failed (${resp.status})`);
+    }
+    remaining -= chunk;
   }
 }
 
@@ -822,6 +854,73 @@ export async function tauriDeleteInstalledAsset(
   } catch {
     // Ignore when static server has no dev bridge
   }
+}
+
+export interface MotionAssetBundleDto {
+  uri: string;
+  source: string;
+  id: string;
+  namespace?: string | null;
+  manifest: Record<string, unknown>;
+  entryName: string;
+  entryContent: string;
+  entrySha256: string;
+  trustLevel: string;
+  codeApproved: boolean;
+  trustStatus: "not-required" | "pending" | "approved" | "rejected" | "hash-mismatch" | string;
+}
+
+export interface TrustedCodeEntryDto {
+  uri: string;
+  sha256: string;
+  status: "approved" | "rejected" | string;
+  updatedAtMs: number;
+  assetName?: string | null;
+}
+
+export async function assetsReadMotionBundle(uri: string): Promise<MotionAssetBundleDto> {
+  if (isTauriRuntime()) {
+    return invoke<MotionAssetBundleDto>("assets_read_motion_bundle", { uri });
+  }
+  const resp = await fetch("/__bridge/assets/motion-bundle", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ uri }),
+  });
+  if (!resp.ok) {
+    throw new Error(await resp.text());
+  }
+  return (await resp.json()) as MotionAssetBundleDto;
+}
+
+export async function assetsListCodeTrust(): Promise<TrustedCodeEntryDto[]> {
+  if (isTauriRuntime()) {
+    return invoke<TrustedCodeEntryDto[]>("assets_list_code_trust");
+  }
+  const resp = await fetch("/__bridge/assets/code-trust");
+  if (!resp.ok) {
+    throw new Error(await resp.text());
+  }
+  return (await resp.json()) as TrustedCodeEntryDto[];
+}
+
+export async function assetsSetCodeTrust(
+  uri: string,
+  sha256: string,
+  approved: boolean,
+): Promise<TrustedCodeEntryDto> {
+  if (isTauriRuntime()) {
+    return invoke<TrustedCodeEntryDto>("assets_set_code_trust", { uri, sha256, approved });
+  }
+  const resp = await fetch("/__bridge/assets/code-trust", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ uri, sha256, approved }),
+  });
+  if (!resp.ok) {
+    throw new Error(await resp.text());
+  }
+  return (await resp.json()) as TrustedCodeEntryDto;
 }
 
 export interface AudioSliceTrackDto {
@@ -1588,6 +1687,11 @@ export interface TtsSynthesizeOptions {
   returnCaptions?: boolean;
   captionMaxChars?: number;
   sentencePauseMs?: number;
+  pronunciations?: Record<string, string>;
+}
+
+export interface TtsPronunciationConfigDto {
+  entries: Record<string, string>;
 }
 
 export interface TtsCaptionCueDto {
@@ -1768,6 +1872,30 @@ export async function mediaSynthesizeVoice(
     return invoke<TtsSynthesizeResultDto>("media_synthesize_voice", { options });
   }
   throw new Error("本地语音合成需在 Tauri 桌面端运行");
+}
+
+export async function localAiGetPronunciations(): Promise<TtsPronunciationConfigDto> {
+  if (isTauriRuntime()) {
+    return invoke<TtsPronunciationConfigDto>("local_ai_get_pronunciations");
+  }
+  const resp = await fetch("/__bridge/tts/pronunciations");
+  if (!resp.ok) throw new Error(`读取 TTS 发音词典失败 (${resp.status})`);
+  return (await resp.json()) as TtsPronunciationConfigDto;
+}
+
+export async function localAiSavePronunciations(
+  config: TtsPronunciationConfigDto,
+): Promise<TtsPronunciationConfigDto> {
+  if (isTauriRuntime()) {
+    return invoke<TtsPronunciationConfigDto>("local_ai_save_pronunciations", { config });
+  }
+  const resp = await fetch("/__bridge/tts/pronunciations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  });
+  if (!resp.ok) throw new Error(`保存 TTS 发音词典失败 (${resp.status})`);
+  return (await resp.json()) as TtsPronunciationConfigDto;
 }
 
 export async function listenMediaIndexProgress(

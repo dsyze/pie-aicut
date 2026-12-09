@@ -9,6 +9,8 @@ use crate::transcribe::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::net::TcpListener;
@@ -237,6 +239,15 @@ pub struct TtsSynthesizeOptions {
     pub return_captions: Option<bool>,
     pub caption_max_chars: Option<usize>,
     pub sentence_pause_ms: Option<u32>,
+    #[serde(default)]
+    pub pronunciations: Option<HashMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsPronunciationConfig {
+    #[serde(default)]
+    pub entries: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -555,6 +566,57 @@ pub fn build_hf_urls(repo: &str, filename: &str, mirror_mode: &str) -> (String, 
 
 fn tts_preview_dir_in(base: &Path) -> PathBuf {
     local_ai_root_in(base).join("tts-preview")
+}
+
+pub fn pronunciations_file_in(base: &Path) -> PathBuf {
+    base.join("tts-pronunciations.json")
+}
+
+pub fn sanitize_pronunciation_map(
+    raw: impl IntoIterator<Item = (String, String)>,
+) -> BTreeMap<String, String> {
+    let mut cleaned = BTreeMap::new();
+    for (k, v) in raw {
+        let key = k.trim();
+        let val = v.trim();
+        if !key.is_empty() && !val.is_empty() {
+            cleaned.insert(key.to_string(), val.to_string());
+        }
+    }
+    cleaned
+}
+
+pub fn load_pronunciations_in(base: &Path) -> TtsPronunciationConfig {
+    let p = pronunciations_file_in(base);
+    if let Ok(raw) = fs::read_to_string(&p) {
+        if let Ok(cfg) = serde_json::from_str::<TtsPronunciationConfig>(&raw) {
+            return TtsPronunciationConfig {
+                entries: sanitize_pronunciation_map(cfg.entries),
+            };
+        }
+        if let Ok(flat) = serde_json::from_str::<BTreeMap<String, String>>(&raw) {
+            return TtsPronunciationConfig {
+                entries: sanitize_pronunciation_map(flat),
+            };
+        }
+    }
+    TtsPronunciationConfig::default()
+}
+
+pub fn save_pronunciations_in(
+    base: &Path,
+    cfg: &TtsPronunciationConfig,
+) -> Result<TtsPronunciationConfig, String> {
+    let p = pronunciations_file_in(base);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建 TTS 词典目录失败: {e}"))?;
+    }
+    let normalized = TtsPronunciationConfig {
+        entries: sanitize_pronunciation_map(cfg.entries.clone()),
+    };
+    let text = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
+    fs::write(&p, format!("{text}\n")).map_err(|e| format!("写入 TTS 发音词典失败: {e}"))?;
+    Ok(normalized)
 }
 
 fn find_preset_by_id(model_id: &str) -> Option<&'static PresetSpec> {
@@ -1222,6 +1284,7 @@ pub fn split_caption_cues(text: &str, max_chars: usize) -> Vec<String> {
     cues
 }
 
+#[allow(dead_code)]
 pub fn group_sentences_for_tts(
     text: &str,
     caption_max_chars: usize,
@@ -1476,6 +1539,526 @@ fn call_openai_tts_wav(
     Ok(wav_bytes)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TtsRewrittenText {
+    pub display_text: String,
+    pub spoken_text: String,
+    pub inline_lexicons: Vec<(String, String)>,
+}
+
+fn is_lexicon_directive(val: &str) -> Option<&str> {
+    let trimmed = val.trim();
+    let prefix = trimmed.get(..4)?;
+    if prefix.eq_ignore_ascii_case("ipa:") || prefix.eq_ignore_ascii_case("lex:") {
+        return trimmed.get(4..).map(str::trim);
+    }
+    None
+}
+
+fn normalize_term_key(term: &str) -> String {
+    let trimmed = term.trim();
+    if trimmed.is_ascii() {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn merge_pronunciation_entries(
+    global: &BTreeMap<String, String>,
+    call: Option<&HashMap<String, String>>,
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let mut merged: HashMap<String, (String, String)> = HashMap::new();
+    for (k, v) in global {
+        let kt = k.trim();
+        let vt = v.trim();
+        if !kt.is_empty() && !vt.is_empty() {
+            merged.insert(normalize_term_key(kt), (kt.to_string(), vt.to_string()));
+        }
+    }
+    if let Some(extras) = call {
+        for (k, v) in extras {
+            let kt = k.trim();
+            let vt = v.trim();
+            if !kt.is_empty() && !vt.is_empty() {
+                merged.insert(normalize_term_key(kt), (kt.to_string(), vt.to_string()));
+            }
+        }
+    }
+
+    let mut text_rules: Vec<(String, String)> = Vec::new();
+    let mut lexicon_rules: Vec<(String, String)> = Vec::new();
+    for (_, (orig_key, val)) in merged {
+        if is_lexicon_directive(&val).is_some() {
+            lexicon_rules.push((orig_key, val));
+        } else {
+            text_rules.push((orig_key, val));
+        }
+    }
+    text_rules.sort_by(|a, b| {
+        b.0.chars()
+            .count()
+            .cmp(&a.0.chars().count())
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    lexicon_rules.sort_by(|a, b| normalize_term_key(&a.0).cmp(&normalize_term_key(&b.0)));
+    (text_rules, lexicon_rules)
+}
+
+pub fn apply_text_pronunciations(text: &str, text_rules: &[(String, String)]) -> String {
+    if text_rules.is_empty() || text.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < text.len() {
+        let mut matched: Option<(usize, &str)> = None;
+        for (term, spoken) in text_rules {
+            let Some(first_ch) = term.chars().next() else {
+                continue;
+            };
+            let Some(last_ch) = term.chars().next_back() else {
+                continue;
+            };
+            if first_ch.is_ascii_alphanumeric() {
+                if let Some(prev) = text[..i].chars().next_back() {
+                    if prev.is_ascii_alphanumeric() {
+                        continue;
+                    }
+                }
+            }
+            let end_idx = if term.is_ascii() {
+                let candidate_end = i + term.len();
+                if candidate_end <= text.len()
+                    && text.is_char_boundary(candidate_end)
+                    && text[i..candidate_end].eq_ignore_ascii_case(term)
+                {
+                    Some(candidate_end)
+                } else {
+                    None
+                }
+            } else if text[i..].starts_with(term) {
+                Some(i + term.len())
+            } else {
+                None
+            };
+            let Some(end_pos) = end_idx else {
+                continue;
+            };
+            if last_ch.is_ascii_alphanumeric() {
+                if let Some(next) = text[end_pos..].chars().next() {
+                    if next.is_ascii_alphanumeric() {
+                        continue;
+                    }
+                }
+            }
+            matched = Some((end_pos, spoken.as_str()));
+            break;
+        }
+        if let Some((end_pos, spoken)) = matched {
+            out.push_str(spoken);
+            i = end_pos;
+        } else if let Some(ch) = text[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+pub fn rewrite_text_for_tts(raw: &str, text_rules: &[(String, String)]) -> TtsRewrittenText {
+    let mut display_text = String::with_capacity(raw.len());
+    let mut spoken_text = String::with_capacity(raw.len());
+    let mut inline_lexicons: Vec<(String, String)> = Vec::new();
+    let mut plain_start = 0usize;
+    let mut i = 0usize;
+
+    while i < raw.len() {
+        if raw[i..].starts_with("{{") {
+            if let Some(end_rel) = raw[i + 2..].find("}}") {
+                let inner = &raw[i + 2..i + 2 + end_rel];
+                if let Some((raw_disp, raw_spk)) = inner.split_once('|') {
+                    if plain_start < i {
+                        let plain = &raw[plain_start..i];
+                        display_text.push_str(plain);
+                        spoken_text.push_str(&apply_text_pronunciations(plain, text_rules));
+                    }
+                    let disp = raw_disp.trim();
+                    let disp_clean = if disp.is_empty() { raw_disp } else { disp };
+                    let spk = raw_spk.trim();
+                    display_text.push_str(disp_clean);
+                    if is_lexicon_directive(spk).is_some() {
+                        if !disp_clean.is_empty() {
+                            inline_lexicons.push((disp_clean.to_string(), spk.to_string()));
+                        }
+                        spoken_text.push_str(disp_clean);
+                    } else if !spk.is_empty() {
+                        spoken_text.push_str(spk);
+                    } else {
+                        spoken_text.push_str(disp_clean);
+                    }
+                    i = i + 2 + end_rel + 2;
+                    plain_start = i;
+                    continue;
+                }
+            }
+        }
+        if let Some(ch) = raw[i..].chars().next() {
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    if plain_start < raw.len() {
+        let plain = &raw[plain_start..];
+        display_text.push_str(plain);
+        spoken_text.push_str(&apply_text_pronunciations(plain, text_rules));
+    }
+
+    TtsRewrittenText {
+        display_text,
+        spoken_text,
+        inline_lexicons,
+    }
+}
+
+fn split_raw_preserving_inline(raw: &str, delimiters: &[char]) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0usize;
+    while i < raw.len() {
+        if raw[i..].starts_with("{{") {
+            if let Some(end_rel) = raw[i + 2..].find("}}") {
+                let span_end = i + 2 + end_rel + 2;
+                cur.push_str(&raw[i..span_end]);
+                i = span_end;
+                continue;
+            }
+        }
+        if let Some(ch) = raw[i..].chars().next() {
+            cur.push(ch);
+            if delimiters.contains(&ch) {
+                let trimmed = cur.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_string());
+                }
+                cur.clear();
+            }
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if !cur.trim().is_empty() {
+        parts.push(cur.trim().to_string());
+    }
+    parts
+}
+
+fn display_char_count(raw: &str) -> usize {
+    rewrite_text_for_tts(raw, &[])
+        .display_text
+        .chars()
+        .count()
+}
+
+fn split_overlong_raw_clause(raw: &str, max_len: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0usize;
+    while i < raw.len() {
+        if raw[i..].starts_with("{{") {
+            if let Some(end_rel) = raw[i + 2..].find("}}") {
+                if !cur.is_empty() {
+                    tokens.push(cur.clone());
+                    cur.clear();
+                }
+                let span_end = i + 2 + end_rel + 2;
+                tokens.push(raw[i..span_end].to_string());
+                i = span_end;
+                continue;
+            }
+        }
+        if let Some(ch) = raw[i..].chars().next() {
+            cur.push(ch);
+            if ch.is_whitespace() || is_cjk_char(ch) {
+                tokens.push(cur.clone());
+                cur.clear();
+            }
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+
+    let mut line = String::new();
+    let mut line_disp_len = 0usize;
+    for tok in tokens {
+        let tok_disp_len = display_char_count(&tok);
+        if line_disp_len + tok_disp_len > max_len && !line.trim().is_empty() {
+            out.push(line.trim().to_string());
+            line.clear();
+            line_disp_len = 0;
+        }
+        line.push_str(&tok);
+        line_disp_len += tok_disp_len;
+    }
+    if !line.trim().is_empty() {
+        out.push(line.trim().to_string());
+    }
+    out
+}
+
+pub fn group_raw_sentences_for_tts(
+    raw_text: &str,
+    text_rules: &[(String, String)],
+    caption_max_chars: usize,
+    synth_max_chars: usize,
+) -> (Vec<(String, Vec<String>)>, Vec<(String, String)>) {
+    let synth_limit = synth_max_chars.max(24);
+    let normalized = raw_text
+        .replace("\r\n", "\n")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    let raw_sentences = split_raw_preserving_inline(
+        &normalized,
+        &['。', '！', '？', '!', '?', '；', ';', '\n'],
+    );
+    let mut raw_units: Vec<String> = Vec::new();
+    for sentence in raw_sentences {
+        if display_char_count(&sentence) <= synth_limit {
+            raw_units.push(sentence);
+            continue;
+        }
+        let clauses = split_raw_preserving_inline(&sentence, &['，', ',', '、', '：', ':']);
+        let mut packed: Vec<String> = Vec::new();
+        for clause in clauses {
+            if let Some(last) = packed.last_mut() {
+                let last_disp = rewrite_text_for_tts(last, &[]).display_text;
+                let clause_disp = rewrite_text_for_tts(&clause, &[]).display_text;
+                let sep = if last_disp.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())
+                    && clause_disp.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+                {
+                    " "
+                } else {
+                    ""
+                };
+                if last_disp.chars().count() + sep.len() + clause_disp.chars().count() <= synth_limit
+                {
+                    last.push_str(sep);
+                    last.push_str(&clause);
+                    continue;
+                }
+            }
+            if display_char_count(&clause) <= synth_limit {
+                packed.push(clause);
+            } else {
+                packed.extend(split_overlong_raw_clause(&clause, synth_limit));
+            }
+        }
+        raw_units.extend(packed);
+    }
+
+    let mut sentence_units: Vec<String> = Vec::new();
+    for unit in raw_units {
+        let should_attach = sentence_units.last().is_some_and(|prev| {
+            let prev_disp = rewrite_text_for_tts(prev, &[]).display_text;
+            let unit_disp_len = display_char_count(&unit);
+            let prev_ended = prev_disp
+                .chars()
+                .last()
+                .is_some_and(|c| matches!(c, '。' | '！' | '？' | '!' | '?' | '；' | ';'));
+            !prev_ended && prev_disp.chars().count() + 1 + unit_disp_len <= synth_limit
+        });
+        if should_attach {
+            if let Some(prev) = sentence_units.last_mut() {
+                let prev_disp = rewrite_text_for_tts(prev, &[]).display_text;
+                let unit_disp = rewrite_text_for_tts(&unit, &[]).display_text;
+                if prev_disp.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())
+                    && unit_disp.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+                {
+                    prev.push(' ');
+                }
+                prev.push_str(&unit);
+            }
+        } else {
+            sentence_units.push(unit);
+        }
+    }
+
+    let mut merged: Vec<String> = Vec::new();
+    for u in sentence_units {
+        let disp = rewrite_text_for_tts(&u, &[]).display_text;
+        let non_punct = disp
+            .chars()
+            .filter(|c| {
+                !c.is_whitespace()
+                    && !c.is_ascii_punctuation()
+                    && !matches!(c, '。' | '，' | '！' | '？' | '；' | '：' | '、')
+            })
+            .count();
+        if non_punct <= 1 {
+            if let Some(prev) = merged.last_mut() {
+                prev.push(' ');
+                prev.push_str(&u);
+                continue;
+            }
+        }
+        merged.push(u);
+    }
+
+    let mut units = Vec::with_capacity(merged.len());
+    let mut inline_lexicons = Vec::new();
+    for raw_chunk in merged {
+        let rw = rewrite_text_for_tts(&raw_chunk, text_rules);
+        inline_lexicons.extend(rw.inline_lexicons);
+        let sub = split_caption_cues(&rw.display_text, caption_max_chars);
+        let final_sub = if sub.is_empty() {
+            vec![rw.display_text]
+        } else {
+            sub
+        };
+        units.push((rw.spoken_text, final_sub));
+    }
+    (units, inline_lexicons)
+}
+
+fn load_kokoro_valid_tokens(tokens_txt: &Path) -> Result<HashSet<String>, String> {
+    let raw = fs::read_to_string(tokens_txt)
+        .map_err(|e| format!("读取 Kokoro tokens.txt 失败: {e}"))?;
+    let mut valid = HashSet::new();
+    for line in raw.lines() {
+        let clean = line.trim_end_matches(['\r', '\n']);
+        if clean.is_empty() {
+            continue;
+        }
+        if let Some((tok, id_str)) = clean.rsplit_once(|c: char| c == ' ' || c == '\t') {
+            if !tok.is_empty() && id_str.trim().parse::<usize>().is_ok() {
+                valid.insert(tok.to_string());
+            }
+        }
+    }
+    Ok(valid)
+}
+
+fn prepare_kokoro_merged_lexicon(
+    base: &Path,
+    kokoro: &KokoroModelFiles,
+    lexicon_rules: &[(String, String)],
+) -> Result<Vec<PathBuf>, String> {
+    if lexicon_rules.is_empty() {
+        return Ok(kokoro.lexicons.clone());
+    }
+
+    let valid_tokens = load_kokoro_valid_tokens(&kokoro.tokens_txt)?;
+    let mut custom_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (raw_key, raw_val) in lexicon_rules {
+        let key = raw_key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        if key.chars().any(char::is_whitespace) {
+            return Err(format!(
+                "词条 \"{key}\" 含空格，ipa:/lex: 音素覆盖仅支持单个英文单词或连续中文词条；多词短语请改用谐音/拼写映射或按单词分别配置"
+            ));
+        }
+        let body = is_lexicon_directive(raw_val).unwrap_or(raw_val).trim();
+        let phonemes: Vec<String> = body.split_whitespace().map(|s| s.to_string()).collect();
+        if phonemes.is_empty() {
+            return Err(format!("词条 \"{key}\" 的 IPA/音素序列不能为空"));
+        }
+        for tok in &phonemes {
+            if !valid_tokens.contains(tok) {
+                return Err(format!(
+                    "词条 \"{key}\" 的音素 \"{tok}\" 不在当前 Kokoro tokens.txt 词表中，请改用模型支持的音素符号或使用中文谐音/英文拼写"
+                ));
+            }
+        }
+        custom_map.insert(normalize_term_key(key), phonemes);
+    }
+    if custom_map.is_empty() {
+        return Ok(kokoro.lexicons.clone());
+    }
+
+    let mut hasher = Sha256::new();
+    for (k, phonemes) in &custom_map {
+        hasher.update(k.as_bytes());
+        hasher.update(b"\t");
+        hasher.update(phonemes.join(" ").as_bytes());
+        hasher.update(b"\n");
+    }
+    for lex_path in &kokoro.lexicons {
+        hasher.update(lex_path.to_string_lossy().as_bytes());
+        if let Ok(meta) = fs::metadata(lex_path) {
+            hasher.update(meta.len().to_le_bytes());
+            if let Ok(modified) = meta.modified() {
+                if let Ok(d) = modified.duration_since(UNIX_EPOCH) {
+                    hasher.update(d.as_nanos().to_le_bytes());
+                }
+            }
+        }
+    }
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let cache_dir = local_ai_root_in(base).join("cache").join("tts-lexicons");
+    fs::create_dir_all(&cache_dir).map_err(|e| format!("创建 Kokoro 词典缓存目录失败: {e}"))?;
+    let merged_path = cache_dir.join(format!("merged-{}.txt", &digest[..24]));
+    if fs::metadata(&merged_path).is_ok_and(|m| m.len() > 0) {
+        return Ok(vec![merged_path]);
+    }
+
+    let mut out = String::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for (k, phonemes) in &custom_map {
+        out.push_str(k);
+        out.push(' ');
+        out.push_str(&phonemes.join(" "));
+        out.push('\n');
+        seen.insert(k.clone());
+    }
+    for lex_path in &kokoro.lexicons {
+        let Ok(content) = fs::read_to_string(lex_path) else {
+            continue;
+        };
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some(word) = trimmed.split_whitespace().next() else {
+                continue;
+            };
+            if seen.insert(normalize_term_key(word)) {
+                out.push_str(trimmed);
+                out.push('\n');
+            }
+        }
+    }
+
+    let tmp_path = cache_dir.join(format!("merged-{}-{}.tmp", &digest[..16], std::process::id()));
+    fs::write(&tmp_path, out.as_bytes()).map_err(|e| format!("写入合并词典失败: {e}"))?;
+    if fs::rename(&tmp_path, &merged_path).is_err() {
+        fs::write(&merged_path, out.as_bytes()).map_err(|e| format!("保存合并词典失败: {e}"))?;
+        let _ = fs::remove_file(&tmp_path);
+    }
+    Ok(vec![merged_path])
+}
+
 pub fn media_synthesize_voice_impl_in(
     base: &Path,
     options: TtsSynthesizeOptions,
@@ -1491,10 +2074,42 @@ pub fn media_synthesize_voice_impl_in(
     if clean_text.is_empty() && explicit_segments.is_empty() {
         return Err("待合成文案 text 或 segments 不能为空".to_string());
     }
-    let joined_text = if !clean_text.is_empty() {
+
+    let global_pronunciations = load_pronunciations_in(base);
+    let (text_rules, mut lexicon_rules) = merge_pronunciation_entries(
+        &global_pronunciations.entries,
+        options.pronunciations.as_ref(),
+    );
+
+    let mut display_segments: Vec<String> = Vec::with_capacity(explicit_segments.len());
+    let mut spoken_segments: Vec<String> = Vec::with_capacity(explicit_segments.len());
+    for seg in &explicit_segments {
+        let rw = rewrite_text_for_tts(seg, &text_rules);
+        lexicon_rules.extend(rw.inline_lexicons);
+        display_segments.push(rw.display_text);
+        spoken_segments.push(rw.spoken_text);
+    }
+
+    let raw_joined_text = if !clean_text.is_empty() {
         clean_text.to_string()
     } else {
         explicit_segments.join(" ")
+    };
+    let joined_rw = rewrite_text_for_tts(&raw_joined_text, &text_rules);
+    if clean_text.is_empty() {
+        // Explicit segment mode already captured inline lexicons above.
+    } else {
+        lexicon_rules.extend(joined_rw.inline_lexicons);
+    }
+    let display_joined = if !explicit_segments.is_empty() && clean_text.is_empty() {
+        display_segments.join(" ")
+    } else {
+        joined_rw.display_text
+    };
+    let spoken_joined = if !explicit_segments.is_empty() && clean_text.is_empty() {
+        spoken_segments.join(" ")
+    } else {
+        joined_rw.spoken_text
     };
 
     let want_captions = options.return_captions.unwrap_or(true);
@@ -1573,10 +2188,10 @@ pub fn media_synthesize_voice_impl_in(
         // When explicit segments (>1) are supplied and the custom endpoint yields PCM16 WAVs,
         // concatenate per segment so each caption gets sample-exact boundaries.
         let mut seg_concat_done = None;
-        if explicit_segments.len() > 1 {
-            let mut seg_paths = Vec::with_capacity(explicit_segments.len());
+        if spoken_segments.len() > 1 {
+            let mut seg_paths = Vec::with_capacity(spoken_segments.len());
             let mut all_pcm16_wav = true;
-            for (idx, seg_text) in explicit_segments.iter().enumerate() {
+            for (idx, seg_text) in spoken_segments.iter().enumerate() {
                 let bytes = call_openai_tts_wav(
                     &endpoint,
                     api_key,
@@ -1601,7 +2216,7 @@ pub fn media_synthesize_voice_impl_in(
                 }
                 if let Ok((dur, sr, timings)) = concat_res {
                     let caps = if want_captions {
-                        explicit_segments
+                        display_segments
                             .iter()
                             .zip(timings.iter())
                             .map(|(text, (start, end))| TtsCaptionCue {
@@ -1618,7 +2233,7 @@ pub fn media_synthesize_voice_impl_in(
                         format!("custom-openai:{model_name}"),
                         model_name.clone(),
                         voice_name.clone(),
-                        explicit_segments.len(),
+                        display_segments.len(),
                         dur,
                         sr,
                         caps,
@@ -1641,7 +2256,7 @@ pub fn media_synthesize_voice_impl_in(
                 &model_name,
                 &voice_name,
                 speed,
-                &joined_text,
+                &spoken_joined,
             )?;
             fs::write(&final_output_path, &wav_bytes)
                 .map_err(|e| format!("写入配音文件失败: {e}"))?;
@@ -1660,10 +2275,10 @@ pub fn media_synthesize_voice_impl_in(
             let (caps, align_kind) = if !want_captions || dur <= 0.0 {
                 (Vec::new(), "none".to_string())
             } else {
-                let cues = if !explicit_segments.is_empty() {
-                    explicit_segments.clone()
+                let cues = if !display_segments.is_empty() {
+                    display_segments.clone()
                 } else {
-                    split_caption_cues(&joined_text, cap_max)
+                    split_caption_cues(&display_joined, cap_max)
                 };
                 let parsed_pcm = parse_pcm16_wav_bytes(&wav_bytes).ok();
                 let (aligned, mode) = align_sub_cues_with_pcm16(
@@ -1714,20 +2329,25 @@ pub fn media_synthesize_voice_impl_in(
         let sid = resolve_kokoro_sid(&voice_used, speaker_names.as_deref());
 
         let synth_units: Vec<(String, Vec<String>)> = if !explicit_segments.is_empty() {
-            explicit_segments
+            spoken_segments
                 .iter()
-                .map(|seg| (seg.clone(), vec![seg.clone()]))
+                .zip(display_segments.iter())
+                .map(|(spk, disp)| (spk.clone(), vec![disp.clone()]))
                 .collect()
         } else {
-            group_sentences_for_tts(&joined_text, cap_max, 80)
+            let (units, inline_lex) =
+                group_raw_sentences_for_tts(clean_text, &text_rules, cap_max, 80);
+            lexicon_rules.extend(inline_lex);
+            units
         };
         if synth_units.is_empty() {
             return Err("待合成文本为空".to_string());
         }
 
+        let effective_lexicons =
+            prepare_kokoro_merged_lexicon(base, &kokoro, &lexicon_rules)?;
         let bin_dir = bin.parent().unwrap_or(base);
-        let lexicon_arg = kokoro
-            .lexicons
+        let lexicon_arg = effective_lexicons
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect::<Vec<_>>()
@@ -3588,6 +4208,20 @@ pub async fn media_synthesize_voice(
     .map_err(|e| format!("media_synthesize_voice task failed: {e}"))?
 }
 
+#[tauri::command]
+pub async fn local_ai_get_pronunciations() -> Result<TtsPronunciationConfig, String> {
+    Ok(load_pronunciations_in(&pie_home_dir()))
+}
+
+#[tauri::command]
+pub async fn local_ai_save_pronunciations(
+    config: TtsPronunciationConfig,
+) -> Result<TtsPronunciationConfig, String> {
+    tauri::async_runtime::spawn_blocking(move || save_pronunciations_in(&pie_home_dir(), &config))
+        .await
+        .map_err(|e| format!("local_ai_save_pronunciations task failed: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4081,6 +4715,200 @@ mod tests {
         assert_eq!(res.captions[1].text, "第二句稍长一些。");
         assert!((res.captions[1].start - 0.75).abs() < 0.005);
         assert!((res.captions[1].end - 1.75).abs() < 0.005);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rewrites_inline_and_word_boundary_pronunciations_without_corrupting_captions() {
+        let mut global = BTreeMap::new();
+        global.insert("Claude".to_string(), "克劳德".to_string());
+        global.insert("AI".to_string(), "爱哎".to_string());
+        global.insert("OS".to_string(), "操作系统".to_string());
+        global.insert("Claude Code".to_string(), "克劳德 扣德".to_string());
+
+        let mut call = HashMap::new();
+        call.insert("Anthropic".to_string(), "ipa:æ n θ ɹ ɑ p ɪ k".to_string());
+
+        let (text_rules, lex_rules) = merge_pronunciation_entries(&global, Some(&call));
+        assert_eq!(lex_rules.len(), 1);
+        assert_eq!(lex_rules[0].0, "Anthropic");
+
+        // Longest match + ASCII word boundaries + inline override never double-substituted
+        let raw = "在macOS上用 {{Claude|克洛德}} 和 Claude Code，said 里有 AI 但不应替换 Anthropic。";
+        let rw = rewrite_text_for_tts(raw, &text_rules);
+        assert_eq!(
+            rw.display_text,
+            "在macOS上用 Claude 和 Claude Code，said 里有 AI 但不应替换 Anthropic。"
+        );
+        assert_eq!(
+            rw.spoken_text,
+            "在macOS上用 克洛德 和 克劳德 扣德，said 里有 爱哎 但不应替换 Anthropic。"
+        );
+        assert!(rw.inline_lexicons.is_empty());
+
+        // CJK adjacency still triggers word-boundary match
+        let cjk_adj = rewrite_text_for_tts("用Claude测试AI功能", &text_rules);
+        assert_eq!(cjk_adj.display_text, "用Claude测试AI功能");
+        assert_eq!(cjk_adj.spoken_text, "用克劳德测试爱哎功能");
+
+        // Freeform raw sentence grouping strips inline syntax only in captions
+        let (units, inline_lex) = group_raw_sentences_for_tts(
+            "第一句用 {{Claude|克劳德}}。第二句讲 Claude Code 和 {{Qwen|ipa:t ɕ ɥ ɛ n}}！",
+            &text_rules,
+            26,
+            80,
+        );
+        assert_eq!(units.len(), 2);
+        assert_eq!(units[0].0, "第一句用 克劳德。");
+        assert_eq!(units[0].1, vec!["第一句用 Claude。".to_string()]);
+        assert_eq!(units[1].0, "第二句讲 克劳德 扣德 和 Qwen！");
+        assert_eq!(units[1].1, vec!["第二句讲 克劳德 扣德 和 Qwen！".to_string()].into_iter().map(|_| "第二句讲 Claude Code 和 Qwen！".to_string()).collect::<Vec<_>>());
+        assert_eq!(inline_lex, vec![("Qwen".to_string(), "ipa:t ɕ ɥ ɛ n".to_string())]);
+    }
+
+    #[test]
+    fn builds_and_validates_kokoro_merged_lexicon_and_saves_pronunciations() {
+        let tmp = std::env::temp_dir().join(format!("pie-tts-lex-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let model_dir = tmp.join("kokoro");
+        fs::create_dir_all(&model_dir).unwrap();
+
+        let tokens_txt = model_dir.join("tokens.txt");
+        let en_lex = model_dir.join("lexicon-us-en.txt");
+        let zh_lex = model_dir.join("lexicon-zh.txt");
+        fs::write(&tokens_txt, "k 1\nl 2\nɔ 3\nd 4\n").unwrap();
+        fs::write(&en_lex, "claude k d\nhello k l\n").unwrap();
+        fs::write(&zh_lex, "好 d 3\n").unwrap();
+
+        let kokoro = KokoroModelFiles {
+            model_onnx: model_dir.join("model.onnx"),
+            voices_bin: model_dir.join("voices.bin"),
+            tokens_txt: tokens_txt.clone(),
+            lexicons: vec![en_lex.clone(), zh_lex.clone()],
+            rule_fsts: Vec::new(),
+        };
+
+        // Invalid token must return helpful error
+        let bad = prepare_kokoro_merged_lexicon(
+            &home,
+            &kokoro,
+            &[("Claude".to_string(), "ipa:k BAD_TOK".to_string())],
+        );
+        assert!(bad.is_err());
+        assert!(bad.unwrap_err().contains("BAD_TOK"));
+
+        // Space in key must fail with clear message
+        let space_key = prepare_kokoro_merged_lexicon(
+            &home,
+            &kokoro,
+            &[("Claude Code".to_string(), "ipa:k l".to_string())],
+        );
+        assert!(space_key.is_err());
+
+        // Valid token produces deduplicated merged lexicon placing custom entry once
+        let merged = prepare_kokoro_merged_lexicon(
+            &home,
+            &kokoro,
+            &[("Claude".to_string(), "ipa:k l ɔ d".to_string())],
+        )
+        .unwrap();
+        assert_eq!(merged.len(), 1);
+        let merged_content = fs::read_to_string(&merged[0]).unwrap();
+        let claude_lines: Vec<&str> = merged_content
+            .lines()
+            .filter(|l| l.starts_with("claude "))
+            .collect();
+        assert_eq!(claude_lines, vec!["claude k l ɔ d"]);
+        assert!(merged_content.contains("hello k l"));
+        assert!(merged_content.contains("好 d 3"));
+
+        // Persistent store roundtrip
+        let mut entries = BTreeMap::new();
+        entries.insert(" Claude ".to_string(), " 克劳德 ".to_string());
+        entries.insert("".to_string(), "ignored".to_string());
+        let saved = save_pronunciations_in(&home, &TtsPronunciationConfig { entries }).unwrap();
+        assert_eq!(saved.entries.get("Claude").map(String::as_str), Some("克劳德"));
+        assert!(!saved.entries.contains_key(""));
+        let loaded = load_pronunciations_in(&home);
+        assert_eq!(loaded, saved);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mock_openai_tts_receives_spoken_text_while_captions_preserve_display_text() {
+        let tmp = std::env::temp_dir().join(format!("pie-tts-pron-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let wav = make_pcm16_wav_bytes(24000, 12000, 500);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let srv = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).unwrap();
+            let mut content_len = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.trim().split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("Content-Length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            let mut body_buf = vec![0u8; content_len];
+            if content_len > 0 {
+                reader.read_exact(&mut body_buf).unwrap();
+            }
+            tx.send(String::from_utf8_lossy(&body_buf).to_string()).unwrap();
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                wav.len()
+            );
+            stream.write_all(hdr.as_bytes()).unwrap();
+            stream.write_all(&wav).unwrap();
+        });
+
+        let home = tmp.join("home");
+        save_config_in(
+            &home,
+            &LocalAiConfig {
+                tts_backend_mode: "custom".to_string(),
+                tts_custom_base_url: Some(format!("http://127.0.0.1:{port}")),
+                tts_custom_model_name: Some("kokoro-test".to_string()),
+                ..LocalAiConfig::default()
+            },
+        )
+        .unwrap();
+        let mut global = BTreeMap::new();
+        global.insert("Claude".to_string(), "克劳德".to_string());
+        save_pronunciations_in(&home, &TtsPronunciationConfig { entries: global }).unwrap();
+
+        let out_wav = tmp.join("project").join("voice-pron.wav");
+        let res = media_synthesize_voice_impl_in(
+            &home,
+            TtsSynthesizeOptions {
+                segments: Some(vec!["用 {{Cursor|科索}} 和 Claude 测试。".to_string()]),
+                output_path: Some(out_wav.to_string_lossy().to_string()),
+                ..TtsSynthesizeOptions::default()
+            },
+        )
+        .unwrap();
+        srv.join().unwrap();
+
+        let sent_json: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+        assert_eq!(sent_json["input"], "用 科索 和 克劳德 测试。");
+        assert_eq!(res.captions.len(), 1);
+        assert_eq!(res.captions[0].text, "用 Cursor 和 Claude 测试。");
 
         let _ = fs::remove_dir_all(&tmp);
     }

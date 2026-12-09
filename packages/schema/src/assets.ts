@@ -1485,3 +1485,260 @@ export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     builtin: false,
   },
 ];
+
+export const ExprOrNumberSchema = z.union([z.number().finite(), z.string().min(1)]);
+export const BoolOrExprSchema = z.union([z.boolean(), z.string().min(1)]);
+
+export type DeclarativeMotionNode =
+  | {
+      type: "box";
+      when?: boolean | string;
+      x?: number | string;
+      y?: number | string;
+      width?: number | string;
+      height?: number | string;
+      radius?: number | string;
+      fill?: string;
+      fillOpacity?: number | string;
+      stroke?: string;
+      strokeWidth?: number | string;
+      strokeOpacity?: number | string;
+      shadow?: boolean;
+      opacity?: number | string;
+    }
+  | {
+      type: "rect";
+      when?: boolean | string;
+      x?: number | string;
+      y?: number | string;
+      width: number | string;
+      height: number | string;
+      radius?: number | string;
+      fill?: string;
+      fillOpacity?: number | string;
+      stroke?: string;
+      strokeWidth?: number | string;
+      opacity?: number | string;
+    }
+  | {
+      type: "circle";
+      when?: boolean | string;
+      cx: number | string;
+      cy: number | string;
+      r: number | string;
+      fill?: string;
+      fillOpacity?: number | string;
+      stroke?: string;
+      strokeWidth?: number | string;
+      opacity?: number | string;
+    }
+  | {
+      type: "line";
+      when?: boolean | string;
+      x1: number | string;
+      y1: number | string;
+      x2: number | string;
+      y2: number | string;
+      stroke?: string;
+      strokeWidth?: number | string;
+      lineCap?: "butt" | "round" | "square";
+      dash?: number[];
+      opacity?: number | string;
+    }
+  | {
+      type: "path";
+      when?: boolean | string;
+      d: string;
+      x?: number | string;
+      y?: number | string;
+      scale?: number | string;
+      fill?: string;
+      stroke?: string;
+      strokeWidth?: number | string;
+      opacity?: number | string;
+    }
+  | {
+      type: "text";
+      when?: boolean | string;
+      x: number | string;
+      y: number | string;
+      content: string;
+      fontSize?: number | string;
+      fontWeight?: number | string;
+      fontFamily?: "sans" | "mono" | "serif";
+      align?: "left" | "center" | "right";
+      baseline?: "top" | "middle" | "bottom" | "alphabetic";
+      color?: string;
+      fillOpacity?: number | string;
+      maxWidth?: number | string;
+      opacity?: number | string;
+    }
+  | {
+      type: "icon";
+      when?: boolean | string;
+      icon: string;
+      x: number | string;
+      y: number | string;
+      size?: number | string;
+      color?: string;
+      strokeWidth?: number | string;
+      drawProgress?: number | string;
+      opacity?: number | string;
+    }
+  | {
+      type: "group";
+      when?: boolean | string;
+      x?: number | string;
+      y?: number | string;
+      scale?: number | string;
+      opacity?: number | string;
+      children: DeclarativeMotionNode[];
+    }
+  | {
+      type: "repeat";
+      when?: boolean | string;
+      opacity?: number | string;
+      from?: string;
+      as?: string;
+      indexAs?: string;
+      startX?: number | string;
+      startY?: number | string;
+      stepX?: number | string;
+      stepY?: number | string;
+      children: DeclarativeMotionNode[];
+    };
+
+export const DeclarativeMotionNodeSchema: z.ZodType<DeclarativeMotionNode> = z.lazy(() =>
+  z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("box"),
+      when: BoolOrExprSchema.optional(),
+      x: ExprOrNumberSchema.optional(),
+      y: ExprOrNumberSchema.optional(),
+      width: ExprOrNumberSchema.optional(),
+      height: ExprOrNumberSchema.optional(),
+      radius: ExprOrNumberSchema.optional(),
+      fill: z.string().optional(),
+      fillOpacity: ExprOrNumberSchema.optional(),
+      stroke: z.string().optional(),
+      strokeWidth: ExprOrNumberSchema.optional(),
+      strokeOpacity: ExprOrNumberSchema.optional(),
+      shadow: z.boolean().optional(),
+      opacity: ExprOrNumberSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("rect"),
+      when: BoolOrExprSchema.optional(),
+      x: ExprOrNumberSchema.optional(),
+      y: ExprOrNumberSchema.optional(),
+      width: ExprOrNumberSchema,
+      height: ExprOrNumberSchema,
+      radius: ExprOrNumberSchema.optional(),
+      fill: z.string().optional(),
+      fillOpacity: ExprOrNumberSchema.optional(),
+      stroke: z.string().optional(),
+      strokeWidth: ExprOrNumberSchema.optional(),
+      opacity: ExprOrNumberSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("circle"),
+      when: BoolOrExprSchema.optional(),
+      cx: ExprOrNumberSchema,
+      cy: ExprOrNumberSchema,
+      r: ExprOrNumberSchema,
+      fill: z.string().optional(),
+      fillOpacity: ExprOrNumberSchema.optional(),
+      stroke: z.string().optional(),
+      strokeWidth: ExprOrNumberSchema.optional(),
+      opacity: ExprOrNumberSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("line"),
+      when: BoolOrExprSchema.optional(),
+      x1: ExprOrNumberSchema,
+      y1: ExprOrNumberSchema,
+      x2: ExprOrNumberSchema,
+      y2: ExprOrNumberSchema,
+      stroke: z.string().optional(),
+      strokeWidth: ExprOrNumberSchema.optional(),
+      lineCap: z.enum(["butt", "round", "square"]).optional(),
+      dash: z.array(z.number().nonnegative()).max(8).optional(),
+      opacity: ExprOrNumberSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("path"),
+      when: BoolOrExprSchema.optional(),
+      d: z.string().min(1),
+      x: ExprOrNumberSchema.optional(),
+      y: ExprOrNumberSchema.optional(),
+      scale: ExprOrNumberSchema.optional(),
+      fill: z.string().optional(),
+      stroke: z.string().optional(),
+      strokeWidth: ExprOrNumberSchema.optional(),
+      opacity: ExprOrNumberSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("text"),
+      when: BoolOrExprSchema.optional(),
+      x: ExprOrNumberSchema,
+      y: ExprOrNumberSchema,
+      content: z.string(),
+      fontSize: ExprOrNumberSchema.optional(),
+      fontWeight: ExprOrNumberSchema.optional(),
+      fontFamily: z.enum(["sans", "mono", "serif"]).optional(),
+      align: z.enum(["left", "center", "right"]).optional(),
+      baseline: z.enum(["top", "middle", "bottom", "alphabetic"]).optional(),
+      color: z.string().optional(),
+      fillOpacity: ExprOrNumberSchema.optional(),
+      maxWidth: ExprOrNumberSchema.optional(),
+      opacity: ExprOrNumberSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("icon"),
+      when: BoolOrExprSchema.optional(),
+      icon: z.string().min(1),
+      x: ExprOrNumberSchema,
+      y: ExprOrNumberSchema,
+      size: ExprOrNumberSchema.optional(),
+      color: z.string().optional(),
+      strokeWidth: ExprOrNumberSchema.optional(),
+      drawProgress: ExprOrNumberSchema.optional(),
+      opacity: ExprOrNumberSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("group"),
+      when: BoolOrExprSchema.optional(),
+      x: ExprOrNumberSchema.optional(),
+      y: ExprOrNumberSchema.optional(),
+      scale: ExprOrNumberSchema.optional(),
+      opacity: ExprOrNumberSchema.optional(),
+      children: z.array(DeclarativeMotionNodeSchema).max(200),
+    }),
+    z.object({
+      type: z.literal("repeat"),
+      when: BoolOrExprSchema.optional(),
+      opacity: ExprOrNumberSchema.optional(),
+      from: z.string().optional(),
+      as: z.string().optional(),
+      indexAs: z.string().optional(),
+      startX: ExprOrNumberSchema.optional(),
+      startY: ExprOrNumberSchema.optional(),
+      stepX: ExprOrNumberSchema.optional(),
+      stepY: ExprOrNumberSchema.optional(),
+      children: z.array(DeclarativeMotionNodeSchema).max(200),
+    }),
+  ]),
+);
+
+export const DeclarativeMotionSpecSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  kind: z.literal("declarative-motion").default("declarative-motion"),
+  width: ExprOrNumberSchema.default(680),
+  height: ExprOrNumberSchema.default(340),
+  padding: z.number().min(0).max(160).default(24),
+  clip: z.boolean().default(false),
+  background: z.enum(["card", "none", "glass"]).default("card"),
+  stroke: z.string().optional(),
+  nodes: z.array(DeclarativeMotionNodeSchema).max(200),
+});
+export type DeclarativeMotionSpec = z.infer<typeof DeclarativeMotionSpecSchema>;

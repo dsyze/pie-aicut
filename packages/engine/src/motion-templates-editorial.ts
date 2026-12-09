@@ -505,7 +505,7 @@ function renderKpiCounter(f: MotionFrame, active: EditorialActive): EditorialBou
 
     // Number (layout from final value to keep it steady while counting)
     const value = it.value ?? 0;
-    const dec = countDecimals(value);
+    const dec = it.decimals ?? card.decimals ?? countDecimals(value);
     const finalStr = formatNumber(value, dec);
     const unit = it.unit ?? card.unit ?? "";
     setFont(ctx, 600, numPxBase * 0.34, theme.fontSans);
@@ -648,7 +648,7 @@ function renderCompareSplit(f: MotionFrame, active: EditorialActive): EditorialB
           ctx.fillRect(cx + 2 * s, ry + 27 * s, 10 * s, 3 * s);
         }
       }
-      const valueStr = it.value !== undefined ? `${formatNumber(it.value, countDecimals(it.value))}${it.unit ?? card.unit ?? ""}` : "";
+      const valueStr = it.value !== undefined ? `${formatNumber(it.value, it.decimals ?? card.decimals ?? countDecimals(it.value))}${it.unit ?? card.unit ?? ""}` : "";
       setFont(ctx, 700, 24 * s, theme.fontMono);
       const vW = valueStr ? ctx.measureText(valueStr).width + 16 * s : 0;
       if (valueStr) {
@@ -1010,7 +1010,7 @@ function renderLineChart(f: MotionFrame, active: EditorialActive): EditorialBoun
     }
     const isLast = i === n - 1;
     if (it.highlight || (isLast && r >= 0.999)) {
-      drawChartCallout(f, xs[i]!, ys[i]!, it, it.unit ?? card.unit, accent, easeOutCubic(appear), plotX, plotX + plotW, plotY);
+      drawChartCallout(f, xs[i]!, ys[i]!, it, it.unit ?? card.unit, accent, easeOutCubic(appear), plotX, plotX + plotW, plotY, card.decimals);
     }
   });
 
@@ -1029,10 +1029,11 @@ function drawChartCallout(
   minX: number,
   maxX: number,
   minY: number,
+  cardDecimals?: number,
 ): void {
   const { ctx, s, theme } = f;
   const value = it.value ?? 0;
-  const valStr = `${formatNumber(value, countDecimals(value))}${unit ?? ""}`;
+  const valStr = `${formatNumber(value, it.decimals ?? cardDecimals ?? countDecimals(value))}${unit ?? ""}`;
   setFont(ctx, 700, 20 * s, theme.fontMono);
   const vw = ctx.measureText(valStr).width;
   setFont(ctx, 500, 15 * s, theme.fontSans);

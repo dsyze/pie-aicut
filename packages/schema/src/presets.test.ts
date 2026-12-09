@@ -3,8 +3,10 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_OFFICIAL_ASSETS,
+  BuiltinMotionTemplateSchema,
   DEFAULT_THEME_TOKENS,
   MappieProjectSchema,
+  MotionCardItemSchema,
   MotionTemplateSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
   OFFICIAL_THEME_TOKENS,
@@ -48,13 +50,32 @@ describe("official presets wave 1 — catalog integrity", () => {
     const motionByEntry = new Map(
       BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === "motion" && a.entry).map((a) => [a.entry!, a]),
     );
-    expect(MotionTemplateSchema.options).toHaveLength(21);
-    for (const t of MotionTemplateSchema.options) {
+    expect(BuiltinMotionTemplateSchema.options).toHaveLength(21);
+    for (const t of BuiltinMotionTemplateSchema.options) {
       const asset = motionByEntry.get(t);
       expect(asset, `missing individual motion asset for ${t}`).toBeDefined();
       expect(asset!.description.trim().length, `empty description for ${t}`).toBeGreaterThan(20);
       expect(asset!.paramsSchema?.scale, `missing scale param for ${t}`).toBeDefined();
     }
+  });
+
+  it("widens MotionTemplateSchema for asset://local and asset://community custom motion URIs", () => {
+    expect(MotionTemplateSchema.safeParse("metric-bars").success).toBe(true);
+    expect(MotionTemplateSchema.safeParse("asset://local/motion-custom-chart").success).toBe(true);
+    expect(MotionTemplateSchema.safeParse("asset://community/pie/radial-gauge_v2").success).toBe(true);
+    expect(MotionTemplateSchema.safeParse("template-unknown").success).toBe(false);
+    expect(MotionTemplateSchema.safeParse("asset://local/../escape").success).toBe(false);
+    expect(MotionTemplateSchema.safeParse("https://evil.com/card.mjs").success).toBe(false);
+
+    const parsed = MotionCardItemSchema.parse({
+      id: "custom1",
+      template: "asset://local/motion-custom-chart",
+      title: "Custom Bars",
+      params: { barColor: "#22d3ee", decimals: 2 },
+      from: { sec: 0 },
+      to: { sec: 4 },
+    });
+    expect(parsed.params).toEqual({ barColor: "#22d3ee", decimals: 2 });
   });
 
   it("exposes themeOverrides defaults (including cardScale/fontScale/captionScale) on every theme asset", () => {

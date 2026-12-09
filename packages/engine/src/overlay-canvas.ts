@@ -9,17 +9,33 @@ import {
   type LayoutBox,
   type SampledPolyline,
 } from "@mappie/geo";
-import type { CaptionCue, EffectItem, MappieProject, Place, Route, Scene, SceneBackground, ThemeTokens } from "@mappie/schema";
+import {
+  DEFAULT_THEME_TOKENS,
+  type CaptionCue,
+  type EffectItem,
+  type MappieProject,
+  type Place,
+  type Route,
+  type Scene,
+  type SceneBackground,
+  type ThemeTokens,
+} from "@mappie/schema";
 import { drawKaraokeCaption, drawWordPopCaption, resolveCaptionStyle } from "./caption-styles.js";
 import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipeline.js";
-import { renderIconStickersLayer, type ActiveIconSticker } from "./icon-renderer.js";
+import { renderSingleIconSticker, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
-import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
+import {
+  drawMotionBackdropScrim,
+  renderSingleMotionCard,
+  type ActiveMotionCard,
+} from "./motion-graphics-layer.js";
+import { createMotionFrame } from "./motion-kit.js";
 import {
   renderMapKitOverlays,
   renderMapKitTacticalEffects,
   renderMapKitTone,
 } from "./map-kit/index.js";
+import type { CustomMotionRegistry } from "./custom-motion-registry.js";
 import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
 
 export interface ActiveRouteState {
@@ -87,6 +103,8 @@ export interface OverlayRenderState {
   editorHints?: EditorOverlayHints;
   /** Resolved project theme (motion cards, captions). Defaults to the classic look. */
   theme?: ThemeTokens;
+  /** Optional custom motion card registry (Track A declarative/SVG + Track B sandbox). */
+  customMotionRegistry?: CustomMotionRegistry;
   /**
    * Skip letterbox + caption drawing; the caller renders them later via `renderOverlayChrome`
    * (used when frame-level focus effects must not magnify subtitles).
@@ -194,6 +212,7 @@ export function renderOverlayChrome(
       Number((capH / height).toFixed(4)),
     ],
     opacity: 1,
+    zIndex: 100,
   };
 }
 
@@ -209,6 +228,9 @@ export interface LayoutElementBox {
   height: number;
   normBox: [number, number, number, number];
   opacity: number;
+  zIndex?: number;
+  drawOrder?: number;
+  warning?: { code: string; message: string };
 }
 
 export interface OverlayRenderResult {
@@ -388,6 +410,10 @@ export function renderOverlay2D(
   ctx.clearRect(0, 0, width, height);
 
   const { project, scene, editorHints } = state;
+  if (project.map.enabled === false) {
+    ctx.fillStyle = state.theme?.canvas ?? DEFAULT_THEME_TOKENS.canvas;
+    ctx.fillRect(0, 0, width, height);
+  }
   if (scene.background) paintSceneBackground(ctx, width, height, scene.background, state.theme);
   const mergedEffects = [...(project.effects ?? []), ...(scene.effects ?? [])];
   if (mergedEffects.length > 0) {
@@ -978,7 +1004,7 @@ export function renderOverlay2D(
     }
   }
 
-  // 3d. VideoLayer overlays (mixed real footage / UE renders) & MotionGraphicsLayer cards
+  // 3d. Unified zIndex-ordered overlay stack (videoClips=0, imageClips=10, motionCards=15, iconStickers=30)
   const layoutElements: LayoutElementBox[] = [];
   const toNormBox = (x: number, y: number, w: number, h: number): [number, number, number, number] => [
     Number((x / Math.max(1, width)).toFixed(4)),
@@ -1001,60 +1027,22 @@ export function renderOverlay2D(
     });
   }
 
-  const hasVideoClips = Boolean(state.activeVideoClips && state.activeVideoClips.length > 0);
-  const hasImageClips = Boolean(state.activeImageClips && state.activeImageClips.length > 0);
-  if (hasVideoClips || hasImageClips) {
-    if (state.onDrawVideoClip || state.onDrawImageClip) {
-      type MediaDrawEntry =
-        | { kind: "video"; z: number; order: number; item: ActiveVideoClip }
-        | { kind: "image"; z: number; order: number; item: ActiveImageClip };
-      const stack: MediaDrawEntry[] = [];
-      let order = 0;
-      for (const vc of state.activeVideoClips ?? []) {
-        stack.push({ kind: "video", z: vc.clip.zIndex ?? 0, order: order++, item: vc });
-      }
-      for (const ic of state.activeImageClips ?? []) {
-        stack.push({ kind: "image", z: ic.clip.zIndex ?? 10, order: order++, item: ic });
-      }
-      stack.sort((a, b) => a.z - b.z || a.order - b.order);
+  let nextDrawOrder = 0;
+  const activeVideos = state.activeVideoClips ?? [];
+  const activeImages = state.activeImageClips ?? [];
+  const activeCards = state.activeMotionCards ?? [];
+  const activeStickers = state.activeIconStickers ?? [];
 
-      for (const entry of stack) {
-        if (entry.kind === "video" && state.onDrawVideoClip) {
-          const vb = state.onDrawVideoClip(entry.item);
-          if (vb) {
-            layoutElements.push({
-              id: vb.id,
-              kind: "video-clip",
-              label: vb.caption || vb.file,
-              anchor: vb.layout,
-              x: Math.round(vb.x),
-              y: Math.round(vb.y),
-              width: Math.round(vb.width),
-              height: Math.round(vb.height),
-              normBox: toNormBox(vb.x, vb.y, vb.width, vb.height),
-              opacity: Number(vb.opacity.toFixed(3)),
-            });
-          }
-        } else if (entry.kind === "image" && state.onDrawImageClip) {
-          const ib = state.onDrawImageClip(entry.item);
-          if (ib) {
-            layoutElements.push({
-              id: ib.id,
-              kind: "image-clip",
-              label: ib.caption || ib.file,
-              anchor: ib.layout,
-              x: Math.round(ib.x),
-              y: Math.round(ib.y),
-              width: Math.round(ib.width),
-              height: Math.round(ib.height),
-              normBox: toNormBox(ib.x, ib.y, ib.width, ib.height),
-              opacity: Number(ib.opacity.toFixed(3)),
-            });
-          }
-        }
-      }
-    } else if (hasVideoClips && state.onDrawVideoClips) {
-      const vidBounds = state.onDrawVideoClips(state.activeVideoClips!);
+  if (
+    activeVideos.length > 0 ||
+    activeImages.length > 0 ||
+    activeCards.length > 0 ||
+    activeStickers.length > 0
+  ) {
+    const useLegacyVideoBatch =
+      activeVideos.length > 0 && !state.onDrawVideoClip && Boolean(state.onDrawVideoClips);
+    if (useLegacyVideoBatch && state.onDrawVideoClips) {
+      const vidBounds = state.onDrawVideoClips(activeVideos);
       if (Array.isArray(vidBounds)) {
         for (const vb of vidBounds) {
           layoutElements.push({
@@ -1068,44 +1056,131 @@ export function renderOverlay2D(
             height: Math.round(vb.height),
             normBox: toNormBox(vb.x, vb.y, vb.width, vb.height),
             opacity: Number(vb.opacity.toFixed(3)),
+            zIndex: 0,
+            drawOrder: nextDrawOrder++,
           });
         }
       }
     }
-  }
-  if (state.activeMotionCards && state.activeMotionCards.length > 0) {
-    const cardBounds = renderMotionGraphicsLayer(ctx, width, height, state.activeMotionCards, state.theme);
-    for (const cb of cardBounds) {
-      layoutElements.push({
-        id: cb.id,
-        kind: "motion-card",
-        label: cb.title,
-        template: cb.template,
-        anchor: cb.anchor,
-        x: Math.round(cb.x),
-        y: Math.round(cb.y),
-        width: Math.round(cb.width),
-        height: Math.round(cb.height),
-        normBox: toNormBox(cb.x, cb.y, cb.width, cb.height),
-        opacity: Number(cb.opacity.toFixed(3)),
-      });
+
+    type OverlayDrawEntry =
+      | { kind: "video"; kindRank: 0; z: number; order: number; item: ActiveVideoClip }
+      | { kind: "image"; kindRank: 1; z: number; order: number; item: ActiveImageClip }
+      | { kind: "motion-card"; kindRank: 2; z: number; order: number; item: ActiveMotionCard }
+      | { kind: "icon-sticker"; kindRank: 3; z: number; order: number; item: ActiveIconSticker };
+
+    const stack: OverlayDrawEntry[] = [];
+    let order = 0;
+    if (!useLegacyVideoBatch && state.onDrawVideoClip) {
+      for (const vc of activeVideos) {
+        stack.push({ kind: "video", kindRank: 0, z: vc.clip.zIndex ?? 0, order: order++, item: vc });
+      }
     }
-  }
-  if (state.activeIconStickers && state.activeIconStickers.length > 0) {
-    const stickerBounds = renderIconStickersLayer(ctx, width, height, state.activeIconStickers, state.theme);
-    for (const sb of stickerBounds) {
-      layoutElements.push({
-        id: sb.id,
-        kind: "icon-sticker",
-        label: sb.label,
-        template: sb.icon,
-        x: Math.round(sb.x),
-        y: Math.round(sb.y),
-        width: Math.round(sb.width),
-        height: Math.round(sb.height),
-        normBox: toNormBox(sb.x, sb.y, sb.width, sb.height),
-        opacity: Number(sb.opacity.toFixed(3)),
-      });
+    if (state.onDrawImageClip) {
+      for (const ic of activeImages) {
+        stack.push({ kind: "image", kindRank: 1, z: ic.clip.zIndex ?? 10, order: order++, item: ic });
+      }
+    }
+    for (const mc of activeCards) {
+      stack.push({ kind: "motion-card", kindRank: 2, z: mc.card.zIndex ?? 15, order: order++, item: mc });
+    }
+    for (const st of activeStickers) {
+      stack.push({ kind: "icon-sticker", kindRank: 3, z: st.sticker.zIndex ?? 30, order: order++, item: st });
+    }
+    stack.sort((a, b) => a.z - b.z || a.kindRank - b.kindRank || a.order - b.order);
+
+    const cardTheme = state.theme ?? DEFAULT_THEME_TOKENS;
+    const baseCardFrame = activeCards.length > 0 ? createMotionFrame(ctx, width, height, cardTheme) : undefined;
+    let scrimDrawn = false;
+
+    for (const entry of stack) {
+      if (entry.kind === "video" && state.onDrawVideoClip) {
+        const vb = state.onDrawVideoClip(entry.item);
+        if (vb) {
+          layoutElements.push({
+            id: vb.id,
+            kind: "video-clip",
+            label: vb.caption || vb.file,
+            anchor: vb.layout,
+            x: Math.round(vb.x),
+            y: Math.round(vb.y),
+            width: Math.round(vb.width),
+            height: Math.round(vb.height),
+            normBox: toNormBox(vb.x, vb.y, vb.width, vb.height),
+            opacity: Number(vb.opacity.toFixed(3)),
+            zIndex: entry.z,
+            drawOrder: nextDrawOrder++,
+          });
+        }
+      } else if (entry.kind === "image" && state.onDrawImageClip) {
+        const ib = state.onDrawImageClip(entry.item);
+        if (ib) {
+          layoutElements.push({
+            id: ib.id,
+            kind: "image-clip",
+            label: ib.caption || ib.file,
+            anchor: ib.layout,
+            x: Math.round(ib.x),
+            y: Math.round(ib.y),
+            width: Math.round(ib.width),
+            height: Math.round(ib.height),
+            normBox: toNormBox(ib.x, ib.y, ib.width, ib.height),
+            opacity: Number(ib.opacity.toFixed(3)),
+            zIndex: entry.z,
+            drawOrder: nextDrawOrder++,
+          });
+        }
+      } else if (entry.kind === "motion-card") {
+        if (!scrimDrawn) {
+          drawMotionBackdropScrim(ctx, width, height, activeCards, cardTheme);
+          scrimDrawn = true;
+        }
+        const cb = renderSingleMotionCard(
+          ctx,
+          width,
+          height,
+          entry.item,
+          cardTheme,
+          baseCardFrame,
+          state.customMotionRegistry,
+        );
+        if (cb) {
+          layoutElements.push({
+            id: cb.id,
+            kind: "motion-card",
+            label: cb.title,
+            template: cb.template,
+            anchor: cb.anchor,
+            x: Math.round(cb.x),
+            y: Math.round(cb.y),
+            width: Math.round(cb.width),
+            height: Math.round(cb.height),
+            normBox: toNormBox(cb.x, cb.y, cb.width, cb.height),
+            opacity: Number(cb.opacity.toFixed(3)),
+            zIndex: entry.z,
+            drawOrder: nextDrawOrder++,
+            ...(cb.warning ? { warning: cb.warning } : {}),
+          });
+        }
+      } else if (entry.kind === "icon-sticker") {
+        const sb = renderSingleIconSticker(ctx, width, height, entry.item, cardTheme);
+        if (sb) {
+          layoutElements.push({
+            id: sb.id,
+            kind: "icon-sticker",
+            label: sb.label,
+            template: sb.icon,
+            x: Math.round(sb.x),
+            y: Math.round(sb.y),
+            width: Math.round(sb.width),
+            height: Math.round(sb.height),
+            normBox: toNormBox(sb.x, sb.y, sb.width, sb.height),
+            opacity: Number(sb.opacity.toFixed(3)),
+            zIndex: entry.z,
+            drawOrder: nextDrawOrder++,
+          });
+        }
+      }
     }
   }
 
@@ -1113,7 +1188,9 @@ export function renderOverlay2D(
   // focus-zoom) runs, so the lens magnifies content but never the subtitles or letterbox bars.
   if (!state.deferChrome) {
     const capEl = renderOverlayChrome(ctx, width, height, state, mergedEffects);
-    if (capEl) layoutElements.push(capEl);
+    if (capEl) {
+      layoutElements.push({ ...capEl, zIndex: capEl.zIndex ?? 100, drawOrder: nextDrawOrder++ });
+    }
   }
 
   // 5. Optional 9:16 TikTok/Douyin mobile safe zone guides

@@ -87,7 +87,14 @@ import {
   type TerritoryHitResult,
 } from "./territory-layer.js";
 import { ImageLayerManager, type ActiveImageClip } from "./image-layer.js";
+import { normalizeMediaMotion, normalizeMediaTransition } from "./media-motion.js";
 import { VideoLayerManager, type ActiveVideoClip, type VideoUrlResolver } from "./video-layer.js";
+import { resolveCaptionStyle } from "./caption-styles.js";
+import {
+  CustomMotionRegistry,
+  type CustomMotionBundleLoader,
+  type PendingCodeMotionApproval,
+} from "./custom-motion-registry.js";
 
 export interface EngineStatus {
   backend: "webgpu" | "webgl2";
@@ -111,8 +118,95 @@ export interface FrameElementOverlap {
   aKind: string;
   bId: string;
   bKind: string;
+  topId: string;
+  topKind: string;
+  occludedId: string;
+  occludedKind: string;
   overlapPx: number;
   iou: number;
+}
+
+/**
+ * Pure spatial layout & occlusion analyzer for `layout_dump` and headless tests.
+ * Fullscreen media is only treated as a non-colliding background when `zIndex <= 0`
+ * (so foreground fullscreen overlays with `zIndex > 0` are checked for occluding cards).
+ */
+export function analyzeLayoutElements(
+  elements: readonly LayoutElementBox[],
+  tw: number,
+  th: number,
+  labelCollisionCount = 0,
+): {
+  elementOverlaps: FrameElementOverlap[];
+  warnings: string[];
+  occupancyRatio: number;
+} {
+  const warnings: string[] = [];
+  const elementOverlaps: FrameElementOverlap[] = [];
+
+  for (const el of elements) {
+    if (el.warning) {
+      warnings.push(`${el.warning.code} [${el.id}]: ${el.warning.message}`);
+    }
+  }
+
+  const isFullscreenMediaBg = (e: LayoutElementBox) => {
+    if (e.kind !== "video-clip" && e.kind !== "image-clip") return false;
+    if (e.anchor !== "fullscreen" || e.width < tw * 0.95 || e.height < th * 0.95) return false;
+    const defaultZ = e.kind === "video-clip" ? 0 : 10;
+    return (e.zIndex ?? defaultZ) <= 0;
+  };
+
+  const major = elements.filter((e) => e.kind !== "place-label" && !isFullscreenMediaBg(e));
+  for (let i = 0; i < major.length; i++) {
+    const a = major[i]!;
+    if (a.x < 0 || a.y < 0 || a.x + a.width > tw || a.y + a.height > th) {
+      warnings.push(`元素 ${a.id} (${a.kind}) 超出画布边界 [${a.x},${a.y},${a.width}x${a.height}]`);
+    }
+    for (let j = i + 1; j < major.length; j++) {
+      const b = major[j]!;
+      const ix0 = Math.max(a.x, b.x);
+      const iy0 = Math.max(a.y, b.y);
+      const ix1 = Math.min(a.x + a.width, b.x + b.width);
+      const iy1 = Math.min(a.y + a.height, b.y + b.height);
+      const iw = Math.max(0, ix1 - ix0);
+      const ih = Math.max(0, iy1 - iy0);
+      const inter = iw * ih;
+      if (inter > 16) {
+        const areaA = Math.max(1, a.width * a.height);
+        const areaB = Math.max(1, b.width * b.height);
+        const iou = inter / (areaA + areaB - inter);
+        const orderA = a.drawOrder ?? i;
+        const orderB = b.drawOrder ?? j;
+        const top = orderB >= orderA ? b : a;
+        const occluded = orderB >= orderA ? a : b;
+        elementOverlaps.push({
+          aId: a.id,
+          aKind: a.kind,
+          bId: b.id,
+          bKind: b.kind,
+          topId: top.id,
+          topKind: top.kind,
+          occludedId: occluded.id,
+          occludedKind: occluded.kind,
+          overlapPx: Math.round(inter),
+          iou: Number(iou.toFixed(4)),
+        });
+        warnings.push(
+          `元素 ${top.id} (${top.kind}) 遮挡 ${occluded.id} (${occluded.kind}) (IoU=${iou.toFixed(2)})`,
+        );
+      }
+    }
+  }
+
+  if (labelCollisionCount > 0) {
+    warnings.push(`地图地名存在 ${labelCollisionCount} 处标注碰撞，可调用 auto_avoid_labels 自动避让`);
+  }
+
+  const canvasArea = Math.max(1, tw * th);
+  const totalElemArea = major.reduce((acc, el) => acc + Math.max(0, el.width * el.height), 0);
+  const occupancyRatio = Number(Math.min(1, totalElemArea / canvasArea).toFixed(4));
+  return { elementOverlaps, warnings, occupancyRatio };
 }
 
 export interface FrameLayoutDump {
@@ -135,6 +229,15 @@ export interface FrameLayoutDump {
   elementOverlaps: FrameElementOverlap[];
   warnings: string[];
   occupancyRatio: number;
+}
+
+export interface ExportStreamPerf {
+  renderMsAvg: number;
+  readbackMsAvg: number;
+  uploadMsAvg: number;
+  effectiveFps: number;
+  uniqueFrames: number;
+  repeatedFrames: number;
 }
 
 export interface CapturedPreviewClipFrames {
@@ -207,7 +310,9 @@ export class MapPieEngine {
     const sctx = scratch.getContext("2d");
     if (!sctx) return null;
     sctx.clearRect(0, 0, this.width, this.height);
-    if (this.renderer) sctx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
+    if (this.renderer && this.project?.map.enabled !== false) {
+      sctx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
+    }
     if (this.overlayVisible) sctx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
     return scratch;
   }
@@ -256,6 +361,13 @@ export class MapPieEngine {
   private mediaImages = new Map<string, HTMLImageElement>();
   private videoLayer = new VideoLayerManager();
   private imageLayer = new ImageLayerManager();
+  private customMotionRegistry = new CustomMotionRegistry({
+    onAsyncReady: () => {
+      if (this.project && this.timeline) {
+        this.renderCurrent();
+      }
+    },
+  });
 
   private lastCollisions: CollisionPair[] = [];
   private lastLayoutElements: LayoutElementBox[] = [];
@@ -364,6 +476,7 @@ export class MapPieEngine {
     this.timeline = computeProjectTimeline(project);
     this.semanticCameraCache.clear();
     this.manualOverride = null;
+    void this.preloadCustomMotionCards(project);
 
     if (project.map.enabled === false) {
       if (this.terrainMesh) {
@@ -911,8 +1024,10 @@ export class MapPieEngine {
     }
     this.territoryLayer.updateColors(regionColors);
 
-    // Render 3D terrain + territories
-    this.renderer.render(this.threeScene, activeCam);
+    // Render 3D terrain + territories only when map layer is enabled
+    if (this.project.map.enabled !== false) {
+      this.renderer.render(this.threeScene, activeCam);
+    }
 
     // Evaluate active routes & caption for 2D overlay
     const activeRoutes: ActiveRouteState[] = [];
@@ -1089,6 +1204,7 @@ export class MapPieEngine {
         activeCameraKeyframes: this.getActiveCameraTrack(timed.scene),
         editorHints: this.editorHints,
         theme: activeTheme,
+        customMotionRegistry: this.customMotionRegistry,
         deferChrome,
       },
       laeaToScreen,
@@ -1107,10 +1223,18 @@ export class MapPieEngine {
     }
 
     if (deferChrome) {
+      let nextOrder = ovRes.elements.reduce((m, el) => Math.max(m, (el.drawOrder ?? -1) + 1), 0);
       if (screenSpaceCards.length > 0) {
         const w = this.width;
         const h = this.height;
-        for (const cb of renderMotionGraphicsLayer(this.overlayCtx, w, h, screenSpaceCards, activeTheme)) {
+        for (const cb of renderMotionGraphicsLayer(
+          this.overlayCtx,
+          w,
+          h,
+          screenSpaceCards,
+          activeTheme,
+          this.customMotionRegistry,
+        )) {
           ovRes.elements.push({
             id: cb.id,
             kind: "motion-card",
@@ -1128,6 +1252,9 @@ export class MapPieEngine {
               Number((cb.height / h).toFixed(4)),
             ],
             opacity: Number(cb.opacity.toFixed(3)),
+            zIndex: 90,
+            drawOrder: nextOrder++,
+            ...(cb.warning ? { warning: cb.warning } : {}),
           });
         }
       }
@@ -1147,7 +1274,7 @@ export class MapPieEngine {
         },
         mergedEffects,
       );
-      if (capEl) ovRes.elements.push(capEl);
+      if (capEl) ovRes.elements.push({ ...capEl, zIndex: capEl.zIndex ?? 100, drawOrder: nextOrder++ });
     }
 
     // Scene boundary transitions (outgoing at end of current scene, incoming at start after previous scene)
@@ -1332,7 +1459,7 @@ export class MapPieEngine {
       const collisionCount = this.lastCollisions.length;
 
       this.compositeCtx.clearRect(0, 0, tw, th);
-      if (this.renderer) {
+      if (this.renderer && this.project?.map.enabled !== false) {
         this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
       }
       if (this.overlayVisible) {
@@ -1388,6 +1515,62 @@ export class MapPieEngine {
     }
   }
 
+  setCustomMotionLoader(loader: CustomMotionBundleLoader | null): void {
+    this.customMotionRegistry.setLoader(loader);
+  }
+
+  invalidateCustomMotionAsset(uri: string): void {
+    this.customMotionRegistry.invalidateUri(uri);
+  }
+
+  async preloadCustomMotionCards(project: MappieProject | null = this.project): Promise<void> {
+    if (!project) return;
+    await this.customMotionRegistry.preloadForProject(project);
+  }
+
+  getPendingCodeMotionApprovals(): PendingCodeMotionApproval[] {
+    return this.customMotionRegistry.getPendingCodeApprovals(this.project);
+  }
+
+  async prepareCustomMotionCardsForTime(
+    timeSec: number,
+    width = this.width,
+    height = this.height,
+  ): Promise<void> {
+    if (!this.project || !this.timeline) return;
+    const timed = findSceneAtTime(this.timeline, timeSec);
+    const localSec = Math.max(0, timeSec - timed.startSec);
+    const activeMotionCards: ActiveMotionCard[] = [];
+    for (const mc of timed.scene.motionCards ?? []) {
+      const tFrom = this.anchorSec(timed, mc.from);
+      const tTo = this.anchorSec(timed, mc.to);
+      const touchesEnd = tTo >= timed.durationSec - 0.01;
+      const endExclusive = cardEndsWithHardCut(mc) && !touchesEnd;
+      if (localSec < tFrom || (endExclusive ? localSec >= tTo : localSec > tTo)) continue;
+      const span = Math.max(0.1, tTo - tFrom);
+      const elapsed = Math.max(0, localSec - tFrom);
+      const tempo = mc.tempo ?? 1;
+      const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
+      activeMotionCards.push({
+        card: mc,
+        progress: Math.min(1, progress * tempo),
+        opacity: 1,
+        elapsedSec: elapsed * tempo,
+        durationSec: span,
+        realElapsedSec: elapsed,
+        tempo,
+      });
+    }
+    if (activeMotionCards.length === 0) return;
+    await this.customMotionRegistry.prepareCardsForFrame(
+      this.overlayCtx,
+      width,
+      height,
+      activeMotionCards,
+      this.themeOf(this.project),
+    );
+  }
+
   async captureFrameForAgentAsync(
     timeSec: number,
     opts?: {
@@ -1398,7 +1581,12 @@ export class MapPieEngine {
       showCollisions?: boolean;
     },
   ): Promise<{ base64: string; width: number; height: number; collisionCount: number }> {
+    const aspect = opts?.aspect ?? this.activeAspect;
+    const reqW = Math.max(320, Math.min(1920, Math.round(opts?.width ?? 1280)));
+    const tw = aspect === "9:16" ? Math.round((reqW * 9) / 16) : reqW;
+    const th = aspect === "9:16" ? reqW : Math.round((reqW * 9) / 16);
     await this.prepareVideosForTime(timeSec);
+    await this.prepareCustomMotionCardsForTime(timeSec, tw, th);
     return this.captureFrameForAgent(timeSec, opts);
   }
 
@@ -1459,7 +1647,7 @@ export class MapPieEngine {
         const t = timestamps[i]!;
         this.renderAt(t);
         this.compositeCtx.clearRect(0, 0, cellW, cellH);
-        if (this.renderer) {
+        if (this.renderer && this.project?.map.enabled !== false) {
           this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, cellW, cellH);
         }
         if (this.overlayVisible) {
@@ -1554,9 +1742,10 @@ export class MapPieEngine {
       for (let i = 0; i < timestamps.length; i++) {
         const t = timestamps[i]!;
         await this.prepareVideosForTime(t);
+        await this.prepareCustomMotionCardsForTime(t, cellW, cellH);
         this.renderAt(t);
         this.compositeCtx.clearRect(0, 0, cellW, cellH);
-        if (this.renderer) {
+        if (this.renderer && this.project?.map.enabled !== false) {
           this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, cellW, cellH);
         }
         if (this.overlayVisible) {
@@ -1598,6 +1787,18 @@ export class MapPieEngine {
     }
   }
 
+  async inspectLayoutAtAsync(
+    timeSec: number,
+    opts?: { aspect?: "16:9" | "9:16"; width?: number },
+  ): Promise<FrameLayoutDump> {
+    const aspect = opts?.aspect ?? this.activeAspect;
+    const reqW = Math.max(320, Math.min(1920, Math.round(opts?.width ?? 1920)));
+    const tw = aspect === "9:16" ? Math.round((reqW * 9) / 16) : reqW;
+    const th = aspect === "9:16" ? reqW : Math.round((reqW * 9) / 16);
+    await this.prepareCustomMotionCardsForTime(timeSec, tw, th);
+    return this.inspectLayoutAt(timeSec, opts);
+  }
+
   /**
    * L0 vision-free structured spatial layout inspection for pure-text LLMs and automated QC.
    */
@@ -1633,55 +1834,12 @@ export class MapPieEngine {
       const timed = findSceneAtTime(this.timeline, this.currentTimeSec);
       const localSec = Math.max(0, this.currentTimeSec - timed.startSec);
       const elements = this.lastLayoutElements.slice();
-      const warnings: string[] = [];
-      const elementOverlaps: FrameElementOverlap[] = [];
-
-      // Check overlaps among major overlay elements (motion-card, video-clip, image-clip, pip-image, caption)
-      // Exclude fullscreen background video/image layers from foreground overlap warnings & occupancy.
-      const isFullscreenMediaBg = (e: LayoutElementBox) =>
-        (e.kind === "video-clip" || e.kind === "image-clip") &&
-        e.anchor === "fullscreen" &&
-        e.width >= tw * 0.95 &&
-        e.height >= th * 0.95;
-      const major = elements.filter((e) => e.kind !== "place-label" && !isFullscreenMediaBg(e));
-      for (let i = 0; i < major.length; i++) {
-        const a = major[i]!;
-        if (a.x < 0 || a.y < 0 || a.x + a.width > tw || a.y + a.height > th) {
-          warnings.push(`元素 ${a.id} (${a.kind}) 超出画布边界 [${a.x},${a.y},${a.width}x${a.height}]`);
-        }
-        for (let j = i + 1; j < major.length; j++) {
-          const b = major[j]!;
-          const ix0 = Math.max(a.x, b.x);
-          const iy0 = Math.max(a.y, b.y);
-          const ix1 = Math.min(a.x + a.width, b.x + b.width);
-          const iy1 = Math.min(a.y + a.height, b.y + b.height);
-          const iw = Math.max(0, ix1 - ix0);
-          const ih = Math.max(0, iy1 - iy0);
-          const inter = iw * ih;
-          if (inter > 16) {
-            const areaA = Math.max(1, a.width * a.height);
-            const areaB = Math.max(1, b.width * b.height);
-            const iou = inter / (areaA + areaB - inter);
-            elementOverlaps.push({
-              aId: a.id,
-              aKind: a.kind,
-              bId: b.id,
-              bKind: b.kind,
-              overlapPx: Math.round(inter),
-              iou: Number(iou.toFixed(4)),
-            });
-            warnings.push(`元素 ${a.id} 与 ${b.id} 存在画面重叠 (IoU=${iou.toFixed(2)})`);
-          }
-        }
-      }
-
-      if (this.lastCollisions.length > 0) {
-        warnings.push(`地图地名存在 ${this.lastCollisions.length} 处标注碰撞，可调用 auto_avoid_labels 自动避让`);
-      }
-
-      const canvasArea = Math.max(1, tw * th);
-      const totalElemArea = major.reduce((acc, el) => acc + Math.max(0, el.width * el.height), 0);
-      const occupancyRatio = Number(Math.min(1, totalElemArea / canvasArea).toFixed(4));
+      const { elementOverlaps, warnings, occupancyRatio } = analyzeLayoutElements(
+        elements,
+        tw,
+        th,
+        this.lastCollisions.length,
+      );
       const activeEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])]
         .filter((e) => e.enabled !== false)
         .map((e) => e.asset);
@@ -1766,7 +1924,7 @@ export class MapPieEngine {
         timestamps.push(Number(t.toFixed(3)));
         this.renderAt(t);
         this.compositeCtx.clearRect(0, 0, tw, th);
-        if (this.renderer) {
+        if (this.renderer && this.project?.map.enabled !== false) {
           this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
         }
         if (this.overlayVisible) {
@@ -1844,9 +2002,10 @@ export class MapPieEngine {
         const t = s0 + i / fps;
         timestamps.push(Number(t.toFixed(3)));
         await this.prepareVideosForTime(t);
+        await this.prepareCustomMotionCardsForTime(t, tw, th);
         this.renderAt(t);
         this.compositeCtx.clearRect(0, 0, tw, th);
-        if (this.renderer) {
+        if (this.renderer && this.project?.map.enabled !== false) {
           this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
         }
         if (this.overlayVisible) {
@@ -1882,9 +2041,137 @@ export class MapPieEngine {
   }
 
   /**
-   * Stream-render frames one at a time in constant memory (1 RGBA buffer) and invoke `onFrame`
-   * immediately for each rendered frame. Suitable for both fast `render_preview_clip` (up to 15s)
-   * and full-length 1080p/4K video exports (20,000+ frames) with zero V8 string/memory buildup.
+   * Returns a deterministic key when the frame at `timeSec` is 100% static (no active video,
+   * transition, post-effect, dynamic caption, moving image, or animating motion card).
+   * Consecutive identical keys let export repeat the previous RGBA buffer with zero re-render.
+   */
+  private computeStaticFrameKey(timeSec: number, tw: number, th: number): string | null {
+    if (!this.project || !this.timeline || this.project.map.enabled !== false || !this.overlayVisible) {
+      return null;
+    }
+    const timed = findSceneAtTime(this.timeline, timeSec);
+    const localSec = Math.max(0, timeSec - timed.startSec);
+
+    if ((timed.scene.videoClips?.length ?? 0) > 0) {
+      if (this.computeActiveVideoClips(timed, localSec).length > 0) return null;
+    }
+
+    for (const pipEv of timed.scene.pip) {
+      const tFrom = this.anchorSec(timed, pipEv.from);
+      const tTo = this.anchorSec(timed, pipEv.to);
+      if (localSec >= tFrom && localSec <= tTo) return null;
+    }
+
+    const mergedEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])];
+    if (mergedEffects.some((e) => e.enabled !== false)) return null;
+
+    const prevTimed = timed.index > 0 ? this.timeline.scenes[timed.index - 1] : undefined;
+    const prevTransition = prevTimed?.scene.transitionOut;
+    if (prevTransition && prevTransition.durationSec > 0.01) {
+      const halfIn = Math.min(prevTransition.durationSec * 0.5, timed.durationSec * 0.45);
+      if (halfIn > 0.01 && localSec <= halfIn + 0.02) return null;
+    }
+    const outTransition = timed.scene.transitionOut;
+    if (outTransition && outTransition.durationSec > 0.01 && timed.index < this.timeline.scenes.length - 1) {
+      const halfOut = Math.min(outTransition.durationSec * 0.5, timed.durationSec * 0.45);
+      if (halfOut > 0.01 && timed.durationSec - localSec <= halfOut + 0.02) return null;
+    }
+
+    const voiceRelSec = localSec - timed.scene.leadSec;
+    let activeCaption = "";
+    if (voiceRelSec >= 0 && voiceRelSec <= timed.scene.voice.durationSec) {
+      const cue = timed.scene.voice.captions.find((c) => voiceRelSec >= c.start && voiceRelSec <= c.end);
+      activeCaption = cue?.text ?? "";
+    }
+    if (activeCaption) {
+      const capStyle = resolveCaptionStyle(timed.scene.captionStyle, this.project.captionStyle);
+      if (capStyle === "karaoke" || capStyle === "word-pop") return null;
+    }
+
+    const activeImageIds: string[] = [];
+    for (const ic of timed.scene.imageClips ?? []) {
+      const tFrom = this.anchorSec(timed, ic.from);
+      const tTo = this.anchorSec(timed, ic.to);
+      const atSceneEnd = tTo >= timed.durationSec - 0.001;
+      if (localSec < tFrom || (atSceneEnd ? localSec > tTo : localSec >= tTo)) continue;
+      if (ic.fit === "scroll-y" || (ic.keyframes?.length ?? 0) > 0) return null;
+      if (normalizeMediaMotion(ic.motion).kind !== "none") return null;
+      const span = Math.max(0.1, tTo - tFrom);
+      const elapsed = localSec - tFrom;
+      const remain = tTo - localSec;
+      const defaultFade = ic.fadeSec !== undefined ? ic.fadeSec : Math.min(0.25, span * 0.2);
+      const enterNorm = normalizeMediaTransition(ic.enter, span, defaultFade > 0.001 ? "fade" : "none", defaultFade);
+      const exitNorm = normalizeMediaTransition(ic.exit, span, defaultFade > 0.001 ? "fade" : "none", defaultFade);
+      if (enterNorm.kind !== "none" && elapsed <= enterNorm.durationSec + 0.02) return null;
+      if (exitNorm.kind !== "none" && remain <= exitNorm.durationSec + 0.02) return null;
+      if (defaultFade > 0.001 && (elapsed <= defaultFade + 0.02 || remain <= defaultFade + 0.02)) return null;
+      activeImageIds.push(ic.id);
+    }
+
+    const activeCardIds: string[] = [];
+    for (const mc of timed.scene.motionCards ?? []) {
+      const tFrom = this.anchorSec(timed, mc.from);
+      const tTo = this.anchorSec(timed, mc.to);
+      const touchesEnd = tTo >= timed.durationSec - 0.01;
+      const endExclusive = cardEndsWithHardCut(mc) && !touchesEnd;
+      if (localSec < tFrom || (endExclusive ? localSec >= tTo : localSec > tTo)) continue;
+      if (/^asset:\/\//i.test(mc.template)) return null;
+      if (
+        mc.template === "kinetic-type" ||
+        mc.template === "cursor-click" ||
+        mc.template === "pen-annotate" ||
+        mc.template === "flow-steps"
+      ) {
+        return null;
+      }
+      const span = Math.max(0.1, tTo - tFrom);
+      const elapsed = Math.max(0, localSec - tFrom);
+      const remain = Math.max(0, tTo - localSec);
+      const pose = evaluateCardTransitionPose(
+        mc,
+        elapsed,
+        remain,
+        span,
+        tFrom <= 0.01,
+        touchesEnd,
+        tw,
+        th,
+      );
+      if (!isIdentityPose(pose)) return null;
+      const tempo = mc.tempo ?? 1;
+      const scaledElapsed = elapsed * tempo;
+      const scaledProgress = Math.min(1, (elapsed / span) * tempo);
+      let settled = false;
+      if (mc.template === "title-hero") settled = scaledProgress >= 0.32;
+      else if (mc.template === "metric-bars") settled = scaledProgress >= 0.5;
+      else if (mc.template === "code-card") settled = scaledProgress >= 0.72;
+      else if (mc.template === "formula-callout") settled = scaledProgress >= 0.85;
+      else if (mc.template === "line-chart") settled = scaledElapsed >= 0.4 + Math.max(1.0, span * 0.5) + 0.35;
+      else settled = scaledElapsed >= 2.4;
+      if (!settled) return null;
+      activeCardIds.push(mc.id);
+    }
+
+    const activeStickerIds: string[] = [];
+    for (const st of timed.scene.iconStickers ?? []) {
+      const tFrom = this.anchorSec(timed, st.from);
+      const tTo = this.anchorSec(timed, st.to);
+      if (localSec < tFrom || localSec > tTo) continue;
+      const anim = st.animation ?? "pop";
+      if (anim === "float" || anim === "pulse") return null;
+      const span = Math.max(0.1, tTo - tFrom);
+      const elapsed = localSec - tFrom;
+      const fadeSec = Math.min(0.25, span * 0.2);
+      if (elapsed <= 0.8) return null;
+      if (tTo < timed.durationSec - 0.01 && tTo - localSec <= fadeSec + 0.02) return null;
+      activeStickerIds.push(st.id);
+    }
+
+    return `${tw}x${th}|${this.activeAspect}|${timed.scene.id}|c:${activeCaption}|i:${activeImageIds.join(",")}|m:${activeCardIds.join(",")}|s:${activeStickerIds.join(",")}`;
+  }
+
+  /**
+   * Stream-render frames one at a time in constant memory with pipelined upload & static-frame coalescing.
    */
   async streamRenderFramesAsync(
     startSec: number,
@@ -1901,6 +2188,12 @@ export class MapPieEngine {
         totalFrames: number,
         timeSec: number,
       ) => Promise<void>;
+      onRepeatFrames?: (
+        count: number,
+        lastFrameIndex: number,
+        totalFrames: number,
+        timeSec: number,
+      ) => Promise<void>;
     },
   ): Promise<{
     width: number;
@@ -1911,6 +2204,7 @@ export class MapPieEngine {
     durationSec: number;
     framesRendered: number;
     cancelled: boolean;
+    perf: ExportStreamPerf;
   }> {
     const fps = Math.max(5, Math.min(60, Math.round(opts.fps || 30)));
     const aspect = opts.aspect ?? this.activeAspect;
@@ -1940,6 +2234,46 @@ export class MapPieEngine {
 
     let framesRendered = 0;
     let cancelled = false;
+    let uniqueFrames = 0;
+    let repeatedFrames = 0;
+    let renderMsTotal = 0;
+    let readbackMsTotal = 0;
+    let uploadWaitMsTotal = 0;
+    const streamStartedAt = performance.now();
+
+    let prevStaticKey: string | null = null;
+    let lastRgba: Uint8Array | null = null;
+    let pendingRepeat = 0;
+    let pendingRepeatEndIdx = -1;
+    let pendingRepeatTimeSec = s0;
+    let pendingUpload: Promise<void> | null = null;
+
+    const awaitPendingUpload = async () => {
+      if (!pendingUpload) return;
+      const u0 = performance.now();
+      try {
+        await pendingUpload;
+      } finally {
+        pendingUpload = null;
+        uploadWaitMsTotal += performance.now() - u0;
+      }
+    };
+
+    const flushRepeat = async () => {
+      if (pendingRepeat <= 0) return;
+      const count = pendingRepeat;
+      const endIdx = pendingRepeatEndIdx;
+      const endT = pendingRepeatTimeSec;
+      pendingRepeat = 0;
+      await awaitPendingUpload();
+      if (opts.onRepeatFrames) {
+        pendingUpload = opts.onRepeatFrames(count, endIdx, totalFrames, endT);
+      } else if (lastRgba) {
+        for (let r = 0; r < count; r++) {
+          await opts.onFrame(lastRgba, endIdx - count + 1 + r, totalFrames, endT);
+        }
+      }
+    };
 
     try {
       this.exportSizeLock = true;
@@ -1951,6 +2285,7 @@ export class MapPieEngine {
       this.showCollisions = false;
       this.activeAspect = aspect;
       this.applyResizeInternal(tw, th);
+      const mapEnabled = this.project?.map.enabled !== false;
 
       for (let i = 0; i < totalFrames; i++) {
         if (opts.shouldCancel?.()) {
@@ -1958,20 +2293,53 @@ export class MapPieEngine {
           break;
         }
         const t = Math.min(s1, s0 + i / fps);
+        const staticKey = this.computeStaticFrameKey(t, tw, th);
+
+        if (staticKey !== null && staticKey === prevStaticKey && lastRgba !== null) {
+          pendingRepeat += 1;
+          pendingRepeatEndIdx = i;
+          pendingRepeatTimeSec = t;
+          repeatedFrames += 1;
+          framesRendered = i + 1;
+          if (pendingRepeat >= 60) {
+            await flushRepeat();
+          }
+          if ((i & 15) === 15) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          }
+          continue;
+        }
+
+        if (pendingRepeat > 0) {
+          await flushRepeat();
+        }
+
+        const r0 = performance.now();
         if (hasAnyVideoClips) {
           await this.prepareVideosForTime(t);
         }
+        await this.prepareCustomMotionCardsForTime(t, tw, th);
         this.renderAt(t);
+        renderMsTotal += performance.now() - r0;
+
+        const rb0 = performance.now();
         this.compositeCtx.clearRect(0, 0, tw, th);
-        if (this.renderer) {
+        if (this.renderer && mapEnabled) {
           this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, tw, th);
         }
         if (this.overlayVisible) {
           this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, tw, th);
         }
         const img = this.compositeCtx.getImageData(0, 0, tw, th);
+        readbackMsTotal += performance.now() - rb0;
+
         const rgba = new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength);
-        await opts.onFrame(rgba, i, totalFrames, t);
+        lastRgba = staticKey !== null ? rgba : null;
+        prevStaticKey = staticKey;
+        uniqueFrames += 1;
+
+        await awaitPendingUpload();
+        pendingUpload = opts.onFrame(rgba, i, totalFrames, t);
         framesRendered = i + 1;
 
         // Periodically yield to the event loop so UI updates and `export_status` bridge queries stay instant
@@ -1980,6 +2348,13 @@ export class MapPieEngine {
         }
       }
 
+      if (!cancelled && pendingRepeat > 0) {
+        await flushRepeat();
+      }
+      await awaitPendingUpload();
+
+      const wallSec = Math.max(0.001, (performance.now() - streamStartedAt) / 1000);
+      const denom = Math.max(1, uniqueFrames);
       return {
         width: tw,
         height: th,
@@ -1989,8 +2364,17 @@ export class MapPieEngine {
         durationSec,
         framesRendered,
         cancelled,
+        perf: {
+          renderMsAvg: Number((renderMsTotal / denom).toFixed(2)),
+          readbackMsAvg: Number((readbackMsTotal / denom).toFixed(2)),
+          uploadMsAvg: Number((uploadWaitMsTotal / Math.max(1, framesRendered)).toFixed(2)),
+          effectiveFps: Number((framesRendered / wallSec).toFixed(1)),
+          uniqueFrames,
+          repeatedFrames,
+        },
       };
     } finally {
+      await awaitPendingUpload().catch(() => {});
       this.exportSizeLock = false;
       this.dpr = prevDpr;
       this.manualOverride = prevManual;
@@ -2032,7 +2416,9 @@ export class MapPieEngine {
     }
     this.renderCurrent();
     this.compositeCtx.clearRect(0, 0, this.width, this.height);
-    this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
+    if (this.project?.map.enabled !== false) {
+      this.compositeCtx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
+    }
     if (this.overlayVisible) {
       this.compositeCtx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
     }
@@ -2048,6 +2434,7 @@ export class MapPieEngine {
     this.disposed = true;
     this.videoLayer.dispose();
     this.imageLayer.dispose();
+    this.customMotionRegistry.dispose();
     this.terrainShader?.dispose();
     if (this.terrainMesh) {
       this.terrainMesh.geometry.dispose();

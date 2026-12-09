@@ -119,6 +119,7 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "GET /api/qc",
             "GET /api/project/v2",
             "GET /api/assets?kind=&source=&q=",
+            "GET /api/assets/trust",
             "POST /api/assets/install",
             "POST /api/assets/local",
             "GET /api/icons?q=&category=&style=&limit=15",
@@ -130,6 +131,8 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/media/visual-index",
             "POST /api/media/analyze-talking-head",
             "GET /api/tts/voices",
+            "GET /api/tts/pronunciations?scope=merged|global|project",
+            "POST /api/tts/pronunciations",
             "POST /api/media/synthesize",
             "GET /api/media/file?path=",
             "POST /api/export/video",
@@ -758,7 +761,7 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "assets_create_local",
-            "description": "Create or update a reusable local authored asset in ~/.pie-aicut/assets/local/<id>/ (e.g., custom transition, effect, theme, or motion preset) so it can be referenced via asset://local/<id>.",
+            "description": "Create or update a reusable local authored asset in ~/.pie-aicut/assets/local/<id>/ so it can be referenced via asset://local/<id> (supports kind='motion' with entry 'motion-spec.json' [Track A1 declarative], 'template.svg' [Track A2 frame-driven SVG], or 'card.mjs' [Track B trustLevel='community-code', requires Studio user SHA-256 approval]).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -898,12 +901,12 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "media_synthesize_voice",
-            "description": "Synthesize narration/voiceover WAV using built-in zero-Python Kokoro TTS (sherpa-onnx) or custom OpenAI /v1/audio/speech endpoint. Accepts either `text` or pre-split `segments[]` (recommended for sample-exact per-caption boundaries). Returns { ok, path, durationSec, sampleRate, engine, modelId, voiceId, speed, chunkCount, captions, captionAlignment } where `captions[]` can be pasted directly into `scene.voice.captions`.",
+            "description": "Synthesize narration/voiceover WAV using built-in zero-Python Kokoro TTS (sherpa-onnx) or custom OpenAI /v1/audio/speech endpoint. Supports inline `{{display|spoken}}` pronunciation overrides and per-call `pronunciations` dictionary (auto-merged with project/global lexicons; values starting with `ipa:`/`lex:` compile into Kokoro tokens while captions keep the original display text). Returns { ok, path, durationSec, sampleRate, engine, modelId, voiceId, speed, chunkCount, captions, captionAlignment }.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "Narration script to synthesize (required unless `segments` is provided; supports Chinese & English)" },
-                    "segments": { "type": "array", "items": { "type": "string" }, "description": "Optional pre-split subtitle sentences; each element is synthesized separately with `sentencePauseMs` gaps and yields sample-exact `captions[]` timestamps" },
+                    "text": { "type": "string", "description": "Narration script to synthesize (required unless `segments` is provided; supports inline `{{display|spoken}}`)" },
+                    "segments": { "type": "array", "items": { "type": "string" }, "description": "Optional pre-split subtitle sentences; each element is synthesized separately with `sentencePauseMs` gaps and yields sample-exact display `captions[]` timestamps" },
                     "outputPath": { "type": "string", "description": "Optional target WAV path (defaults to cached file inside ~/.pie-aicut/local-ai/tts-cache/)" },
                     "voiceId": { "type": "string", "description": "Voice preset id or speaker name e.g. 'zf_001', 'zm_010', 'af_maple'" },
                     "speed": { "type": "number", "description": "Speech speed multiplier (0.5 - 2.0, default: configured speed or 1.0)", "default": 1.0 },
@@ -911,7 +914,21 @@ pub fn mcp_tools_schema() -> Value {
                     "returnBase64": { "type": "boolean", "default": false },
                     "returnCaptions": { "type": "boolean", "default": true, "description": "Whether to return aligned `captions[]` for `scene.voice.captions`" },
                     "captionMaxChars": { "type": "integer", "default": 26, "description": "Max characters per auto-split subtitle cue when using `text` (12..80)" },
-                    "sentencePauseMs": { "type": "integer", "default": 220, "description": "Silence gap inserted between synthesized segments in milliseconds (0..1000)" }
+                    "sentencePauseMs": { "type": "integer", "default": 220, "description": "Silence gap inserted between synthesized segments in milliseconds (0..1000)" },
+                    "pronunciations": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional term->spoken pronunciation map for this call (e.g. { \"Claude\": \"克劳德\" } or { \"Claude\": \"ipa:k l ˈ ɔ d\" })" }
+                }
+            }
+        },
+        {
+            "name": "tts_pronunciations",
+            "description": "Read or update TTS pronunciation dictionaries (`global` = ~/.pie-aicut/tts-pronunciations.json, `project` = project.audio.pronunciations, `merged` = read-only combined view). Values can be Chinese/English respellings ('克劳德') or Kokoro IPA phonemes prefixed with `ipa:` / `lex:`. Defaults to reading `merged` on action='get' and writing `global` on mutations unless scope='project' is passed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["get", "set", "merge", "delete"], "default": "get" },
+                    "scope": { "type": "string", "enum": ["global", "project", "merged"] },
+                    "entries": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "keys": { "type": "array", "items": { "type": "string" } }
                 }
             }
         },
@@ -1027,6 +1044,7 @@ pub fn mcp_tools_schema() -> Value {
                     "withAudio": { "type": "boolean", "default": true, "description": "Mix voice, ducked BGM, DSP SFX, and video audio with EBU R128 loudnorm." },
                     "alsoExportNoBgm": { "type": "boolean", "default": false, "description": "Also write a sibling -nobgm.mp4 track without BGM." },
                     "encoder": { "type": "string", "description": "Optional FFmpeg H.264 encoder override (e.g. h264_nvenc, libx264)." },
+                    "quality": { "type": "string", "enum": ["fast", "balanced", "high"], "default": "balanced", "description": "Encoding speed/quality trade-off preset." },
                     "wait": { "type": "boolean", "default": false, "description": "If true (for short exports <= 60s), wait until rendering & audio mux finish before returning." }
                 }
             }
@@ -1119,12 +1137,43 @@ where
 
     // 1. Standard MCP JSON-RPC 2.0 endpoint
     if method.eq_ignore_ascii_case("POST") && path == "/mcp" {
-        let Ok(rpc) = serde_json::from_slice::<Value>(body) else {
-            return json_out(
-                400,
-                "Bad Request",
-                json!({ "jsonrpc": "2.0", "id": Value::Null, "error": { "code": -32700, "message": "Invalid JSON" } }),
-            );
+        let text = match std::str::from_utf8(body) {
+            Ok(t) => t.trim_start_matches('\u{feff}'),
+            Err(e) => {
+                return json_out(
+                    400,
+                    "Bad Request",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": Value::Null,
+                        "error": {
+                            "code": -32700,
+                            "message": format!(
+                                "Invalid UTF-8 body (byte offset {}): {}。Windows Git Bash / PowerShell 下直接用 curl 传中文路径可能以 GBK 发送，请改用 UTF-8 文件 (--data-binary @payload.json)、chcp 65001 或 Python/Node 发送 JSON。",
+                                e.valid_up_to(),
+                                e
+                            )
+                        }
+                    }),
+                );
+            }
+        };
+        let rpc = match serde_json::from_str::<Value>(text) {
+            Ok(v) => v,
+            Err(e) => {
+                return json_out(
+                    400,
+                    "Bad Request",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": Value::Null,
+                        "error": {
+                            "code": -32700,
+                            "message": format!("Invalid JSON: {}（若含 Windows 路径请使用双反斜杠 \\\\ 或正斜杠 /）", e)
+                        }
+                    }),
+                );
+            }
         };
         let rpc_id = rpc.get("id").cloned().unwrap_or(Value::Null);
         let rpc_method = rpc.get("method").and_then(|v| v.as_str()).unwrap_or("");
@@ -1423,7 +1472,10 @@ where
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/project/patch" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("project_apply_patch", params));
     }
 
@@ -1435,7 +1487,10 @@ where
             .trim_start_matches("/api/review/notes/")
             .trim_end_matches("/resolve")
             .trim_matches('/');
-        let mut params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let mut params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         if let Some(obj) = params.as_object_mut() {
             obj.insert("noteId".to_string(), json!(note_id));
         }
@@ -1469,12 +1524,18 @@ where
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/assets/install" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("assets_install", params));
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/assets/local" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("assets_create_local", params));
     }
 
@@ -1510,12 +1571,18 @@ where
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/project/open" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("project_open_file", params));
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/project/create" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("project_create", params));
     }
 
@@ -1523,7 +1590,10 @@ where
         && path == "/api/media/probe"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             if let Some(p) = q.get("path").filter(|s| !s.is_empty()) {
@@ -1538,7 +1608,10 @@ where
         && path == "/api/media/silences"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             if let Some(p) = q.get("path").filter(|s| !s.is_empty()) {
@@ -1562,7 +1635,10 @@ where
         && path == "/api/media/beats"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             if let Some(v) = q.get("path").filter(|s| !s.is_empty()) {
@@ -1587,7 +1663,10 @@ where
         && path == "/api/media/transcribe"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             for key in ["path", "subtitlePath", "language", "model"] {
@@ -1607,7 +1686,10 @@ where
         && path == "/api/media/visual-index"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             for key in ["path", "profile"] {
@@ -1633,7 +1715,10 @@ where
         && path == "/api/media/analyze-talking-head"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             for key in ["path", "subtitlePath", "language", "asrModel"] {
@@ -1668,7 +1753,10 @@ where
         && path == "/api/media/proxy"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             if let Some(p) = q.get("path").filter(|s| !s.is_empty()) {
@@ -1686,10 +1774,38 @@ where
     }
 
     if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/tts/pronunciations"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            let mut val = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            if let Some(obj) = val.as_object_mut() {
+                if !obj.contains_key("action") {
+                    obj.insert("action".to_string(), json!("merge"));
+                }
+            }
+            val
+        } else {
+            let mut m = serde_json::Map::new();
+            m.insert("action".to_string(), json!("get"));
+            if let Some(scope) = q.get("scope").filter(|s| !s.is_empty()) {
+                m.insert("scope".to_string(), json!(scope));
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("tts_pronunciations", params));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
         && path == "/api/media/synthesize"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             if let Some(t) = q.get("text").filter(|s| !s.is_empty()) {
@@ -1742,7 +1858,10 @@ where
         && path == "/api/preview/clip"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let start = q.get("start").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
             let end = q.get("end").and_then(|s| s.parse::<f64>().ok()).unwrap_or(start + 3.0);
@@ -1784,7 +1903,10 @@ where
         && path == "/api/preview/audio"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let start = q.get("start").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
             let end = q.get("end").and_then(|s| s.parse::<f64>().ok()).unwrap_or(start + 5.0);
@@ -1825,7 +1947,10 @@ where
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/export/video" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("project_export_video", params));
     }
 
@@ -1833,7 +1958,10 @@ where
         && path == "/api/export/status"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
-            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
         } else {
             let mut m = serde_json::Map::new();
             if let Some(id) = q.get("jobId").filter(|s| !s.is_empty()) {
@@ -1848,20 +1976,37 @@ where
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/export/cancel" {
-        let mut params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let mut params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         if let Some(obj) = params.as_object_mut() {
             obj.insert("cancel".to_string(), json!(true));
         }
         return rest_reply(dispatch("export_status", params));
     }
 
+    if method.eq_ignore_ascii_case("GET") && path == "/api/assets/trust" {
+        return json_out(
+            200,
+            "OK",
+            crate::assets::assets_summarize_code_trust_in(&crate::assets::pie_home_dir()),
+        );
+    }
+
     if method.eq_ignore_ascii_case("POST") && path == "/api/recordings/handoff" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("recording_handoff", params));
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/recordings/import" {
-        let params = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
         return rest_reply(dispatch("recording_import_bundle", params));
     }
 
@@ -1888,10 +2033,9 @@ where
             && !parts[4].is_empty()
             && !parts[4].contains("..")
         {
-            let params = if body.is_empty() {
-                json!({})
-            } else {
-                serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+            let params = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
             };
             return match invoke_plugin_tool(parts[2], Some(parts[4]), params) {
                 Ok(val) => json_out(200, "OK", val),
@@ -1905,6 +2049,44 @@ where
     }
 
     json_out(404, "Not Found", json!({ "ok": false, "error": format!("Unknown route: {method} {path}") }))
+}
+
+fn parse_json_body(body: &[u8]) -> Result<Value, HttpOut> {
+    if body.is_empty() || body.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(json!({}));
+    }
+    let text = match std::str::from_utf8(body) {
+        Ok(s) => s.trim_start_matches('\u{feff}'),
+        Err(e) => {
+            return Err(json_out(
+                400,
+                "Bad Request",
+                json!({
+                    "ok": false,
+                    "errorCode": "INVALID_UTF8_BODY",
+                    "error": format!(
+                        "请求体不是合法的 UTF-8 编码 (byte offset {}): {}。Windows Git Bash / PowerShell 下直接用 curl 传中文路径可能以 GBK 发送，请改用 UTF-8 文件 (--data-binary @payload.json)、chcp 65001 或 Python/Node 发送 JSON。",
+                        e.valid_up_to(),
+                        e
+                    )
+                }),
+            ));
+        }
+    };
+    serde_json::from_str::<Value>(text).map_err(|e| {
+        json_out(
+            400,
+            "Bad Request",
+            json!({
+                "ok": false,
+                "errorCode": "INVALID_JSON_BODY",
+                "error": format!(
+                    "请求体 JSON 解析失败: {}。若含 Windows 路径请使用双反斜杠 \\\\ 或正斜杠 /。",
+                    e
+                )
+            }),
+        )
+    })
 }
 
 fn rest_reply(reply: BridgeReply) -> HttpOut {
@@ -2020,7 +2202,7 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 33);
         assert!(tools.iter().any(|t| t["name"] == "media_analyze_beats"));
         assert!(tools.iter().any(|t| t["name"] == "project_create"));
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
@@ -2031,6 +2213,7 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "media_analyze_talking_head"));
         assert!(tools.iter().any(|t| t["name"] == "tts_list_voices"));
         assert!(tools.iter().any(|t| t["name"] == "media_synthesize_voice"));
+        assert!(tools.iter().any(|t| t["name"] == "tts_pronunciations"));
         assert!(tools.iter().any(|t| t["name"] == "media_ensure_proxy"));
         assert!(tools.iter().any(|t| t["name"] == "project_export_video"));
         assert!(tools.iter().any(|t| t["name"] == "export_status"));
@@ -2067,6 +2250,41 @@ mod tests {
             },
         );
         assert_eq!(synth.status_code, 200);
+
+        let get_pron = handle_http_request(
+            "GET",
+            "/api/tts/pronunciations?scope=project",
+            &[],
+            &|cmd, params| {
+                assert_eq!(cmd, "tts_pronunciations");
+                assert_eq!(params["action"], "get");
+                assert_eq!(params["scope"], "project");
+                BridgeReply {
+                    ok: true,
+                    data: json!({"ok": true, "scope": "project", "entries": {"Claude": "克劳德"}}),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(get_pron.status_code, 200);
+
+        let set_pron = handle_http_request(
+            "POST",
+            "/api/tts/pronunciations",
+            r#"{"scope":"project","entries":{"Claude":"克劳德"}}"#.as_bytes(),
+            &|cmd, params| {
+                assert_eq!(cmd, "tts_pronunciations");
+                assert_eq!(params["action"], "merge");
+                assert_eq!(params["scope"], "project");
+                assert_eq!(params["entries"]["Claude"], "克劳德");
+                BridgeReply {
+                    ok: true,
+                    data: json!({"ok": true, "scope": "project", "entries": {"Claude": "克劳德"}}),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(set_pron.status_code, 200);
 
         let create_proj = handle_http_request(
             "POST",
@@ -2438,7 +2656,7 @@ mod tests {
         assert_eq!(list_out.status_code, 200);
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 33);
+        assert_eq!(tools.len(), 34);
         assert!(tools.iter().any(|t| t["name"] == "plugin__beat_lab__analyze_beats"));
 
         let call_out = handle_http_request_with_plugins(
@@ -2478,5 +2696,65 @@ mod tests {
         assert_eq!(rest_call.status_code, 200);
         let rest_call_val: Value = serde_json::from_slice(&rest_call.body).unwrap();
         assert_eq!(rest_call_val["via"], "rest");
+    }
+
+    #[test]
+    fn diagnoses_non_utf8_and_invalid_json_bodies_clearly() {
+        let noop = |_cmd: &str, _p: Value| BridgeReply {
+            ok: true,
+            data: json!({ "ok": true }),
+            error: None,
+        };
+
+        // 1. GBK-encoded Chinese path bytes: {"path":"E:/测试.mappie.json"} where 测试 = \xb2\xe2\xca\xd4
+        let mut gbk_body = br#"{"path":"E:/"#.to_vec();
+        gbk_body.extend_from_slice(&[0xb2, 0xe2, 0xca, 0xd4]);
+        gbk_body.extend_from_slice(br#".mappie.json"}"#);
+
+        let gbk_out = handle_http_request("POST", "/api/project/open", &gbk_body, &noop);
+        assert_eq!(gbk_out.status_code, 400);
+        let gbk_val: Value = serde_json::from_slice(&gbk_out.body).unwrap();
+        assert_eq!(gbk_val["errorCode"], "INVALID_UTF8_BODY");
+        assert!(gbk_val["error"].as_str().unwrap().contains("UTF-8"));
+
+        // 2. Unescaped Windows backslash JSON: {"path":"C:\中文\a.json"}
+        let bad_json = r#"{"path":"C:\中文\a.json"}"#.as_bytes();
+        let json_out_err = handle_http_request("POST", "/api/project/open", bad_json, &noop);
+        assert_eq!(json_out_err.status_code, 400);
+        let json_val: Value = serde_json::from_slice(&json_out_err.body).unwrap();
+        assert_eq!(json_val["errorCode"], "INVALID_JSON_BODY");
+
+        // 3. Valid UTF-8 Chinese path in POST body & GET query string
+        let ok_post = handle_http_request(
+            "POST",
+            "/api/project/open",
+            r#"{"path":"E:/视频/工程.mappie.json"}"#.as_bytes(),
+            &|cmd, params| {
+                assert_eq!(cmd, "project_open_file");
+                assert_eq!(params["path"], "E:/视频/工程.mappie.json");
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "ok": true }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(ok_post.status_code, 200);
+
+        let ok_get = handle_http_request(
+            "GET",
+            "/api/media/probe?path=E%3A%2F%E8%A7%86%E9%A2%91%2F%E6%B5%8B%E8%AF%95.mp4",
+            b"",
+            &|cmd, params| {
+                assert_eq!(cmd, "media_probe");
+                assert_eq!(params["path"], "E:/视频/测试.mp4");
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "exists": true }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(ok_get.status_code, 200);
     }
 }

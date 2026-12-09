@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowUpCircle,
+  BookOpen,
   Check,
   Copy,
   FolderKanban,
@@ -48,6 +49,7 @@ interface TitleBarProps {
   // Optional Hub update indicator
   hubUpdateVersion?: string | null;
   hubUpdateLevel?: UpdateLevel;
+  onOpenAudioQc?: () => void;
 }
 
 function formatCompactDuration(sec: number): string {
@@ -317,6 +319,19 @@ export function TitleBar(props: TitleBarProps) {
           onOpenModal={props.onOpenEnvModal}
           testId="titlebar-env-notice-pill"
         />
+
+        {props.view === "studio" && props.onOpenAudioQc && (
+          <button
+            type="button"
+            data-testid="btn-open-audio-qc"
+            onClick={props.onOpenAudioQc}
+            title={t("多音字与 TTS 发音词典 · STFT 音频质检", "Polyphones, TTS Pronunciation Dictionary & Audio QC")}
+            className="flex shrink-0 items-center gap-1 rounded-full border border-white/[0.08] bg-[#1b1c1e] px-2.5 py-1 text-[11px] font-medium text-[#c4c7c5] transition hover:border-white/[0.18] hover:bg-[#282a2c] hover:text-white"
+          >
+            <BookOpen className="h-3 w-3 text-[#fdd663]" />
+            <span>{t("发音质检", "Pronunciation QC")}</span>
+          </button>
+        )}
 
         <button
           type="button"

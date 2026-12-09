@@ -8,6 +8,9 @@ import {
   Pause,
   Play,
   RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  X,
 } from "lucide-react";
 import {
   encodePcmToWavBase64,
@@ -16,6 +19,7 @@ import {
   synthesizeSfxPcm,
   type EngineStatus,
   type GeoJsonFeatureCollection,
+  type PendingCodeMotionApproval,
   type SouthChinaSeaInsetData,
   type WaterGeoPack,
 } from "@mappie/engine";
@@ -45,6 +49,7 @@ import { AboutModal } from "./components/AboutModal";
 import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBridgeModal";
 import { useI18n } from "./i18n";
 import { AssetsHub } from "./components/AssetsHub";
+import { AudioPolyphoneQcModal } from "./components/AudioPolyphoneQcModal";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { DownloadManagerPopover } from "./components/DownloadCenter";
 import { EnvironmentNotice } from "./components/EnvironmentNotice";
@@ -189,6 +194,8 @@ import {
   type SelectionState,
 } from "./editor/types";
 import {
+  assetsReadMotionBundle,
+  assetsSetCodeTrust,
   cancelExportSession,
   checkMediaFilesExist,
   createProjectFile,
@@ -213,7 +220,9 @@ import {
   listenRecorderOpenPlugins,
   listenRecordingHandoff,
   loadXinhaiFromHost,
+  localAiGetPronunciations,
   localAiGetStatus,
+  localAiSavePronunciations,
   localAiTtsListVoices,
   mediaAnalyzeTalkingHead,
   mediaIndexVisual,
@@ -223,6 +232,7 @@ import {
   pluginsListInstalled,
   pluginsRuntimeStatus,
   postExportFrame,
+  postExportRepeat,
   probeAsr,
   probeFfmpeg,
   readTextFile,
@@ -471,6 +481,14 @@ interface ExportJobRecord {
   bytes: number | null;
   integratedLufs: number | null;
   truePeakDb: number | null;
+  perf?: {
+    renderMsAvg: number;
+    readbackMsAvg: number;
+    uploadMsAvg: number;
+    effectiveFps: number;
+    uniqueFrames: number;
+    repeatedFrames: number;
+  };
   error: string | null;
 }
 
@@ -739,6 +757,18 @@ export default function App() {
   const [covers, setCovers] = useState<CoverRenderItem[] | null>(null);
   const [bridgeModalOpen, setBridgeModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
+  const [audioQcModalOpen, setAudioQcModalOpen] = useState(false);
+  const [globalPronunciations, setGlobalPronunciations] = useState<Record<string, string>>({});
+
+  const openAudioQcModal = useCallback(async () => {
+    setAudioQcModalOpen(true);
+    try {
+      const cfg = await localAiGetPronunciations();
+      setGlobalPronunciations(cfg.entries ?? {});
+    } catch {
+      // ignore read failure in web preview if bridge server unavailable
+    }
+  }, []);
   const [bridgeInfo, setBridgeInfo] = useState<BridgeInfo | null>(null);
   const bridgeInfoRef = useRef<BridgeInfo | null>(null);
   bridgeInfoRef.current = bridgeInfo;
@@ -748,12 +778,25 @@ export default function App() {
   const renderBackendRef = useRef<"webgpu" | "webgl2">("webgpu");
   renderBackendRef.current = renderBackend;
   const [agentToast, setAgentToast] = useState<string | null>(null);
+  const [projectSwitchToast, setProjectSwitchToast] = useState<{
+    fromId: string;
+    fromTitle: string;
+    fromFilePath?: string;
+    fromSnapshot: MappieProject;
+    toTitle: string;
+    toFilePath: string;
+    autoSaved: boolean;
+  } | null>(null);
+  const projectSwitchToastTimerRef = useRef<number | null>(null);
   const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
   const [missingAssets, setMissingAssets] = useState<MissingAssetEntry[]>([]);
   const [missingAssetsChecking, setMissingAssetsChecking] = useState(false);
   const [missingAssetsModalOpen, setMissingAssetsModalOpen] = useState(false);
   const [missingAssetsCollapsed, setMissingAssetsCollapsed] = useState(false);
   const [copiedMissingPrompt, setCopiedMissingPrompt] = useState(false);
+  const [pendingCodeApprovals, setPendingCodeApprovals] = useState<PendingCodeMotionApproval[]>([]);
+  const [codeConsentTarget, setCodeConsentTarget] = useState<PendingCodeMotionApproval | null>(null);
+  const [codeConsentBusy, setCodeConsentBusy] = useState(false);
   const mediaBaseUrlRef = useRef("");
   const missingCheckSeqRef = useRef(0);
   const lastMissingCheckRef = useRef<{
@@ -1087,12 +1130,15 @@ export default function App() {
       if (loadSeq !== projectLoadSeqRef.current) return;
       const mediaResolver = buildProjectMediaResolver(opts?.filePath, mediaBaseUrl);
       await engine.preloadProjectMedia(nextProject, mediaResolver);
+      await engine.preloadCustomMotionCards(nextProject);
       if (loadSeq !== projectLoadSeqRef.current) return;
       audioPreviewRef.current?.prepareProject(nextProject, mediaResolver);
       sharedSfxPlayer.setExternalUrlResolver(mediaResolver);
       sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(nextProject));
       await engine.prepareVideosForTime(0);
+      await engine.prepareCustomMotionCardsForTime(0);
       if (loadSeq !== projectLoadSeqRef.current) return;
+      setPendingCodeApprovals(engine.getPendingCodeMotionApprovals());
       engine.renderAt(0);
       const freshHist = createHistory(nextProject);
       historyRef.current = freshHist;
@@ -1764,6 +1810,7 @@ export default function App() {
     if (!container) return;
 
     const engine = new MapPieEngine();
+    engine.setCustomMotionLoader(assetsReadMotionBundle);
     engineRef.current = engine;
 
     (async () => {
@@ -2236,10 +2283,13 @@ export default function App() {
           audioPreviewRef.current?.prepareProject(next, patchMediaResolver);
           sharedSfxPlayer.setExternalUrlResolver(patchMediaResolver);
           sharedSfxPlayer.preloadExternalCues(collectProjectSfxCues(next));
+          await engineRef.current?.preloadCustomMotionCards(next);
           if (next.media.length > 0 || hasProjectMediaClips(next)) {
             await engineRef.current?.preloadProjectMedia(next, patchMediaResolver);
             await engineRef.current?.prepareVideosForTime(currentTimeRef.current);
           }
+          await engineRef.current?.prepareCustomMotionCardsForTime(currentTimeRef.current);
+          setPendingCodeApprovals(engineRef.current?.getPendingCodeMotionApprovals() ?? []);
           const st = engineRef.current?.renderAt(currentTimeRef.current);
           if (st) publishEngineStatus(st);
         },
@@ -2325,6 +2375,12 @@ export default function App() {
               ? resolveProjectLocalPath(opts.outputPath, syncPathsRef.current?.projectPath)
               : undefined,
           }),
+        getTtsPronunciations: async () => (await localAiGetPronunciations()).entries ?? {},
+        saveTtsPronunciations: async (entries) => {
+          const saved = await localAiSavePronunciations({ entries });
+          setGlobalPronunciations(saved.entries ?? {});
+          return saved.entries ?? {};
+        },
         getCurrentTimeSec: () => currentTimeRef.current,
         renderAt: (tSec) => {
           const st = engineRef.current?.renderAt(tSec);
@@ -2345,16 +2401,96 @@ export default function App() {
           }
           return installed;
         },
-        createLocalAsset: (manifest, files) => createLocalAsset(manifest, files),
+        createLocalAsset: async (manifest, files) => {
+          const created = await createLocalAsset(manifest, files);
+          engineRef.current?.invalidateCustomMotionAsset(created.uri);
+          await engineRef.current?.preloadCustomMotionCards(historyRef.current.present);
+          setPendingCodeApprovals(engineRef.current?.getPendingCodeMotionApprovals() ?? []);
+          engineRef.current?.renderCurrent();
+          return created;
+        },
         openProjectFile: async (filePath) => {
+          const prevProj = historyRef.current.present;
+          const prevPath = syncPathsRef.current?.projectPath;
+          const wasInStudio = viewRef.current === "studio";
+          const isWin =
+            typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || "");
+          const normPath = (p: string) => {
+            const s = p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+            return isWin ? s.toLowerCase() : s;
+          };
+          const switchingAway =
+            wasInStudio && (!prevPath || normPath(prevPath) !== normPath(filePath));
+
+          let previousProject:
+            | { id: string; title: string; filePath: string | null; autoSaved: boolean }
+            | undefined;
+
+          if (switchingAway) {
+            let autoSaved = false;
+            try {
+              localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(prevProj));
+              upsertRecentProject(prevProj, { filePath: prevPath });
+            } catch {
+              // Ignore localStorage quota failures
+            }
+            if (prevPath) {
+              try {
+                const serialized = JSON.stringify(prevProj, null, 2);
+                if (isTauriRuntime()) {
+                  await writeTextFile(prevPath, serialized);
+                  lastMtimeRef.current.proj = await getFileMtime(prevPath);
+                  autoSaved = true;
+                } else {
+                  const resp = await fetch("/__bridge/write-file", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ path: prevPath, content: serialized, overwrite: true }),
+                  });
+                  autoSaved = resp.ok;
+                }
+              } catch {
+                // Disk auto-save best-effort; never block AI project switching
+              }
+            } else {
+              autoSaved = true;
+            }
+            previousProject = {
+              id: prevProj.meta.id,
+              title: prevProj.meta.title,
+              filePath: prevPath ?? null,
+              autoSaved,
+            };
+          }
+
           const opened = await openExternalProjectFile(filePath);
           const tl = computeProjectTimeline(opened);
+
+          if (switchingAway && previousProject) {
+            setProjectSwitchToast({
+              fromId: prevProj.meta.id,
+              fromTitle: prevProj.meta.title,
+              fromFilePath: prevPath,
+              fromSnapshot: prevProj,
+              toTitle: opened.meta.title,
+              toFilePath: filePath,
+              autoSaved: previousProject.autoSaved,
+            });
+            if (projectSwitchToastTimerRef.current !== null) {
+              window.clearTimeout(projectSwitchToastTimerRef.current);
+            }
+            projectSwitchToastTimerRef.current = window.setTimeout(() => {
+              setProjectSwitchToast(null);
+            }, 15000);
+          }
+
           return {
             id: opened.meta.id,
             title: opened.meta.title,
             scenes: opened.scenes.length,
             totalDurationSec: Number(tl.totalDurationSec.toFixed(2)),
             filePath,
+            ...(previousProject ? { previousProject } : {}),
           };
         },
         createProjectFile: ({ path, content, overwrite }) =>
@@ -2365,6 +2501,16 @@ export default function App() {
           }
           return engineRef.current.inspectLayoutAt(tSec, opts);
         },
+        inspectLayoutAsync: async (tSec, opts) => {
+          if (!engineRef.current) {
+            throw new Error("WebGPU engine not initialized");
+          }
+          const dump = await engineRef.current.inspectLayoutAtAsync(tSec, opts);
+          setPendingCodeApprovals(engineRef.current.getPendingCodeMotionApprovals());
+          return dump;
+        },
+        getPendingCodeApprovals: () =>
+          engineRef.current?.getPendingCodeMotionApprovals() ?? [],
         writeScratchBase64: (prefix, ext, base64) => inspectWriteScratchBase64(prefix, ext, base64),
         renderAudioClip: async ({ startSec, endSec, sampleRate }) => {
           const tracks = await resolveProjectAudioTracksWithSfx(
@@ -2431,6 +2577,7 @@ export default function App() {
                   height: th,
                   aspect: targetAspect,
                   onFrame: (rgba) => postExportFrame(session, rgba),
+                  onRepeatFrames: (count) => postExportRepeat(session, count),
                 });
                 await signalExportFinish(session);
                 const finished = await finishExportSession();
@@ -2544,6 +2691,7 @@ export default function App() {
             totalFrames,
             outPath: videoStageOutPath,
             encoder: opts.encoder,
+            quality: opts.quality,
             fastPreview: false,
           });
 
@@ -2590,6 +2738,21 @@ export default function App() {
           let lastUiPaintMs = 0;
           const runPipeline = async (): Promise<ExportJobRecord> => {
             try {
+              const updateRenderProgress = (doneFrames: number, total: number) => {
+                const now = Date.now();
+                const elapsed = Math.max(0.01, (now - startedAtMs) / 1000);
+                const rate = doneFrames / elapsed;
+                const remaining = Math.max(0, total - doneFrames);
+                const renderWeight = withAudio ? 92 : 100;
+                job.renderedFrames = doneFrames;
+                job.elapsedSec = Number(elapsed.toFixed(1));
+                job.percent = Math.min(renderWeight, Math.floor((doneFrames / Math.max(1, total)) * renderWeight));
+                job.etaSec = rate > 0.1 ? Math.ceil(remaining / rate) : null;
+                if (now - lastUiPaintMs >= 250 || doneFrames === total) {
+                  lastUiPaintMs = now;
+                  setActiveExportBanner({ ...job });
+                }
+              };
               const streamRes = await engine.streamRenderFramesAsync(s0, s1, {
                 fps,
                 width: tw,
@@ -2598,22 +2761,14 @@ export default function App() {
                 shouldCancel: () => control.cancelRequested,
                 onFrame: async (rgba, frameIdx, total) => {
                   await postExportFrame(session, rgba);
-                  const doneFrames = frameIdx + 1;
-                  const now = Date.now();
-                  const elapsed = Math.max(0.01, (now - startedAtMs) / 1000);
-                  const rate = doneFrames / elapsed;
-                  const remaining = Math.max(0, total - doneFrames);
-                  const renderWeight = withAudio ? 92 : 100;
-                  job.renderedFrames = doneFrames;
-                  job.elapsedSec = Number(elapsed.toFixed(1));
-                  job.percent = Math.min(renderWeight, Math.floor((doneFrames / Math.max(1, total)) * renderWeight));
-                  job.etaSec = rate > 0.1 ? Math.ceil(remaining / rate) : null;
-                  if (now - lastUiPaintMs >= 250 || doneFrames === total) {
-                    lastUiPaintMs = now;
-                    setActiveExportBanner({ ...job });
-                  }
+                  updateRenderProgress(frameIdx + 1, total);
+                },
+                onRepeatFrames: async (count, lastFrameIdx, total) => {
+                  await postExportRepeat(session, count);
+                  updateRenderProgress(lastFrameIdx + 1, total);
                 },
               });
+              job.perf = streamRes.perf;
 
               if (streamRes.cancelled || control.cancelRequested) {
                 await cancelExportSession().catch(() => {});
@@ -3645,6 +3800,7 @@ export default function App() {
           hubUpdateLevel={hubBootstrap?.update_level}
           pluginUpdateCount={pluginUpdateCount}
           runningPluginCount={runningPluginCount}
+          onOpenAudioQc={() => void openAudioQcModal()}
         />
       )}
 
@@ -4019,6 +4175,82 @@ export default function App() {
               className="pointer-events-none absolute top-4 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#81c995]/35 bg-[#0f291e]/95 px-4 py-1.5 font-mono text-xs text-[#81c995] shadow-lg backdrop-blur"
             >
               {agentToast}
+            </div>
+          )}
+
+          {projectSwitchToast && (
+            <div
+              data-testid="project-switch-toast"
+              className={`pointer-events-auto absolute ${activeExportBanner ? "top-24" : "top-14"} left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-[#a8c7fa]/40 bg-[#131722]/95 px-4 py-1.5 text-xs text-[#e3e3e3] shadow-xl backdrop-blur`}
+            >
+              <span>
+                已打开「{projectSwitchToast.toTitle}」· 原工程「{projectSwitchToast.fromTitle}」
+                {projectSwitchToast.autoSaved ? "已自动保存" : "已保留快照"}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const snap = projectSwitchToast;
+                  if (projectSwitchToastTimerRef.current !== null) {
+                    window.clearTimeout(projectSwitchToastTimerRef.current);
+                    projectSwitchToastTimerRef.current = null;
+                  }
+                  setProjectSwitchToast(null);
+                  if (snap.fromFilePath) {
+                    void openExternalProjectFile(snap.fromFilePath);
+                  } else {
+                    void applyProjectToEngine(snap.fromSnapshot, geoJsonRef.current, undefined, "", {
+                      recordRecent: true,
+                    });
+                  }
+                }}
+                className="rounded-full bg-[#a8c7fa]/20 px-2.5 py-0.5 font-medium text-[#a8c7fa] transition hover:bg-[#a8c7fa]/35"
+              >
+                切回《{projectSwitchToast.fromTitle}》
+              </button>
+              <button
+                type="button"
+                aria-label="关闭切换提示"
+                onClick={() => {
+                  if (projectSwitchToastTimerRef.current !== null) {
+                    window.clearTimeout(projectSwitchToastTimerRef.current);
+                    projectSwitchToastTimerRef.current = null;
+                  }
+                  setProjectSwitchToast(null);
+                }}
+                className="rounded-full p-0.5 text-[#9aa0a6] hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {pendingCodeApprovals.length > 0 && !immersivePreview && (
+            <div
+              data-testid="custom-code-consent-banner"
+              className={`pointer-events-auto absolute ${
+                activeExportBanner && projectSwitchToast
+                  ? "top-36"
+                  : activeExportBanner || projectSwitchToast
+                    ? "top-24"
+                    : "top-14"
+              } left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-amber-400/50 bg-[#271b0c]/95 px-4 py-1.5 text-xs text-amber-100 shadow-xl backdrop-blur`}
+            >
+              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>
+                {t(
+                  `检测到 ${pendingCodeApprovals.length} 个未授权社区代码动效卡片（已安全拦截，API 不可自动授权）`,
+                  `${pendingCodeApprovals.length} custom code motion card(s) require manual Studio approval`,
+                )}
+              </span>
+              <button
+                type="button"
+                data-testid="btn-open-code-consent"
+                onClick={() => setCodeConsentTarget(pendingCodeApprovals[0] ?? null)}
+                className="rounded-full bg-amber-400 px-3 py-0.5 font-semibold text-[#1a1206] transition hover:bg-amber-300"
+              >
+                {t("审阅代码并授权", "Review & Approve")}
+              </button>
             </div>
           )}
 
@@ -4428,6 +4660,177 @@ export default function App() {
           }}
           onClose={() => setEnvModalOpen(false)}
         />
+      )}
+
+      {audioQcModalOpen && (
+        <AudioPolyphoneQcModal
+          project={project}
+          globalPronunciations={globalPronunciations}
+          onJumpToScene={(sceneId) => {
+            const target = timeline.scenes.find((s) => s.scene.id === sceneId);
+            if (target) handleScrub(target.startSec + target.scene.leadSec);
+          }}
+          onSaveProjectPronunciations={(entries) => {
+            const nextAudio = { ...(project.audio ?? {}) };
+            if (Object.keys(entries).length > 0) nextAudio.pronunciations = entries;
+            else delete nextAudio.pronunciations;
+            commitProject({ ...project, audio: nextAudio });
+          }}
+          onSaveGlobalPronunciations={async (entries) => {
+            const saved = await localAiSavePronunciations({ entries });
+            setGlobalPronunciations(saved.entries ?? {});
+            return saved.entries ?? {};
+          }}
+          onClose={() => setAudioQcModalOpen(false)}
+        />
+      )}
+
+      {codeConsentTarget && (
+        <div
+          data-testid="custom-code-consent-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+        >
+          <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-amber-400/35 bg-[#14171f] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <ShieldAlert className="h-4 w-4 text-amber-400" />
+                <h2 className="text-sm font-bold text-white">
+                  {t("审阅自定义代码动效卡片（SHA-256 签名授权）", "Review Custom Code Motion Card (SHA-256 Trust)")}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCodeConsentTarget(null)}
+                className="rounded-md p-1 text-[#94a3b8] hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {pendingCodeApprovals.length > 1 && (
+              <div className="flex flex-wrap gap-1.5 border-b border-white/10 bg-[#0e1118] px-5 py-2">
+                {pendingCodeApprovals.map((item) => (
+                  <button
+                    key={item.uri}
+                    type="button"
+                    onClick={() => setCodeConsentTarget(item)}
+                    className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] transition ${
+                      codeConsentTarget.uri === item.uri
+                        ? "bg-amber-400 font-semibold text-[#1a1206]"
+                        : "bg-white/10 text-[#cbd5e1] hover:bg-white/15"
+                    }`}
+                  >
+                    {item.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
+              <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-[#0d1017] p-3">
+                <div>
+                  <span className="text-[#94a3b8]">{t("资产 URI: ", "Asset URI: ")}</span>
+                  <span className="font-mono text-white">{codeConsentTarget.uri}</span>
+                </div>
+                <div>
+                  <span className="text-[#94a3b8]">{t("入口文件: ", "Entry: ")}</span>
+                  <span className="font-mono text-white">{codeConsentTarget.entryName}</span>
+                  <span className="ml-2 rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                    {codeConsentTarget.trustStatus}
+                  </span>
+                </div>
+                <div className="col-span-2 break-all">
+                  <span className="text-[#94a3b8]">SHA-256: </span>
+                  <span className="font-mono text-[11px] text-[#86d0c2]">{codeConsentTarget.entrySha256}</span>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                {t(
+                  "安全隔离：批准后脚本仅在无 DOM、无网络(fetch/XHR/WS)、无本地文件与 Tauri IPC 的隔离 Web Worker 沙箱中运行，单帧限时 50ms。若磁盘文件被修改，SHA-256 立即失效并需重新授权。",
+                  "Sandboxed execution: runs in an isolated Web Worker without DOM, network, storage, or Tauri IPC (50ms timeout). Any file change invalidates SHA-256 approval automatically.",
+                )}
+              </div>
+
+              <div>
+                <div className="mb-1 text-[11px] font-semibold text-[#cbd5e1]">
+                  {t("只读源码审计", "Read-only Source Inspection")} ({codeConsentTarget.entryName})
+                </div>
+                <pre className="max-h-72 overflow-auto rounded-lg border border-white/10 bg-[#090b10] p-3 font-mono text-[11px] leading-relaxed text-[#e2e8f0]">
+                  {codeConsentTarget.entryContent}
+                </pre>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-white/10 bg-[#0e1118] px-5 py-3">
+              <button
+                type="button"
+                disabled={codeConsentBusy}
+                onClick={() => setCodeConsentTarget(null)}
+                className="rounded-lg bg-white/10 px-3.5 py-1.5 text-xs text-[#cbd5e1] hover:bg-white/15 disabled:opacity-40"
+              >
+                {t("暂不处理", "Cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={codeConsentBusy}
+                onClick={() => {
+                  const target = codeConsentTarget;
+                  setCodeConsentBusy(true);
+                  void (async () => {
+                    try {
+                      await assetsSetCodeTrust(target.uri, target.entrySha256, false);
+                      engineRef.current?.invalidateCustomMotionAsset(target.uri);
+                      await engineRef.current?.preloadCustomMotionCards(historyRef.current.present);
+                      await engineRef.current?.prepareCustomMotionCardsForTime(currentTimeRef.current);
+                      const remaining = engineRef.current?.getPendingCodeMotionApprovals() ?? [];
+                      setPendingCodeApprovals(remaining);
+                      setCodeConsentTarget(remaining.find((r) => r.uri !== target.uri) ?? null);
+                      engineRef.current?.renderCurrent();
+                    } catch (err) {
+                      setAgentToast(`更新代码信任状态失败: ${String(err)}`);
+                    } finally {
+                      setCodeConsentBusy(false);
+                    }
+                  })();
+                }}
+                className="rounded-lg border border-red-400/40 bg-red-500/15 px-3.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/25 disabled:opacity-40"
+              >
+                {t("拒绝执行", "Reject")}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-approve-code-card"
+                disabled={codeConsentBusy}
+                onClick={() => {
+                  const target = codeConsentTarget;
+                  setCodeConsentBusy(true);
+                  void (async () => {
+                    try {
+                      await assetsSetCodeTrust(target.uri, target.entrySha256, true);
+                      engineRef.current?.invalidateCustomMotionAsset(target.uri);
+                      await engineRef.current?.preloadCustomMotionCards(historyRef.current.present);
+                      await engineRef.current?.prepareCustomMotionCardsForTime(currentTimeRef.current);
+                      const remaining = engineRef.current?.getPendingCodeMotionApprovals() ?? [];
+                      setPendingCodeApprovals(remaining);
+                      setCodeConsentTarget(remaining.find((r) => r.uri !== target.uri) ?? null);
+                      engineRef.current?.renderCurrent();
+                      setAgentToast(`已信任并启用自定义代码卡片: ${target.name}`);
+                    } catch (err) {
+                      setAgentToast(`授权代码卡片失败: ${String(err)}`);
+                    } finally {
+                      setCodeConsentBusy(false);
+                    }
+                  })();
+                }}
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-400 px-4 py-1.5 text-xs font-semibold text-[#062016] hover:bg-emerald-300 disabled:opacity-40"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {codeConsentBusy ? t("授权中…", "Approving…") : t("信任并启用", "Trust & Enable")}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <DownloadManagerPopover />

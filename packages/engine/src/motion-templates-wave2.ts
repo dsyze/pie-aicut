@@ -225,6 +225,7 @@ export interface ComputedDonutSlice {
   startAngle: number;
   endAngle: number;
   highlight: boolean;
+  decimals?: number;
 }
 
 export interface DonutComputation {
@@ -264,6 +265,7 @@ export function computeDonutSlices(items: readonly MotionCardItem["items"][numbe
       startAngle,
       endAngle,
       highlight: hl,
+      decimals: it.decimals,
     };
   });
 
@@ -295,7 +297,7 @@ export function resolveTableModel(card: MotionCardItem): ResolvedTableModel {
     } else if (it.detail && it.detail.includes("|")) {
       extra = it.detail.split("|").map((c) => c.trim());
     } else if (it.value !== undefined) {
-      const dec = countDecimals(it.value);
+      const dec = it.decimals ?? card.decimals ?? countDecimals(it.value);
       const u = it.unit ?? card.unit;
       const valStr = `${formatNumber(it.value, dec)}${u ? ` ${u}` : ""}`;
       extra = it.detail ? [valStr, it.detail] : [valStr];
@@ -611,7 +613,7 @@ function renderCalloutSpotlight(f: MotionFrame, active: EditorialActive): Editor
       const rightText =
         it.detail ??
         (it.value !== undefined
-          ? `${formatNumber(it.value, countDecimals(it.value))}${u ? ` ${u}` : ""}`
+          ? `${formatNumber(it.value, it.decimals ?? card.decimals ?? countDecimals(it.value))}${u ? ` ${u}` : ""}`
           : "");
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
@@ -884,7 +886,7 @@ function renderBulletList(f: MotionFrame, active: EditorialActive): EditorialBou
 
     // Optional right-aligned value badge
     if (row.it.value !== undefined) {
-      const dec = countDecimals(row.it.value);
+      const dec = row.it.decimals ?? card.decimals ?? countDecimals(row.it.value);
       const itemUnit = row.it.unit ?? card.unit;
       const valText = `${formatNumber(row.it.value, dec)}${itemUnit ? ` ${itemUnit}` : ""}`;
       setFont(ctx, 700, 18 * s, theme.fontMono);
@@ -1035,7 +1037,7 @@ function renderDonutChart(f: MotionFrame, active: EditorialActive): EditorialBou
       ctx.fillText(ln.text, cx, cy + 24 * s + li * 20 * s, holeMaxW);
     });
   } else {
-    const dec = countDecimals(comp.total);
+    const dec = card.decimals ?? countDecimals(comp.total);
     const numStr = `${formatNumber(comp.total * countE, dec)}${card.unit && card.unit.length <= 3 ? card.unit : ""}`;
     const numPx = fitFontPx(ctx, numStr, theme.displayWeight, theme.fontDisplay, 44 * s, 22 * s, holeMaxW);
     setFont(ctx, theme.displayWeight, numPx, theme.fontDisplay);
@@ -1084,7 +1086,7 @@ function renderDonutChart(f: MotionFrame, active: EditorialActive): EditorialBou
     const pctText = `${Math.abs(sl.pct - Math.round(sl.pct)) < 0.05 ? Math.round(sl.pct) : sl.pct.toFixed(1)}%`;
     const rawValText =
       card.unit && card.unit !== "%"
-        ? `${formatNumber(sl.value, countDecimals(sl.value))} ${card.unit}`
+        ? `${formatNumber(sl.value, sl.decimals ?? card.decimals ?? countDecimals(sl.value))} ${card.unit}`
         : undefined;
 
     const rightReserve = (rawValText ? 168 : 88) * s;

@@ -139,6 +139,7 @@ export type ProjectPatchOp =
   | SetBeatGridOp
   | KineticSequenceOp
   | { op: "set_project_effects"; effects: EffectItem[] }
+  | { op: "set_audio_pronunciations"; pronunciations: Record<string, string>; mode?: "merge" | "replace" }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
   | { op: "load_template"; template: string; /** "zh" | "en"; omitted = the Studio UI language */ locale?: string }
   | { op: "replace_project"; project: MappieProject };
@@ -241,7 +242,10 @@ export interface AgentBridgeHost {
     returnCaptions?: boolean;
     captionMaxChars?: number;
     sentencePauseMs?: number;
+    pronunciations?: Record<string, string>;
   }) => Promise<unknown>;
+  getTtsPronunciations?: () => Promise<Record<string, string>>;
+  saveTtsPronunciations?: (entries: Record<string, string>) => Promise<Record<string, string>>;
   ensureVideoProxy?: (path: string) => Promise<unknown>;
   analyzeBeats?: (opts: { path: string; minBpm?: number; maxBpm?: number }) => Promise<unknown>;
   getCurrentTimeSec: () => number;
@@ -266,6 +270,12 @@ export interface AgentBridgeHost {
     scenes: number;
     totalDurationSec: number;
     filePath: string;
+    previousProject?: {
+      id: string;
+      title: string;
+      filePath: string | null;
+      autoSaved: boolean;
+    };
   }>;
   createProjectFile?: (opts: {
     path: string;
@@ -276,6 +286,18 @@ export interface AgentBridgeHost {
     timeSec: number,
     opts?: { aspect?: "16:9" | "9:16"; width?: number },
   ) => unknown;
+  inspectLayoutAsync?: (
+    timeSec: number,
+    opts?: { aspect?: "16:9" | "9:16"; width?: number },
+  ) => Promise<unknown>;
+  getPendingCodeApprovals?: () => Array<{
+    uri: string;
+    id: string;
+    name: string;
+    entryName: string;
+    entrySha256: string;
+    trustStatus: string;
+  }>;
   writeScratchBase64?: (
     prefix: string,
     ext: string,
@@ -306,6 +328,7 @@ export interface AgentBridgeHost {
     withAudio?: boolean;
     alsoExportNoBgm?: boolean;
     encoder?: string;
+    quality?: "fast" | "balanced" | "high";
     wait?: boolean;
   }) => Promise<unknown>;
   getExportStatus?: (opts: { jobId?: string; cancel?: boolean }) => Promise<unknown>;
@@ -750,6 +773,30 @@ export function applyProjectPatchOps(
         ...cur,
         effects: op.effects,
       };
+    } else if (op.op === "set_audio_pronunciations") {
+      const sanitized: Record<string, string> = {};
+      if (op.pronunciations && typeof op.pronunciations === "object") {
+        for (const [k, v] of Object.entries(op.pronunciations)) {
+          if (typeof v !== "string") continue;
+          const kt = k.trim();
+          const vt = v.trim();
+          if (kt && vt) sanitized[kt] = vt;
+        }
+      }
+      const nextMap =
+        op.mode === "replace"
+          ? sanitized
+          : { ...(cur.audio?.pronunciations ?? {}), ...sanitized };
+      const nextAudio = { ...(cur.audio ?? {}) };
+      if (Object.keys(nextMap).length > 0) {
+        nextAudio.pronunciations = nextMap;
+      } else {
+        delete nextAudio.pronunciations;
+      }
+      cur = {
+        ...cur,
+        audio: nextAudio,
+      };
     } else if (op.op === "set_project_theme") {
       const next: MappieProject = { ...cur };
       if (op.theme) next.theme = op.theme;
@@ -1102,10 +1149,13 @@ export async function executeAgentBridgeCommandAsync(
     if (!filePath) return { ok: false, error: "缺少 path 参数" };
     try {
       const opened = await host.openProjectFile(filePath);
+      const prevNote = opened.previousProject
+        ? `（已自动保存原工程「${opened.previousProject.title}」）`
+        : "";
       return {
         ok: true,
         data: opened,
-        summary: `直接打开外部工程 ${opened.title} (${opened.filePath})`,
+        summary: `直接打开外部工程 ${opened.title} (${opened.filePath})${prevNote}`,
       };
     } catch (err) {
       return { ok: false, error: `打开外部工程失败: ${String(err)}` };
@@ -1464,6 +1514,17 @@ export async function executeAgentBridgeCommandAsync(
       typeof params.sentencePauseMs === "number" && Number.isFinite(params.sentencePauseMs)
         ? Math.round(params.sentencePauseMs)
         : undefined;
+    const projectPronunciations = host.getProject().audio?.pronunciations ?? {};
+    const mergedPronunciations: Record<string, string> = { ...projectPronunciations };
+    if (params.pronunciations && typeof params.pronunciations === "object" && !Array.isArray(params.pronunciations)) {
+      for (const [k, v] of Object.entries(params.pronunciations as Record<string, unknown>)) {
+        if (typeof v !== "string") continue;
+        const kt = k.trim();
+        const vt = v.trim();
+        if (kt && vt) mergedPronunciations[kt] = vt;
+      }
+    }
+    const hasPronunciations = Object.keys(mergedPronunciations).length > 0;
     try {
       const result = (await host.synthesizeVoice({
         ...(text ? { text } : {}),
@@ -1476,6 +1537,7 @@ export async function executeAgentBridgeCommandAsync(
         ...(returnCaptions !== undefined ? { returnCaptions } : {}),
         ...(captionMaxChars !== undefined ? { captionMaxChars } : {}),
         ...(sentencePauseMs !== undefined ? { sentencePauseMs } : {}),
+        ...(hasPronunciations ? { pronunciations: mergedPronunciations } : {}),
       })) as {
         path?: string;
         durationSec?: number;
@@ -1493,6 +1555,124 @@ export async function executeAgentBridgeCommandAsync(
       };
     } catch (err) {
       return { ok: false, error: `语音合成失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "tts_pronunciations") {
+    const rawAction = typeof params.action === "string" ? params.action.trim().toLowerCase() : "get";
+    const action = rawAction || "get";
+    if (!["get", "set", "merge", "delete"].includes(action)) {
+      return { ok: false, error: `不支持的 action: ${action}（支持 get / set / merge / delete）` };
+    }
+    const rawScope = typeof params.scope === "string" ? params.scope.trim().toLowerCase() : "";
+    const scope = rawScope || (action === "get" ? "merged" : "global");
+    if (!["global", "project", "merged"].includes(scope)) {
+      return { ok: false, error: `不支持的 scope: ${scope}（支持 global / project / merged）` };
+    }
+
+    const sanitizeDict = (input: unknown): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (!input || typeof input !== "object" || Array.isArray(input)) return out;
+      for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+        if (typeof v !== "string") continue;
+        const kt = k.trim();
+        const vt = v.trim();
+        if (kt && vt) out[kt] = vt;
+      }
+      return out;
+    };
+
+    const curProject = host.getProject();
+    const projectMap = { ...(curProject.audio?.pronunciations ?? {}) };
+    const loadGlobal = async (): Promise<Record<string, string>> => {
+      if (!host.getTtsPronunciations) return {};
+      return sanitizeDict(await host.getTtsPronunciations());
+    };
+
+    if (action === "get") {
+      try {
+        const globalMap = scope === "project" ? {} : await loadGlobal();
+        const mergedMap = { ...globalMap, ...projectMap };
+        const entries =
+          scope === "global" ? globalMap : scope === "project" ? projectMap : mergedMap;
+        return {
+          ok: true,
+          data: {
+            ok: true,
+            scope,
+            entries,
+            globalCount: Object.keys(globalMap).length,
+            projectCount: Object.keys(projectMap).length,
+            mergedCount: Object.keys(mergedMap).length,
+            ...(scope === "merged" ? { global: globalMap, project: projectMap } : {}),
+          },
+          summary: `已读取 ${scope} 发音词典（${Object.keys(entries).length} 条）`,
+        };
+      } catch (err) {
+        return { ok: false, error: `读取 TTS 发音词典失败: ${String(err)}` };
+      }
+    }
+
+    if (scope === "merged") {
+      return {
+        ok: false,
+        error: "写入/删除发音词典时请指定 scope 为 'global' 或 'project'（merged 仅用于只读查询）",
+      };
+    }
+
+    const incomingEntries = sanitizeDict(params.entries);
+    const deleteKeys = Array.isArray(params.keys)
+      ? params.keys.filter((k): k is string => typeof k === "string").map((k) => k.trim()).filter(Boolean)
+      : [];
+
+    if (scope === "project") {
+      let nextMap: Record<string, string>;
+      if (action === "set") {
+        nextMap = incomingEntries;
+      } else if (action === "merge") {
+        nextMap = { ...projectMap, ...incomingEntries };
+      } else {
+        nextMap = { ...projectMap };
+        for (const k of deleteKeys) delete nextMap[k];
+      }
+      const nextAudio = { ...(curProject.audio ?? {}) };
+      if (Object.keys(nextMap).length > 0) nextAudio.pronunciations = nextMap;
+      else delete nextAudio.pronunciations;
+      const nextProject: MappieProject = { ...curProject, audio: nextAudio };
+      const parsed = MappieProjectSchema.safeParse(nextProject);
+      if (!parsed.success) {
+        return { ok: false, error: `更新工程发音词典校验失败: ${parsed.error.message}` };
+      }
+      await host.commitProject(parsed.data, `更新工程发音词典 (${action}: ${Object.keys(nextMap).length} 条)`);
+      return {
+        ok: true,
+        data: { ok: true, scope: "project", entries: nextMap },
+        summary: `已更新工程发音词典（${Object.keys(nextMap).length} 条）`,
+      };
+    }
+
+    if (!host.saveTtsPronunciations) {
+      return { ok: false, error: "当前宿主未启用全局 TTS 发音词典保存能力" };
+    }
+    try {
+      const existingGlobal = action === "set" ? {} : await loadGlobal();
+      let nextGlobal: Record<string, string>;
+      if (action === "set") {
+        nextGlobal = incomingEntries;
+      } else if (action === "merge") {
+        nextGlobal = { ...existingGlobal, ...incomingEntries };
+      } else {
+        nextGlobal = { ...existingGlobal };
+        for (const k of deleteKeys) delete nextGlobal[k];
+      }
+      const saved = await host.saveTtsPronunciations(nextGlobal);
+      return {
+        ok: true,
+        data: { ok: true, scope: "global", entries: saved },
+        summary: `已更新全局 TTS 发音词典（${Object.keys(saved).length} 条）`,
+      };
+    } catch (err) {
+      return { ok: false, error: `保存全局 TTS 发音词典失败: ${String(err)}` };
     }
   }
 
@@ -1714,6 +1894,10 @@ export async function executeAgentBridgeCommandAsync(
     const withAudio = params.withAudio !== false;
     const alsoExportNoBgm = params.alsoExportNoBgm === true;
     const encoder = typeof params.encoder === "string" && params.encoder.trim() ? params.encoder.trim() : undefined;
+    const quality =
+      params.quality === "fast" || params.quality === "balanced" || params.quality === "high"
+        ? params.quality
+        : undefined;
     const wait = params.wait === true;
     try {
       const data = await host.exportVideo({
@@ -1727,6 +1911,7 @@ export async function executeAgentBridgeCommandAsync(
         withAudio,
         alsoExportNoBgm,
         encoder,
+        quality,
         wait,
       });
       const rec = data as { jobId?: string; status?: string; width?: number; height?: number; fps?: number };
@@ -1861,6 +2046,21 @@ export async function executeAgentBridgeCommandAsync(
                 description: params.description ?? "",
                 license: params.license ?? "GPL-3.0-or-later",
                 tags: Array.isArray(params.tags) ? params.tags : [],
+                ...(typeof params.entry === "string" && params.entry.trim()
+                  ? { entry: params.entry.trim() }
+                  : {}),
+                ...(typeof params.trustLevel === "string" && params.trustLevel.trim()
+                  ? { trustLevel: params.trustLevel.trim() }
+                  : {}),
+                ...(params.paramsSchema && typeof params.paramsSchema === "object"
+                  ? { paramsSchema: params.paramsSchema }
+                  : {}),
+                ...(typeof params.author === "string" && params.author.trim()
+                  ? { author: params.author.trim() }
+                  : {}),
+                ...(typeof params.attribution === "string" && params.attribution.trim()
+                  ? { attribution: params.attribution.trim() }
+                  : {}),
               }
             : undefined;
       if (!manifest || typeof manifest !== "object") {
@@ -1944,6 +2144,47 @@ export async function executeAgentBridgeCommandAsync(
       };
     } catch (err) {
       return { ok: false, error: `导入录制包失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "layout_dump") {
+    if (!host.inspectLayoutAsync && !host.inspectLayout) {
+      return { ok: false, error: "引擎尚未就绪，无法导出空间布局" };
+    }
+    const timeSec =
+      typeof params.timeSec === "number" && Number.isFinite(params.timeSec)
+        ? params.timeSec
+        : host.getCurrentTimeSec();
+    const aspect = params.aspect === "9:16" || params.aspect === "16:9" ? params.aspect : undefined;
+    const width =
+      typeof params.width === "number" && Number.isFinite(params.width)
+        ? Math.max(320, Math.min(1920, Math.round(params.width)))
+        : 1920;
+    try {
+      const rawLayout = host.inspectLayoutAsync
+        ? await host.inspectLayoutAsync(timeSec, { aspect, width })
+        : host.inspectLayout!(timeSec, { aspect, width });
+      const pending = host.getPendingCodeApprovals?.() ?? [];
+      const data =
+        pending.length > 0 && rawLayout && typeof rawLayout === "object"
+          ? {
+              ...(rawLayout as Record<string, unknown>),
+              pendingCodeApprovals: pending.map((p) => ({
+                uri: p.uri,
+                name: p.name,
+                entryName: p.entryName,
+                entrySha256: p.entrySha256,
+                trustStatus: p.trustStatus,
+              })),
+            }
+          : rawLayout;
+      return {
+        ok: true,
+        data,
+        summary: `L0 空间布局分析 @ ${timeSec.toFixed(1)}s`,
+      };
+    } catch (err) {
+      return { ok: false, error: `空间布局检查失败: ${String(err)}` };
     }
   }
 

@@ -33,6 +33,41 @@ pub struct AssetFilePayload {
     pub base64: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedCodeEntry {
+    pub uri: String,
+    pub sha256: String,
+    pub status: String, // "approved" | "rejected"
+    pub updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TrustedCodeStore {
+    #[serde(default)]
+    entries: std::collections::BTreeMap<String, TrustedCodeEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionAssetBundleDto {
+    pub uri: String,
+    pub source: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    pub manifest: Value,
+    pub entry_name: String,
+    pub entry_content: String,
+    pub entry_sha256: String,
+    pub trust_level: String,
+    pub code_approved: bool,
+    pub trust_status: String, // "not-required" | "pending" | "approved" | "rejected" | "hash-mismatch"
+}
+
 /// Fast FIPS 180-4 SHA-256 hex digest (compiled with opt-level=3 even in dev builds).
 pub fn sha256_hex(data: &[u8]) -> String {
     use sha2::Digest;
@@ -281,6 +316,13 @@ pub fn create_local_asset_in(
     let digest = sha256_hex(&raw_bytes);
     if let Some(obj) = manifest.as_object_mut() {
         obj.entry("schemaVersion".to_string()).or_insert_with(|| json!(1));
+        if let Some(tl) = obj.get("trustLevel").and_then(|v| v.as_str()) {
+            if tl != "data" && tl != "community-code" && tl != "builtin" {
+                return Err(format!("不支持的资产 trustLevel: {tl}"));
+            }
+        } else {
+            obj.insert("trustLevel".to_string(), json!("data"));
+        }
         obj.insert("sha256".to_string(), json!(digest));
     }
 
@@ -898,6 +940,266 @@ pub async fn assets_delete_installed(
     .map_err(|e| format!("删除资产线程异常: {e}"))?
 }
 
+fn trusted_code_file_in(base: &Path) -> PathBuf {
+    base.join("trusted-code-assets.json")
+}
+
+fn load_trusted_code_store_in(base: &Path) -> TrustedCodeStore {
+    let p = trusted_code_file_in(base);
+    if let Ok(raw) = fs::read_to_string(&p) {
+        if let Ok(store) = serde_json::from_str::<TrustedCodeStore>(&raw) {
+            return store;
+        }
+    }
+    TrustedCodeStore::default()
+}
+
+fn save_trusted_code_store_in(base: &Path, store: &TrustedCodeStore) -> Result<(), String> {
+    let p = trusted_code_file_in(base);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建代码签名信任目录失败: {e}"))?;
+    }
+    let pretty = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
+    fs::write(&p, format!("{pretty}\n")).map_err(|e| format!("保存代码签名信任表失败: {e}"))
+}
+
+fn parse_motion_asset_uri(uri: &str) -> Result<(String, Option<String>, String, String), String> {
+    let trimmed = uri.trim();
+    let rest = trimmed
+        .strip_prefix("asset://")
+        .ok_or_else(|| format!("非法资产 URI: {uri}"))?;
+    let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 || parts.len() > 3 {
+        return Err(format!("不支持的动效资产 URI 结构: {uri}"));
+    }
+    let source = parts[0].to_ascii_lowercase();
+    if source == "local" || source == "official" {
+        if parts.len() != 2 {
+            return Err(format!("资产 URI 段数错误: {uri}"));
+        }
+        let id = parts[1].split('@').next().unwrap_or(parts[1]);
+        if !is_safe_segment(id) {
+            return Err(format!("非法资产 ID: {id}"));
+        }
+        let canonical = format!("asset://{source}/{id}");
+        return Ok((source, None, id.to_string(), canonical));
+    }
+    if source == "community" {
+        if parts.len() != 3 {
+            return Err(format!("community 资产需包含命名空间: {uri}"));
+        }
+        let ns = parts[1];
+        let id = parts[2].split('@').next().unwrap_or(parts[2]);
+        if !is_safe_segment(ns) || !is_safe_segment(id) {
+            return Err(format!("非法社区资产路径: {uri}"));
+        }
+        let canonical = format!("asset://community/{ns}/{id}");
+        return Ok((source, Some(ns.to_string()), id.to_string(), canonical));
+    }
+    Err(format!("不支持的资产来源: {source}"))
+}
+
+pub fn assets_read_motion_bundle_in(base: &Path, uri: &str) -> Result<MotionAssetBundleDto, String> {
+    let (source, namespace, id, canonical_uri) = parse_motion_asset_uri(uri)?;
+    let mut dir = assets_root_in(base).join(&source);
+    if let Some(ref ns) = namespace {
+        dir = dir.join(ns);
+    }
+    dir = dir.join(&id);
+    if !dir.is_dir() {
+        return Err(format!("本地资产尚未安装或目录不存在: {canonical_uri}"));
+    }
+
+    let manifest_raw = fs::read_to_string(dir.join("asset.json"))
+        .map_err(|e| format!("读取资产清单 asset.json 失败 ({canonical_uri}): {e}"))?;
+    let manifest: Value = serde_json::from_str(&manifest_raw)
+        .map_err(|e| format!("解析 asset.json 失败 ({canonical_uri}): {e}"))?;
+
+    let entry_name = manifest
+        .get("entry")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("自定义动效资产缺少 entry 文件定义: {canonical_uri}"))?
+        .to_string();
+    if !is_safe_segment(&entry_name) {
+        return Err(format!("非法的动效入口文件名: {entry_name}"));
+    }
+    let entry_path = dir.join(&entry_name);
+    let meta = fs::metadata(&entry_path)
+        .map_err(|e| format!("无法读取入口文件 {entry_name} ({canonical_uri}): {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("入口文件不存在: {entry_name}"));
+    }
+    if meta.len() > 2 * 1024 * 1024 {
+        return Err(format!("自定义动效入口文件超过 2 MB 上限: {entry_name}"));
+    }
+    let bytes = fs::read(&entry_path)
+        .map_err(|e| format!("读取入口文件 {entry_name} 失败: {e}"))?;
+    let entry_sha256 = sha256_hex(&bytes);
+    let entry_content = String::from_utf8(bytes)
+        .map_err(|e| format!("入口文件 {entry_name} 不是合法 UTF-8 文本: {e}"))?;
+
+    let trust_level = manifest
+        .get("trustLevel")
+        .and_then(|v| v.as_str())
+        .unwrap_or("data")
+        .to_string();
+
+    let (code_approved, trust_status) = if trust_level == "community-code" {
+        let store = load_trusted_code_store_in(base);
+        match store.entries.get(&canonical_uri) {
+            None => (false, "pending".to_string()),
+            Some(entry) if !entry.sha256.eq_ignore_ascii_case(&entry_sha256) => {
+                (false, "hash-mismatch".to_string())
+            }
+            Some(entry) if entry.status == "approved" => (true, "approved".to_string()),
+            Some(_) => (false, "rejected".to_string()),
+        }
+    } else {
+        (true, "not-required".to_string())
+    };
+
+    Ok(MotionAssetBundleDto {
+        uri: canonical_uri,
+        source,
+        id,
+        namespace,
+        manifest,
+        entry_name,
+        entry_content,
+        entry_sha256,
+        trust_level,
+        code_approved,
+        trust_status,
+    })
+}
+
+pub fn assets_list_code_trust_in(base: &Path) -> Vec<TrustedCodeEntry> {
+    load_trusted_code_store_in(base)
+        .entries
+        .into_values()
+        .collect()
+}
+
+pub fn assets_set_code_trust_in(
+    base: &Path,
+    uri: &str,
+    expected_sha256: &str,
+    approved: bool,
+) -> Result<TrustedCodeEntry, String> {
+    let bundle = assets_read_motion_bundle_in(base, uri)?;
+    if bundle.trust_level != "community-code" {
+        return Err(format!(
+            "资产 {} 的 trustLevel 为 {}，无需代码信任授权",
+            bundle.uri, bundle.trust_level
+        ));
+    }
+    let exp = expected_sha256.trim();
+    if exp.is_empty() || !bundle.entry_sha256.eq_ignore_ascii_case(exp) {
+        return Err(format!(
+            "SHA-256 校验不匹配（当前磁盘文件: {}，请求摘要: {}），文件可能已变更，请重新审阅后再授权。",
+            bundle.entry_sha256, exp
+        ));
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let asset_name = bundle
+        .manifest
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let entry = TrustedCodeEntry {
+        uri: bundle.uri.clone(),
+        sha256: bundle.entry_sha256,
+        status: if approved {
+            "approved".to_string()
+        } else {
+            "rejected".to_string()
+        },
+        updated_at_ms: now_ms,
+        asset_name,
+    };
+    let mut store = load_trusted_code_store_in(base);
+    store.entries.insert(bundle.uri, entry.clone());
+    save_trusted_code_store_in(base, &store)?;
+    Ok(entry)
+}
+
+pub fn assets_summarize_code_trust_in(base: &Path) -> Value {
+    let trusted = assets_list_code_trust_in(base);
+    let installed = scan_installed_in(base);
+    let mut code_assets = Vec::new();
+    for asset in installed {
+        let kind = asset.manifest.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let tl = asset
+            .manifest
+            .get("trustLevel")
+            .and_then(|v| v.as_str())
+            .unwrap_or("data");
+        if kind != "motion" && tl != "community-code" {
+            continue;
+        }
+        if tl != "community-code" {
+            continue;
+        }
+        match assets_read_motion_bundle_in(base, &asset.uri) {
+            Ok(b) => {
+                code_assets.push(json!({
+                    "uri": b.uri,
+                    "name": b.manifest.get("name").and_then(|v| v.as_str()).unwrap_or(&b.id),
+                    "trustLevel": b.trust_level,
+                    "entryName": b.entry_name,
+                    "entrySha256": b.entry_sha256,
+                    "codeApproved": b.code_approved,
+                    "trustStatus": b.trust_status,
+                }));
+            }
+            Err(err) => {
+                code_assets.push(json!({
+                    "uri": asset.uri,
+                    "trustLevel": tl,
+                    "codeApproved": false,
+                    "trustStatus": "error",
+                    "error": err,
+                }));
+            }
+        }
+    }
+    json!({
+        "ok": true,
+        "trustedEntries": trusted,
+        "codeAssets": code_assets,
+    })
+}
+
+#[tauri::command]
+pub async fn assets_read_motion_bundle(uri: String) -> Result<MotionAssetBundleDto, String> {
+    tauri::async_runtime::spawn_blocking(move || assets_read_motion_bundle_in(&pie_home_dir(), &uri))
+        .await
+        .map_err(|e| format!("读取动效资产包线程异常: {e}"))?
+}
+
+#[tauri::command]
+pub async fn assets_list_code_trust() -> Result<Vec<TrustedCodeEntry>, String> {
+    Ok(assets_list_code_trust_in(&pie_home_dir()))
+}
+
+#[tauri::command]
+pub async fn assets_set_code_trust(
+    uri: String,
+    sha256: String,
+    approved: bool,
+) -> Result<TrustedCodeEntry, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        assets_set_code_trust_in(&pie_home_dir(), &uri, &sha256, approved)
+    })
+    .await
+    .map_err(|e| format!("更新代码资产信任状态线程异常: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1165,6 +1467,87 @@ mod tests {
         let evil_path = tmp.join("evil.zip");
         fs::write(&evil_path, &evil_zip).unwrap();
         assert!(extract_zip_file_to_dir(&evil_path, &out_dir, None, 1024 * 1024, &cancel_ok).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reads_motion_bundles_and_enforces_sha256_code_trust() {
+        let tmp = std::env::temp_dir().join(format!("pie-aicut-motion-trust-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        // Track A (data) requires no approval
+        create_local_asset_in(
+            &tmp,
+            json!({
+                "id": "custom-bars",
+                "kind": "motion",
+                "name": "Custom Bars",
+                "version": "1.0.0",
+                "license": "MIT",
+                "trustLevel": "data",
+                "entry": "motion-spec.json"
+            }),
+            vec![AssetFilePayload {
+                name: "motion-spec.json".to_string(),
+                content: r#"{"schemaVersion":1,"kind":"declarative-motion","nodes":[]}"#.to_string(),
+                base64: false,
+            }],
+        )
+        .unwrap();
+        let data_bundle = assets_read_motion_bundle_in(&tmp, "asset://local/custom-bars").unwrap();
+        assert_eq!(data_bundle.trust_level, "data");
+        assert!(data_bundle.code_approved);
+        assert_eq!(data_bundle.trust_status, "not-required");
+
+        // Track B (community-code) starts pending and never auto-trusts
+        create_local_asset_in(
+            &tmp,
+            json!({
+                "id": "scripted-chart",
+                "kind": "motion",
+                "name": "Scripted Chart",
+                "version": "1.0.0",
+                "license": "MIT",
+                "trustLevel": "community-code",
+                "entry": "card.mjs"
+            }),
+            vec![AssetFilePayload {
+                name: "card.mjs".to_string(),
+                content: "export function measure() { return { width: 400, height: 200 }; }".to_string(),
+                base64: false,
+            }],
+        )
+        .unwrap();
+
+        let pending = assets_read_motion_bundle_in(&tmp, "asset://local/scripted-chart").unwrap();
+        assert_eq!(pending.trust_level, "community-code");
+        assert!(!pending.code_approved);
+        assert_eq!(pending.trust_status, "pending");
+
+        // Wrong SHA-256 must fail approval
+        assert!(assets_set_code_trust_in(&tmp, "asset://local/scripted-chart", "deadbeef", true).is_err());
+
+        // Matching SHA-256 approves cleanly
+        let approved_entry = assets_set_code_trust_in(
+            &tmp,
+            "asset://local/scripted-chart",
+            &pending.entry_sha256,
+            true,
+        )
+        .unwrap();
+        assert_eq!(approved_entry.status, "approved");
+
+        let approved_bundle = assets_read_motion_bundle_in(&tmp, "asset://local/scripted-chart").unwrap();
+        assert!(approved_bundle.code_approved);
+        assert_eq!(approved_bundle.trust_status, "approved");
+
+        // Tampering entry file on disk invalidates trust automatically
+        let entry_disk = assets_root_in(&tmp).join("local").join("scripted-chart").join("card.mjs");
+        fs::write(&entry_disk, "export function measure() { return { width: 999, height: 200 }; }").unwrap();
+        let tampered = assets_read_motion_bundle_in(&tmp, "asset://local/scripted-chart").unwrap();
+        assert!(!tampered.code_approved);
+        assert_eq!(tampered.trust_status, "hash-mismatch");
 
         let _ = fs::remove_dir_all(&tmp);
     }

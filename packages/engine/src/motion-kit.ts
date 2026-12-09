@@ -331,8 +331,16 @@ export function drawCardSurface(
 export function countDecimals(v: number): number {
   if (!Number.isFinite(v) || Number.isInteger(v)) return 0;
   const str = String(v);
+  const expIdx = str.search(/[eE]/);
+  if (expIdx >= 0) {
+    const mantissa = str.slice(0, expIdx);
+    const exp = parseInt(str.slice(expIdx + 1), 10);
+    const dotIdx = mantissa.indexOf(".");
+    const fracLen = dotIdx < 0 ? 0 : mantissa.length - dotIdx - 1;
+    return Math.min(6, Math.max(0, fracLen - exp));
+  }
   const idx = str.indexOf(".");
-  return idx < 0 ? 0 : Math.min(4, str.length - idx - 1);
+  return idx < 0 ? 0 : Math.min(6, str.length - idx - 1);
 }
 
 export function formatNumber(v: number, decimals: number): string {

@@ -84,6 +84,93 @@ export function scanProjectPolyphones(project: MappieProject): PolyphoneHit[] {
   return hits;
 }
 
+export interface EnglishTermHit {
+  term: string;
+  count: number;
+  sceneIds: string[];
+  sampleContext: string;
+}
+
+const ENGLISH_STOP_WORDS = new Set([
+  "the", "and", "for", "are", "but", "not", "you", "all", "can", "had", "her", "was", "one", "our",
+  "out", "day", "get", "has", "him", "his", "how", "man", "new", "now", "old", "see", "two", "way",
+  "who", "boy", "did", "its", "let", "put", "say", "she", "too", "use", "via", "per", "etc", "with",
+  "this", "that", "from", "they", "been", "have", "were", "said", "each", "than", "then", "them",
+  "into", "just", "like", "make", "more", "most", "much", "must", "only", "over", "such", "take",
+  "very", "well", "what", "when", "will", "your", "about", "after", "again", "could", "first",
+  "found", "great", "other", "should", "still", "their", "there", "these", "thing", "think",
+  "those", "three", "under", "using", "where", "which", "while", "world", "would", "years",
+  "http", "https", "www",
+]);
+
+export function scanProjectEnglishTerms(
+  project: MappieProject,
+  existingDict?: Record<string, string>,
+): EnglishTermHit[] {
+  const mappedLower = new Set<string>();
+  const combinedDict = {
+    ...(project.audio?.pronunciations ?? {}),
+    ...(existingDict ?? {}),
+  };
+  for (const [k, v] of Object.entries(combinedDict)) {
+    if (k.trim() && v.trim()) {
+      mappedLower.add(k.trim().toLowerCase());
+    }
+  }
+
+  const buckets = new Map<
+    string,
+    { term: string; count: number; sceneIds: Set<string>; sampleContext: string }
+  >();
+
+  for (const scene of project.scenes) {
+    const texts: string[] = [];
+    if (scene.voice.narration?.trim()) texts.push(scene.voice.narration.trim());
+    for (const c of scene.voice.captions) {
+      if (c.text?.trim()) texts.push(c.text.trim());
+    }
+    if (texts.length === 0) continue;
+
+    // Strip already inline-annotated {{display|spoken}} tokens before scanning.
+    const combinedText = texts.join(" ").replace(/\{\{[^{}|]+\|[^{}]+\}\}/g, " ");
+    const re = /[A-Za-z][A-Za-z0-9.+-]{1,}/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(combinedText)) !== null) {
+      if (m.index > 0 && combinedText[m.index - 1] === "/") continue;
+      const cleaned = m[0].replace(/[.-]+$/g, "");
+      if (cleaned.length < 2) continue;
+      const lower = cleaned.toLowerCase();
+      if (ENGLISH_STOP_WORDS.has(lower) || mappedLower.has(lower)) continue;
+
+      const start = Math.max(0, m.index - 8);
+      const end = Math.min(combinedText.length, m.index + m[0].length + 10);
+      const ctx = `${start > 0 ? "…" : ""}${combinedText.slice(start, end)}${end < combinedText.length ? "…" : ""}`;
+
+      const prev = buckets.get(lower);
+      if (prev) {
+        prev.count += 1;
+        prev.sceneIds.add(scene.id);
+      } else {
+        buckets.set(lower, {
+          term: cleaned,
+          count: 1,
+          sceneIds: new Set([scene.id]),
+          sampleContext: ctx,
+        });
+      }
+    }
+  }
+
+  return Array.from(buckets.values())
+    .map((b) => ({
+      term: b.term,
+      count: b.count,
+      sceneIds: Array.from(b.sceneIds),
+      sampleContext: b.sampleContext,
+    }))
+    .sort((a, b) => b.count - a.count || a.term.localeCompare(b.term));
+}
+
 export function buildAttributionSummary(project: MappieProject): string {
   const lines: string[] = [
     `《${project.meta.title}》合规署名与素材来源清单`,

@@ -52,6 +52,171 @@ function getLocalAssetsRoot(): string {
   return resolve(homedir(), ".pie-aicut", "assets");
 }
 
+function getTrustedCodeFileNode(): string {
+  return resolve(homedir(), ".pie-aicut", "trusted-code-assets.json");
+}
+
+function parseMotionAssetUriNode(uri: string): {
+  source: "local" | "official" | "community";
+  namespace: string | null;
+  id: string;
+  canonicalUri: string;
+  dir: string;
+} {
+  const trimmed = uri.trim();
+  const match = trimmed.match(/^asset:\/\/(local|official|community)\/(.+)$/i);
+  if (!match) throw new Error(`Invalid asset URI: ${uri}`);
+  const source = match[1]!.toLowerCase() as "local" | "official" | "community";
+  const parts = match[2]!.split("/").filter(Boolean);
+  if ((source === "local" || source === "official") && parts.length === 1) {
+    const id = stripAssetVer(parts[0]!);
+    if (!SAFE_ASSET_SEG.test(id) || id.includes("..")) throw new Error(`Invalid asset id: ${id}`);
+    return {
+      source,
+      namespace: null,
+      id,
+      canonicalUri: `asset://${source}/${id}`,
+      dir: resolve(getLocalAssetsRoot(), source, id),
+    };
+  }
+  if (source === "community" && parts.length === 2) {
+    const ns = parts[0]!;
+    const id = stripAssetVer(parts[1]!);
+    if (!SAFE_ASSET_SEG.test(ns) || ns.includes("..") || !SAFE_ASSET_SEG.test(id) || id.includes("..")) {
+      throw new Error(`Invalid community asset URI: ${uri}`);
+    }
+    return {
+      source,
+      namespace: ns,
+      id,
+      canonicalUri: `asset://community/${ns}/${id}`,
+      dir: resolve(getLocalAssetsRoot(), "community", ns, id),
+    };
+  }
+  throw new Error(`Unsupported motion asset URI format: ${uri}`);
+}
+
+interface TrustedCodeEntryNode {
+  uri: string;
+  sha256: string;
+  status: "approved" | "rejected";
+  updatedAtMs: number;
+  assetName?: string;
+}
+
+function loadTrustedCodeStoreNode(): { entries: Record<string, TrustedCodeEntryNode> } {
+  const fp = getTrustedCodeFileNode();
+  if (!existsSync(fp)) return { entries: {} };
+  try {
+    const parsed = JSON.parse(readFileSync(fp, "utf-8")) as { entries?: Record<string, TrustedCodeEntryNode> };
+    return { entries: parsed?.entries && typeof parsed.entries === "object" ? parsed.entries : {} };
+  } catch {
+    return { entries: {} };
+  }
+}
+
+function saveTrustedCodeStoreNode(store: { entries: Record<string, TrustedCodeEntryNode> }): void {
+  const fp = getTrustedCodeFileNode();
+  mkdirSync(dirname(fp), { recursive: true });
+  writeFileSync(fp, `${JSON.stringify(store, null, 2)}\n`, "utf-8");
+}
+
+function readMotionBundleNode(uri: string) {
+  const parsedUri = parseMotionAssetUriNode(uri);
+  const manifestPath = join(parsedUri.dir, "asset.json");
+  if (!existsSync(manifestPath)) {
+    throw new Error(`Motion asset manifest not found: ${parsedUri.canonicalUri}`);
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as Record<string, unknown>;
+  const entryName = typeof manifest.entry === "string" ? manifest.entry.trim() : "";
+  if (!entryName || !SAFE_ASSET_SEG.test(entryName) || entryName.includes("..")) {
+    throw new Error(`Invalid motion asset entry "${entryName}" for ${parsedUri.canonicalUri}`);
+  }
+  const entryPath = join(parsedUri.dir, entryName);
+  if (!existsSync(entryPath) || !statSync(entryPath).isFile()) {
+    throw new Error(`Motion entry file not found: ${entryName}`);
+  }
+  const bytes = readFileSync(entryPath);
+  if (bytes.length > 2 * 1024 * 1024) {
+    throw new Error(`Motion entry file exceeds 2 MB limit: ${entryName}`);
+  }
+  const entrySha256 = createHash("sha256").update(bytes).digest("hex");
+  const entryContent = bytes.toString("utf-8");
+  const trustLevel = typeof manifest.trustLevel === "string" ? manifest.trustLevel : "data";
+
+  let codeApproved = true;
+  let trustStatus: "not-required" | "pending" | "approved" | "rejected" | "hash-mismatch" = "not-required";
+  if (trustLevel === "community-code") {
+    const store = loadTrustedCodeStoreNode();
+    const rec = store.entries[parsedUri.canonicalUri];
+    if (!rec) {
+      codeApproved = false;
+      trustStatus = "pending";
+    } else if (rec.sha256.toLowerCase() !== entrySha256.toLowerCase()) {
+      codeApproved = false;
+      trustStatus = "hash-mismatch";
+    } else if (rec.status === "approved") {
+      codeApproved = true;
+      trustStatus = "approved";
+    } else {
+      codeApproved = false;
+      trustStatus = "rejected";
+    }
+  }
+
+  return {
+    uri: parsedUri.canonicalUri,
+    source: parsedUri.source,
+    id: parsedUri.id,
+    namespace: parsedUri.namespace,
+    manifest,
+    entryName,
+    entryContent,
+    entrySha256,
+    trustLevel,
+    codeApproved,
+    trustStatus,
+  };
+}
+
+function getPronunciationsFileNode(): string {
+  return resolve(homedir(), ".pie-aicut", "tts-pronunciations.json");
+}
+
+function sanitizePronunciationRecordNode(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== "string") continue;
+    const key = k.trim();
+    const val = v.trim();
+    if (key && val) out[key] = val;
+  }
+  return out;
+}
+
+function loadPronunciationsNode(): { entries: Record<string, string> } {
+  const fp = getPronunciationsFileNode();
+  if (!existsSync(fp)) return { entries: {} };
+  try {
+    const parsed = JSON.parse(readFileSync(fp, "utf-8")) as { entries?: unknown };
+    if (parsed && typeof parsed === "object" && parsed.entries && typeof parsed.entries === "object") {
+      return { entries: sanitizePronunciationRecordNode(parsed.entries) };
+    }
+    return { entries: sanitizePronunciationRecordNode(parsed) };
+  } catch {
+    return { entries: {} };
+  }
+}
+
+function savePronunciationsNode(entries: Record<string, string>): { entries: Record<string, string> } {
+  const fp = getPronunciationsFileNode();
+  mkdirSync(dirname(fp), { recursive: true });
+  const normalized = { entries: sanitizePronunciationRecordNode(entries) };
+  writeFileSync(fp, `${JSON.stringify(normalized, null, 2)}\n`, "utf-8");
+  return normalized;
+}
+
 function stripAssetVer(seg: string): string {
   const idx = seg.indexOf("@");
   return idx >= 0 ? seg.slice(0, idx) : seg;
@@ -255,6 +420,8 @@ function serveLocalAssetStorePlugin(): Plugin {
     if (low.endsWith(".wav")) return "audio/wav";
     if (low.endsWith(".ogg")) return "audio/ogg";
     if (low.endsWith(".m4a")) return "audio/mp4";
+    if (low.endsWith(".svg")) return "image/svg+xml";
+    if (low.endsWith(".mjs") || low.endsWith(".js")) return "application/javascript; charset=utf-8";
     if (low.endsWith(".json")) return "application/json; charset=utf-8";
     return "application/octet-stream";
   };
@@ -720,6 +887,20 @@ const MCP_TOOLS_SCHEMA = [
         sampleRate: { type: "integer", default: 24000 },
       },
       required: ["startSec", "endSec"],
+    },
+  },
+  {
+    name: "tts_pronunciations",
+    description:
+      "Read or update TTS pronunciation dictionaries (`global` = ~/.pie-aicut/tts-pronunciations.json, `project` = project.audio.pronunciations, `merged` = read-only combined view). Supports plain respellings and Kokoro `ipa:` / `lex:` entries.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["get", "set", "merge", "delete"], default: "get" },
+        scope: { type: "string", enum: ["global", "project", "merged"] },
+        entries: { type: "object", additionalProperties: { type: "string" } },
+        keys: { type: "array", items: { type: "string" } },
+      },
     },
   },
   {
@@ -1225,13 +1406,44 @@ function formatCompactScript(segments: ViteTranscriptSegment[]): string {
   return segments.map((seg) => `[${fmt(seg.startSec)}-${fmt(seg.endSec)}] ${seg.text}`).join("\n");
 }
 
-function readBodyText(req: any): Promise<string> {
-  return new Promise((resolveBody, rejectBody) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => resolveBody(Buffer.concat(chunks).toString("utf-8")));
-    req.on("error", rejectBody);
-  });
+async function readBodyText(req: any): Promise<string> {
+  const buf = await readBodyBuffer(req);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  return decoder.decode(buf).replace(/^\uFEFF/, "");
+}
+
+class BodyParseError extends Error {
+  errorCode: "INVALID_UTF8_BODY" | "INVALID_JSON_BODY";
+  constructor(errorCode: "INVALID_UTF8_BODY" | "INVALID_JSON_BODY", message: string) {
+    super(message);
+    this.errorCode = errorCode;
+  }
+}
+
+async function parseJsonBodyStrict(req: any): Promise<Record<string, unknown>> {
+  const buf = await readBodyBuffer(req);
+  if (buf.length === 0 || buf.toString("ascii").trim() === "") {
+    return {};
+  }
+  let text: string;
+  try {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    text = decoder.decode(buf).replace(/^\uFEFF/, "");
+  } catch (err) {
+    throw new BodyParseError(
+      "INVALID_UTF8_BODY",
+      `请求体不是合法的 UTF-8 编码 (${String(err)})。Windows Git Bash / PowerShell 下直接用 curl 传中文路径可能以 GBK 发送，请改用 UTF-8 文件 (--data-binary @payload.json)、chcp 65001 或 Python/Node 发送 JSON。`,
+    );
+  }
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch (err) {
+    throw new BodyParseError(
+      "INVALID_JSON_BODY",
+      `请求体 JSON 解析失败: ${String(err)}。若含 Windows 路径请使用双反斜杠 \\\\ 或正斜杠 /。`,
+    );
+  }
 }
 
 function sendJson(res: any, statusCode: number, data: unknown) {
@@ -1361,6 +1573,68 @@ function agentBridgePreviewPlugin(): Plugin {
           waiter.resolve({ ok: Boolean(payload.ok), data: payload.data, error: payload.error });
         }
         return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "GET" && path === "/__bridge/tts/pronunciations") {
+      return sendJson(res, 200, loadPronunciationsNode());
+    }
+
+    if (req.method === "POST" && path === "/__bridge/tts/pronunciations") {
+      try {
+        const body = JSON.parse((await readBodyText(req)) || "{}") as { entries?: Record<string, string> };
+        const saved = savePronunciationsNode(body?.entries ?? {});
+        return sendJson(res, 200, saved);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if ((req.method === "GET" || req.method === "POST") && path === "/__bridge/assets/motion-bundle") {
+      try {
+        const uri =
+          req.method === "POST"
+            ? String((JSON.parse((await readBodyText(req)) || "{}") as { uri?: string }).uri ?? "")
+            : String(u.searchParams.get("uri") ?? "");
+        return sendJson(res, 200, readMotionBundleNode(uri));
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "GET" && path === "/__bridge/assets/code-trust") {
+      const store = loadTrustedCodeStoreNode();
+      return sendJson(res, 200, Object.values(store.entries));
+    }
+
+    if (req.method === "POST" && path === "/__bridge/assets/code-trust") {
+      try {
+        const body = JSON.parse((await readBodyText(req)) || "{}") as {
+          uri?: string;
+          sha256?: string;
+          approved?: boolean;
+        };
+        const bundle = readMotionBundleNode(String(body.uri ?? ""));
+        if (bundle.trustLevel !== "community-code") {
+          return sendJson(res, 400, { ok: false, error: `Asset ${bundle.uri} does not require code approval` });
+        }
+        const expected = String(body.sha256 ?? "").trim();
+        if (!expected || bundle.entrySha256.toLowerCase() !== expected.toLowerCase()) {
+          return sendJson(res, 400, { ok: false, error: "SHA-256 mismatch with entry file on disk" });
+        }
+        const entry: TrustedCodeEntryNode = {
+          uri: bundle.uri,
+          sha256: bundle.entrySha256,
+          status: body.approved ? "approved" : "rejected",
+          updatedAtMs: Date.now(),
+          assetName: typeof bundle.manifest.name === "string" ? bundle.manifest.name : bundle.id,
+        };
+        const store = loadTrustedCodeStoreNode();
+        store.entries[bundle.uri] = entry;
+        saveTrustedCodeStoreNode(store);
+        return sendJson(res, 200, entry);
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: String(err) });
       }
@@ -1612,6 +1886,68 @@ function agentBridgePreviewPlugin(): Plugin {
           rmSync(dir, { recursive: true, force: true });
         }
         return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "GET" && path === "/__bridge/tts/pronunciations") {
+      return sendJson(res, 200, loadPronunciationsNode());
+    }
+
+    if (req.method === "POST" && path === "/__bridge/tts/pronunciations") {
+      try {
+        const body = JSON.parse((await readBodyText(req)) || "{}") as { entries?: Record<string, string> };
+        const saved = savePronunciationsNode(body?.entries ?? {});
+        return sendJson(res, 200, saved);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if ((req.method === "GET" || req.method === "POST") && path === "/__bridge/assets/motion-bundle") {
+      try {
+        const uri =
+          req.method === "POST"
+            ? String((JSON.parse((await readBodyText(req)) || "{}") as { uri?: string }).uri ?? "")
+            : String(u.searchParams.get("uri") ?? "");
+        return sendJson(res, 200, readMotionBundleNode(uri));
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: String(err) });
+      }
+    }
+
+    if (req.method === "GET" && path === "/__bridge/assets/code-trust") {
+      const store = loadTrustedCodeStoreNode();
+      return sendJson(res, 200, Object.values(store.entries));
+    }
+
+    if (req.method === "POST" && path === "/__bridge/assets/code-trust") {
+      try {
+        const body = JSON.parse((await readBodyText(req)) || "{}") as {
+          uri?: string;
+          sha256?: string;
+          approved?: boolean;
+        };
+        const bundle = readMotionBundleNode(String(body.uri ?? ""));
+        if (bundle.trustLevel !== "community-code") {
+          return sendJson(res, 400, { ok: false, error: `Asset ${bundle.uri} does not require code approval` });
+        }
+        const expected = String(body.sha256 ?? "").trim();
+        if (!expected || bundle.entrySha256.toLowerCase() !== expected.toLowerCase()) {
+          return sendJson(res, 400, { ok: false, error: "SHA-256 mismatch with entry file on disk" });
+        }
+        const entry: TrustedCodeEntryNode = {
+          uri: bundle.uri,
+          sha256: bundle.entrySha256,
+          status: body.approved ? "approved" : "rejected",
+          updatedAtMs: Date.now(),
+          assetName: typeof bundle.manifest.name === "string" ? bundle.manifest.name : bundle.id,
+        };
+        const store = loadTrustedCodeStoreNode();
+        store.entries[bundle.uri] = entry;
+        saveTrustedCodeStoreNode(store);
+        return sendJson(res, 200, entry);
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: String(err) });
       }
@@ -2294,11 +2630,17 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       let rpc: any;
       try {
         rpc = JSON.parse(await readBodyText(req));
-      } catch {
+      } catch (err) {
+        const isUtf8Err = err instanceof TypeError;
         return sendJson(res, 400, {
           jsonrpc: "2.0",
           id: null,
-          error: { code: -32700, message: "Invalid JSON" },
+          error: {
+            code: -32700,
+            message: isUtf8Err
+              ? `Invalid UTF-8 body (${String(err)})。Windows Git Bash / PowerShell 下含中文路径请使用 UTF-8 编码（--data-binary @payload.json / Python / Node）。`
+              : `Invalid JSON: ${String(err)}（Windows 路径请使用双反斜杠 \\\\ 或正斜杠 /）`,
+          },
         });
       }
       const id = rpc.id ?? null;
@@ -2440,8 +2782,21 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       }
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
+    const parsePostBody = async (): Promise<Record<string, unknown> | null> => {
+      try {
+        return await parseJsonBodyStrict(req);
+      } catch (err) {
+        if (err instanceof BodyParseError) {
+          sendJson(res, 400, { ok: false, errorCode: err.errorCode, error: err.message });
+          return null;
+        }
+        sendJson(res, 400, { ok: false, errorCode: "INVALID_JSON_BODY", error: String(err) });
+        return null;
+      }
+    };
     if (req.method === "POST" && path === "/api/project/patch") {
-      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const body = await parsePostBody();
+      if (!body) return;
       const reply = await dispatchToBrowser("project_apply_patch", body);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
@@ -2449,7 +2804,8 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       const noteId = path
         .slice("/api/review/notes/".length, -"/resolve".length)
         .replace(/^\/+|\/+$/g, "");
-      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const body = await parsePostBody();
+      if (!body) return;
       const reply = await dispatchToBrowser("review_mark_resolved", { ...body, noteId });
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
@@ -2472,13 +2828,48 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       const reply = await dispatchToBrowser("assets_list", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
+    if (req.method === "GET" && path === "/api/assets/trust") {
+      const store = loadTrustedCodeStoreNode();
+      const installed = scanInstalledDiskAssetsNode();
+      const codeAssets = installed
+        .filter((a) => a.manifest?.trustLevel === "community-code")
+        .map((a) => {
+          try {
+            const b = readMotionBundleNode(a.uri);
+            return {
+              uri: b.uri,
+              name: typeof b.manifest.name === "string" ? b.manifest.name : b.id,
+              trustLevel: b.trustLevel,
+              entryName: b.entryName,
+              entrySha256: b.entrySha256,
+              codeApproved: b.codeApproved,
+              trustStatus: b.trustStatus,
+            };
+          } catch (err) {
+            return {
+              uri: a.uri,
+              trustLevel: "community-code",
+              codeApproved: false,
+              trustStatus: "error",
+              error: String(err),
+            };
+          }
+        });
+      return sendJson(res, 200, {
+        ok: true,
+        trustedEntries: Object.values(store.entries),
+        codeAssets,
+      });
+    }
     if (req.method === "POST" && path === "/api/assets/install") {
-      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const body = await parsePostBody();
+      if (!body) return;
       const reply = await dispatchToBrowser("assets_install", body);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if (req.method === "POST" && path === "/api/assets/local") {
-      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const body = await parsePostBody();
+      if (!body) return;
       const reply = await dispatchToBrowser("assets_create_local", body);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
@@ -2502,40 +2893,44 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if (req.method === "POST" && path === "/api/project/open") {
-      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const body = await parsePostBody();
+      if (!body) return;
       const reply = await dispatchToBrowser("project_open_file", body);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if (req.method === "POST" && path === "/api/project/create") {
-      const body = JSON.parse((await readBodyText(req)) || "{}");
+      const body = await parsePostBody();
+      if (!body) return;
       const reply = await dispatchToBrowser("project_create", body);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/media/probe") {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : { ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}) };
+      if (!p) return;
       const reply = await dispatchToBrowser("media_probe", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/media/silences") {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : {
               ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
               ...(u.searchParams.has("thresholdDb") ? { thresholdDb: Number(u.searchParams.get("thresholdDb")) } : {}),
               ...(u.searchParams.has("minSilenceSec") ? { minSilenceSec: Number(u.searchParams.get("minSilenceSec")) } : {}),
               ...(u.searchParams.has("keepPaddingSec") ? { keepPaddingSec: Number(u.searchParams.get("keepPaddingSec")) } : {}),
             };
+      if (!p) return;
       const reply = await dispatchToBrowser("media_detect_silences", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/media/transcribe") {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : {
               ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
               ...(u.searchParams.get("subtitlePath") ? { subtitlePath: u.searchParams.get("subtitlePath") } : {}),
@@ -2543,13 +2938,14 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
               ...(u.searchParams.get("model") ? { model: u.searchParams.get("model") } : {}),
               ...(u.searchParams.get("forceTranscribe") === "true" ? { forceTranscribe: true } : {}),
             };
+      if (!p) return;
       const reply = await dispatchToBrowser("media_transcribe", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/media/visual-index") {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : {
               ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
               ...(u.searchParams.get("profile") ? { profile: u.searchParams.get("profile") } : {}),
@@ -2561,6 +2957,7 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
                 : {}),
               ...(u.searchParams.get("force") === "true" ? { force: true } : {}),
             };
+      if (!p) return;
       const reply = await dispatchToBrowser("media_index_visual", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
@@ -2568,9 +2965,9 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       (req.method === "GET" || req.method === "POST") &&
       path === "/api/media/analyze-talking-head"
     ) {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : {
               ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}),
               ...(u.searchParams.get("subtitlePath")
@@ -2597,14 +2994,16 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
                 : {}),
               ...(u.searchParams.get("force") === "true" ? { force: true } : {}),
             };
+      if (!p) return;
       const reply = await dispatchToBrowser("media_analyze_talking_head", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/media/proxy") {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : { ...(u.searchParams.get("path") ? { path: u.searchParams.get("path") } : {}) };
+      if (!p) return;
       const reply = await dispatchToBrowser("media_ensure_proxy", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
@@ -2617,9 +3016,9 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/preview/clip") {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : {
               startSec: Number(u.searchParams.get("start") ?? 0),
               endSec: Number(u.searchParams.get("end") ?? Number(u.searchParams.get("start") ?? 0) + 3),
@@ -2630,6 +3029,7 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
                 ? { withAudio: u.searchParams.get("withAudio") !== "false" && u.searchParams.get("withAudio") !== "0" }
                 : {}),
             };
+      if (!p) return;
       const reply = await dispatchToBrowser("render_preview_clip", p);
       if (u.searchParams.get("format") === "mp4" && reply.ok && typeof reply.data?.filePath === "string" && existsSync(reply.data.filePath)) {
         res.statusCode = 200;
@@ -2641,14 +3041,15 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
     if ((req.method === "GET" || req.method === "POST") && path === "/api/preview/audio") {
-      const p: Record<string, unknown> =
+      const p =
         req.method === "POST"
-          ? JSON.parse((await readBodyText(req)) || "{}")
+          ? await parsePostBody()
           : {
               startSec: Number(u.searchParams.get("start") ?? 0),
               endSec: Number(u.searchParams.get("end") ?? Number(u.searchParams.get("start") ?? 0) + 5),
               ...(u.searchParams.has("sampleRate") ? { sampleRate: Number(u.searchParams.get("sampleRate")) } : {}),
             };
+      if (!p) return;
       const reply = await dispatchToBrowser("render_audio_clip", p);
       if (u.searchParams.get("format") === "wav" && reply.ok && typeof reply.data?.filePath === "string" && existsSync(reply.data.filePath)) {
         res.statusCode = 200;
@@ -2664,6 +3065,20 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       if (u.searchParams.has("start")) p.startSec = Number(u.searchParams.get("start"));
       if (u.searchParams.has("end")) p.endSec = Number(u.searchParams.get("end"));
       const reply = await dispatchToBrowser("audio_qc_check", p);
+      return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+    }
+    if ((req.method === "GET" || req.method === "POST") && path === "/api/tts/pronunciations") {
+      if (req.method === "POST") {
+        const p = await parsePostBody();
+        if (!p) return;
+        if (p.action == null) p.action = "merge";
+        const reply = await dispatchToBrowser("tts_pronunciations", p);
+        return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
+      }
+      const p: Record<string, unknown> = { action: "get" };
+      const scope = u.searchParams.get("scope");
+      if (scope) p.scope = scope;
+      const reply = await dispatchToBrowser("tts_pronunciations", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createBlankStudioProject } from "@mappie/schema";
+import { createBlankStudioProject, type MappieProject } from "@mappie/schema";
 import { executeAgentBridgeCommandAsync, type AgentBridgeHost } from "./agent-bridge";
+import { scanProjectEnglishTerms } from "./polyphone-qc";
 import {
   formatKeepHintLabel,
   formatShotTypeLabel,
@@ -377,6 +378,39 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
     expect(openProjectFile).toHaveBeenCalledWith("D:/work/opened.mappie.json");
   });
 
+  it("returns previousProject auto-save metadata cleanly on project_open_file", async () => {
+    const openProjectFile = vi.fn(async (filePath: string) => ({
+      id: "claude-proj",
+      title: "Claude Demo",
+      scenes: 2,
+      totalDurationSec: 12.5,
+      filePath,
+      previousProject: {
+        id: "doubao-proj",
+        title: "豆包",
+        filePath: "D:/work/doubao.mappie.json",
+        autoSaved: true,
+      },
+    }));
+    const host = makeTestHost({ openProjectFile });
+    const res = await executeAgentBridgeCommandAsync(
+      "project_open_file",
+      { path: "D:/work/claude.mappie.json" },
+      host,
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.summary).toContain("豆包");
+      const data = res.data as {
+        id: string;
+        previousProject?: { id: string; title: string; autoSaved: boolean };
+      };
+      expect(data.id).toBe("claude-proj");
+      expect(data.previousProject?.title).toBe("豆包");
+      expect(data.previousProject?.autoSaved).toBe(true);
+    }
+  });
+
   it("summarizes localAi status cleanly for studio_health", () => {
     expect(summarizeLocalAiForHealth(null)).toBeNull();
     const summary = summarizeLocalAiForHealth({
@@ -468,5 +502,126 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
         recommendedTools: ["tts_list_voices", "media_synthesize_voice"],
       },
     });
+  });
+
+  it("merges project and call pronunciations in media_synthesize_voice and updates dictionaries via tts_pronunciations & patch", async () => {
+    let curProject: MappieProject = createBlankStudioProject();
+    let globalDict: Record<string, string> = { Claude: "克劳德", OpenAI: "奥本AI" };
+    const synthesizeVoice = vi.fn(async () => ({
+      ok: true,
+      path: "D:/proj/vo.wav",
+      durationSec: 1.5,
+      sampleRate: 24000,
+      engine: "sherpa-onnx:kokoro",
+      voiceId: "zf_001",
+    }));
+
+    const host = makeTestHost({
+      getProject: () => curProject,
+      commitProject: (next) => {
+        curProject = next;
+      },
+      synthesizeVoice,
+      getTtsPronunciations: async () => ({ ...globalDict }),
+      saveTtsPronunciations: async (entries) => {
+        globalDict = { ...entries };
+        return globalDict;
+      },
+    });
+
+    // Apply set_audio_pronunciations patch op
+    const patchRes = await executeAgentBridgeCommandAsync(
+      "project_apply_patch",
+      {
+        ops: [
+          {
+            op: "set_audio_pronunciations",
+            pronunciations: { Anthropic: "安斯罗皮克", Claude: "克洛德" },
+          },
+        ],
+        summary: "设置工程发音词典",
+      },
+      host,
+    );
+    expect(patchRes.ok).toBe(true);
+    expect(curProject.audio.pronunciations).toEqual({
+      Anthropic: "安斯罗皮克",
+      Claude: "克洛德",
+    });
+
+    // Call media_synthesize_voice with per-call override: project + call merge
+    const synthRes = await executeAgentBridgeCommandAsync(
+      "media_synthesize_voice",
+      {
+        text: "Claude 与 Anthropic 发布更新",
+        pronunciations: { Claude: "克劳德二号" },
+      },
+      host,
+    );
+    expect(synthRes.ok).toBe(true);
+    expect(synthesizeVoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Claude 与 Anthropic 发布更新",
+        pronunciations: {
+          Anthropic: "安斯罗皮克",
+          Claude: "克劳德二号",
+        },
+      }),
+    );
+
+    // tts_pronunciations get (merged)
+    const getMerged = await executeAgentBridgeCommandAsync(
+      "tts_pronunciations",
+      { action: "get", scope: "merged" },
+      host,
+    );
+    expect(getMerged.ok).toBe(true);
+    if (!getMerged.ok) throw new Error(getMerged.error);
+    expect((getMerged.data as { entries: Record<string, string> }).entries).toEqual({
+      Claude: "克洛德",
+      OpenAI: "奥本AI",
+      Anthropic: "安斯罗皮克",
+    });
+
+    // tts_pronunciations merge global & delete project key
+    const mergeGlobal = await executeAgentBridgeCommandAsync(
+      "tts_pronunciations",
+      { action: "merge", scope: "global", entries: { Qwen: "千问" } },
+      host,
+    );
+    expect(mergeGlobal.ok).toBe(true);
+    expect(globalDict.Qwen).toBe("千问");
+
+    const delProject = await executeAgentBridgeCommandAsync(
+      "tts_pronunciations",
+      { action: "delete", scope: "project", keys: ["Claude"] },
+      host,
+    );
+    expect(delProject.ok).toBe(true);
+    expect(curProject.audio.pronunciations).toEqual({ Anthropic: "安斯罗皮克" });
+
+    // Writing directly to merged must error clearly
+    const badWrite = await executeAgentBridgeCommandAsync(
+      "tts_pronunciations",
+      { action: "set", scope: "merged", entries: { A: "B" } },
+      host,
+    );
+    expect(badWrite.ok).toBe(false);
+  });
+
+  it("scans unmapped English terms while ignoring inline {{display|spoken}} spans and mapped terms", () => {
+    const proj = createBlankStudioProject();
+    proj.audio.pronunciations = { Anthropic: "安斯罗皮克" };
+    proj.scenes[0]!.voice.narration =
+      "今天用 {{Claude|克劳德}}、WebGPU 和 Anthropic，还有 Claude 的 Agent，WebGPU 很快。";
+
+    const hits = scanProjectEnglishTerms(proj, { Agent: "代理" });
+    const terms = hits.map((h) => h.term);
+    expect(terms).toContain("WebGPU");
+    expect(terms).toContain("Claude"); // second un-annotated occurrence of Claude still detected
+    expect(terms).not.toContain("Anthropic"); // mapped in project.audio.pronunciations
+    expect(terms).not.toContain("Agent"); // mapped in global dict argument
+    const webgpu = hits.find((h) => h.term === "WebGPU");
+    expect(webgpu?.count).toBe(2);
   });
 });

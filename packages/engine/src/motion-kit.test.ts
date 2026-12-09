@@ -77,7 +77,10 @@ describe("motion-kit", () => {
   it("formats numbers & detects sentiment", () => {
     expect(countDecimals(32.5)).toBe(1);
     expect(countDecimals(21800)).toBe(0);
+    expect(countDecimals(1e-5)).toBe(5);
+    expect(countDecimals(0.123456)).toBe(6);
     expect(formatNumber(21800, 0)).toBe("21,800");
+    expect(formatNumber(0.5, 2)).toBe("0.50");
     expect(detectSentiment("+18.4%")).toBe("positive");
     expect(detectSentiment("−3.1 pct")).toBe("negative");
     expect(detectSentiment("更短")).toBe("neutral");

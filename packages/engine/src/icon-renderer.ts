@@ -148,6 +148,139 @@ function easeOutBack(t: number): number {
 }
 
 /**
+ * Render one standalone SVG icon sticker on the canvas.
+ */
+export function renderSingleIconSticker(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  active: ActiveIconSticker,
+  theme: ThemeTokens = DEFAULT_THEME_TOKENS,
+): RenderedIconStickerBounds | null {
+  const shortEdge = Math.min(width, height);
+  const scaleUnit = shortEdge / 1080;
+  const s = active.sticker;
+  const baseOpacity = active.opacity * (s.opacity ?? 1);
+  if (baseOpacity <= 0.01) return null;
+
+  const iconPx = Math.max(16, s.size * shortEdge);
+  const hasBg = s.bgShape !== "none";
+  const pad = hasBg ? iconPx * 0.32 : 0;
+  const boxW = s.bgShape === "pill" ? iconPx + pad * 3.2 : iconPx + pad * 2;
+  const boxH = iconPx + pad * 2;
+
+  const cx = s.x * width;
+  let cy = s.y * height;
+  let animScale = 1;
+  let animAlpha = 1;
+  let drawProgress = 1;
+
+  const anim = s.animation ?? "pop";
+  const t = active.elapsedSec;
+  if (anim === "pop") {
+    const p = Math.min(1, t / 0.38);
+    animScale = 0.55 + 0.45 * easeOutBack(p);
+    animAlpha = easeOutCubic(Math.min(1, t / 0.2));
+  } else if (anim === "fade") {
+    animAlpha = easeOutCubic(Math.min(1, t / 0.35));
+  } else if (anim === "draw") {
+    drawProgress = easeOutCubic(Math.min(1, t / 0.65));
+    animAlpha = easeOutCubic(Math.min(1, t / 0.15));
+  } else if (anim === "float") {
+    animAlpha = easeOutCubic(Math.min(1, t / 0.3));
+    cy += Math.sin(t * 2.6) * Math.max(4, iconPx * 0.08);
+  } else if (anim === "pulse") {
+    animAlpha = easeOutCubic(Math.min(1, t / 0.25));
+    animScale = 1 + 0.06 * Math.sin(t * 4.2);
+  }
+
+  const fgColor =
+    s.color ??
+    (hasBg && s.bgColor === "theme-accent" ? theme.onAccent : theme.accent);
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, baseOpacity * animAlpha));
+  ctx.translate(cx, cy);
+  if (s.rotationDeg) ctx.rotate((s.rotationDeg * Math.PI) / 180);
+  if (animScale !== 1) ctx.scale(animScale, animScale);
+
+  if (hasBg) {
+    const bgFill = resolveBgColor(s.bgColor, theme);
+    ctx.save();
+    ctx.shadowColor = theme.shadow;
+    ctx.shadowBlur = Math.max(8, theme.shadowBlur * 0.5 * scaleUnit);
+    ctx.shadowOffsetY = 4 * scaleUnit;
+    ctx.fillStyle = bgFill;
+    if (s.bgShape === "circle") {
+      ctx.beginPath();
+      ctx.arc(0, 0, boxW * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.strokeStyle = withAlpha(fgColor, 0.38);
+      ctx.lineWidth = Math.max(1.2, 1.8 * scaleUnit);
+      ctx.stroke();
+    } else {
+      const radius = s.bgShape === "pill" ? boxH * 0.5 : Math.max(8, boxH * 0.22);
+      roundedRect(ctx, -boxW * 0.5, -boxH * 0.5, boxW, boxH, radius);
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.strokeStyle = withAlpha(fgColor, 0.38);
+      ctx.lineWidth = Math.max(1.2, 1.8 * scaleUnit);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  const drawn = drawVectorIcon(ctx, s.icon, -iconPx * 0.5, -iconPx * 0.5, iconPx, {
+    color: fgColor,
+    strokeWidth: s.strokeWidth ?? 2,
+    drawProgress,
+  });
+
+  let totalH = boxH;
+  let totalW = boxW;
+  if (s.label && s.label.trim().length > 0) {
+    const labelText = s.label.trim();
+    const fontPx = Math.max(14, Math.round(iconPx * 0.26));
+    setFont(ctx, 600, fontPx, theme.fontSans);
+    const textW = ctx.measureText(labelText).width;
+    const pillPadX = Math.max(10, fontPx * 0.6);
+    const pillH = Math.round(fontPx * 1.55);
+    const pillW = textW + pillPadX * 2;
+    const pillY = boxH * 0.5 + Math.max(6, fontPx * 0.35);
+
+    roundedRect(ctx, -pillW * 0.5, pillY, pillW, pillH, pillH * 0.5);
+    ctx.fillStyle = withAlpha(theme.surface, 0.9);
+    ctx.fill();
+    ctx.strokeStyle = theme.hairline;
+    ctx.lineWidth = Math.max(1, scaleUnit);
+    ctx.stroke();
+
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(labelText, 0, pillY + pillH * 0.5);
+
+    totalW = Math.max(totalW, pillW);
+    totalH = boxH * 0.5 + (pillY + pillH);
+  }
+
+  ctx.restore();
+
+  if (!drawn) return null;
+  return {
+    id: s.id,
+    icon: s.icon,
+    label: s.label?.trim() || s.icon,
+    x: cx - totalW * 0.5,
+    y: cy - boxH * 0.5,
+    width: totalW,
+    height: totalH,
+    opacity: baseOpacity,
+  };
+}
+
+/**
  * Render standalone SVG icon stickers placed anywhere on the canvas.
  */
 export function renderIconStickersLayer(
@@ -158,132 +291,10 @@ export function renderIconStickersLayer(
   theme: ThemeTokens = DEFAULT_THEME_TOKENS,
 ): RenderedIconStickerBounds[] {
   if (stickers.length === 0) return [];
-  const shortEdge = Math.min(width, height);
-  const scaleUnit = shortEdge / 1080;
   const boundsList: RenderedIconStickerBounds[] = [];
-
   for (const active of stickers) {
-    const s = active.sticker;
-    const baseOpacity = active.opacity * (s.opacity ?? 1);
-    if (baseOpacity <= 0.01) continue;
-
-    const iconPx = Math.max(16, s.size * shortEdge);
-    const hasBg = s.bgShape !== "none";
-    const pad = hasBg ? iconPx * 0.32 : 0;
-    const boxW = s.bgShape === "pill" ? iconPx + pad * 3.2 : iconPx + pad * 2;
-    const boxH = iconPx + pad * 2;
-
-    const cx = s.x * width;
-    let cy = s.y * height;
-    let animScale = 1;
-    let animAlpha = 1;
-    let drawProgress = 1;
-
-    const anim = s.animation ?? "pop";
-    const t = active.elapsedSec;
-    if (anim === "pop") {
-      const p = Math.min(1, t / 0.38);
-      animScale = 0.55 + 0.45 * easeOutBack(p);
-      animAlpha = easeOutCubic(Math.min(1, t / 0.2));
-    } else if (anim === "fade") {
-      animAlpha = easeOutCubic(Math.min(1, t / 0.35));
-    } else if (anim === "draw") {
-      drawProgress = easeOutCubic(Math.min(1, t / 0.65));
-      animAlpha = easeOutCubic(Math.min(1, t / 0.15));
-    } else if (anim === "float") {
-      animAlpha = easeOutCubic(Math.min(1, t / 0.3));
-      cy += Math.sin(t * 2.6) * Math.max(4, iconPx * 0.08);
-    } else if (anim === "pulse") {
-      animAlpha = easeOutCubic(Math.min(1, t / 0.25));
-      animScale = 1 + 0.06 * Math.sin(t * 4.2);
-    }
-
-    const fgColor =
-      s.color ??
-      (hasBg && s.bgColor === "theme-accent" ? theme.onAccent : theme.accent);
-
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, baseOpacity * animAlpha));
-    ctx.translate(cx, cy);
-    if (s.rotationDeg) ctx.rotate((s.rotationDeg * Math.PI) / 180);
-    if (animScale !== 1) ctx.scale(animScale, animScale);
-
-    if (hasBg) {
-      const bgFill = resolveBgColor(s.bgColor, theme);
-      ctx.save();
-      ctx.shadowColor = theme.shadow;
-      ctx.shadowBlur = Math.max(8, theme.shadowBlur * 0.5 * scaleUnit);
-      ctx.shadowOffsetY = 4 * scaleUnit;
-      ctx.fillStyle = bgFill;
-      if (s.bgShape === "circle") {
-        ctx.beginPath();
-        ctx.arc(0, 0, boxW * 0.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.shadowColor = "transparent";
-        ctx.strokeStyle = withAlpha(fgColor, 0.38);
-        ctx.lineWidth = Math.max(1.2, 1.8 * scaleUnit);
-        ctx.stroke();
-      } else {
-        const radius = s.bgShape === "pill" ? boxH * 0.5 : Math.max(8, boxH * 0.22);
-        roundedRect(ctx, -boxW * 0.5, -boxH * 0.5, boxW, boxH, radius);
-        ctx.fill();
-        ctx.shadowColor = "transparent";
-        ctx.strokeStyle = withAlpha(fgColor, 0.38);
-        ctx.lineWidth = Math.max(1.2, 1.8 * scaleUnit);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    const drawn = drawVectorIcon(ctx, s.icon, -iconPx * 0.5, -iconPx * 0.5, iconPx, {
-      color: fgColor,
-      strokeWidth: s.strokeWidth ?? 2,
-      drawProgress,
-    });
-
-    let totalH = boxH;
-    let totalW = boxW;
-    if (s.label && s.label.trim().length > 0) {
-      const labelText = s.label.trim();
-      const fontPx = Math.max(14, Math.round(iconPx * 0.26));
-      setFont(ctx, 600, fontPx, theme.fontSans);
-      const textW = ctx.measureText(labelText).width;
-      const pillPadX = Math.max(10, fontPx * 0.6);
-      const pillH = Math.round(fontPx * 1.55);
-      const pillW = textW + pillPadX * 2;
-      const pillY = boxH * 0.5 + Math.max(6, fontPx * 0.35);
-
-      roundedRect(ctx, -pillW * 0.5, pillY, pillW, pillH, pillH * 0.5);
-      ctx.fillStyle = withAlpha(theme.surface, 0.9);
-      ctx.fill();
-      ctx.strokeStyle = theme.hairline;
-      ctx.lineWidth = Math.max(1, scaleUnit);
-      ctx.stroke();
-
-      ctx.fillStyle = theme.text;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(labelText, 0, pillY + pillH * 0.5);
-
-      totalW = Math.max(totalW, pillW);
-      totalH = boxH * 0.5 + (pillY + pillH);
-    }
-
-    ctx.restore();
-
-    if (drawn) {
-      boundsList.push({
-        id: s.id,
-        icon: s.icon,
-        label: s.label?.trim() || s.icon,
-        x: cx - totalW * 0.5,
-        y: cy - boxH * 0.5,
-        width: totalW,
-        height: totalH,
-        opacity: baseOpacity,
-      });
-    }
+    const b = renderSingleIconSticker(ctx, width, height, active, theme);
+    if (b) boundsList.push(b);
   }
-
   return boundsList;
 }
