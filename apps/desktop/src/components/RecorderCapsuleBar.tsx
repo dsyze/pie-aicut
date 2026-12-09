@@ -490,6 +490,7 @@ export function RecorderCapsuleBar() {
   const loadDevices = useCallback(async () => {
     setRefreshingDevices(true);
     try {
+      await pluginsStart("pie-recorder");
       const res = await pluginsIpcCall<RecorderDevicesResp>("pie-recorder", "GET", "/api/devices");
       const disps = res.displays ?? [];
       const cams = res.cameras ?? [];
@@ -630,6 +631,7 @@ export function RecorderCapsuleBar() {
     // Give Windows DirectShow / UVC driver a brief moment to release the preview handle before OBS opens it.
     await new Promise((resolve) => window.setTimeout(resolve, 140));
     try {
+      await pluginsStart("pie-recorder");
       const payload = buildRecordingStartPayload({
         outputRoot: prefs.outputRoot,
         selectedDisplay,
@@ -1415,8 +1417,12 @@ export function RecorderCapsuleBar() {
             <button
               type="button"
               onClick={() => {
+                setError(null);
                 setReadyBundlePath(null);
                 setPhase("idle");
+                void pluginsStart("pie-recorder").catch((err) => {
+                  setError(err instanceof Error ? err.message : String(err));
+                });
               }}
               className="inline-flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.06] px-3 py-2 text-[11px] text-[#e3e3e3] hover:bg-white/[0.12]"
             >
