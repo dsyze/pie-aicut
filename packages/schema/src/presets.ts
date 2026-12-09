@@ -825,8 +825,8 @@ export function createVerticalKnowledgeProject(opts: TemplateOptions = {}): Mapp
             template: "pen-annotate",
             penShape: "box",
             points: [
-              { x: 0.14, y: 0.50 },
-              { x: 0.86, y: 0.66 },
+              { x: 0.095, y: 0.463 },
+              { x: 0.49, y: 0.607 },
             ],
             accentColor: "#e63946",
             anchor: "center",
@@ -1392,8 +1392,8 @@ export function createTalkingHeadProject(opts: TemplateOptions = {}): MappieProj
             template: "pen-annotate",
             penShape: "box",
             points: [
-              { x: 0.69, y: 0.42 },
-              { x: 0.91, y: 0.67 },
+              { x: 0.668, y: 0.368 },
+              { x: 0.845, y: 0.556 },
             ],
             accentColor: "#fdd663",
             anchor: "center",
