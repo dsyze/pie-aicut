@@ -1,4 +1,5 @@
 import {
+  anchorContextFor,
   BUILTIN_OFFICIAL_ASSETS,
   computeProjectTimeline,
   createProjectFromTemplate,
@@ -32,6 +33,14 @@ import {
 } from "@mappie/schema";
 import { scanProjectPolyphones } from "./polyphone-qc";
 import {
+  applyKineticSequence,
+  applySetBeatGrid,
+  buildBeatGrid,
+  type BeatReportLike,
+  type KineticSequenceOp,
+  type SetBeatGridOp,
+} from "./fast-cut-ops";
+import {
   addPlaceToScene,
   applyPlaceLabelOffsets,
   updateFaction,
@@ -55,7 +64,13 @@ export interface TalkingHeadCutSpec {
   zoom?: number;
   zoomScale?: number;
   narration?: string;
-  captions?: Array<{ text: string; start: number; end: number }>;
+  captions?: Array<{
+    text: string;
+    start: number;
+    end: number;
+    /** Optional word timestamps (same time base as start/end, e.g. straight from media_transcribe). */
+    words?: Array<{ text: string; start: number; end: number }>;
+  }>;
   callout?:
     | string
     | {
@@ -119,6 +134,8 @@ export type ProjectPatchOp =
       cuts: TalkingHeadCutSpec[];
       bgm?: { file: string; loop?: boolean; duckGain?: number; openGain?: number; fadeSec?: number };
     }
+  | SetBeatGridOp
+  | KineticSequenceOp
   | { op: "set_project_effects"; effects: EffectItem[] }
   | { op: "set_project_theme"; theme: string | null; overrides?: ThemeOverrides | null }
   | { op: "load_template"; template: string }
@@ -222,6 +239,7 @@ export interface AgentBridgeHost {
     sentencePauseMs?: number;
   }) => Promise<unknown>;
   ensureVideoProxy?: (path: string) => Promise<unknown>;
+  analyzeBeats?: (opts: { path: string; minBpm?: number; maxBpm?: number }) => Promise<unknown>;
   getCurrentTimeSec: () => number;
   renderAt: (timeSec: number) => number;
   getAspectMode: () => "16:9" | "9:16";
@@ -472,8 +490,10 @@ export function applyProjectPatchOps(
       }
       const clip = existing[targetIdx]!;
       const sceneDur = targetScene.leadSec + targetScene.voice.durationSec + targetScene.tailSec;
-      const tFrom = resolveTimeAnchor(clip.from, sceneDur, targetScene.voice.captions, targetScene.leadSec).sec;
-      const tTo = resolveTimeAnchor(clip.to, sceneDur, targetScene.voice.captions, targetScene.leadSec).sec;
+      const splitTimed = computeProjectTimeline(cur).scenes.find((t) => t.scene.id === op.sceneId);
+      const splitCtx = splitTimed ? anchorContextFor(cur, splitTimed) : undefined;
+      const tFrom = resolveTimeAnchor(clip.from, sceneDur, targetScene.voice.captions, targetScene.leadSec, splitCtx).sec;
+      const tTo = resolveTimeAnchor(clip.to, sceneDur, targetScene.voice.captions, targetScene.leadSec, splitCtx).sec;
       if (!Number.isFinite(op.atSec) || op.atSec <= tFrom + 0.05 || op.atSec >= tTo - 0.05) {
         return {
           ok: false,
@@ -575,7 +595,17 @@ export function applyProjectPatchOps(
             const e = looksSourceAbs ? (c.end - inSec) / rate : c.end;
             const cs = Math.max(0, Math.min(dur - 0.04, Number(s.toFixed(3))));
             const ce = Math.max(cs + 0.04, Math.min(dur, Number(e.toFixed(3))));
-            return { text: c.text.trim(), start: cs, end: ce };
+            const words = Array.isArray(c.words)
+              ? c.words
+                  .filter((w) => w && typeof w.text === "string" && w.text.trim())
+                  .map((w) => {
+                    const ws = looksSourceAbs ? (w.start - inSec) / rate : w.start;
+                    const we = looksSourceAbs ? (w.end - inSec) / rate : w.end;
+                    const a = Math.max(0, Math.min(dur, Number(ws.toFixed(3))));
+                    return { text: w.text.trim(), start: a, end: Math.max(a, Math.min(dur, Number(we.toFixed(3)))) };
+                  })
+              : [];
+            return { text: c.text.trim(), start: cs, end: ce, ...(words.length > 0 ? { words } : {}) };
           })
           .filter((c) => c.text.length > 0);
         if (captions.length === 0 && cut.narration?.trim()) {
@@ -702,6 +732,14 @@ export function applyProjectPatchOps(
           : {}),
         scenes: assembledScenes,
       };
+    } else if (op.op === "set_beat_grid") {
+      const next = applySetBeatGrid(cur, op);
+      if (typeof next === "string") return { ok: false, error: next };
+      cur = next;
+    } else if (op.op === "kinetic_sequence") {
+      const next = applyKineticSequence(cur, op);
+      if (typeof next === "string") return { ok: false, error: next };
+      cur = next;
     } else if (op.op === "set_project_effects") {
       cur = {
         ...cur,
@@ -1196,6 +1234,46 @@ export async function executeAgentBridgeCommandAsync(
       };
     } catch (err) {
       return { ok: false, error: `探测媒体文件失败: ${String(err)}` };
+    }
+  }
+
+  if (command === "media_analyze_beats") {
+    if (!host.analyzeBeats) {
+      return { ok: false, error: "当前宿主未启用音乐节拍分析能力（需 Tauri 桌面端）" };
+    }
+    const project = host.getProject();
+    const bgm = project.audio.bgm;
+    const explicit = typeof params.path === "string" ? params.path.trim() : "";
+    const filePath = explicit || bgm?.file || "";
+    if (!filePath) return { ok: false, error: "缺少 path 参数，且当前工程未设置 audio.bgm" };
+    try {
+      const report = (await host.analyzeBeats({
+        path: filePath,
+        minBpm: typeof params.minBpm === "number" ? params.minBpm : undefined,
+        maxBpm: typeof params.maxBpm === "number" ? params.maxBpm : undefined,
+      })) as BeatReportLike & { confidence?: number; beatStrengths?: number[] };
+      const beatCount = Array.isArray(report?.beats) ? report.beats.length : 0;
+      let applied = false;
+      let grid: ReturnType<typeof buildBeatGrid> | null = null;
+      if (params.apply === true && beatCount > 0) {
+        const isBgm = !explicit || explicit === bgm?.file;
+        grid = buildBeatGrid(report, {
+          offsetSec: typeof params.offsetSec === "number" ? params.offsetSec : 0,
+          loop: typeof params.loop === "boolean" ? params.loop : isBgm ? (bgm?.loop ?? true) : false,
+          totalDurationSec: computeProjectTimeline(project).totalDurationSec,
+          source: filePath,
+        });
+        const next: MappieProject = { ...project, audio: { ...project.audio, beatGrid: grid } };
+        await host.commitProject(next, `写入音乐节拍网格 ${grid.bpm} BPM / ${grid.beats.length} 拍`);
+        applied = true;
+      }
+      return {
+        ok: true,
+        data: { ...report, applied, ...(grid ? { appliedBeatCount: grid.beats.length } : {}) },
+        summary: `节拍分析完成：${report.bpm} BPM / ${beatCount} 拍${applied ? "（已写入 audio.beatGrid，可用 { beat: n } 锚点）" : ""}`,
+      };
+    } catch (err) {
+      return { ok: false, error: `节拍分析失败: ${String(err)}` };
     }
   }
 

@@ -16,7 +16,7 @@
 9. **[09-agent-native-nle-architecture.md](09-agent-native-nle-architecture.md)** — **Agent-Native 演进架构**：极简导演审片台、批注驱动改片闭环、Schema v2 多轨 DAG 与 `MotionGraphicsLayer` / `VideoLayer`。
 10. **[10-asset-management-system.md](10-asset-management-system.md)** — **统一资产管理、转场/特效管线与零服务器静态社区生态**：7 类资产 URI 规范、内置 7 转场 + 5 特效、项目素材与资产库边界、GitHub PR 驱动的零服务器静态社区索引。
 11. **[11-multimodal-agent-inspection.md](11-multimodal-agent-inspection.md)** — **多模态 Agent 审片协议与工作目录边界**：L0 无视觉布局报告、L1 单帧、L2 多帧拼图、L3 4D 短片 MP4、音频切片与结构化音频质检、临时目录自动清理与纯路径书签设计。
-12. **[12-official-presets.md](12-official-presets.md)** — **官方预设 Wave 1**：Theme Token 契约、7 个编辑动效组件、6 套主题、4 个场景模板与新增转场/特效。
+12. **[12-official-presets.md](12-official-presets.md)** — **官方预设**：Theme Token 契约、Wave 1/2 编辑动效组件、课程聚焦包与 **快切发布会包**（`kinetic-type`、卡点特效、真动势转场、节拍网格 `{ beat: n }` 锚点、逐词字幕、`template-fast-cut-launch`）。
 13. **[13-plugin-marketplace-and-recorder.md](13-plugin-marketplace-and-recorder.md)** — **插件市场、伴生进程运行时与录制导入闭环**：顶部 `项目 | 资产库 | 插件` 三段导航、Hub 目录与 SHA-256 校验安全解压、Rust 随机 Bearer Token 进程管控与 `recording_import_bundle` 导入链路。
 14. **[14-community-plugin-sdk.md](14-community-plugin-sdk.md)** — **社区插件开发 SDK 与动态 Agent 工具协议**：`plugin.json` `agentTools` 与运行态 `/api/tools` 动态暴露给 MCP/REST、按需自动拉起及 `pie-plugin-cli`（`init` / `verify` / `pack`）。
 15. **[15-desktop-release.md](15-desktop-release.md)** — **桌面端发版流程**：Windows 由 GitHub Actions 构建，macOS Apple Silicon 在本机 `pnpm release:mac` 构建签名后挂到同一草稿 Release 与 Hub 草稿；不发 Intel、无国内镜像。

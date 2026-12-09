@@ -218,7 +218,7 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
         "media_transcribe" | "media_synthesize_voice" => 300,
         "media_ensure_proxy" | "project_export_video" => 180,
         "render_preview_clip" => 90,
-        "media_detect_silences" => 60,
+        "media_detect_silences" | "media_analyze_beats" => 60,
         "render_strip"
         | "render_frame_at"
         | "project_apply_patch"
@@ -817,6 +817,21 @@ pub fn mcp_tools_schema() -> Value {
                     "keepPaddingSec": { "type": "number", "default": 0.10 }
                 },
                 "required": ["path"]
+            }
+        },
+        {
+            "name": "media_analyze_beats",
+            "description": "Detect the music beat grid (BPM, beat & 4/4 downbeat timestamps, per-beat strength) of a local BGM/audio/video file or installed `asset://official/bgm-...` track with a local spectral-flux + dynamic-programming beat tracker. Pass `apply=true` to store it as `project.audio.beatGrid` (looped to the project length when the BGM loops) so cards, SFX, effects and kinetic-type words can use `{ \"beat\": n }` time anchors; then use the `kinetic_sequence` patch op to lay out a beat-synced fast-cut word sequence.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Local audio/video path or asset:// URI. Omit to analyse the project BGM (`audio.bgm.file`)." },
+                    "minBpm": { "type": "number", "default": 70 },
+                    "maxBpm": { "type": "number", "default": 190 },
+                    "apply": { "type": "boolean", "default": false, "description": "Write the grid into project.audio.beatGrid (undoable)" },
+                    "offsetSec": { "type": "number", "default": 0, "description": "Timeline position where the analysed audio starts (BGM = 0)" },
+                    "loop": { "type": "boolean", "description": "Repeat the grid every track duration up to the project length (default: project BGM loop flag)" }
+                }
             }
         },
         {
@@ -1543,6 +1558,31 @@ where
     }
 
     if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/media/beats"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}))
+        } else {
+            let mut m = serde_json::Map::new();
+            if let Some(v) = q.get("path").filter(|s| !s.is_empty()) {
+                m.insert("path".to_string(), json!(v));
+            }
+            for key in ["minBpm", "maxBpm", "offsetSec"] {
+                if let Some(v) = q.get(key).and_then(|s| s.parse::<f64>().ok()) {
+                    m.insert(key.to_string(), json!(v));
+                }
+            }
+            for key in ["apply", "loop"] {
+                if let Some(v) = q.get(key) {
+                    m.insert(key.to_string(), json!(v == "true"));
+                }
+            }
+            Value::Object(m)
+        };
+        return rest_reply(dispatch("media_analyze_beats", params));
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
         && path == "/api/media/transcribe"
     {
         let params = if method.eq_ignore_ascii_case("POST") {
@@ -1979,7 +2019,8 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 31);
+        assert_eq!(tools.len(), 32);
+        assert!(tools.iter().any(|t| t["name"] == "media_analyze_beats"));
         assert!(tools.iter().any(|t| t["name"] == "project_create"));
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
         assert!(tools.iter().any(|t| t["name"] == "media_probe"));
@@ -2265,6 +2306,29 @@ mod tests {
     }
 
     #[test]
+    fn dispatches_music_beats_rest_route() {
+        let out = handle_http_request(
+            "GET",
+            "/api/media/beats?path=D%3A%2Fbgm%2Fsong.mp3&apply=true&minBpm=90",
+            b"",
+            &|cmd, params| {
+                assert_eq!(cmd, "media_analyze_beats");
+                assert_eq!(params["path"], "D:/bgm/song.mp3");
+                assert_eq!(params["apply"], true);
+                assert_eq!(params["minBpm"], 90.0);
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "bpm": 128.0, "beats": [0.5, 0.97] }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(out.status_code, 200);
+        let body: Value = serde_json::from_slice(&out.body).unwrap();
+        assert_eq!(body["bpm"], 128.0);
+    }
+
+    #[test]
     fn http_roundtrip_serves_rest_png_and_mcp_tool_call() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -2373,7 +2437,7 @@ mod tests {
         assert_eq!(list_out.status_code, 200);
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 33);
         assert!(tools.iter().any(|t| t["name"] == "plugin__beat_lab__analyze_beats"));
 
         let call_out = handle_http_request_with_plugins(

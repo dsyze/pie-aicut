@@ -1,6 +1,7 @@
 import {
   DEFAULT_THEME_TOKENS,
   resolveTimeAnchor,
+  type AnchorContext,
   type CaptionCue,
   type ImageClipLayout,
   type MediaContinuousKind,
@@ -67,6 +68,8 @@ export interface MediaMotionInput {
   sceneDurationSec?: number;
   captions?: readonly CaptionCue[];
   leadSec?: number;
+  /** Beat-grid context for `{ beat: n }` keyframe anchors. */
+  anchorCtx?: AnchorContext;
 }
 
 export interface EvaluatedMediaPose {
@@ -141,6 +144,10 @@ export function normalizeMediaTransition(
   defaultDurSec: number,
 ): NormalizedTransition {
   const maxDur = Math.max(0.05, spanSec * 0.45);
+  // "cut" is a readable alias of "none": hard cut on the exact frame.
+  if (spec === "cut") spec = "none";
+  else if (spec && typeof spec === "object" && spec.kind === "cut") spec = { ...spec, kind: "none" };
+  if (defaultKind === "cut") defaultKind = "none";
   if (!spec) {
     return {
       kind: defaultKind,
@@ -290,7 +297,7 @@ function sampleChannel(
   return last.v;
 }
 
-function evaluateTransitionDelta(
+export function evaluateTransitionDelta(
   tr: NormalizedTransition,
   rawT: number,
   phase: "enter" | "exit",
@@ -393,6 +400,7 @@ export function evaluateMediaMotion(inp: MediaMotionInput): EvaluatedMediaPose {
           inp.sceneDurationSec ?? span,
           inp.captions ?? [],
           inp.leadSec ?? 0,
+          inp.anchorCtx,
         ).sec;
         t = sceneSec - (inp.clipStartSec ?? 0);
       }

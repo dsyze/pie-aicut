@@ -15,6 +15,8 @@ import { drawVectorIcon } from "./icon-renderer.js";
 import { renderEditorialCard } from "./motion-templates-editorial.js";
 import { COURSE_TEMPLATES, renderCourseCard } from "./motion-templates-course.js";
 import { renderWave2Card, WAVE2_TEMPLATES } from "./motion-templates-wave2.js";
+import { renderKineticTypeCard } from "./motion-templates-kinetic.js";
+import { cardTransitionPivot, type CardTransitionPose } from "./card-transitions.js";
 
 export interface ActiveMotionCard {
   card: MotionCardItem;
@@ -24,6 +26,14 @@ export interface ActiveMotionCard {
   elapsedSec?: number;
   /** Total visible window in seconds. */
   durationSec?: number;
+  /** Unscaled seconds since the card became visible (`elapsedSec` is multiplied by `tempo`). */
+  realElapsedSec?: number;
+  /** Animation speed multiplier already applied to `elapsedSec`. */
+  tempo?: number;
+  /** Optional entrance/exit transform (fast-cut kit); omitted = identity. */
+  transition?: CardTransitionPose;
+  /** `kinetic-type`: per-item start seconds relative to the card start (null = auto). */
+  itemStartsSec?: ReadonlyArray<number | null>;
 }
 
 export interface RenderedCardBounds {
@@ -81,19 +91,45 @@ export function renderMotionGraphicsLayer(
         : f;
     ctx.save();
     ctx.globalAlpha = active.opacity;
+    if (active.transition) applyCardTransition(ctx, width, height, active.card.anchor, active.transition);
     const bounds = withFontScale(cardF.fontScale, () =>
-      EDITORIAL_TEMPLATES.has(active.card.template)
-        ? renderEditorialCard(cardF, active)
-        : WAVE2_TEMPLATES.has(active.card.template)
-          ? renderWave2Card(cardF, active)
-          : COURSE_TEMPLATES.has(active.card.template)
-            ? renderCourseCard(cardF, active)
-            : renderSciencePackCard(cardF, active),
+      active.card.template === "kinetic-type"
+        ? renderKineticTypeCard(cardF, active)
+        : EDITORIAL_TEMPLATES.has(active.card.template)
+          ? renderEditorialCard(cardF, active)
+          : WAVE2_TEMPLATES.has(active.card.template)
+            ? renderWave2Card(cardF, active)
+            : COURSE_TEMPLATES.has(active.card.template)
+              ? renderCourseCard(cardF, active)
+              : renderSciencePackCard(cardF, active),
     );
     ctx.restore();
     if (bounds) renderedBounds.push({ ...bounds, opacity: active.opacity });
   }
   return renderedBounds;
+}
+
+/** Apply a card enter/exit pose (translate / scale / rotate around the anchor region, optional wipe clip). */
+function applyCardTransition(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  anchor: MotionCardItem["anchor"],
+  pose: CardTransitionPose,
+): void {
+  if (pose.wipe) {
+    const f = Math.max(0, Math.min(1, pose.wipe.frac));
+    ctx.beginPath();
+    if (pose.wipe.side === "left") ctx.rect(0, 0, width * f, height);
+    else if (pose.wipe.side === "right") ctx.rect(width * (1 - f), 0, width * f, height);
+    else ctx.rect(0, height * (1 - f), width, height * f);
+    ctx.clip();
+  }
+  const [px, py] = cardTransitionPivot(anchor, width, height);
+  ctx.translate(px + pose.dx, py + pose.dy);
+  if (pose.rotDeg) ctx.rotate((pose.rotDeg * Math.PI) / 180);
+  if (pose.scale !== 1) ctx.scale(pose.scale, pose.scale);
+  ctx.translate(-px, -py);
 }
 
 type CardBox = Omit<RenderedCardBounds, "opacity">;

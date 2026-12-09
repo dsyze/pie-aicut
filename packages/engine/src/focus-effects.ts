@@ -1,4 +1,5 @@
 import { DEFAULT_THEME_TOKENS, parseAssetUri, type EffectItem, type ThemeTokens, type TimeAnchor } from "@mappie/schema";
+import { computeShakeOffset, computeZoomPunchScale, FRAME_BEAT_EFFECT_IDS, renderStrobe } from "./beat-effects.js";
 
 /**
  * Pie AICut · Course Focus Kit — frame-level focus effects.
@@ -15,7 +16,12 @@ import { DEFAULT_THEME_TOKENS, parseAssetUri, type EffectItem, type ThemeTokens,
  * from `layout_dump` normBoxes or a rendered frame. Deterministic: pure function of time.
  */
 
-export const FOCUS_EFFECT_IDS: ReadonlySet<string> = new Set(["effect-focus-zoom", "effect-magnifier"]);
+export const FOCUS_EFFECT_IDS: ReadonlySet<string> = new Set([
+  "effect-focus-zoom",
+  "effect-magnifier",
+  // Fast-cut beat effects that re-project the composite (see beat-effects.ts)
+  ...FRAME_BEAT_EFFECT_IDS,
+]);
 
 export interface ActiveFocusEffect {
   item: EffectItem;
@@ -242,30 +248,69 @@ export function renderFocusEffects(
   const s = Math.min(width / 1920, height / 1080) || 1;
 
   const zoomItem = items.find((it) => it.id === "effect-focus-zoom");
-  if (zoomItem) {
-    const vp = computeFocusZoomViewport(
-      width,
-      height,
-      zoomItem.item.params ?? {},
-      zoomItem.elapsedSec,
-      zoomItem.remainSec,
-      zoomItem.durationSec,
-    );
-    if (vp.zoom > 1.0005) {
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
-      ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = theme.canvas;
-      ctx.fillRect(0, 0, width, height);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(scratch as CanvasImageSource, vp.sx, vp.sy, vp.sw, vp.sh, 0, 0, width, height);
-      ctx.restore();
-      // Subsequent lenses sample the zoomed frame.
-      copyCanvasInto(scratch, ctx.canvas, width, height);
+  const vp = zoomItem
+    ? computeFocusZoomViewport(
+        width,
+        height,
+        zoomItem.item.params ?? {},
+        zoomItem.elapsedSec,
+        zoomItem.remainSec,
+        zoomItem.durationSec,
+      )
+    : { zoom: 1, sx: 0, sy: 0, sw: width, sh: height };
+
+  // Beat punches multiply the focus zoom; shakes displace the whole re-projected frame.
+  let punch = 1;
+  let punchFx = 0.5;
+  let punchFy = 0.5;
+  let shakeX = 0;
+  let shakeY = 0;
+  let shakeRot = 0;
+  for (const it of items) {
+    const p = it.item.params ?? {};
+    if (it.id === "effect-zoom-punch") {
+      const z = computeZoomPunchScale(p, it.elapsedSec, it.remainSec);
+      punch *= z;
+      punchFx = clamp01(num(p, "x") ?? 0.5);
+      punchFy = clamp01(num(p, "y") ?? 0.5);
+    } else if (it.id === "effect-shake") {
+      const o = computeShakeOffset(p, it.elapsedSec, it.durationSec);
+      shakeX += o.x * s;
+      shakeY += o.y * s;
+      shakeRot += o.rotDeg;
     }
+  }
+  const hasShake = Math.abs(shakeX) > 0.05 || Math.abs(shakeY) > 0.05 || Math.abs(shakeRot) > 0.005;
+  if (vp.zoom > 1.0005 || punch > 1.0005 || hasShake) {
+    // Overscan hides the borders a shake would otherwise reveal.
+    const overscan = hasShake ? 1 + (2 * Math.max(Math.abs(shakeX), Math.abs(shakeY))) / Math.min(width, height) + Math.abs(shakeRot) * 0.012 : 1;
+    const total = vp.zoom * punch * overscan;
+    const baseCx = vp.sx + vp.sw / 2;
+    const baseCy = vp.sy + vp.sh / 2;
+    const cxSrc = punch > 1.0005 ? baseCx + (punchFx * width - baseCx) * (1 - 1 / punch) : baseCx;
+    const cySrc = punch > 1.0005 ? baseCy + (punchFy * height - baseCy) * (1 - 1 / punch) : baseCy;
+    const sw = width / total;
+    const sh = height / total;
+    const sx = clamp(cxSrc - sw / 2, 0, width - sw);
+    const sy = clamp(cySrc - sh / 2, 0, height - sh);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = theme.canvas;
+    ctx.fillRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    if (hasShake) {
+      ctx.translate(width / 2 + shakeX, height / 2 + shakeY);
+      ctx.rotate((shakeRot * Math.PI) / 180);
+      ctx.translate(-width / 2, -height / 2);
+    }
+    ctx.drawImage(scratch as CanvasImageSource, sx, sy, sw, sh, 0, 0, width, height);
+    ctx.restore();
+    // Subsequent lenses sample the transformed frame.
+    copyCanvasInto(scratch, ctx.canvas, width, height);
   }
 
   for (const it of items) {
@@ -388,6 +433,10 @@ export function renderFocusEffects(
       ctx.fillText(label, lx + lw / 2, Math.min(ly, height - lh - 8 * s) + lh / 2, lw - 20 * s);
     }
     ctx.restore();
+  }
+
+  for (const it of items) {
+    if (it.id === "effect-strobe") renderStrobe(ctx, width, height, it.item.params ?? {}, it.elapsedSec);
   }
 }
 

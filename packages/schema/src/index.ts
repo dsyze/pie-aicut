@@ -8,6 +8,16 @@ export const TimeAnchorSchema = z.union([
   z.object({
     keyword: z.string().min(1),
     offsetSec: z.number().optional(),
+    /** 1-based match index when the keyword appears several times in the scene captions (default 1). */
+    occurrence: z.number().int().min(1).optional(),
+  }),
+  z.object({
+    /**
+     * 0-based index into the project music beat grid (`audio.beatGrid.beats`, absolute timeline
+     * seconds). Resolved into scene-local time, so cards / SFX / effects land exactly on the beat.
+     */
+    beat: z.number().int().min(0),
+    offsetSec: z.number().optional(),
   }),
 ]);
 export type TimeAnchor = z.infer<typeof TimeAnchorSchema>;
@@ -129,10 +139,23 @@ export const RouteEventSchema = z.object({
 });
 export type RouteEvent = z.infer<typeof RouteEventSchema>;
 
+export const CaptionWordSchema = z.object({
+  text: z.string().min(1),
+  /** Seconds relative to voice start (same time base as the cue `start` / `end`). */
+  start: z.number().min(0),
+  end: z.number().min(0),
+});
+export type CaptionWord = z.infer<typeof CaptionWordSchema>;
+
 export const CaptionCueSchema = z.object({
   text: z.string(),
   start: z.number().min(0),
   end: z.number().min(0),
+  /**
+   * Optional word-level timestamps (e.g. from `media_transcribe` / faster-whisper `words`). Enables
+   * exact keyword anchors on the spoken word and karaoke / word-pop caption styles.
+   */
+  words: z.array(CaptionWordSchema).optional(),
 });
 export type CaptionCue = z.infer<typeof CaptionCueSchema>;
 
@@ -157,6 +180,11 @@ export const MotionCardItemSpecSchema = z.object({
   icon: z.string().min(1).optional(),
   /** `data-table` only: remaining cell values for columns 2..N (falls back to splitting `detail` by `|`). */
   cells: z.array(z.string()).optional(),
+  /**
+   * `kinetic-type` only: when this word / beat starts (scene-local anchor: sec, pct, caption keyword
+   * or music `beat`). Omitted items are spread evenly across the card window.
+   */
+  at: TimeAnchorSchema.optional(),
 });
 export type MotionCardItemSpec = z.infer<typeof MotionCardItemSpecSchema>;
 
@@ -185,6 +213,8 @@ export const MotionTemplateSchema = z.enum([
   "keystroke-badge",
   "cursor-click",
   "pen-annotate",
+  // Fast-cut / keynote kinetic typography kit
+  "kinetic-type",
 ]);
 export type MotionTemplate = z.infer<typeof MotionTemplateSchema>;
 
@@ -197,6 +227,75 @@ export const MotionAnchorSchema = z.enum([
   "lower-third",
 ]);
 export type MotionAnchor = z.infer<typeof MotionAnchorSchema>;
+
+export const MediaEaseSchema = z.enum([
+  "linear",
+  "easeOutCubic",
+  "easeInOutCubic",
+  "easeOutBack",
+  "easeOutExpo",
+]);
+export type MediaEase = z.infer<typeof MediaEaseSchema>;
+
+export const MediaTransitionKindSchema = z.enum([
+  "none",
+  /** Hard cut: appear / disappear on the exact frame (alias of "none", reads better in fast-cut edits). */
+  "cut",
+  "fade",
+  "pop",
+  "slide-up",
+  "slide-down",
+  "slide-left",
+  "slide-right",
+  "zoom-in",
+  "zoom-out",
+  "wipe-left",
+  "wipe-right",
+  "wipe-up",
+  "tilt-in",
+]);
+export type MediaTransitionKind = z.infer<typeof MediaTransitionKindSchema>;
+
+export const MediaTransitionObjectSchema = z.object({
+  kind: MediaTransitionKindSchema,
+  durationSec: z.number().min(0.05).max(3).optional(),
+  ease: MediaEaseSchema.optional(),
+  /** Slide travel fraction relative to canvas dimension (0.02..1, default 0.14). */
+  distance: z.number().min(0.02).max(1).optional(),
+});
+export const MediaTransitionSpecSchema = z.union([
+  MediaTransitionKindSchema,
+  MediaTransitionObjectSchema,
+]);
+export type MediaTransitionSpec = z.infer<typeof MediaTransitionSpecSchema>;
+
+export const KineticTypeModeSchema = z.enum([
+  /** One word per beat, full-frame, hard cut between words (keynote / reels word slam). */
+  "word-slam",
+  /** Headline glyphs (CJK char / Latin word) rise in one after another. */
+  "stagger",
+  /** Static `title` prefix + rotating `items[].label` words sliding in place ("更快 → 更强 → 更薄"). */
+  "swap",
+  /** Giant counting hero number (`items[0].value` + `unit`) with label. */
+  "hero-number",
+  /** Giant knock-out text: backdrop fills the frame and the footage shows through the letters, then zooms through. */
+  "mask",
+]);
+export type KineticTypeMode = z.infer<typeof KineticTypeModeSchema>;
+
+export const KineticBackdropSchema = z.enum([
+  /** Transparent (overlay on footage / scene background). */
+  "none",
+  /** Theme canvas color. */
+  "canvas",
+  /** Theme accent color (text switches to `onAccent`). */
+  "accent",
+  /** Inverted: theme text color as background, canvas color as text. */
+  "invert",
+  /** Alternates canvas / invert on every word (word-slam). */
+  "alternate",
+]);
+export type KineticBackdrop = z.infer<typeof KineticBackdropSchema>;
 
 export const MotionCardItemSchema = z.object({
   id: z.string().min(1),
@@ -245,6 +344,22 @@ export const MotionCardItemSchema = z.object({
   /** Optional: when omitted the active project theme accent is used. */
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   backdropDim: z.number().min(0).max(0.9).default(0),
+  /**
+   * Optional card entrance. Omitted = default ~0.3s opacity fade. `"cut"` / `"none"` = hard cut on the
+   * exact frame (fast-cut edits); other kinds (pop, slide-*, zoom-*, wipe-*, tilt-in, fade) reuse the media transition set.
+   */
+  enter: MediaTransitionSpecSchema.optional(),
+  /** Optional card exit (same values as `enter`; omitted = default ~0.3s opacity fade). */
+  exit: MediaTransitionSpecSchema.optional(),
+  /**
+   * Internal animation speed multiplier (0.25..4, default 1). Use 1.5–3 when a card is only on screen
+   * for 0.3–0.8s so its entrance choreography completes before the next cut.
+   */
+  tempo: z.number().min(0.25).max(4).optional(),
+  /** `kinetic-type` only: typography mode (default `word-slam`). */
+  kineticMode: KineticTypeModeSchema.optional(),
+  /** `kinetic-type` only: full-frame backdrop behind the type (default `none`; `mask` mode defaults to `canvas`). */
+  backdrop: KineticBackdropSchema.optional(),
   /** Optional SFX ID from `sfx_search` (e.g. "pop-soft", "marker-swipe") triggered when the card enters. */
   sfx: z.string().min(1).optional(),
   sfxVolume: z.number().min(0).max(2).optional(),
@@ -294,45 +409,6 @@ export const IconStickerSchema = z.object({
   to: TimeAnchorSchema,
 });
 export type IconSticker = z.infer<typeof IconStickerSchema>;
-
-export const MediaEaseSchema = z.enum([
-  "linear",
-  "easeOutCubic",
-  "easeInOutCubic",
-  "easeOutBack",
-  "easeOutExpo",
-]);
-export type MediaEase = z.infer<typeof MediaEaseSchema>;
-
-export const MediaTransitionKindSchema = z.enum([
-  "none",
-  "fade",
-  "pop",
-  "slide-up",
-  "slide-down",
-  "slide-left",
-  "slide-right",
-  "zoom-in",
-  "zoom-out",
-  "wipe-left",
-  "wipe-right",
-  "wipe-up",
-  "tilt-in",
-]);
-export type MediaTransitionKind = z.infer<typeof MediaTransitionKindSchema>;
-
-export const MediaTransitionObjectSchema = z.object({
-  kind: MediaTransitionKindSchema,
-  durationSec: z.number().min(0.05).max(3).optional(),
-  ease: MediaEaseSchema.optional(),
-  /** Slide travel fraction relative to canvas dimension (0.02..1, default 0.14). */
-  distance: z.number().min(0.02).max(1).optional(),
-});
-export const MediaTransitionSpecSchema = z.union([
-  MediaTransitionKindSchema,
-  MediaTransitionObjectSchema,
-]);
-export type MediaTransitionSpec = z.infer<typeof MediaTransitionSpecSchema>;
 
 export const MediaContinuousKindSchema = z.enum([
   "none",
@@ -519,6 +595,34 @@ export const EffectItemSchema = z.object({
 });
 export type EffectItem = z.infer<typeof EffectItemSchema>;
 
+export const CaptionStyleSchema = z.enum([
+  /** Classic single-line documentary subtitle (default). */
+  "documentary",
+  /** Full line with a word-by-word accent sweep (uses cue `words`, else estimated per glyph). */
+  "karaoke",
+  /** Short-video style: only the current 1–3 word chunk, big, popping in on each word. */
+  "word-pop",
+  /** Hide bottom captions (captions still drive keyword anchors). */
+  "none",
+]);
+export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
+
+const HexOrThemeColor = z
+  .string()
+  .regex(/^(#[0-9a-fA-F]{6}|theme-(canvas|accent|accent2|text|surface))$/, "Use #rrggbb or theme-canvas|theme-accent|theme-accent2|theme-text|theme-surface");
+
+export const SceneBackgroundSchema = z.union([
+  HexOrThemeColor,
+  z.object({
+    /** 1–3 colors (`#rrggbb` or theme token). One color = solid fill. */
+    colors: z.array(HexOrThemeColor).min(1).max(3),
+    kind: z.enum(["linear", "radial"]).default("linear"),
+    /** Linear gradient angle in degrees (0 = left→right, 90 = top→bottom). */
+    angleDeg: z.number().min(-360).max(360).default(90),
+  }),
+]);
+export type SceneBackground = z.infer<typeof SceneBackgroundSchema>;
+
 const DEFAULT_STATIC_CAMERA: CameraKeyframe[] = [
   { at: { pct: 0 }, center: [104.5, 35.0], widthKm: 3600, pitchDeg: 0, bearingDeg: 0, ease: "easeInOutCubic" },
 ];
@@ -550,6 +654,10 @@ export const SceneSchema = z.object({
   transform: TransformSpecSchema.optional(),
   transitionOut: SceneTransitionSchema.optional(),
   effects: z.array(EffectItemSchema).optional(),
+  /** Optional per-scene full-frame background (solid / gradient) painted under all overlay layers (keynote black↔white flips). */
+  background: SceneBackgroundSchema.optional(),
+  /** Optional per-scene caption style override (falls back to `project.captionStyle`). */
+  captionStyle: CaptionStyleSchema.optional(),
   /** Optional Historical Map Presentation Kit (`pie-map-kit`) semantic shots, notes, ripples, ranges & tone. */
   mapKit: SceneMapKitSchema.optional(),
 });
@@ -567,6 +675,18 @@ export const AudioConfigSchema = z.object({
     .optional(),
   targetLufs: z.number().min(-30).max(-5).default(-14.0),
   truePeakDb: z.number().min(-6).max(0).default(-1.5),
+  /** Optional music beat grid (from `media_analyze_beats`) enabling `{ beat: n }` time anchors. */
+  beatGrid: z
+    .object({
+      bpm: z.number().min(20).max(400),
+      /** Beat times in absolute project-timeline seconds (ascending). */
+      beats: z.array(z.number().min(0)).max(20000),
+      /** Optional bar downbeat times (absolute seconds). */
+      downbeats: z.array(z.number().min(0)).max(5000).optional(),
+      /** Analysed source file (informational). */
+      source: z.string().optional(),
+    })
+    .optional(),
 });
 export type AudioConfig = z.infer<typeof AudioConfigSchema>;
 
@@ -636,6 +756,8 @@ export const MappieProjectSchema = z.object({
   /** Partial theme token overrides (accent, fonts, radius...). */
   themeOverrides: ThemeOverridesSchema.optional(),
   effects: z.array(EffectItemSchema).optional(),
+  /** Bottom caption style for every scene (default `documentary`). */
+  captionStyle: CaptionStyleSchema.optional(),
   scenes: z.array(SceneSchema).min(1),
   audio: AudioConfigSchema.default({ targetLufs: -14.0, truePeakDb: -1.5 }),
 });

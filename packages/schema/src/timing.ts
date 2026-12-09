@@ -6,15 +6,63 @@ export interface AnchorResolution {
   matched: boolean;
 }
 
+/** Extra context needed by music-beat anchors (`{ beat: n }`). */
+export interface AnchorContext {
+  /** Beat times in absolute project-timeline seconds (`project.audio.beatGrid.beats`). */
+  beats?: readonly number[];
+  /** Absolute start of the scene the anchor belongs to. */
+  sceneStartSec?: number;
+}
+
+/**
+ * Locate the n-th (1-based) occurrence of `keyword` in scene captions. With word-level timestamps the
+ * exact spoken word start is returned; otherwise the start of the cue containing it.
+ */
+export function findKeywordTime(
+  captions: readonly CaptionCue[],
+  keyword: string,
+  occurrence = 1,
+): number | null {
+  let seen = 0;
+  for (const cue of captions) {
+    let from = 0;
+    for (;;) {
+      const idx = cue.text.indexOf(keyword, from);
+      if (idx < 0) break;
+      seen++;
+      if (seen === occurrence) {
+        const words = cue.words;
+        if (words && words.length > 0) {
+          // Map the character index onto the word list by walking the concatenated word texts.
+          const compact = (t: string) => t.replace(/\s+/g, "");
+          const target = compact(cue.text.slice(0, idx)).length;
+          let acc = 0;
+          for (const w of words) {
+            const len = compact(w.text).length;
+            if (acc + len > target) return w.start;
+            acc += len;
+          }
+          return words[words.length - 1]!.start;
+        }
+        return cue.start;
+      }
+      from = idx + Math.max(1, keyword.length);
+    }
+  }
+  return null;
+}
+
 /**
  * Resolve a TimeAnchor into scene-local seconds (within [0, sceneDurationSec]).
- * Keyword anchors match the first caption cue containing the keyword substring.
+ * Keyword anchors match caption cues (exact word time when cues carry `words`); beat anchors need
+ * `ctx.beats` + `ctx.sceneStartSec`.
  */
 export function resolveTimeAnchor(
   anchor: TimeAnchor,
   sceneDurationSec: number,
   captions: readonly CaptionCue[],
   voiceLeadSec = 0,
+  ctx?: AnchorContext,
 ): AnchorResolution {
   const clamp = (v: number) => Math.max(0, Math.min(sceneDurationSec, v));
 
@@ -24,10 +72,17 @@ export function resolveTimeAnchor(
   if ("pct" in anchor) {
     return { sec: clamp(anchor.pct * sceneDurationSec), matched: true };
   }
-  const cue = captions.find((c) => c.text.includes(anchor.keyword));
-  if (cue) {
+  if ("beat" in anchor) {
+    const t = ctx?.beats?.[anchor.beat];
+    if (typeof t === "number" && Number.isFinite(t)) {
+      return { sec: clamp(t - (ctx?.sceneStartSec ?? 0) + (anchor.offsetSec ?? 0)), matched: true };
+    }
+    return { sec: clamp(voiceLeadSec), matched: false };
+  }
+  const t = findKeywordTime(captions, anchor.keyword, anchor.occurrence ?? 1);
+  if (t !== null) {
     const offset = anchor.offsetSec ?? 0;
-    return { sec: clamp(voiceLeadSec + cue.start + offset), matched: true };
+    return { sec: clamp(voiceLeadSec + t + offset), matched: true };
   }
   return { sec: clamp(voiceLeadSec), matched: false };
 }
@@ -79,6 +134,26 @@ export function computeProjectTimeline(project: MappieProject): ProjectTimeline 
   };
 }
 
+/** Anchor context (beat grid + scene start) for one timed scene of a project. */
+export function anchorContextFor(project: Pick<MappieProject, "audio">, timed: Pick<TimedScene, "startSec">): AnchorContext {
+  return { beats: project.audio?.beatGrid?.beats, sceneStartSec: timed.startSec };
+}
+
+/** Resolve an anchor of `timed.scene` into scene-local seconds with full project context (beats, words). */
+export function resolveSceneAnchorSec(
+  project: Pick<MappieProject, "audio">,
+  timed: TimedScene,
+  anchor: TimeAnchor,
+): number {
+  return resolveTimeAnchor(
+    anchor,
+    timed.durationSec,
+    timed.scene.voice.captions,
+    timed.scene.leadSec,
+    anchorContextFor(project, timed),
+  ).sec;
+}
+
 export function findSceneAtTime(timeline: ProjectTimeline, timeSec: number): TimedScene {
   const t = Math.max(0, timeSec);
   for (let i = timeline.scenes.length - 1; i >= 0; i--) {
@@ -125,10 +200,11 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
     const ts = tl.scenes[i]!;
     const sc = ts.scene;
     const captions = sc.voice.captions;
+    const actx = anchorContextFor(project, ts);
 
     // 1. Explicit scene SFX events
     for (const ev of sc.sfxEvents ?? []) {
-      const localSec = resolveTimeAnchor(ev.at, ts.durationSec, captions, sc.leadSec).sec;
+      const localSec = resolveTimeAnchor(ev.at, ts.durationSec, captions, sc.leadSec, actx).sec;
       const preset = getSfxById(ev.sfx);
       cues.push({
         id: `sfx:${sc.id}:${ev.id}`,
@@ -147,7 +223,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
     // 2. Motion card entrance SFX
     for (const mc of sc.motionCards ?? []) {
       if (!mc.sfx) continue;
-      const localSec = resolveTimeAnchor(mc.from, ts.durationSec, captions, sc.leadSec).sec;
+      const localSec = resolveTimeAnchor(mc.from, ts.durationSec, captions, sc.leadSec, actx).sec;
       const preset = getSfxById(mc.sfx);
       cues.push({
         id: `sfx:${sc.id}:card:${mc.id}`,
@@ -166,7 +242,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
     // 3. Icon sticker entrance SFX
     for (const st of sc.iconStickers ?? []) {
       if (!st.sfx) continue;
-      const localSec = resolveTimeAnchor(st.from, ts.durationSec, captions, sc.leadSec).sec;
+      const localSec = resolveTimeAnchor(st.from, ts.durationSec, captions, sc.leadSec, actx).sec;
       const preset = getSfxById(st.sfx);
       cues.push({
         id: `sfx:${sc.id}:sticker:${st.id}`,
@@ -185,7 +261,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
     // 3b. Video & Image clip entrance SFX
     for (const vc of sc.videoClips ?? []) {
       if (!vc.sfx) continue;
-      const localSec = resolveTimeAnchor(vc.from, ts.durationSec, captions, sc.leadSec).sec;
+      const localSec = resolveTimeAnchor(vc.from, ts.durationSec, captions, sc.leadSec, actx).sec;
       const preset = getSfxById(vc.sfx);
       cues.push({
         id: `sfx:${sc.id}:video:${vc.id}`,
@@ -202,7 +278,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
     }
     for (const ic of sc.imageClips ?? []) {
       if (!ic.sfx) continue;
-      const localSec = resolveTimeAnchor(ic.from, ts.durationSec, captions, sc.leadSec).sec;
+      const localSec = resolveTimeAnchor(ic.from, ts.durationSec, captions, sc.leadSec, actx).sec;
       const preset = getSfxById(ic.sfx);
       cues.push({
         id: `sfx:${sc.id}:image:${ic.id}`,

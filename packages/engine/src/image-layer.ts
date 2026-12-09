@@ -1,4 +1,4 @@
-import type { CaptionCue, ImageClipOverlay, MappieProject, ThemeTokens } from "@mappie/schema";
+import type { AnchorContext, CaptionCue, ImageClipOverlay, MappieProject, ThemeTokens } from "@mappie/schema";
 import { drawFramedMediaSource, evaluateMediaMotion, resolveMediaRect } from "./media-motion.js";
 import type { VideoUrlResolver } from "./video-layer.js";
 
@@ -10,6 +10,7 @@ export interface ActiveImageClip {
   sceneDurationSec: number;
   captions: readonly CaptionCue[];
   leadSec: number;
+  anchorCtx?: AnchorContext;
 }
 
 export interface RenderedImageBounds {
@@ -125,6 +126,7 @@ export class ImageLayerManager {
       sceneDurationSec: active.sceneDurationSec,
       captions: active.captions,
       leadSec: active.leadSec,
+      anchorCtx: active.anchorCtx,
     });
 
     if (pose.opacity <= 0.01) return null;

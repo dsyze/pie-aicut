@@ -106,3 +106,26 @@
 | `template-course-tutorial` | 4 场景示例工程（标题 → 代码推镜+快捷键+光标 → 表格手绘圈选+放大镜气泡 → 总结箭头） | 可用 `pnpm verify:course` 在无头 WebGPU 中全量渲染回归 |
 
 其余远端静态源候选（不进安装包）：`map-legend` 图例、终端霓虹主题、亮度遮罩转场、柔光辉光、欧洲/全球地理包、社区主题通过 `asset.json` 携带 `tokens`。
+
+## 8. Fast-Cut Kit 快切发布会包（已内置，内置总计 78 个资产 / 21 个动效模板 / 14 个转场 / 14 个特效 / 9 个模板）
+
+面向快切、发布会、产品宣传与卡点混剪，补齐「节奏层」：音乐节拍网格、一拍一词的动态排版、卡点帧特效、真动势转场与逐词字幕（源码：[motion-templates-kinetic.ts](../packages/engine/src/motion-templates-kinetic.ts)、[beat-effects.ts](../packages/engine/src/beat-effects.ts)、[motion-transitions.ts](../packages/engine/src/motion-transitions.ts)、[card-transitions.ts](../packages/engine/src/card-transitions.ts)、[caption-styles.ts](../packages/engine/src/caption-styles.ts)、[beats.rs](../apps/desktop/src-tauri/src/beats.rs)、[fast-cut-ops.ts](../apps/desktop/src/editor/fast-cut-ops.ts)）。
+
+| 资产 / 能力 | 关键参数 / 字段 | 说明 |
+|---|---|---|
+| `motion-kinetic-type`（`template: "kinetic-type"`） | `kineticMode`（`word-slam\|stagger\|swap\|hero-number\|mask`）`backdrop`（`none\|canvas\|accent\|invert\|alternate`）`tempo` `items[].at` | 五种动态排版：一拍一词满屏爆字（过冲回弹）、逐字升起 + 高亮词、固定前缀 + 轮换词、巨型数字计数滚动、镂空大字透出底层画面并在结尾穿字放大 |
+| 卡片 `enter` / `exit` / `tempo` | `MediaTransitionSpec`（新增 `"cut"`）、`0.25..4` | 所有 21 个卡片模板通用；`"cut"` 硬切且 `exit: "cut"` 时在 `to` 精确消失（背靠背卡片不重叠）；省略保持旧版 0.3s 淡入淡出 |
+| `effect-flash` | `intensity` `decaySec` `color`（可填 `theme-accent`） | 卡点闪白，切点那一帧即峰值，按 `decaySec` 平方衰减 |
+| `effect-shake` | `amplitude` `frequency` `rotationDeg` `mode`（`decay\|sustain`） | 整帧震屏（含字幕外全部画面），自动外扩防黑边 |
+| `effect-zoom-punch` | `amount` `attackSec` `releaseSec` `hold` `x` `y` | 整帧急推/回弹，可与 `effect-focus-zoom`、震屏叠加为单次重投影 |
+| `effect-strobe` | `mode`（`invert\|flash\|black`）`rateHz` `duty` | 频闪反色 / 闪白 / 黑闪，建议窗口 ≤ 0.6s |
+| `transition-zoom-through` / `transition-whip-blur` / `transition-spin-blur` / `transition-flash-cut` | `amount` / `direction` / `degrees` / `flash` | **真动势转场**：对切点两侧画面分别重投影（放大穿梭、甩镜位移、旋转）并做 9 采样动态模糊，运动峰值精确落在切点；与原有幕布类转场同用 `scene.transitionOut` |
+| `TimeAnchor` `{ beat: n, offsetSec? }` | `project.audio.beatGrid { bpm, beats, downbeats?, source? }` | 第 n 拍（全片绝对下标）；所有卡片、关键帧、音效、特效时间窗通用；网格缺失时回退到场景 lead 并在时间轴告警 |
+| `{ keyword, occurrence? }` + `captions[].words` | `words: [{ text, start, end }]` | 字幕带逐词时间戳时 keyword 锚点精确到词，`occurrence` 选第 n 次出现 |
+| `captionStyle` | `documentary\|karaoke\|word-pop\|none`（工程级 + 场景级覆盖） | 卡拉 OK 逐词扫色 / 1–3 词弹出 / 隐藏字幕；无 `words` 时按字数估算逐词时间 |
+| `scene.background` | `#hex` / 主题令牌（`theme-canvas\|accent\|accent2\|text\|surface`）/ `{ colors: 1–3, kind: linear\|radial, angleDeg }` | 无地图画布的逐场景底色与渐变，快切换场常用 |
+| `media_analyze_beats`（MCP / `GET/POST /api/media/beats`） | `path` `minBpm` `maxBpm` `apply` `offsetSec` `loop` | 本地谱通量 onset + 自相关定速 + 动态规划节拍跟踪 + 4/4 重拍相位；`apply=true` 写入 `beatGrid`（循环 BGM 自动铺满全片） |
+| Patch `set_beat_grid` / `kinetic_sequence` | 见 [AGENT_API_CONTRACT.md §4](AGENT_API_CONTRACT.md) | 一条 op 生成整段卡点爆字（卡片 + 每词音效 + 每词卡点特效），同 id 重跑整体替换 |
+| `template-fast-cut-launch` | 8 场 · 16:9 · `theme-apple-pro-dark` · BGM `Heroic Age`（内嵌检测好的 130.4 BPM 节拍网格） | 「如何使用 Pie AICut」：一拍一词钩子 → 镂空揭幕 → 定位 → 轮换词 → 巨型数字 → 3 步上手（卡拉 OK 字幕） → 能力快切 → 收尾；每个场景边界都在小节重拍上 |
+
+> **为什么不是「双画面叠化」**：确定性渲染要求每帧只解码一个场景的视频，真双场景合成会让导出时的视频解码与内存翻倍。快切包改为在切点两侧各自做带动态模糊的重投影，运动峰值落在切点，视觉上与双画面甩镜/穿梭一致，且预览与导出逐帧一致。

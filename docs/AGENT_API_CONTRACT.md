@@ -15,7 +15,7 @@
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **实时契约端点**：`GET http://127.0.0.1:<port>/api/contract`（或 `/llms.txt`）
-- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 31 个核心工具 + 已安装伴生插件动态注册的 `plugin__*` 工具）
+- **MCP JSON-RPC 2.0 端点**：`POST http://127.0.0.1:<port>/mcp`（内置 32 个核心工具 + 已安装伴生插件动态注册的 `plugin__*` 工具）
 - **REST 快捷端点**：`http://127.0.0.1:<port>/api/*`
 
 ---
@@ -32,7 +32,7 @@
 
 ---
 
-## 3. 接口总览（31 项核心 MCP 工具 ↔ REST 路由 + 动态插件扩展）
+## 3. 接口总览（32 项核心 MCP 工具 ↔ REST 路由 + 动态插件扩展）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
@@ -59,6 +59,7 @@
 | `sfx_search` | `GET /api/sfx?q=&category=&source=&limit=15` | `q`（中英文关键词，如 `"转场"` / `"故障"` / `"敲黑板"` / `"拔剑"` / `"掌声"` / `"whoosh"`）、`category`（`transition\|ui\|accent\|documentary\|data\|glitch\|comedy\|foley`）、`source`（`all\|builtin-dsp\|local-file`）、`limit`（1–200） | **内置 85 组确定性 DSP 音效（CC0-1.0）+ 音频文件音效检索**（用户导入 `asset://local/...` 与从官方/社区资产源安装的录音音效包 `asset://official|community/...`，均归入 `source=local-file`），返回 `{ id, name, category, durationSec, defaultVolume, source, origin?, license, attribution?, description }`；`attribution` 非空时交付前需在片尾或简介署名，支持挂在卡片/贴纸/转场或字幕关键词打点 |
 | `media_probe` | `GET/POST /api/media/probe?path=` | `path`（本地绝对路径或相对当前工程目录的路径） | **输入素材探测（`ffprobe`）**：返回 `{ exists, bytes, formatName, durationSec, bitrateKbps, hasVideo, width, height, fps, videoCodec, pixelFormat, rotationDeg, hasAudio, audioCodec, audioSampleRate, audioChannels }` |
 | `media_detect_silences` | `GET/POST /api/media/silences?path=` | `path`、`thresholdDb`（默认 `-38`）、`minSilenceSec`（默认 `0.45`）、`keepPaddingSec`（默认 `0.10`） | **长口播气口/静音快扫**：支持直接对 30 分钟+ MP4/MOV/音频 1–2 秒扫描，返回 `{ durationSec, silences, speechSegments, keptSpeechSec, trimRatio }` |
+| `media_analyze_beats` | `GET/POST /api/media/beats?path=` | `path`（本地音频/视频或已安装的 `asset://official/bgm-...`；省略=当前工程 `audio.bgm.file`）、`minBpm`（默认 `70`）、`maxBpm`（默认 `190`）、`apply`（默认 `false`，`true` 写入 `project.audio.beatGrid` 并进撤销栈）、`offsetSec`（音频在时间轴上的起点）、`loop`（默认跟随 BGM `loop`，按曲长循环铺满全片） | **音乐节拍网格检测（本地谱通量 + 动态规划节拍跟踪）**：返回 `{ durationSec, bpm, beats, downbeats /* 4/4 重拍 */, beatStrengths, confidence, beatsPerBar, applied }`；写入后卡片/音效/特效/关键帧均可用 `{ "beat": n }` 锚点卡点，配合 `kinetic_sequence` 一键生成快切爆字 |
 | `media_transcribe` | `GET/POST /api/media/transcribe?path=` | `path`、`subtitlePath`（可选外挂 `.srt/.vtt/.json`）、`language`、`model`（默认 `"base"`）、`forceTranscribe` | **带时间戳文字稿引擎（带磁盘缓存）**：优先秒读同目录 `.srt/.vtt/.whisper.json`，无外挂则优先调用内置免 Python 原生 `whisper.cpp`（Metal/CPU 加速）或 `faster-whisper` / `whisper`，返回 `{ engine, cached, language, segmentCount, segments, compactScript }`，用于 1 轮读完 30 分钟废片去 NG |
 | `media_index_visual` | `GET/POST /api/media/visual-index?path=` | `path`、`profile`（`"talking-head" \| "general"`）、`windowSec`（默认 `24`）、`maxWindows`（默认 `90`）、`force` | **本地多模态视觉内容索引（带缓存）**：FFmpeg 抽取 2×2 关键帧拼图（自动优先采长静音中点防止误剪静默演示），由内置 `llama.cpp`（Qwen2.5-VL，Metal 懒加载按需启停，或自定义 OpenAI 接口）打标 `{ shotType, speakerState, keepHint, summary, ocrKeywords }` 与 `compactVisualScript` |
 | `media_analyze_talking_head` | `GET/POST /api/media/analyze-talking-head?path=` | `path`、`subtitlePath`、`language`、`asrModel`、`includeVisual`（默认 `true`）、`windowSec`、`maxWindows`、`thresholdDb`、`minSilenceSec`、`force` | **音视融合口播废片分析（一站式预处理）**：并联静音检测 + 本地语音转写 + 本地 VLM 视觉打标，输出融合版 `fusedCompactTimeline`，清晰标注 `ng-cut`（口误/低头找词）与 `silent-demo-keep`（重要静默录屏演示） |
@@ -72,7 +73,7 @@
 
 ### MCP JSON-RPC 2.0 调用格式 (`POST /mcp`)
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
-- `tools/list` → 返回以上全部 31 个核心工具及所有已安装插件动态暴露的 JSON Schema
+- `tools/list` → 返回以上全部 32 个核心工具及所有已安装插件动态暴露的 JSON Schema
 - `tools/call` → `{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "<tool>", "arguments": { ... } } }`
 
 ---
@@ -85,7 +86,8 @@
 type TimeAnchor =
   | { sec: number }
   | { pct: number } // 0..1
-  | { keyword: string; offsetSec?: number };
+  | { keyword: string; offsetSec?: number; occurrence?: number /* 第 n 次出现，默认 1；字幕带 words 时精确到词 */ }
+  | { beat: number /* project.audio.beatGrid.beats 下标（0 起，全片绝对） */; offsetSec?: number };
 
 type ProjectPatchOp =
   | { op: "auto_avoid_labels" }
@@ -104,9 +106,11 @@ type ProjectPatchOp =
   | { op: "upsert_video_clip"; sceneId: string; clip: { id: string; file: string /* 本地 MP4/MOV 路径或 URL */; proxyFile?: string /* 可选短 GOP 预览代理路径，导出仍用 file */; caption?: string; layout?: "fullscreen" | "pip-right" | "pip-left" | "split-right" | "split-left"; rect?: [number, number, number, number] /* 归一化 [x,y,w,h] */; fit?: "cover" | "contain" | "fill"; trimInSec?: number; playbackRate?: number /* 0.25..4 */; volume?: number /* 0..2 */; muted?: boolean; fadeSec?: number /* 0 为硬切 */; audioFadeSec?: number /* 跳剪边界音频防爆音淡入淡出秒数，默认 0.03 */; opacity?: number; zIndex?: number /* 默认 0 */; enter?: MediaTransitionSpec; exit?: MediaTransitionSpec; motion?: MediaMotionSpec; keyframes?: MediaKeyframe[]; mask?: "rect" | "rounded" | "circle"; radius?: number; shadow?: boolean; borderColor?: string /* hex / "theme-accent" / "theme-hairline" / "none" */; borderWidth?: number; blurPx?: number; brightness?: number; contrast?: number; saturate?: number; sfx?: string; sfxVolume?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_video_clip"; sceneId: string; clipId: string }
   | { op: "split_video_clip"; sceneId: string; clipId: string; atSec: number /* 场景局部时间（秒） */; newClipId?: string }
-  | { op: "assemble_talking_head_cut"; sourceFile: string /* 原始长口播 MP4 */; proxyFile?: string /* 来自 media_ensure_proxy 的预览代理 */; title?: string; aspect?: "16:9" | "9:16"; theme?: string; autoJumpCutZoom?: number /* >1 时自动在相邻跳剪间交替 1.0x ↔ scale 景别跳切，推荐 1.12–1.15 */; audioCrossfadeSec?: number /* 默认 0.035s 防跳剪爆音 */; cuts: Array<{ id?: string; title?: string; inSec: number /* 原片入点秒 */; outSec: number /* 原片出点秒 */; playbackRate?: number; zoomScale?: number /* 显式覆盖单段景别 */; narration?: string; captions?: Array<{ start: number; end: number; text: string }> /* 自动识别原片绝对时间并换算为本段相对时间 */; callout?: { kicker?: string; title: string; subtitle?: string; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; sfx?: string } }> }
+  | { op: "assemble_talking_head_cut"; sourceFile: string /* 原始长口播 MP4 */; proxyFile?: string /* 来自 media_ensure_proxy 的预览代理 */; title?: string; aspect?: "16:9" | "9:16"; theme?: string; autoJumpCutZoom?: number /* >1 时自动在相邻跳剪间交替 1.0x ↔ scale 景别跳切，推荐 1.12–1.15 */; audioCrossfadeSec?: number /* 默认 0.035s 防跳剪爆音 */; cuts: Array<{ id?: string; title?: string; inSec: number /* 原片入点秒 */; outSec: number /* 原片出点秒 */; playbackRate?: number; zoomScale?: number /* 显式覆盖单段景别 */; narration?: string; captions?: Array<{ start: number; end: number; text: string; words?: Array<{ start: number; end: number; text: string }> /* 逐词时间戳，随段一起换算，驱动 karaoke/word-pop 字幕与精确 keyword 锚点 */ }> /* 自动识别原片绝对时间并换算为本段相对时间 */; callout?: { kicker?: string; title: string; subtitle?: string; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; sfx?: string } }> }
   | { op: "upsert_image_clip"; sceneId: string; clip: { id: string; file: string /* 本地 PNG/JPG/WebP/GIF/SVG/AVIF 路径或 URL/data URI */; caption?: string; layout?: "fullscreen" | "center" | "pip-right" | "pip-left" | "top-right" | "top-left" | "split-right" | "split-left"; rect?: [number, number, number, number]; fit?: "contain" | "cover" | "fill" | "scroll-y" /* scroll-y 自动滚屏展示长截图 */; fadeSec?: number; opacity?: number; zIndex?: number /* 默认 10，自然叠在全屏视频之上 */; enter?: MediaTransitionSpec; exit?: MediaTransitionSpec; motion?: MediaMotionSpec; keyframes?: MediaKeyframe[]; mask?: "rect" | "rounded" | "circle"; radius?: number; shadow?: boolean /* PNG 透明抠图自动沿轮廓投射阴影 */; borderColor?: string; borderWidth?: number; blurPx?: number; brightness?: number; contrast?: number; saturate?: number; sfx?: string; sfxVolume?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_image_clip"; sceneId: string; clipId: string }
+  | { op: "set_beat_grid"; clear?: boolean; bpm?: number /* 20..400 */; beats?: number[] /* 绝对秒；省略则按 bpm + startSec 生成节拍器网格 */; downbeats?: number[]; startSec?: number; beatsPerBar?: number /* 默认 4 */; source?: string }
+  | { op: "kinetic_sequence"; sceneId: string; id?: string /* 卡片 id，重复调用同 id 则整体替换（含生成的音效与特效） */; mode?: KineticTypeMode /* 默认 "word-slam" */; words: Array<string | { text: string; at?: TimeAnchor; highlight?: boolean; detail?: string; value?: number; unit?: string; sfx?: string }>; title?: string /* swap 的固定前缀 / stagger、mask 的整句 */; kicker?: string; subtitle?: string; backdrop?: KineticBackdrop; accentColor?: string; tempo?: number; anchor?: string; startBeat?: number /* 第 i 个词落在 beat startBeat + i*beatsPerWord（需 beatGrid） */; beatsPerWord?: number /* 默认 1 */; from?: TimeAnchor; to?: TimeAnchor /* 无节拍时在 from..to 内均分 */; sfx?: string /* 每词音效，如 "click-crisp" */; sfxVolume?: number; hitEffects?: Array<"flash" | "shake" | "zoom-punch" | "strobe"> /* 每词卡点特效 */; hitEvery?: number /* 每 n 个词触发一次，默认 1 */ }
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown>; from?: TimeAnchor; to?: TimeAnchor }> }
   | { op: "set_project_theme"; theme: string | null; overrides?: Record<string, string | number | null> | null }
   | { op: "load_template"; template: string /* 如 "template-data-explainer" */ }
@@ -120,10 +124,15 @@ type MotionTemplate =
   // 编辑包 Wave 2（5 个，补齐实拍标注、要点清单、占比环图、多列表格与无底框大字）
   | "callout-spotlight" | "bullet-list" | "donut-chart" | "data-table" | "kinetic-callout"
   // 课程聚焦包（3 个，补齐快捷键帽、光标点击演示与手绘批注）
-  | "keystroke-badge" | "cursor-click" | "pen-annotate";
+  | "keystroke-badge" | "cursor-click" | "pen-annotate"
+  // 快切发布会包（1 个，5 种 kineticMode）
+  | "kinetic-type";
+
+type KineticTypeMode = "word-slam" | "stagger" | "swap" | "hero-number" | "mask";
+type KineticBackdrop = "none" | "canvas" | "accent" | "invert" | "alternate";
 
 type MediaEase = "linear" | "easeOutCubic" | "easeInOutCubic" | "easeOutBack" | "easeOutExpo";
-type MediaTransitionKind = "none" | "fade" | "pop" | "slide-up" | "slide-down" | "slide-left" | "slide-right" | "zoom-in" | "zoom-out" | "wipe-left" | "wipe-right" | "wipe-up" | "tilt-in";
+type MediaTransitionKind = "none" | "cut" | "fade" | "pop" | "slide-up" | "slide-down" | "slide-left" | "slide-right" | "zoom-in" | "zoom-out" | "wipe-left" | "wipe-right" | "wipe-up" | "tilt-in";
 type MediaTransitionSpec = MediaTransitionKind | { kind: MediaTransitionKind; durationSec?: number; ease?: MediaEase; distance?: number };
 type MediaContinuousKind = "none" | "ken-burns-in" | "ken-burns-out" | "pan-left" | "pan-right" | "pan-up" | "pan-down" | "float" | "handheld" | "pulse";
 type MediaMotionSpec = MediaContinuousKind | { kind: MediaContinuousKind; intensity?: number; speed?: number };
@@ -224,9 +233,9 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 
 ---
 
-## 4.2 全部 20 个动效卡片模板字段速查 (`card.template`)
+## 4.2 全部 21 个动效卡片模板字段速查 (`card.template`)
 
-所有模板共用可选字段：`id`、`template`、`anchor`（`"center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"`）、`scale`（`0.6..1.6`）、`accentColor`（`#rrggbb`）、`backdropDim`（`0..0.9`）、`icon`、`sfx`、`sfxVolume`、`from`、`to`。
+所有模板共用可选字段：`id`、`template`、`anchor`（`"center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"`）、`scale`（`0.6..1.6`）、`accentColor`（`#rrggbb`）、`backdropDim`（`0..0.9`）、`icon`、`sfx`、`sfxVolume`、`from`、`to`，以及快切节奏字段：`enter` / `exit`（`MediaTransitionSpec`；`"cut"` = 硬切无淡入淡出、`exit: "cut"` 时卡片在 `to` 精确消失便于背靠背硬切；省略则保持旧版 0.3s 淡入淡出）、`tempo`（`0.25..4`，内部入场/计数/逐行动画整体加速倍率，快切推荐 `1.5–2`）。
 
 | 分类 | `template` | 核心正文字段 | `items[]` / 专用字段说明 |
 |---|---|---|---|
@@ -250,6 +259,7 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 | **课程包** | `keystroke-badge` | `kicker`（软件名）、`title`（动作说明） | `items[].label`（按键如 `Ctrl`/`Shift`/`P`） |
 | **课程包** | `cursor-click` | — | `points: [{ x, y, click?, label? }]`（0..1 归一化坐标路径） |
 | **课程包** | `pen-annotate` | `title`（批注文字） | `penShape: "circle"\|"box"\|"underline"\|"arrow"\|"check"\|"cross"` + `points` / `target` |
+| **快切包** | `kinetic-type` | `kineticMode`、`title`、`kicker`、`subtitle`、`backdrop`、`tempo` | `word-slam`：`items[]` 每词一拍满屏爆字（`items[].at` 精确卡点，`highlight` 用强调色），`backdrop: "alternate"` 黑白反转；`stagger`：`title` 逐字升起，`items[].label` 为高亮词；`swap`：`title` 为固定前缀、`items[]` 为轮换词（带下划线追踪）；`hero-number`：`items[].value` + `unit` 巨型数字从上一个值计数滚动；`mask`：`title`（`\n` 换行）镂空大字透出底层画面，结尾穿字放大 |
 
 ---
 
@@ -278,11 +288,12 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 | **底部字幕** | `captionFill` / `captionStroke` | `#rrggbb` / `rgba(...)` | 字幕填充色 / 字幕描边色 |
 
 ---
-- **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：
+- **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-fast-cut-launch`（快切/发布会卡点示例）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：
 
 | 创作场景 | 推荐官方示例模板 | 适用特点与内置范式 |
 |---|---|---|
 | **实拍 / 口播粗剪与去 NG** | `template-talking-head` | 完整演示 3 路预处理、文字稿去 NG 留最佳 Take、1.15× 跳剪景别、35ms 防爆音淡化、B-roll/花字包装与抽检交付 |
+| **快切 / 发布会 / 产品宣传** | `template-fast-cut-launch` | 「如何使用 Pie AICut」示例：全片锚定 BGM 节拍网格（`{ beat: n }`），演示 `kinetic-type` 五种形态、卡点闪光/震屏/急推/频闪、真动势转场、场景渐变底色与卡拉 OK 逐词字幕；换 BGM 后重跑 `media_analyze_beats(apply=true)` 即自动对拍 |
 | **财经 / 数据解读 / 复盘** | `template-data-explainer` | KPI 计数、折线/环图/多列表格、微聚焦镜头与 DSP 音效卡点 |
 | **论文 / 技术架构拆解** | `template-paper-breakdown` | 公式推导、代码卡片、架构流程图、双栏对比与核心结论标注 |
 | **9:16 竖屏知识 / 短视频** | `template-vertical-knowledge` | 竖屏纵向安全区、无底框大字 `kinetic-callout`、紧凑快节奏切镜 |
@@ -303,9 +314,16 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
     3. **1 次原子粗剪成片**：调用 `project_apply_patch` 执行单条 `assemble_talking_head_cut`（传入 `sourceFile`、`proxyFile`、`autoJumpCutZoom: 1.12`、`audioCrossfadeSec: 0.035` 和筛选后的 `cuts[]`）；每段 `cut.captions` 可直接粘贴 `media_transcribe` 的原片绝对时间戳，引擎会自动换算为各段相对字幕时间，同时自动关闭底图并按需挂载 `kinetic-callout` 重点金句花字。
     4. **局部精修与抽检**：粗剪落地后，再按需用 `upsert_motion_card` / `upsert_image_clip` / `upsert_sfx_event` 叠加 B-roll 截图与数据卡，只对关键跳剪点调用 `render_strip` / `render_preview_clip` 抽检确认即可交付人类审片。
 
+- **快切 / 发布会节奏 SOP**：
+  1. 选好 BGM 后调用 `media_analyze_beats(apply=true)` 写入 `project.audio.beatGrid`（或用 `set_beat_grid` 按 BPM 生成）；场景时长尽量取整小节（相邻 `downbeats` 之差），转场即落在重拍上。
+  2. 爆字/轮换词序列用一条 `kinetic_sequence`（`startBeat` + `beatsPerWord` + `sfx` + `hitEffects`），而非手写几十个卡片与音效；其余卡片、`upsert_sfx_event`、特效 `from`/`to` 均可直接写 `{ "beat": n }`。
+  3. 场景间优先用 `transition-flash-cut` / `transition-whip-blur` / `transition-zoom-through` / `transition-spin-blur`；卡片用 `enter: "cut"`、`exit: "cut"`、`tempo: 1.5–2`；`scene.background`（纯色 / 主题令牌 / 2–3 色渐变）快速换底色。
+  4. 字幕可设 `project.captionStyle` / `scene.captionStyle` 为 `"karaoke"`（逐词扫色）或 `"word-pop"`（一次 1–3 词弹出），`captions[].words` 存在时精确到词，否则按字数估算。
+  5. 参考 `load_template("template-fast-cut-launch")` 查看完整范式。
+
 ### 常用内置转场 & 特效资产 URI（可通过 `assets_list` 动态查最新参数）
-- **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`、`transition-whip-pan`、`transition-slide-up`、`transition-ink-wash`
-- **特效 (`project.effects` / `scene.effects`，支持可选 `from` / `to` 时间窗)**：`asset://official/effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`、`effect-paper-texture`、`effect-aurora-gradient`、`effect-letterbox`、`effect-magnifier`（圆形/圆角放大镜与气泡牵引放大，对地图/视频/卡片均生效，不放大字幕）、`effect-focus-zoom`（Screen-Studio 风格平滑推镜聚焦，支持背景暗化与平滑进出）
+- **转场 (`scene.transitionOut`)**：`asset://official/transition-crossfade`、`transition-fade-black`、`transition-fade-white`、`transition-slide-left`、`transition-wipe-left`、`transition-zoom-fade`、`transition-glitch-cut`、`transition-whip-pan`、`transition-slide-up`、`transition-ink-wash`；**真动势转场**（对切点两侧画面重投影 + 多采样动态模糊，峰值落在切点）：`transition-zoom-through`（穿梭放大）、`transition-whip-blur`（甩镜模糊，`direction`）、`transition-spin-blur`（旋转模糊，`direction: "cw"|"ccw"`、`degrees`）、`transition-flash-cut`（闪白硬切）
+- **特效 (`project.effects` / `scene.effects`，支持可选 `from` / `to` 时间窗)**：`asset://official/effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`、`effect-paper-texture`、`effect-aurora-gradient`、`effect-letterbox`、`effect-magnifier`（圆形/圆角放大镜与气泡牵引放大，对地图/视频/卡片均生效，不放大字幕）、`effect-focus-zoom`（Screen-Studio 风格平滑推镜聚焦，支持背景暗化与平滑进出）；**卡点特效（配 `from: { beat: n }` 短时间窗使用）**：`effect-flash`（闪白，`intensity`、`decaySec`、`color`）、`effect-shake`（震屏，`amplitude`、`frequency`、`rotationDeg`）、`effect-zoom-punch`（急推，`amount`、`attackSec`、`releaseSec`）、`effect-strobe`（频闪，`mode: "invert"|"flash"|"black"`、`rateHz`、`duty`）
 
 ---
 

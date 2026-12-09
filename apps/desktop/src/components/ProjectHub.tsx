@@ -20,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  Zap,
 } from "lucide-react";
 import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import type { RecentProjectEntry } from "../editor/recent-projects";
@@ -162,6 +163,19 @@ const TEMPLATES: Array<{
     iconBg: "bg-[#16324a]/90",
     iconColor: "text-[#8ab4f8]",
     Icon: GraduationCap,
+  },
+  {
+    key: "fast-cut-launch",
+    testId: "hub-template-fast-cut-launch",
+    title: ["快切发布会：如何使用 Pie AICut", "Fast-Cut Launch: How to Use Pie AICut"],
+    tag: ["8 场卡点 · 130 BPM", "8 Scenes · Beat-Synced"],
+    desc: [
+      "发布会快切示例：一拍一词爆字、镂空大字穿梭、轮换词、巨型数字，全片锚定 BGM 节拍网格，换曲重测即自动对拍。",
+      "Keynote fast cut: word slams, mask reveal, word swap & hero numbers, all anchored to the BGM beat grid.",
+    ],
+    iconBg: "bg-[#3a1a2e]/90",
+    iconColor: "text-[#ff7aa8]",
+    Icon: Zap,
   },
 ];
 

@@ -9,7 +9,8 @@ import {
   type LayoutBox,
   type SampledPolyline,
 } from "@mappie/geo";
-import type { EffectItem, MappieProject, Place, Route, Scene, ThemeTokens } from "@mappie/schema";
+import type { CaptionCue, EffectItem, MappieProject, Place, Route, Scene, SceneBackground, ThemeTokens } from "@mappie/schema";
+import { drawKaraokeCaption, drawWordPopCaption, resolveCaptionStyle } from "./caption-styles.js";
 import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipeline.js";
 import { renderIconStickersLayer, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
@@ -77,6 +78,9 @@ export interface OverlayRenderState {
   insetData?: SouthChinaSeaInsetData | null;
   insetColors?: { chinaHex: string; twHex: string };
   activeCaption: string | null;
+  /** Active caption cue + voice-relative time (drives karaoke / word-pop caption styles). */
+  activeCaptionCue?: CaptionCue | null;
+  voiceRelSec?: number;
   showCollisions: boolean;
   showSafeZone: boolean;
   activeCameraKeyframes?: Array<{ center: [number, number] }>;
@@ -106,7 +110,10 @@ export function renderOverlayChrome(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  state: Pick<OverlayRenderState, "project" | "scene" | "activeCaption" | "theme" | "timeSec" | "localSec">,
+  state: Pick<
+    OverlayRenderState,
+    "project" | "scene" | "activeCaption" | "activeCaptionCue" | "voiceRelSec" | "theme" | "timeSec" | "localSec"
+  >,
   mergedEffectsIn?: readonly EffectItem[],
 ): LayoutElementBox | null {
   const mergedEffects = mergedEffectsIn ?? [...(state.project.effects ?? []), ...(state.scene.effects ?? [])];
@@ -115,6 +122,35 @@ export function renderOverlayChrome(
     renderLetterboxEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);
   }
   if (!state.activeCaption) return null;
+
+  const style = resolveCaptionStyle(state.scene.captionStyle, state.project.captionStyle);
+  if (style === "none") return null;
+  if ((style === "karaoke" || style === "word-pop") && state.activeCaptionCue && state.theme) {
+    ctx.save();
+    const res =
+      style === "karaoke"
+        ? drawKaraokeCaption(ctx, width, height, state.activeCaptionCue, state.voiceRelSec ?? 0, state.theme, SANS_FONT)
+        : drawWordPopCaption(ctx, width, height, state.activeCaptionCue, state.voiceRelSec ?? 0, state.theme, SANS_FONT);
+    ctx.restore();
+    if (!res) return null;
+    return {
+      id: "active-caption",
+      kind: "caption",
+      label: res.label,
+      anchor: "bottom-center",
+      x: Math.round(res.x),
+      y: Math.round(res.y),
+      width: Math.round(res.width),
+      height: Math.round(res.height),
+      normBox: [
+        Number((res.x / width).toFixed(4)),
+        Number((res.y / height).toFixed(4)),
+        Number((res.width / width).toFixed(4)),
+        Number((res.height / height).toFixed(4)),
+      ],
+      opacity: 1,
+    };
+  }
 
   ctx.save();
   // Portrait frames always keep captions above the short-video UI danger zone (bottom ~19%).
@@ -290,6 +326,57 @@ function drawStyledRoute(
   ctx.restore();
 }
 
+function resolveBgColor(c: string, theme: ThemeTokens | undefined): string {
+  switch (c) {
+    case "theme-canvas":
+      return theme?.canvas ?? "#131314";
+    case "theme-accent":
+      return theme?.accent ?? "#a8c7fa";
+    case "theme-accent2":
+      return theme?.accent2 ?? "#c58af9";
+    case "theme-text":
+      return theme?.text ?? "#f5f5f7";
+    case "theme-surface":
+      return theme?.surface ?? "#1e1f20";
+    default:
+      return c;
+  }
+}
+
+/** Full-frame per-scene background (solid / linear / radial gradient), drawn beneath every overlay layer. */
+export function paintSceneBackground(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  bg: SceneBackground,
+  theme: ThemeTokens | undefined,
+): void {
+  ctx.save();
+  if (typeof bg === "string") {
+    ctx.fillStyle = resolveBgColor(bg, theme);
+  } else {
+    const colors = bg.colors.map((c) => resolveBgColor(c, theme));
+    if (colors.length === 1) {
+      ctx.fillStyle = colors[0]!;
+    } else {
+      let g: CanvasGradient;
+      if (bg.kind === "radial") {
+        g = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
+      } else {
+        const a = ((bg.angleDeg ?? 90) * Math.PI) / 180;
+        const r = (Math.abs(Math.cos(a)) * width + Math.abs(Math.sin(a)) * height) / 2;
+        const cx = width / 2;
+        const cy = height / 2;
+        g = ctx.createLinearGradient(cx - Math.cos(a) * r, cy - Math.sin(a) * r, cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      }
+      colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c));
+      ctx.fillStyle = g;
+    }
+  }
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
+
 export function renderOverlay2D(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -301,6 +388,7 @@ export function renderOverlay2D(
   ctx.clearRect(0, 0, width, height);
 
   const { project, scene, editorHints } = state;
+  if (scene.background) paintSceneBackground(ctx, width, height, scene.background, state.theme);
   const mergedEffects = [...(project.effects ?? []), ...(scene.effects ?? [])];
   if (mergedEffects.length > 0) {
     renderBackgroundEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);

@@ -607,6 +607,30 @@ export async function detectAudioSilences(
   return resp.json();
 }
 
+export interface MusicBeatReport {
+  durationSec: number;
+  bpm: number;
+  beats: number[];
+  downbeats: number[];
+  beatStrengths: number[];
+  confidence: number;
+  beatsPerBar: number;
+}
+
+export async function analyzeMusicBeats(
+  path: string,
+  opts?: { minBpm?: number; maxBpm?: number },
+): Promise<MusicBeatReport> {
+  if (!isTauriRuntime()) {
+    throw new Error("音乐节拍分析需在 Tauri 桌面端运行");
+  }
+  return invoke<MusicBeatReport>("analyze_music_beats", {
+    path,
+    minBpm: opts?.minBpm ?? null,
+    maxBpm: opts?.maxBpm ?? null,
+  });
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (isTauriRuntime()) {
     await invoke<void>("open_external_url", { url });

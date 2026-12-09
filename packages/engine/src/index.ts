@@ -12,3 +12,8 @@ export * from "./terrain-shader.js";
 export * from "./territory-layer.js";
 export * from "./overlay-canvas.js";
 export * from "./engine.js";
+export * from "./beat-effects.js";
+export * from "./motion-transitions.js";
+export * from "./card-transitions.js";
+export * from "./caption-styles.js";
+export * from "./motion-templates-kinetic.js";

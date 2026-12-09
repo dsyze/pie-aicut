@@ -157,16 +157,30 @@ my-xinhai-project/
 
 ## 3. 时间锚点解析机制（`TimeAnchor`）
 
-为了保留 `mappie-toolkit` 中极受好评的“换配音后动画自动重新对齐”能力，工程内所有动画事件的触发时刻均支持 3 种写法：
+为了保留 `mappie-toolkit` 中极受好评的“换配音后动画自动重新对齐”能力，工程内所有动画事件的触发时刻均支持 4 种写法：
 
 ```ts
 export type TimeAnchor =
   | { sec: number }                          // 场内绝对秒数
   | { pct: number }                          // 场内相对比例 [0, 1]
-  | { keyword: string; offsetSec?: number }; // 绑定本场旁白字幕中首次出现该关键词的时间戳
+  | { keyword: string; offsetSec?: number; occurrence?: number } // 本场旁白字幕中第 occurrence（默认 1）次出现该关键词的时间戳
+  | { beat: number; offsetSec?: number };    // project.audio.beatGrid.beats[beat]（全片绝对拍号），换算为场内秒数
 ```
 
-每次加载或替换旁白 `captions` 时，引擎自动把所有 `{ keyword }` 解析为精确秒数；如果关键词未命中，编辑器时间轴上立即弹出黄色告警，点击可直接重新点选字幕词句。
+每次加载或替换旁白 `captions` 时，引擎自动把所有 `{ keyword }` 解析为精确秒数；字幕条带 `words: [{ text, start, end }]`（逐词时间戳，`media_transcribe` 可直接给出）时精确到词，否则取该条字幕起点。`{ beat }` 依赖 `project.audio.beatGrid`（由 `media_analyze_beats(apply=true)` 或 patch `set_beat_grid` 写入），换 BGM 后重新检测即可让所有卡点自动跟随。关键词或拍号未命中时回退到场景 `leadSec`，编辑器时间轴上立即弹出黄色告警，点击可直接重新点选字幕词句。
+
+### 3.1 快切 / 发布会节奏字段（v1 可选字段，旧工程零迁移）
+
+| 位置 | 字段 | 说明 |
+|---|---|---|
+| `audio.beatGrid` | `{ bpm: 20..400, beats: number[]（绝对秒，≤20000）, downbeats?: number[], source?: string }` | 音乐节拍网格，驱动 `{ beat: n }` 锚点 |
+| `captionStyle` / `scene.captionStyle` | `"documentary" \| "karaoke" \| "word-pop" \| "none"` | 字幕样式，场景级覆盖工程级；karaoke 逐词扫色、word-pop 一次 1–3 词弹出 |
+| `scene.voice.captions[].words` | `Array<{ text, start, end }>` | 逐词时间戳（与 cue 同一时间基准） |
+| `scene.background` | `"#rrggbb"` / `"theme-canvas" \| "theme-accent" \| "theme-accent2" \| "theme-text" \| "theme-surface"` / `{ colors: 1–3 色, kind: "linear" \| "radial", angleDeg }` | 无地图画布的逐场景底色 / 渐变 |
+| `motionCards[].enter` / `.exit` | `MediaTransitionSpec`（含 `"cut"`） | 卡片入出场；`"cut"` 为硬切，`exit: "cut"` 时卡片在 `to` 精确消失；省略保持 0.3s 淡入淡出 |
+| `motionCards[].tempo` | `0.25..4` | 卡片内部动画速度倍率 |
+| `motionCards[].kineticMode` / `.backdrop` | 见 [12-official-presets.md §8](12-official-presets.md) | `template: "kinetic-type"` 专用 |
+| `motionCards[].items[].at` | `TimeAnchor` | `kinetic-type` 每个词/数字的精确出现时刻 |
 
 ---
 

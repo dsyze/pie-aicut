@@ -7,7 +7,8 @@ export type PresetTemplateKey =
   | "paper-breakdown"
   | "vertical-knowledge"
   | "course-tutorial"
-  | "talking-head";
+  | "talking-head"
+  | "fast-cut-launch";
 export type SampleKey = "blank-studio" | "starter" | "xinhai" | "ai-science" | "blank" | PresetTemplateKey;
 
 /** Hub sample key → official template asset id (`asset://official/<id>`). */
@@ -18,6 +19,7 @@ export const PRESET_TEMPLATE_ASSET_IDS: Record<PresetTemplateKey, string> = {
   "vertical-knowledge": "template-vertical-knowledge",
   "course-tutorial": "template-course-tutorial",
   "talking-head": "template-talking-head",
+  "fast-cut-launch": "template-fast-cut-launch",
 };
 export type QualityPreset = "z5" | "z6" | "z7";
 

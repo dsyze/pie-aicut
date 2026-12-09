@@ -1,7 +1,11 @@
+// The MCP tool catalogue in agent_bridge.rs is one large `json!` literal.
+#![recursion_limit = "256"]
+
 mod agent_bridge;
 mod assets;
 mod audio_mix;
 mod audio_qc;
+mod beats;
 mod downloads;
 mod export;
 mod ffmpeg;
@@ -292,6 +296,7 @@ pub fn run() {
             audio_mix::mix_audio_and_mux,
             audio_qc::analyze_audio_qc,
             audio_qc::detect_audio_silences,
+            beats::analyze_music_beats,
             media_proxy::ensure_video_proxy,
             transcribe::probe_asr,
             transcribe::transcribe_media,

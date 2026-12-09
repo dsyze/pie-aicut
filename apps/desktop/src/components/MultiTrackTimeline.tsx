@@ -1,8 +1,10 @@
 import {
   collectProjectSfxCues,
+  anchorContextFor,
   resolveTimeAnchor,
   type MappieProject,
   type ProjectTimeline,
+  type TimeAnchor,
   type TimedScene,
 } from "@mappie/schema";
 import {
@@ -65,6 +67,8 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
   const ts = props.activeTimedScene;
   const scene = ts.scene;
   const sceneDur = Math.max(0.5, ts.durationSec);
+  const anchorCtx = anchorContextFor(props.project, ts);
+  const anchorSec = (a: TimeAnchor) => resolveTimeAnchor(a, sceneDur, scene.voice.captions, scene.leadSec, anchorCtx).sec;
   const localSec = Math.max(0, Math.min(sceneDur, props.currentTime - ts.startSec));
   const playheadPct = (localSec / sceneDur) * 100;
 
@@ -249,7 +253,7 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
                 <div className="relative h-full flex-1">
                   <div className="absolute top-1/2 right-0 left-0 h-0.5 -translate-y-1/2 bg-[#e8c87a]/25" />
                   {activeCameraTrack.map((kf, idx) => {
-                    const tSec = resolveTimeAnchor(kf.at, sceneDur, scene.voice.captions, scene.leadSec).sec;
+                    const tSec = anchorSec(kf.at);
                     const leftPct = Math.max(0, Math.min(100, (tSec / sceneDur) * 100));
                     const isSel =
                       props.selection.kind === "keyframe" &&
@@ -289,7 +293,7 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
                 </span>
                 <div className="relative h-full flex-1">
                   {scene.territoryChanges.map((tc, idx) => {
-                    const tSec = resolveTimeAnchor(tc.at, sceneDur, scene.voice.captions, scene.leadSec).sec;
+                    const tSec = anchorSec(tc.at);
                     const leftPct = Math.max(0, Math.min(96, (tSec / sceneDur) * 100));
                     const fill = props.project.factions[tc.toFaction]?.fill ?? "#3f9a8c";
                     const isSel =
@@ -325,8 +329,8 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
                 </span>
                 <div className="relative h-full flex-1">
                   {scene.routeEvents.map((ev) => {
-                    const tFrom = resolveTimeAnchor(ev.from, sceneDur, scene.voice.captions, scene.leadSec).sec;
-                    const tTo = resolveTimeAnchor(ev.to, sceneDur, scene.voice.captions, scene.leadSec).sec;
+                    const tFrom = anchorSec(ev.from);
+                    const tTo = anchorSec(ev.to);
                     const leftPct = Math.max(0, Math.min(98, (tFrom / sceneDur) * 100));
                     const widthPct = Math.max(3, Math.min(100 - leftPct, ((tTo - tFrom) / sceneDur) * 100));
                     const route = props.project.routes.find((r) => r.id === ev.routeId);
@@ -362,8 +366,8 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
                 </span>
                 <div className="relative h-full flex-1">
                   {(scene.videoClips ?? []).map((vc) => {
-                    const tFrom = resolveTimeAnchor(vc.from, sceneDur, scene.voice.captions, scene.leadSec).sec;
-                    const tTo = resolveTimeAnchor(vc.to, sceneDur, scene.voice.captions, scene.leadSec).sec;
+                    const tFrom = anchorSec(vc.from);
+                    const tTo = anchorSec(vc.to);
                     const leftPct = Math.max(0, Math.min(98, (tFrom / sceneDur) * 100));
                     const widthPct = Math.max(2, Math.min(100 - leftPct, ((tTo - tFrom) / sceneDur) * 100));
                     return (
@@ -378,8 +382,8 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
                     );
                   })}
                   {(scene.imageClips ?? []).map((ic) => {
-                    const tFrom = resolveTimeAnchor(ic.from, sceneDur, scene.voice.captions, scene.leadSec).sec;
-                    const tTo = resolveTimeAnchor(ic.to, sceneDur, scene.voice.captions, scene.leadSec).sec;
+                    const tFrom = anchorSec(ic.from);
+                    const tTo = anchorSec(ic.to);
                     const leftPct = Math.max(0, Math.min(98, (tFrom / sceneDur) * 100));
                     const widthPct = Math.max(2, Math.min(100 - leftPct, ((tTo - tFrom) / sceneDur) * 100));
                     return (
@@ -403,8 +407,8 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
                 </span>
                 <div className="relative h-full flex-1">
                   {(scene.motionCards ?? []).map((mc) => {
-                    const tFrom = resolveTimeAnchor(mc.from, sceneDur, scene.voice.captions, scene.leadSec).sec;
-                    const tTo = resolveTimeAnchor(mc.to, sceneDur, scene.voice.captions, scene.leadSec).sec;
+                    const tFrom = anchorSec(mc.from);
+                    const tTo = anchorSec(mc.to);
                     const leftPct = Math.max(0, Math.min(98, (tFrom / sceneDur) * 100));
                     const widthPct = Math.max(2, Math.min(100 - leftPct, ((tTo - tFrom) / sceneDur) * 100));
                     return (

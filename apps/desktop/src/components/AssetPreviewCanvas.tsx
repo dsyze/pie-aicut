@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { resolveAssetStoreUrl } from "../editor/font-loader";
 import {
   applyFocusEffectsInPlace,
+  applyMotionTransitionInPlace,
+  FRAME_BEAT_EFFECT_IDS,
+  isMotionTransition,
+  renderFlashes,
   drawFramedMediaSource,
   drawVectorIcon,
   evaluateMediaMotion,
@@ -422,6 +426,8 @@ function buildEditorialSampleCard(assetId: string): MotionCardItem | null {
         title: "重点！",
         anchor: "center",
       };
+    case "motion-kinetic-type":
+      return buildKineticTypeSample({ ...base, accentColor: "#a8c7fa" }, "word-slam");
     case "motion-kinetic-callout":
       return {
         ...base,
@@ -433,6 +439,37 @@ function buildEditorialSampleCard(assetId: string): MotionCardItem | null {
       };
     default:
       return null;
+  }
+}
+
+/** Representative sample for each `kinetic-type` mode (asset library preview). */
+function buildKineticTypeSample(
+  base: { id: string; accentColor: string; backdropDim: number; from: { pct: number }; to: { pct: number } },
+  mode: string,
+): MotionCardItem {
+  const common = { ...base, template: "kinetic-type" as const, anchor: "center" as const };
+  switch (mode) {
+    case "stagger":
+      return { ...common, kineticMode: "stagger", title: "让 AI 看得见画面", subtitle: "Pie AICut · 本地 WebGPU 审片", items: [{ label: "看得见" }] };
+    case "swap":
+      return {
+        ...common,
+        kineticMode: "swap",
+        title: "让 AI",
+        items: [{ label: "审片" }, { label: "改片" }, { label: "配音" }, { label: "导出" }],
+      };
+    case "hero-number":
+      return { ...common, kineticMode: "hero-number", kicker: "MCP TOOLS", title: "", unit: "项", items: [{ label: "本地 MCP + REST 工具", value: 32 }] };
+    case "mask":
+      return { ...common, kineticMode: "mask", backdrop: "canvas", title: "PIE\nAICUT", subtitle: "镂空大字 · 结尾穿字转场", items: [] };
+    default:
+      return {
+        ...common,
+        kineticMode: "word-slam",
+        backdrop: "alternate",
+        title: "",
+        items: [{ label: "快切" }, { label: "卡点" }, { label: "爆字", highlight: true }, { label: "发布会" }],
+      };
   }
 }
 
@@ -1222,6 +1259,13 @@ function renderAssetFrame(
 
   if (asset.kind === "transition") {
     const p = Math.max(0, Math.min(1, progress));
+    if (isMotionTransition(asset.uri)) {
+      // Real-motion transitions re-project each side of the cut.
+      const tr = { asset: asset.uri, params: mergedParams };
+      drawSampleScene(ctx, w, h, p < 0.5 ? "A" : "B", timeSec);
+      applyMotionTransitionInPlace(ctx, w, h, tr, p < 0.5 ? "out" : "in", p < 0.5 ? p * 2 : (p - 0.5) * 2);
+      return;
+    }
     const isCrossfade = asset.id === "transition-crossfade";
     if (isCrossfade) {
       // Blend Scene A and Scene B directly so Crossfade is unmistakably distinct from Dip-to-Black
@@ -1299,7 +1343,25 @@ function renderAssetFrame(
         );
       } else {
         drawSampleScene(ctx, w, h, "A", timeSec);
-        if (asset.id === "effect-magnifier" || asset.id === "effect-focus-zoom") {
+        if (asset.id === "effect-flash") {
+          // Beat flash: loop one hit every 0.9s.
+          const local = ((timeSec % 0.9) + 0.9) % 0.9;
+          renderFlashes(ctx, w, h, [
+            { item: { asset: asset.uri, enabled: true, params: mergedParams }, elapsedSec: local, remainSec: 0.9 - local },
+          ]);
+        } else if (FRAME_BEAT_EFFECT_IDS.has(asset.id)) {
+          const cycle = 0.9;
+          const local = ((timeSec % cycle) + cycle) % cycle;
+          applyFocusEffectsInPlace(ctx, w, h, [
+            {
+              item: { asset: asset.uri, enabled: true, params: mergedParams },
+              id: asset.id,
+              elapsedSec: local,
+              remainSec: (asset.id === "effect-strobe" ? 0.5 : cycle) - local,
+              durationSec: asset.id === "effect-strobe" ? 0.5 : cycle,
+            },
+          ]);
+        } else if (asset.id === "effect-magnifier" || asset.id === "effect-focus-zoom") {
           // Frame-level focus effects: loop a 3s window over the live sample scene.
           const cycle = 3;
           const local = ((timeSec % cycle) + cycle) % cycle;
@@ -1371,7 +1433,11 @@ function renderAssetFrame(
     if (drawMediaMotionPreview(ctx, w, h, asset.id, mergedParams, progress, timeSec)) {
       return;
     }
-    if (asset.id === "motion-callout-spotlight" || asset.id === "motion-kinetic-callout") {
+    if (
+      asset.id === "motion-callout-spotlight" ||
+      asset.id === "motion-kinetic-callout" ||
+      (asset.id === "motion-kinetic-type" && (mergedParams.kineticMode === "mask" || !mergedParams.kineticMode))
+    ) {
       drawSampleScene(ctx, w, h, "A", timeSec);
     } else {
       ctx.fillStyle = "#131314";
@@ -1384,7 +1450,15 @@ function renderAssetFrame(
         timeSec,
       );
     }
-    const card = buildSampleMotionCard(asset.id);
+    let card = buildSampleMotionCard(asset.id);
+    if (asset.id === "motion-kinetic-type") {
+      const mode = typeof mergedParams.kineticMode === "string" ? mergedParams.kineticMode : "word-slam";
+      card = buildKineticTypeSample({ id: card.id, accentColor: "#a8c7fa", backdropDim: 0, from: { pct: 0 }, to: { pct: 1 } }, mode);
+      if (typeof mergedParams.backdrop === "string" && mergedParams.backdrop && mode !== "word-slam") {
+        card.backdrop = mergedParams.backdrop as MotionCardItem["backdrop"];
+      }
+      if (typeof mergedParams.tempo === "number") card.tempo = mergedParams.tempo;
+    }
     if (typeof mergedParams.accentColor === "string" && mergedParams.accentColor) {
       card.accentColor = mergedParams.accentColor;
     }

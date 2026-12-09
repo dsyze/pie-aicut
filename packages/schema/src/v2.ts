@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { MappieProject } from "./index.js";
-import { computeProjectTimeline, resolveTimeAnchor } from "./timing.js";
+import { computeProjectTimeline, resolveSceneAnchorSec } from "./timing.js";
 
 export const TimeRefV2Schema = z.union([
   z.object({ absSec: z.number().min(0) }),
@@ -226,8 +226,8 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
     });
 
     for (const mc of s.motionCards ?? []) {
-      const f = resolveTimeAnchor(mc.from, ts.durationSec, s.voice.captions, s.leadSec).sec;
-      const t = resolveTimeAnchor(mc.to, ts.durationSec, s.voice.captions, s.leadSec).sec;
+      const f = resolveSceneAnchorSec(v1, ts, mc.from);
+      const t = resolveSceneAnchorSec(v1, ts, mc.to);
       const dur = Math.max(0.1, t - f);
       motionClips.push({
         id: `mc_${s.id}_${mc.id}`,
@@ -259,8 +259,8 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
     }
 
     for (const vc of s.videoClips ?? []) {
-      const f = resolveTimeAnchor(vc.from, ts.durationSec, s.voice.captions, s.leadSec).sec;
-      const t = resolveTimeAnchor(vc.to, ts.durationSec, s.voice.captions, s.leadSec).sec;
+      const f = resolveSceneAnchorSec(v1, ts, vc.from);
+      const t = resolveSceneAnchorSec(v1, ts, vc.to);
       const dur = Math.max(0.1, t - f);
       videoClips.push({
         id: `vid_${s.id}_${vc.id}`,
@@ -298,8 +298,8 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
     }
 
     for (const ic of s.imageClips ?? []) {
-      const f = resolveTimeAnchor(ic.from, ts.durationSec, s.voice.captions, s.leadSec).sec;
-      const t = resolveTimeAnchor(ic.to, ts.durationSec, s.voice.captions, s.leadSec).sec;
+      const f = resolveSceneAnchorSec(v1, ts, ic.from);
+      const t = resolveSceneAnchorSec(v1, ts, ic.to);
       const dur = Math.max(0.1, t - f);
       pipClips.push({
         id: `img_${s.id}_${ic.id}`,
@@ -333,8 +333,8 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
     }
 
     for (const pip of s.pip ?? []) {
-      const f = resolveTimeAnchor(pip.from, ts.durationSec, s.voice.captions, s.leadSec).sec;
-      const t = resolveTimeAnchor(pip.to, ts.durationSec, s.voice.captions, s.leadSec).sec;
+      const f = resolveSceneAnchorSec(v1, ts, pip.from);
+      const t = resolveSceneAnchorSec(v1, ts, pip.to);
       const dur = Math.max(0.1, t - f);
       pipClips.push({
         id: `pip_${s.id}_${pip.mediaId}`,

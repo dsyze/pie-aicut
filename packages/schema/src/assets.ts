@@ -488,6 +488,7 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
   ...OFFICIAL_PRESETS_WAVE1(),
   ...OFFICIAL_PRESETS_WAVE2(),
   ...OFFICIAL_COURSE_FOCUS_KIT(),
+  ...OFFICIAL_FAST_CUT_KIT(),
 ];
 
 function themeParamsSchema(themeId: string): Record<string, AssetParamDef> {
@@ -894,6 +895,144 @@ function OFFICIAL_COURSE_FOCUS_KIT(): AssetRecord[] {
       "实拍口播精剪模板（含去 NG 流程）",
       "真人实拍 / 口播长片精剪示例模板：展示 3 秒钩子、三路预处理去 NG（保留最后一遍顺畅 Take）、1.15× 景别推镜藏剪口、B-roll/大数字盖剪口与音频质检交付全流程。",
       ["talking-head", "real-shot", "ng-cut", "jump-cut", "vlog", "podcast", "aroll"],
+    ),
+  ];
+}
+
+/**
+ * Fast-cut / keynote kit: kinetic typography, beat effects and real-motion transitions. Everything can be
+ * placed on music beats (`{ beat: n }` anchors after `media_analyze_beats`) or on spoken words
+ * (caption `words` + keyword anchors), and generated in bulk with the `kinetic_sequence` patch op.
+ */
+function OFFICIAL_FAST_CUT_KIT(): AssetRecord[] {
+  return [
+    official(
+      "motion",
+      "motion-kinetic-type",
+      "快切发布会大字 (Kinetic Type)",
+      "发布会 / 快切节奏大字组件，kineticMode 选择形态：word-slam=一拍一词全屏爆字（items[].label 逐个硬切，items[].at 可锚定 sec / 字幕关键词 / { beat: n } 节拍，未填则均分卡片时长；highlight=强调色；detail=词下小字）· stagger=标题逐字/逐词错落上浮（items[].label 为需要强调色的片段）· swap=title 为固定前缀、items[].label 轮换替换词（「更快 → 更强 → 更薄」）· hero-number=巨型数字滚动（items[].value + unit，label 为说明；多项时依次切换并从上一值滚动）· mask=巨型镂空字（底色铺满、画面从字里透出，结尾自动穿字转场）。backdrop=none|canvas|accent|invert|alternate 控制全屏底色（alternate 黑白逐词反转）；tempo 加速内部动画；enter/exit 可设 cut 硬切。",
+      ["kinetic", "typography", "keynote", "fast-cut", "word-slam", "beat", "launch", "reels"],
+      {
+        ...CARD_COMMON_PARAMS,
+        kineticMode: {
+          type: "select",
+          label: "形态",
+          default: "word-slam",
+          options: ["word-slam", "stagger", "swap", "hero-number", "mask"],
+        },
+        backdrop: {
+          type: "select",
+          label: "全屏底色",
+          default: "none",
+          options: ["none", "canvas", "accent", "invert", "alternate"],
+        },
+        tempo: { type: "number", label: "动画速度倍率", default: 1, min: 0.25, max: 4, step: 0.25 },
+      },
+      "kinetic-type",
+    ),
+    // Real-motion transitions (re-project the actual frame on both sides of the cut)
+    official(
+      "transition",
+      "transition-zoom-through",
+      "穿梭推镜 (Zoom Through)",
+      "真实画面级穿梭：上一镜头加速放大 + 径向模糊 + 中心光晕冲向切点，下一镜头从放大状态带模糊回落。适合发布会章节切换与快切高潮。durationSec 建议 0.3–0.6。",
+      ["zoom", "punch", "fast-cut", "keynote", "motion-blur", "energy"],
+      {
+        amount: { type: "number", label: "放大幅度", default: 3.2, min: 0.5, max: 8, step: 0.1 },
+        flash: { type: "number", label: "光晕强度", default: 0.55, min: 0, max: 1, step: 0.05 },
+      },
+    ),
+    official(
+      "transition",
+      "transition-whip-blur",
+      "真甩镜 (Whip Blur)",
+      "画面本身沿方向高速甩出并带方向运动模糊（空隙由环绕画面填充），下一镜头从反方向甩入减速，切点处模糊最强，读作一次连续运镜。适合快切与 vlog 节奏衔接。",
+      ["whip", "motion-blur", "fast-cut", "pan", "energy"],
+      {
+        direction: { type: "select", label: "甩动方向", default: "left", options: ["left", "right", "up", "down"] },
+        flash: { type: "number", label: "切点提亮", default: 0.18, min: 0, max: 1, step: 0.05 },
+      },
+    ),
+    official(
+      "transition",
+      "transition-spin-blur",
+      "旋转甩切 (Spin Blur)",
+      "画面带旋转运动模糊与轻推进甩出，下一镜头反向旋入回正，适合动感快剪与产品多角度切换。",
+      ["spin", "rotate", "motion-blur", "fast-cut", "dynamic"],
+      {
+        direction: { type: "select", label: "旋转方向", default: "cw", options: ["cw", "ccw"] },
+        degrees: { type: "number", label: "旋转角度", default: 32, min: 5, max: 180, step: 1 },
+      },
+    ),
+    official(
+      "transition",
+      "transition-flash-cut",
+      "闪白硬切 (Flash Cut)",
+      "把硬切藏进一次闪白：切点前快速曝亮、切点后迅速回落，并带轻微推进。发布会「砰」一下换镜头的经典手法，durationSec 建议 0.12–0.3。",
+      ["flash", "cut", "keynote", "impact", "fast-cut"],
+      {
+        flash: { type: "number", label: "闪白强度", default: 0.95, min: 0, max: 1, step: 0.05 },
+        flashColor: { type: "color", label: "闪光颜色", default: "#ffffff" },
+      },
+    ),
+    // Beat effects (scene.effects with from/to windows, typically on `{ beat: n }`)
+    official(
+      "effect",
+      "effect-flash",
+      "卡点闪光 (Beat Flash)",
+      "在 from 时刻闪一下并快速衰减（覆盖字幕与转场之上）。params：intensity=峰值（默认 0.85），decaySec=衰减时长（默认 0.22），color=#rrggbb 或 theme-accent。放在 scene.effects 并用 from={ beat: n } 精确卡点；to 留空默认 0.4s。",
+      ["flash", "beat", "hit", "fast-cut", "keynote"],
+      {
+        intensity: { type: "number", label: "闪光强度", default: 0.85, min: 0, max: 1, step: 0.05 },
+        decaySec: { type: "number", label: "衰减时长(s)", default: 0.22, min: 0.02, max: 3, step: 0.02 },
+        color: { type: "color", label: "闪光颜色", default: "#ffffff" },
+      },
+    ),
+    official(
+      "effect",
+      "effect-shake",
+      "卡点震屏 (Camera Shake)",
+      "画面级震屏：对完整合成帧做确定性抖动（字幕不抖），默认在 from→to 窗口内衰减。params：amplitude=幅度（1080p px，默认 18），frequency=频率 Hz（默认 16），rotationDeg=旋转抖动（默认 0.8），mode=decay|sustain。",
+      ["shake", "impact", "beat", "fast-cut", "bass-drop"],
+      {
+        amplitude: { type: "number", label: "幅度(px)", default: 18, min: 0, max: 120, step: 1 },
+        frequency: { type: "number", label: "频率(Hz)", default: 16, min: 1, max: 40, step: 1 },
+        rotationDeg: { type: "number", label: "旋转抖动(°)", default: 0.8, min: 0, max: 10, step: 0.1 },
+        mode: { type: "select", label: "包络", default: "decay", options: ["decay", "sustain"] },
+      },
+    ),
+    official(
+      "effect",
+      "effect-zoom-punch",
+      "卡点急推 (Zoom Punch)",
+      "画面级瞬时推近再回弹：from 时刻 attackSec 内冲到 amount 倍，releaseSec 内回落（hold>0 时保持在该比例直到窗口结束）。params：amount（默认 1.15），x,y=焦点（0..1），attackSec（0.05），releaseSec（0.35），hold（0..1）。与 effect-focus-zoom 可叠加。",
+      ["zoom", "punch", "beat", "fast-cut", "push-in"],
+      {
+        amount: { type: "number", label: "推进倍率", default: 1.15, min: 1, max: 3, step: 0.01 },
+        x: { type: "number", label: "焦点 X", default: 0.5, min: 0, max: 1, step: 0.01 },
+        y: { type: "number", label: "焦点 Y", default: 0.5, min: 0, max: 1, step: 0.01 },
+        releaseSec: { type: "number", label: "回弹时长(s)", default: 0.35, min: 0.02, max: 4, step: 0.01 },
+        hold: { type: "number", label: "保持比例", default: 0, min: 0, max: 1, step: 0.05 },
+      },
+    ),
+    official(
+      "effect",
+      "effect-strobe",
+      "频闪反色 (Strobe)",
+      "在窗口内按 rateHz 频闪：mode=invert 反色 / flash 闪白 / black 黑闪，duty=亮相占空比。适合高潮段落、倒计时与炸点，建议窗口 ≤ 0.6s。",
+      ["strobe", "invert", "flash", "beat", "drop"],
+      {
+        mode: { type: "select", label: "频闪方式", default: "invert", options: ["invert", "flash", "black"] },
+        rateHz: { type: "number", label: "频率(Hz)", default: 12, min: 1, max: 30, step: 1 },
+        duty: { type: "number", label: "占空比", default: 0.5, min: 0.1, max: 0.9, step: 0.05 },
+      },
+    ),
+    official(
+      "template",
+      "template-fast-cut-launch",
+      "快切发布会模板：如何使用 Pie AICut",
+      "16:9 Apple Pro 暗黑发布会快切示例：一拍一词爆字钩子 → 镂空大字穿梭揭幕 → 轮换词 → 巨型数字 → 3 步上手快切 → 能力清单 → 收尾。全片锚定 BGM 节拍网格（{ beat: n }），演示 kinetic-type 五种形态、卡点闪光/震屏/急推/频闪、真甩镜/穿梭/闪白转场与卡拉 OK 逐词字幕。",
+      ["fast-cut", "keynote", "launch", "beat", "kinetic", "tutorial", "product"],
     ),
   ];
 }

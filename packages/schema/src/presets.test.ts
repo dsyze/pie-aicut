@@ -35,20 +35,20 @@ describe("official presets wave 1 — catalog integrity", () => {
     const ids = BUILTIN_OFFICIAL_ASSETS.map((a) => a.id);
     expect(new Set(ids).size).toBe(ids.length);
     const count = (kind: string) => BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === kind).length;
-    expect(count("transition")).toBe(10);
-    expect(count("effect")).toBe(10);
+    expect(count("transition")).toBe(14);
+    expect(count("effect")).toBe(14);
     expect(count("theme")).toBe(12);
-    expect(count("template")).toBe(8);
-    expect(count("motion")).toBe(25);
+    expect(count("template")).toBe(9);
+    expect(count("motion")).toBe(26);
     expect(count("media")).toBe(2);
-    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(68);
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(78);
   });
 
   it("maps every single motion template (science + wave 1 + wave 2 + course) to an individual documented motion asset", () => {
     const motionByEntry = new Map(
       BUILTIN_OFFICIAL_ASSETS.filter((a) => a.kind === "motion" && a.entry).map((a) => [a.entry!, a]),
     );
-    expect(MotionTemplateSchema.options).toHaveLength(20);
+    expect(MotionTemplateSchema.options).toHaveLength(21);
     for (const t of MotionTemplateSchema.options) {
       const asset = motionByEntry.get(t);
       expect(asset, `missing individual motion asset for ${t}`).toBeDefined();

@@ -1,13 +1,17 @@
 import {
+  anchorContextFor,
   computeProjectTimeline,
   findSceneAtTime,
+  resolveSceneAnchorSec,
   resolveThemeTokens,
-  resolveTimeAnchor,
   type LabelOffset,
   type MappieProject,
   type ProjectTimeline,
   type StylePreset,
   type ThemeTokens,
+  type AnchorContext,
+  type CaptionCue,
+  type TimeAnchor,
   type TimedScene,
 } from "@mappie/schema";
 import {
@@ -35,8 +39,11 @@ import {
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
 import { renderPostEffects, renderSceneTransitionOverlay } from "./effects-pipeline.js";
 import { collectActiveFocusEffects, renderFocusEffects } from "./focus-effects.js";
+import { collectActiveFlashes, renderFlashes } from "./beat-effects.js";
+import { isMotionTransition, renderMotionTransition } from "./motion-transitions.js";
 import type { ActiveIconSticker } from "./icon-renderer.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
+import { cardEndsWithHardCut, evaluateCardTransitionPose, isIdentityPose } from "./card-transitions.js";
 import { resolveSemanticMapCameraKeyframes } from "./map-kit/index.js";
 import {
   renderOverlay2D,
@@ -193,6 +200,35 @@ export class MapPieEngine {
   private focusScratch: HTMLCanvasElement | null = null;
 
   /** Reusable full-frame composite buffer for frame-level focus effects (magnifier / focus-zoom). */
+  /** Copy the full composite (base renderer + overlay) into the focus scratch canvas. */
+  private compositeToScratch(): HTMLCanvasElement | null {
+    const scratch = this.ensureFocusScratch();
+    if (!scratch) return null;
+    const sctx = scratch.getContext("2d");
+    if (!sctx) return null;
+    sctx.clearRect(0, 0, this.width, this.height);
+    if (this.renderer) sctx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
+    if (this.overlayVisible) sctx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
+    return scratch;
+  }
+
+  /** Draw one side of a scene-boundary transition (veil overlay or real-motion re-projection). */
+  private drawSceneTransition(
+    transition: NonNullable<MappieProject["scenes"][number]["transitionOut"]>,
+    phase: "in" | "out",
+    progress: number,
+    theme: ThemeTokens,
+  ): void {
+    if (isMotionTransition(transition.asset)) {
+      const scratch = this.compositeToScratch();
+      if (scratch) {
+        renderMotionTransition(this.overlayCtx, this.width, this.height, transition, phase, progress, scratch, theme);
+      }
+      return;
+    }
+    renderSceneTransitionOverlay(this.overlayCtx, this.width, this.height, transition, phase, progress, this.currentTimeSec, theme);
+  }
+
   private ensureFocusScratch(): HTMLCanvasElement | null {
     if (typeof document === "undefined") return null;
     if (!this.focusScratch) this.focusScratch = document.createElement("canvas");
@@ -703,6 +739,15 @@ export class MapPieEngine {
     return this.territoryLayer.getRegionName(regionId);
   }
 
+  /** Scene-local seconds of `anchor` with beat-grid + word-timestamp context. */
+  private anchorSec(timed: TimedScene, anchor: TimeAnchor): number {
+    return this.project ? resolveSceneAnchorSec(this.project, timed, anchor) : 0;
+  }
+
+  private anchorCtx(timed: TimedScene): AnchorContext {
+    return this.project ? anchorContextFor(this.project, timed) : {};
+  }
+
   private getActiveCameraTrack(scene: MappieProject["scenes"][number]) {
     if (this.activeAspect === "9:16" && scene.camera916 && scene.camera916.length > 0) {
       return scene.camera916;
@@ -744,7 +789,7 @@ export class MapPieEngine {
     const localSec = Math.max(0, this.currentTimeSec - timed.startSec);
     const track = this.getActiveCameraTrack(timed.scene);
     const kfs = track.map((k) => ({
-      atSec: resolveTimeAnchor(k.at, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec,
+      atSec: this.anchorSec(timed, k.at),
       center: k.center,
       widthKm: k.widthKm,
       pitchDeg: k.pitchDeg,
@@ -843,7 +888,7 @@ export class MapPieEngine {
     for (let sIdx = 0; sIdx <= timed.index; sIdx++) {
       const ts = this.timeline.scenes[sIdx]!;
       for (const tc of ts.scene.territoryChanges) {
-        const startLocal = resolveTimeAnchor(tc.at, ts.durationSec, ts.scene.voice.captions, ts.scene.leadSec).sec;
+        const startLocal = this.anchorSec(ts, tc.at);
         const absStart = ts.startSec + startLocal;
         if (this.currentTimeSec >= absStart) {
           const faction = this.project.factions[tc.toFaction];
@@ -874,8 +919,8 @@ export class MapPieEngine {
     for (const ev of timed.scene.routeEvents) {
       const route = this.project.routes.find((r) => r.id === ev.routeId);
       if (!route) continue;
-      const tFrom = resolveTimeAnchor(ev.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      const tTo = resolveTimeAnchor(ev.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tFrom = this.anchorSec(timed, ev.from);
+      const tTo = this.anchorSec(timed, ev.to);
       if (localSec < tFrom) continue;
       const span = Math.max(0.05, tTo - tFrom);
       const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
@@ -884,9 +929,11 @@ export class MapPieEngine {
 
     const voiceRelSec = localSec - timed.scene.leadSec;
     let activeCaption: string | null = null;
+    let activeCaptionCue: CaptionCue | null = null;
     if (voiceRelSec >= 0 && voiceRelSec <= timed.scene.voice.durationSec) {
       const cue = timed.scene.voice.captions.find((c) => voiceRelSec >= c.start && voiceRelSec <= c.end);
       activeCaption = cue?.text ?? null;
+      activeCaptionCue = cue ?? null;
     }
 
     const projVec = new Vector3();
@@ -903,8 +950,8 @@ export class MapPieEngine {
       const mediaItem = this.project.media.find((m) => m.id === pipEv.mediaId);
       const image = this.mediaImages.get(pipEv.mediaId);
       if (!mediaItem || !image) continue;
-      const tFrom = resolveTimeAnchor(pipEv.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      const tTo = resolveTimeAnchor(pipEv.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tFrom = this.anchorSec(timed, pipEv.from);
+      const tTo = this.anchorSec(timed, pipEv.to);
       if (localSec < tFrom || localSec > tTo) continue;
       const span = Math.max(0.1, tTo - tFrom);
       const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
@@ -924,27 +971,47 @@ export class MapPieEngine {
     // Evaluate active MotionGraphicsLayer cards & VideoLayer clips
     const activeMotionCards: ActiveMotionCard[] = [];
     for (const mc of timed.scene.motionCards ?? []) {
-      const tFrom = resolveTimeAnchor(mc.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      const tTo = resolveTimeAnchor(mc.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      if (localSec < tFrom || localSec > tTo) continue;
+      const tFrom = this.anchorSec(timed, mc.from);
+      const tTo = this.anchorSec(timed, mc.to);
+      const touchesEnd = tTo >= timed.durationSec - 0.01;
+      // Hard-cut exits are end-exclusive so back-to-back cut cards never share a frame.
+      const endExclusive = cardEndsWithHardCut(mc) && !touchesEnd;
+      if (localSec < tFrom || (endExclusive ? localSec >= tTo : localSec > tTo)) continue;
       const span = Math.max(0.1, tTo - tFrom);
+      const elapsed = Math.max(0, localSec - tFrom);
+      const tempo = mc.tempo ?? 1;
       const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
-      const fadeSec = Math.min(0.3, span * 0.2);
-      const fadeIn = tFrom <= 0.01 ? 1 : Math.min(1, (localSec - tFrom) / fadeSec);
-      const fadeOut = tTo >= timed.durationSec - 0.01 ? 1 : Math.min(1, (tTo - localSec) / fadeSec);
+      const pose = evaluateCardTransitionPose(
+        mc,
+        elapsed,
+        Math.max(0, tTo - localSec),
+        span,
+        tFrom <= 0.01,
+        touchesEnd,
+        this.width,
+        this.height,
+      );
+      const itemStartsSec =
+        mc.template === "kinetic-type" && mc.items.some((it) => it.at)
+          ? mc.items.map((it) => (it.at ? this.anchorSec(timed, it.at) - tFrom : null))
+          : undefined;
       activeMotionCards.push({
         card: mc,
-        progress,
-        opacity: Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut))),
-        elapsedSec: Math.max(0, localSec - tFrom),
+        progress: Math.min(1, progress * tempo),
+        opacity: pose.opacity,
+        elapsedSec: elapsed * tempo,
         durationSec: span,
+        realElapsedSec: elapsed,
+        tempo,
+        ...(isIdentityPose(pose) ? {} : { transition: pose }),
+        ...(itemStartsSec ? { itemStartsSec } : {}),
       });
     }
 
     const activeIconStickers: ActiveIconSticker[] = [];
     for (const st of timed.scene.iconStickers ?? []) {
-      const tFrom = resolveTimeAnchor(st.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      const tTo = resolveTimeAnchor(st.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tFrom = this.anchorSec(timed, st.from);
+      const tTo = this.anchorSec(timed, st.to);
       if (localSec < tFrom || localSec > tTo) continue;
       const span = Math.max(0.1, tTo - tFrom);
       const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
@@ -968,7 +1035,7 @@ export class MapPieEngine {
     // Frame-level focus effects (magnifier / focus-zoom) sample the full composite, so content is
     // drawn first, lenses applied, and only then letterbox + captions ("chrome") on top.
     const activeFocus = collectActiveFocusEffects(mergedEffects, localSec, timed.durationSec, (a) =>
-      resolveTimeAnchor(a, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec,
+      this.anchorSec(timed, a),
     );
     const deferChrome = activeFocus.length > 0;
     // Screen-space annotations (keystroke badges) must stay put while the frame zooms/magnifies.
@@ -1015,6 +1082,8 @@ export class MapPieEngine {
         insetData: this.insetData,
         insetColors,
         activeCaption,
+        activeCaptionCue,
+        voiceRelSec,
         showCollisions: this.showCollisions,
         showSafeZone: this.showSafeZone,
         activeCameraKeyframes: this.getActiveCameraTrack(timed.scene),
@@ -1027,12 +1096,8 @@ export class MapPieEngine {
     );
 
     if (deferChrome) {
-      const scratch = this.ensureFocusScratch();
+      const scratch = this.compositeToScratch();
       if (scratch) {
-        const sctx = scratch.getContext("2d")!;
-        sctx.clearRect(0, 0, this.width, this.height);
-        sctx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
-        if (this.overlayVisible) sctx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
         renderFocusEffects(this.overlayCtx, this.width, this.height, activeFocus, scratch, activeTheme);
       }
     }
@@ -1070,7 +1135,16 @@ export class MapPieEngine {
         this.overlayCtx,
         this.width,
         this.height,
-        { project: this.project, scene: timed.scene, activeCaption, theme: activeTheme, timeSec: this.currentTimeSec, localSec },
+        {
+          project: this.project,
+          scene: timed.scene,
+          activeCaption,
+          activeCaptionCue,
+          voiceRelSec,
+          theme: activeTheme,
+          timeSec: this.currentTimeSec,
+          localSec,
+        },
         mergedEffects,
       );
       if (capEl) ovRes.elements.push(capEl);
@@ -1085,16 +1159,7 @@ export class MapPieEngine {
       if (halfIn > 0.01 && localSec <= halfIn) {
         const progress = localSec / halfIn;
         activeTrans = { asset: prevTransition.asset, phase: "in", progress: Number(progress.toFixed(3)) };
-        renderSceneTransitionOverlay(
-          this.overlayCtx,
-          this.width,
-          this.height,
-          prevTransition,
-          "in",
-          progress,
-          this.currentTimeSec,
-          this.themeOf(this.project),
-        );
+        this.drawSceneTransition(prevTransition, "in", progress, this.themeOf(this.project));
       }
     }
 
@@ -1105,17 +1170,13 @@ export class MapPieEngine {
       if (halfOut > 0.01 && remain <= halfOut) {
         const progress = 1 - remain / halfOut;
         activeTrans = { asset: outTransition.asset, phase: "out", progress: Number(progress.toFixed(3)) };
-        renderSceneTransitionOverlay(
-          this.overlayCtx,
-          this.width,
-          this.height,
-          outTransition,
-          "out",
-          progress,
-          this.currentTimeSec,
-          this.themeOf(this.project),
-        );
+        this.drawSceneTransition(outTransition, "out", progress, this.themeOf(this.project));
       }
+    }
+    // Beat flashes sit on top of everything (captions and transitions included).
+    const activeFlashes = collectActiveFlashes(mergedEffects, localSec, timed.durationSec, (a) => this.anchorSec(timed, a));
+    if (activeFlashes.length > 0) {
+      renderFlashes(this.overlayCtx, this.width, this.height, activeFlashes, activeTheme.accent);
     }
     this.lastActiveTransition = activeTrans;
     this.lastCollisions = ovRes.collisions;
@@ -1153,8 +1214,8 @@ export class MapPieEngine {
   private computeActiveVideoClips(timed: TimedScene, localSec: number): ActiveVideoClip[] {
     const activeVideoClips: ActiveVideoClip[] = [];
     for (const vc of timed.scene.videoClips ?? []) {
-      const tFrom = resolveTimeAnchor(vc.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      const tTo = resolveTimeAnchor(vc.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tFrom = this.anchorSec(timed, vc.from);
+      const tTo = this.anchorSec(timed, vc.to);
       const atSceneEnd = tTo >= timed.durationSec - 0.001;
       if (localSec < tFrom || (atSceneEnd ? localSec > tTo : localSec >= tTo)) continue;
       const span = Math.max(0.1, tTo - tFrom);
@@ -1180,6 +1241,7 @@ export class MapPieEngine {
         sceneDurationSec: timed.durationSec,
         captions: timed.scene.voice.captions,
         leadSec: timed.scene.leadSec,
+        anchorCtx: this.anchorCtx(timed),
       });
     }
     return activeVideoClips;
@@ -1188,8 +1250,8 @@ export class MapPieEngine {
   private computeActiveImageClips(timed: TimedScene, localSec: number): ActiveImageClip[] {
     const activeImageClips: ActiveImageClip[] = [];
     for (const ic of timed.scene.imageClips ?? []) {
-      const tFrom = resolveTimeAnchor(ic.from, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
-      const tTo = resolveTimeAnchor(ic.to, timed.durationSec, timed.scene.voice.captions, timed.scene.leadSec).sec;
+      const tFrom = this.anchorSec(timed, ic.from);
+      const tTo = this.anchorSec(timed, ic.to);
       const atSceneEnd = tTo >= timed.durationSec - 0.001;
       if (localSec < tFrom || (atSceneEnd ? localSec > tTo : localSec >= tTo)) continue;
       const span = Math.max(0.1, tTo - tFrom);
@@ -1201,6 +1263,7 @@ export class MapPieEngine {
         sceneDurationSec: timed.durationSec,
         captions: timed.scene.voice.captions,
         leadSec: timed.scene.leadSec,
+        anchorCtx: this.anchorCtx(timed),
       });
     }
     return activeImageClips;

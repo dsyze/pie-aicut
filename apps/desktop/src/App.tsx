@@ -30,6 +30,7 @@ import {
   findSceneAtTime,
   MAP_KIT_ASSETS,
   MappieProjectSchema,
+  resolveSceneAnchorSec,
   resolveTimeAnchor,
   type Faction,
   type MappieProject,
@@ -192,6 +193,7 @@ import {
   checkMediaFilesExist,
   createProjectFile,
   detectAudioSilences,
+  analyzeMusicBeats,
   detectHostPlatform,
   ensureVideoProxy,
   finishExportSession,
@@ -347,18 +349,8 @@ function resolveProjectAudioTracks(
     }
     for (const vc of ts.scene.videoClips ?? []) {
       if (vc.muted || (vc.volume ?? 1) <= 0.001) continue;
-      const tFrom = resolveTimeAnchor(
-        vc.from,
-        ts.durationSec,
-        ts.scene.voice.captions,
-        ts.scene.leadSec,
-      ).sec;
-      const tTo = resolveTimeAnchor(
-        vc.to,
-        ts.durationSec,
-        ts.scene.voice.captions,
-        ts.scene.leadSec,
-      ).sec;
+      const tFrom = resolveSceneAnchorSec(project, ts, vc.from);
+      const tTo = resolveSceneAnchorSec(project, ts, vc.to);
       const clipDur = Math.max(0.05, tTo - tFrom);
       const resolvedVideo = resolveFile(vc.file);
       if (!resolvedVideo) continue;
@@ -517,18 +509,8 @@ async function buildExportAudioMixConfig(
     }
     for (const vc of ts.scene.videoClips ?? []) {
       if (vc.muted || (vc.volume ?? 1) <= 0.001) continue;
-      const tFrom = resolveTimeAnchor(
-        vc.from,
-        ts.durationSec,
-        ts.scene.voice.captions,
-        ts.scene.leadSec,
-      ).sec;
-      const tTo = resolveTimeAnchor(
-        vc.to,
-        ts.durationSec,
-        ts.scene.voice.captions,
-        ts.scene.leadSec,
-      ).sec;
+      const tFrom = resolveSceneAnchorSec(project, ts, vc.from);
+      const tTo = resolveSceneAnchorSec(project, ts, vc.to);
       const cStart = ts.startSec + tFrom;
       const cEnd = cStart + Math.max(0.05, tTo - tFrom);
       if (cEnd <= s0 || cStart >= s1) continue;
@@ -2299,6 +2281,11 @@ export default function App() {
               keepPaddingSec: opts.keepPaddingSec,
             },
           ),
+        analyzeBeats: (opts) =>
+          analyzeMusicBeats(resolveProjectLocalPath(opts.path, syncPathsRef.current?.projectPath), {
+            minBpm: opts.minBpm,
+            maxBpm: opts.maxBpm,
+          }),
         transcribeMedia: (opts) =>
           transcribeMedia({
             path: resolveProjectLocalPath(opts.path, syncPathsRef.current?.projectPath),

@@ -51,6 +51,7 @@ const QUALITY_LABELS_EN: Record<QualityPreset, string> = {
 function formatAnchor(a: TimeAnchor): string {
   if ("keyword" in a) return `词:${a.keyword}`;
   if ("sec" in a) return `${a.sec.toFixed(1)}s`;
+  if ("beat" in a) return `拍:${a.beat}${a.offsetSec ? `${a.offsetSec > 0 ? "+" : ""}${a.offsetSec}s` : ""}`;
   return `${Math.round(a.pct * 100)}%`;
 }
 

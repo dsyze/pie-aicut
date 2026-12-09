@@ -1,5 +1,8 @@
 import { MappieProjectSchema, type MappieProject } from "./index.js";
 import { createAiScienceDemoProject, createBlankStudioProject, createChinaStarterProject } from "./starter.js";
+import { createFastCutLaunchProject } from "./presets-fast-cut.js";
+
+export { createFastCutLaunchProject, FAST_CUT_TEMPLATE_BEATS } from "./presets-fast-cut.js";
 
 /**
  * Pie AICut official project templates — wave 1.
@@ -1555,6 +1558,7 @@ export const OFFICIAL_TEMPLATE_FACTORIES: Readonly<Record<string, () => MappiePr
   "template-vertical-knowledge": createVerticalKnowledgeProject,
   "template-course-tutorial": createCourseTutorialProject,
   "template-talking-head": createTalkingHeadProject,
+  "template-fast-cut-launch": createFastCutLaunchProject,
 };
 
 export function createProjectFromTemplate(templateIdOrUri: string): MappieProject | null {
