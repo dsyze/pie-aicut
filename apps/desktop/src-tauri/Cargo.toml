@@ -1,6 +1,6 @@
 [package]
 name = "pie-aicut"
-version = "1.0.2"
+version = "1.0.3"
 license = "GPL-3.0-or-later"
 description = "Pie AICut — Agent-Native WebGPU Video Review & Rendering Client"
 authors = ["Pie AICut Contributors"]
