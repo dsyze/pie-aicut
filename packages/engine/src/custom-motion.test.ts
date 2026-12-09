@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { createBlankStudioProject, DEFAULT_THEME_TOKENS, type MotionCardItem } from "@mappie/schema";
 import { analyzeLayoutElements } from "./engine.js";
@@ -10,8 +11,10 @@ import {
 import { parseDeclarativeMotionSpec, renderDeclarativeMotionCard } from "./custom-motion-declarative.js";
 import { evaluateMotionExpr, interpolateTemplateString } from "./custom-motion-expr.js";
 import {
+  buildZeroEvalWorkerScript,
   MAX_SANDBOX_DRAW_COMMANDS,
   sanitizeDrawCommands,
+  validateCustomCodeModuleSource,
   type SandboxExecutor,
 } from "./custom-motion-sandbox.js";
 import {
@@ -20,9 +23,9 @@ import {
 } from "./custom-motion-svg.js";
 
 function makeRecordingCanvasCtx() {
-  const fillTexts: Array<{ text: string; x: number; y: number }> = [];
-  const fillRects: Array<{ x: number; y: number; w: number; h: number }> = [];
-  const filledBoxes: Array<{ width: number; height: number }> = [];
+  const fillTexts: Array<{ text: string; x: number; y: number; fillStyle: unknown }> = [];
+  const fillRects: Array<{ x: number; y: number; w: number; h: number; fillStyle: unknown }> = [];
+  const filledBoxes: Array<{ width: number; height: number; fillStyle: unknown }> = [];
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -64,7 +67,9 @@ function makeRecordingCanvasCtx() {
       trackPt(x, y);
       trackPt(x + w, y + h);
     }),
-    fillRect: vi.fn((x: number, y: number, w: number, h: number) => fillRects.push({ x, y, w, h })),
+    fillRect: vi.fn((x: number, y: number, w: number, h: number) =>
+      fillRects.push({ x, y, w, h, fillStyle: ctx.fillStyle }),
+    ),
     strokeRect: vi.fn(),
     moveTo: vi.fn((x: number, y: number) => trackPt(x, y)),
     lineTo: vi.fn((x: number, y: number) => trackPt(x, y)),
@@ -75,7 +80,7 @@ function makeRecordingCanvasCtx() {
     arc: vi.fn(),
     fill: vi.fn(() => {
       if (Number.isFinite(minX) && Number.isFinite(maxX)) {
-        filledBoxes.push({ width: maxX - minX, height: maxY - minY });
+        filledBoxes.push({ width: maxX - minX, height: maxY - minY, fillStyle: ctx.fillStyle });
       }
     }),
     stroke: vi.fn(),
@@ -84,7 +89,7 @@ function makeRecordingCanvasCtx() {
     drawImage: vi.fn(),
     measureText: vi.fn((t: string) => ({ width: t.length * 10 })),
     fillText: vi.fn((text: string, x: number, y: number) => {
-      fillTexts.push({ text: String(text), x, y });
+      fillTexts.push({ text: String(text), x, y, fillStyle: ctx.fillStyle });
     }),
   } as unknown as CanvasRenderingContext2D;
 
@@ -386,5 +391,292 @@ describe("custom motion cards (expr + Track A declarative/SVG + Track B sandbox)
       durationSec: 4,
     });
     expect(timedOutRes?.warning?.code).toBe("CUSTOM_CODE_TIMEOUT");
+  });
+
+  it("Track A1 strict validation: rejects unknown keys with actionable suggestions", () => {
+    expect(() =>
+      parseDeclarativeMotionSpec({
+        nodes: [{ type: "text", x: 10, y: 10, content: "Hi", size: 24 }],
+      }),
+    ).toThrow(/size.*fontSize/);
+
+    expect(() =>
+      parseDeclarativeMotionSpec({
+        nodes: [
+          {
+            type: "repeat",
+            items: "params.bars",
+            gapY: 40,
+            children: [],
+          },
+        ],
+      }),
+    ).toThrow(/items.*from/);
+
+    expect(() =>
+      parseDeclarativeMotionSpec({
+        w: 600,
+        nodes: [],
+      }),
+    ).toThrow(/w.*width/);
+  });
+
+  it("Track A1 fixes text.fill theme resolution, repeat {{from}}, and surfaces empty/expr diagnostics in layout_dump", () => {
+    const spec = parseDeclarativeMotionSpec({
+      schemaVersion: 1,
+      kind: "declarative-motion",
+      width: 600,
+      height: 280,
+      nodes: [
+        { type: "text", x: 20, y: 16, content: "{{card.title}}", fontSize: 20, fill: "theme.accent" },
+        {
+          type: "repeat",
+          from: "{{params.bars}}",
+          as: "row",
+          startX: 20,
+          startY: 60,
+          stepY: 48,
+          children: [
+            {
+              type: "text",
+              x: 0,
+              y: 0,
+              content: "{{row.label}}",
+              fontSize: 14,
+              color: "index === 0 ? theme.accent : theme.textMuted",
+            },
+            {
+              type: "rect",
+              x: 0,
+              y: 20,
+              width: "row.w",
+              height: 12,
+              fill: "row.color",
+            },
+          ],
+        },
+      ],
+    });
+
+    const card: MotionCardItem = {
+      id: "decl-diag-1",
+      template: "asset://local/decl-bars",
+      title: "$0.50 Cost",
+      anchor: "center",
+      backdropDim: 0,
+      items: [],
+      params: {
+        bars: [
+          { label: "Lite", w: 120, color: "#38bdf8" },
+          { label: "Pro", w: 300, color: "#f59e0b" },
+        ],
+      },
+      from: { sec: 0 },
+      to: { sec: 4 },
+    };
+
+    const rec = makeRecordingCanvasCtx();
+    const f = createMotionFrame(rec.ctx, 1920, 1080, DEFAULT_THEME_TOKENS);
+    const bounds = renderDeclarativeMotionCard(
+      f,
+      spec,
+      card,
+      { progress: 1, elapsedSec: 4, durationSec: 4 },
+      DEFAULT_THEME_TOKENS,
+    );
+    expect(bounds.diagnostics).toBeUndefined();
+    const titleDraw = rec.fillTexts.find((t) => t.text === "$0.50 Cost");
+    expect(titleDraw?.fillStyle).toBe(DEFAULT_THEME_TOKENS.accent);
+    const liteDraw = rec.fillTexts.find((t) => t.text === "Lite");
+    const proDraw = rec.fillTexts.find((t) => t.text === "Pro");
+    expect(liteDraw?.fillStyle).toBe(DEFAULT_THEME_TOKENS.accent);
+    expect(proDraw?.fillStyle).toBe(DEFAULT_THEME_TOKENS.textMuted);
+    expect(rec.filledBoxes.some((b) => Math.abs(b.width - 120) < 0.5 && b.fillStyle === "#38bdf8")).toBe(true);
+
+    // Empty repeat, expression error, and unstyled rect surface diagnostics
+    const badSpec = parseDeclarativeMotionSpec({
+      nodes: [
+        { type: "rect", x: 10, y: 10, width: "Math.max(10, 20)", height: 10 },
+        { type: "repeat", from: "params.missingArr", children: [{ type: "text", x: 0, y: 0, content: "x" }] },
+        { type: "repeat", from: "items", children: [{ type: "text", x: 0, y: 0, content: "y" }] },
+      ],
+    });
+    const recBad = makeRecordingCanvasCtx();
+    const fBad = createMotionFrame(recBad.ctx, 1920, 1080, DEFAULT_THEME_TOKENS);
+    const badBounds = renderDeclarativeMotionCard(
+      fBad,
+      badSpec,
+      { ...card, params: {} },
+      { progress: 0.5, elapsedSec: 2, durationSec: 4 },
+      DEFAULT_THEME_TOKENS,
+    );
+    const codes = (badBounds.diagnostics ?? []).map((d) => d.code);
+    expect(codes).toContain("CUSTOM_MOTION_EXPR_ERROR");
+    expect(codes).toContain("CUSTOM_MOTION_EMPTY_NODE");
+    expect(codes).toContain("CUSTOM_MOTION_REPEAT_NON_ARRAY");
+    expect(codes).toContain("CUSTOM_MOTION_REPEAT_EMPTY");
+
+    const layout = analyzeLayoutElements(
+      [
+        {
+          id: badBounds.id,
+          kind: "motion-card",
+          label: badBounds.title,
+          template: badBounds.template,
+          anchor: badBounds.anchor,
+          x: badBounds.x,
+          y: badBounds.y,
+          width: badBounds.width,
+          height: badBounds.height,
+          normBox: [0.1, 0.1, 0.3, 0.2],
+          opacity: 1,
+          diagnostics: badBounds.diagnostics,
+        },
+      ],
+      1920,
+      1080,
+    );
+    expect(layout.warnings.some((w) => w.includes("CUSTOM_MOTION_REPEAT_NON_ARRAY"))).toBe(true);
+    expect(layout.warnings.some((w) => w.includes("CUSTOM_MOTION_EXPR_ERROR"))).toBe(true);
+  });
+
+  it("Track B Worker script handles export default, draw shorthands, errors, and empty-render diagnostics", async () => {
+    function runWorkerScript(
+      moduleSource: string,
+      card: MotionCardItem,
+      state = { progress: 1, elapsedSec: 4, durationSec: 4, width: 1920, height: 1080, scale: 1 },
+    ) {
+      const script = buildZeroEvalWorkerScript(moduleSource);
+      let captured: unknown = null;
+      const selfMock: Record<string, unknown> = {
+        postMessage: (payload: unknown) => {
+          captured = payload;
+        },
+      };
+      vm.runInNewContext(script, { self: selfMock, Object, Number, String, Array, Set, Map, Math, Proxy, Reflect, TypeError });
+      const handler = selfMock.onmessage as (ev: { data: unknown }) => void;
+      handler({ data: { reqId: 1, card, state, theme: DEFAULT_THEME_TOKENS } });
+      return captured as {
+        ok: boolean;
+        width?: number;
+        height?: number;
+        commands?: unknown[];
+        warnings?: string[];
+        errorCode?: string;
+        errorMessage?: string;
+      };
+    }
+
+    const baseCard: MotionCardItem = {
+      id: "code-test",
+      template: "asset://local/code-test",
+      title: "Code Test",
+      anchor: "center",
+      backdropDim: 0,
+      items: [],
+      from: { sec: 0 },
+      to: { sec: 4 },
+    };
+
+    // 1. export default { measure, render } + draw.rect shorthands & object arg
+    const defaultExportRes = runWorkerScript(
+      `
+      export default {
+        measure() { return { width: 480, height: 200 }; },
+        render(draw, card, state, theme) {
+          draw.rect(10, 10, 200, 30, theme.accent);
+          draw.rect({ x: 10, y: 50, width: 220, height: 24, radius: 8, fill: "#38bdf8" });
+          draw.text("hi", 10, 90, { fill: theme.accent, size: 24 });
+        }
+      };
+      `,
+      baseCard,
+    );
+    expect(defaultExportRes.ok).toBe(true);
+    expect(defaultExportRes.width).toBe(480);
+    expect(defaultExportRes.height).toBe(200);
+    const { commands, visibleDrawCount } = sanitizeDrawCommands(defaultExportRes.commands);
+    expect(visibleDrawCount).toBe(3);
+    expect(commands[0]).toMatchObject({ op: "rect", fill: DEFAULT_THEME_TOKENS.accent });
+    expect(commands[1]).toMatchObject({ op: "roundedRect", r: 8, fill: "#38bdf8" });
+    expect(commands[2]).toMatchObject({ op: "text", color: DEFAULT_THEME_TOKENS.accent });
+    expect(defaultExportRes.warnings?.some((w) => w.includes('"size"') && w.includes('"fontSize"'))).toBe(true);
+
+    // 2. draw.rect without fill or stroke warns & triggers CUSTOM_CODE_EMPTY_RENDER in registry + layout_dump
+    const emptyPaintRes = runWorkerScript(
+      `export function render(draw) { draw.rect(10, 10, 200, 30); }`,
+      baseCard,
+    );
+    expect(emptyPaintRes.ok).toBe(true);
+    expect(emptyPaintRes.warnings?.some((w) => w.includes("draw.rect"))).toBe(true);
+    expect(sanitizeDrawCommands(emptyPaintRes.commands).visibleDrawCount).toBe(0);
+
+    const registry = new CustomMotionRegistry({
+      loader: async (uri) => ({
+        uri,
+        source: "local",
+        id: "empty-paint",
+        manifest: { id: "empty-paint", name: "Empty Paint", kind: "motion", entry: "card.mjs", trustLevel: "community-code" },
+        entryName: "card.mjs",
+        entryContent: "export function render(draw) { draw.rect(10, 10, 200, 30); }",
+        entrySha256: "deadbeef",
+        trustLevel: "community-code",
+        codeApproved: true,
+        trustStatus: "approved",
+      }),
+      sandbox: {
+        executeFrame: async (req) => {
+          const out = runWorkerScript(req.code, req.card, req.state);
+          const sanitized = sanitizeDrawCommands(out.commands);
+          return {
+            ok: out.ok,
+            width: out.width ?? 680,
+            height: out.height ?? 340,
+            commands: sanitized.commands,
+            warnings: out.warnings,
+            rawCommandCount: out.commands?.length ?? 0,
+            visibleDrawCount: sanitized.visibleDrawCount,
+          };
+        },
+      },
+    });
+    const proj = createBlankStudioProject();
+    const emptyCard: MotionCardItem = { ...baseCard, template: "asset://local/empty-paint" };
+    proj.scenes[0]!.motionCards = [emptyCard];
+    await registry.preloadForProject(proj);
+    const recCtx = makeRecordingCanvasCtx();
+    await registry.prepareCardsForFrame(
+      recCtx.ctx,
+      1920,
+      1080,
+      [{ card: emptyCard, progress: 0.5, opacity: 1, elapsedSec: 2, durationSec: 4 }],
+      DEFAULT_THEME_TOKENS,
+    );
+    const renderedEmpty = registry.renderCardSync(
+      createMotionFrame(recCtx.ctx, 1920, 1080, DEFAULT_THEME_TOKENS),
+      { card: emptyCard, progress: 0.5, opacity: 1, elapsedSec: 2, durationSec: 4 },
+      DEFAULT_THEME_TOKENS,
+    );
+    expect(renderedEmpty?.diagnostics?.some((d) => d.code === "CUSTOM_CODE_EMPTY_RENDER")).toBe(true);
+    expect(renderedEmpty?.diagnostics?.some((d) => d.code === "CUSTOM_CODE_DRAW_WARNING")).toBe(true);
+
+    // 3. Unknown draw method, missing render, async render
+    const bogusRes = runWorkerScript(`export function render(draw) { draw.bogus(); }`, baseCard);
+    expect(bogusRes.ok).toBe(false);
+    expect(bogusRes.errorCode).toBe("CUSTOM_CODE_RUNTIME_ERROR");
+    expect(bogusRes.errorMessage).toContain("draw.bogus");
+
+    const missingRenderRes = runWorkerScript(`export function measure() { return { width: 100, height: 100 }; }`, baseCard);
+    expect(missingRenderRes.ok).toBe(false);
+    expect(missingRenderRes.errorCode).toBe("CUSTOM_CODE_MISSING_RENDER");
+
+    const asyncRenderRes = runWorkerScript(`export async function render(draw) { draw.rect(0, 0, 10, 10, "#fff"); }`, baseCard);
+    expect(asyncRenderRes.ok).toBe(false);
+    expect(asyncRenderRes.errorCode).toBe("CUSTOM_CODE_ASYNC_UNSUPPORTED");
+
+    expect(validateCustomCodeModuleSource(`import x from "y"; export function render() {}`).ok).toBe(false);
+    expect(validateCustomCodeModuleSource(`export async function render() {}`).ok).toBe(false);
+    expect(validateCustomCodeModuleSource(`export function measure() {}`).ok).toBe(false);
+    expect(validateCustomCodeModuleSource(`export function render(draw) { draw.rect(0,0,10,10,"#fff"); }`).ok).toBe(true);
   });
 });

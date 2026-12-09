@@ -148,6 +148,11 @@ export function analyzeLayoutElements(
     if (el.warning) {
       warnings.push(`${el.warning.code} [${el.id}]: ${el.warning.message}`);
     }
+    if (el.diagnostics?.length) {
+      for (const d of el.diagnostics) {
+        warnings.push(`${d.code} [${el.id}]: ${d.message}`);
+      }
+    }
   }
 
   const isFullscreenMediaBg = (e: LayoutElementBox) => {

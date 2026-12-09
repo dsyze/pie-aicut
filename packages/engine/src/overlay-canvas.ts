@@ -231,6 +231,7 @@ export interface LayoutElementBox {
   zIndex?: number;
   drawOrder?: number;
   warning?: { code: string; message: string };
+  diagnostics?: Array<{ code: string; message: string }>;
 }
 
 export interface OverlayRenderResult {
@@ -1160,6 +1161,7 @@ export function renderOverlay2D(
             zIndex: entry.z,
             drawOrder: nextDrawOrder++,
             ...(cb.warning ? { warning: cb.warning } : {}),
+            ...(cb.diagnostics?.length ? { diagnostics: cb.diagnostics } : {}),
           });
         }
       } else if (entry.kind === "icon-sticker") {

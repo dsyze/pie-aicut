@@ -11,6 +11,7 @@ import {
   findSceneAtTime,
   MappieProjectSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
+  parseDeclarativeMotionSpecStrict,
   resolveTimeAnchor,
   searchIcons,
   searchSfx,
@@ -2069,6 +2070,27 @@ export async function executeAgentBridgeCommandAsync(
       const files = Array.isArray(params.files)
         ? (params.files as Array<{ name: string; content: string; base64?: boolean }>)
         : [];
+      if (manifest.kind === "motion" && manifest.trustLevel !== "community-code" && files.length > 0) {
+        const declaredEntry =
+          typeof manifest.entry === "string" && manifest.entry.trim() ? manifest.entry.trim() : undefined;
+        const entryFile =
+          (declaredEntry
+            ? files.find((f) => typeof f?.name === "string" && f.name.toLowerCase() === declaredEntry.toLowerCase())
+            : undefined) ??
+          files.find((f) => typeof f?.name === "string" && f.name.toLowerCase().endsWith(".json"));
+        if (entryFile && !entryFile.base64 && entryFile.name.toLowerCase().endsWith(".json")) {
+          try {
+            parseDeclarativeMotionSpecStrict(entryFile.content);
+          } catch (specErr) {
+            return {
+              ok: false,
+              error: `创建本地资产失败: 声明式动效规格校验未通过 — ${
+                specErr instanceof Error ? specErr.message : String(specErr)
+              }`,
+            };
+          }
+        }
+      }
       const created = await host.createLocalAsset(manifest, files);
       return {
         ok: true,

@@ -1569,6 +1569,7 @@ export type DeclarativeMotionNode =
       align?: "left" | "center" | "right";
       baseline?: "top" | "middle" | "bottom" | "alphabetic";
       color?: string;
+      fill?: string;
       fillOpacity?: number | string;
       maxWidth?: number | string;
       opacity?: number | string;
@@ -1610,135 +1611,370 @@ export type DeclarativeMotionNode =
 
 export const DeclarativeMotionNodeSchema: z.ZodType<DeclarativeMotionNode> = z.lazy(() =>
   z.discriminatedUnion("type", [
-    z.object({
-      type: z.literal("box"),
-      when: BoolOrExprSchema.optional(),
-      x: ExprOrNumberSchema.optional(),
-      y: ExprOrNumberSchema.optional(),
-      width: ExprOrNumberSchema.optional(),
-      height: ExprOrNumberSchema.optional(),
-      radius: ExprOrNumberSchema.optional(),
-      fill: z.string().optional(),
-      fillOpacity: ExprOrNumberSchema.optional(),
-      stroke: z.string().optional(),
-      strokeWidth: ExprOrNumberSchema.optional(),
-      strokeOpacity: ExprOrNumberSchema.optional(),
-      shadow: z.boolean().optional(),
-      opacity: ExprOrNumberSchema.optional(),
-    }),
-    z.object({
-      type: z.literal("rect"),
-      when: BoolOrExprSchema.optional(),
-      x: ExprOrNumberSchema.optional(),
-      y: ExprOrNumberSchema.optional(),
-      width: ExprOrNumberSchema,
-      height: ExprOrNumberSchema,
-      radius: ExprOrNumberSchema.optional(),
-      fill: z.string().optional(),
-      fillOpacity: ExprOrNumberSchema.optional(),
-      stroke: z.string().optional(),
-      strokeWidth: ExprOrNumberSchema.optional(),
-      opacity: ExprOrNumberSchema.optional(),
-    }),
-    z.object({
-      type: z.literal("circle"),
-      when: BoolOrExprSchema.optional(),
-      cx: ExprOrNumberSchema,
-      cy: ExprOrNumberSchema,
-      r: ExprOrNumberSchema,
-      fill: z.string().optional(),
-      fillOpacity: ExprOrNumberSchema.optional(),
-      stroke: z.string().optional(),
-      strokeWidth: ExprOrNumberSchema.optional(),
-      opacity: ExprOrNumberSchema.optional(),
-    }),
-    z.object({
-      type: z.literal("line"),
-      when: BoolOrExprSchema.optional(),
-      x1: ExprOrNumberSchema,
-      y1: ExprOrNumberSchema,
-      x2: ExprOrNumberSchema,
-      y2: ExprOrNumberSchema,
-      stroke: z.string().optional(),
-      strokeWidth: ExprOrNumberSchema.optional(),
-      lineCap: z.enum(["butt", "round", "square"]).optional(),
-      dash: z.array(z.number().nonnegative()).max(8).optional(),
-      opacity: ExprOrNumberSchema.optional(),
-    }),
-    z.object({
-      type: z.literal("path"),
-      when: BoolOrExprSchema.optional(),
-      d: z.string().min(1),
-      x: ExprOrNumberSchema.optional(),
-      y: ExprOrNumberSchema.optional(),
-      scale: ExprOrNumberSchema.optional(),
-      fill: z.string().optional(),
-      stroke: z.string().optional(),
-      strokeWidth: ExprOrNumberSchema.optional(),
-      opacity: ExprOrNumberSchema.optional(),
-    }),
-    z.object({
-      type: z.literal("text"),
-      when: BoolOrExprSchema.optional(),
-      x: ExprOrNumberSchema,
-      y: ExprOrNumberSchema,
-      content: z.string(),
-      fontSize: ExprOrNumberSchema.optional(),
-      fontWeight: ExprOrNumberSchema.optional(),
-      fontFamily: z.enum(["sans", "mono", "serif"]).optional(),
-      align: z.enum(["left", "center", "right"]).optional(),
-      baseline: z.enum(["top", "middle", "bottom", "alphabetic"]).optional(),
-      color: z.string().optional(),
-      fillOpacity: ExprOrNumberSchema.optional(),
-      maxWidth: ExprOrNumberSchema.optional(),
-      opacity: ExprOrNumberSchema.optional(),
-    }),
-    z.object({
-      type: z.literal("icon"),
-      when: BoolOrExprSchema.optional(),
-      icon: z.string().min(1),
-      x: ExprOrNumberSchema,
-      y: ExprOrNumberSchema,
-      size: ExprOrNumberSchema.optional(),
-      color: z.string().optional(),
-      strokeWidth: ExprOrNumberSchema.optional(),
-      drawProgress: ExprOrNumberSchema.optional(),
-      opacity: ExprOrNumberSchema.optional(),
-    }),
-    z.object({
-      type: z.literal("group"),
-      when: BoolOrExprSchema.optional(),
-      x: ExprOrNumberSchema.optional(),
-      y: ExprOrNumberSchema.optional(),
-      scale: ExprOrNumberSchema.optional(),
-      opacity: ExprOrNumberSchema.optional(),
-      children: z.array(DeclarativeMotionNodeSchema).max(200),
-    }),
-    z.object({
-      type: z.literal("repeat"),
-      when: BoolOrExprSchema.optional(),
-      opacity: ExprOrNumberSchema.optional(),
-      from: z.string().optional(),
-      as: z.string().optional(),
-      indexAs: z.string().optional(),
-      startX: ExprOrNumberSchema.optional(),
-      startY: ExprOrNumberSchema.optional(),
-      stepX: ExprOrNumberSchema.optional(),
-      stepY: ExprOrNumberSchema.optional(),
-      children: z.array(DeclarativeMotionNodeSchema).max(200),
-    }),
+    z
+      .object({
+        type: z.literal("box"),
+        when: BoolOrExprSchema.optional(),
+        x: ExprOrNumberSchema.optional(),
+        y: ExprOrNumberSchema.optional(),
+        width: ExprOrNumberSchema.optional(),
+        height: ExprOrNumberSchema.optional(),
+        radius: ExprOrNumberSchema.optional(),
+        fill: z.string().optional(),
+        fillOpacity: ExprOrNumberSchema.optional(),
+        stroke: z.string().optional(),
+        strokeWidth: ExprOrNumberSchema.optional(),
+        strokeOpacity: ExprOrNumberSchema.optional(),
+        shadow: z.boolean().optional(),
+        opacity: ExprOrNumberSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("rect"),
+        when: BoolOrExprSchema.optional(),
+        x: ExprOrNumberSchema.optional(),
+        y: ExprOrNumberSchema.optional(),
+        width: ExprOrNumberSchema,
+        height: ExprOrNumberSchema,
+        radius: ExprOrNumberSchema.optional(),
+        fill: z.string().optional(),
+        fillOpacity: ExprOrNumberSchema.optional(),
+        stroke: z.string().optional(),
+        strokeWidth: ExprOrNumberSchema.optional(),
+        opacity: ExprOrNumberSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("circle"),
+        when: BoolOrExprSchema.optional(),
+        cx: ExprOrNumberSchema,
+        cy: ExprOrNumberSchema,
+        r: ExprOrNumberSchema,
+        fill: z.string().optional(),
+        fillOpacity: ExprOrNumberSchema.optional(),
+        stroke: z.string().optional(),
+        strokeWidth: ExprOrNumberSchema.optional(),
+        opacity: ExprOrNumberSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("line"),
+        when: BoolOrExprSchema.optional(),
+        x1: ExprOrNumberSchema,
+        y1: ExprOrNumberSchema,
+        x2: ExprOrNumberSchema,
+        y2: ExprOrNumberSchema,
+        stroke: z.string().optional(),
+        strokeWidth: ExprOrNumberSchema.optional(),
+        lineCap: z.enum(["butt", "round", "square"]).optional(),
+        dash: z.array(z.number().nonnegative()).max(8).optional(),
+        opacity: ExprOrNumberSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("path"),
+        when: BoolOrExprSchema.optional(),
+        d: z.string().min(1),
+        x: ExprOrNumberSchema.optional(),
+        y: ExprOrNumberSchema.optional(),
+        scale: ExprOrNumberSchema.optional(),
+        fill: z.string().optional(),
+        stroke: z.string().optional(),
+        strokeWidth: ExprOrNumberSchema.optional(),
+        opacity: ExprOrNumberSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("text"),
+        when: BoolOrExprSchema.optional(),
+        x: ExprOrNumberSchema,
+        y: ExprOrNumberSchema,
+        content: z.string(),
+        fontSize: ExprOrNumberSchema.optional(),
+        fontWeight: ExprOrNumberSchema.optional(),
+        fontFamily: z.enum(["sans", "mono", "serif"]).optional(),
+        align: z.enum(["left", "center", "right"]).optional(),
+        baseline: z.enum(["top", "middle", "bottom", "alphabetic"]).optional(),
+        color: z.string().optional(),
+        fill: z.string().optional(),
+        fillOpacity: ExprOrNumberSchema.optional(),
+        maxWidth: ExprOrNumberSchema.optional(),
+        opacity: ExprOrNumberSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("icon"),
+        when: BoolOrExprSchema.optional(),
+        icon: z.string().min(1),
+        x: ExprOrNumberSchema,
+        y: ExprOrNumberSchema,
+        size: ExprOrNumberSchema.optional(),
+        color: z.string().optional(),
+        strokeWidth: ExprOrNumberSchema.optional(),
+        drawProgress: ExprOrNumberSchema.optional(),
+        opacity: ExprOrNumberSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("group"),
+        when: BoolOrExprSchema.optional(),
+        x: ExprOrNumberSchema.optional(),
+        y: ExprOrNumberSchema.optional(),
+        scale: ExprOrNumberSchema.optional(),
+        opacity: ExprOrNumberSchema.optional(),
+        children: z.array(DeclarativeMotionNodeSchema).max(200),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("repeat"),
+        when: BoolOrExprSchema.optional(),
+        opacity: ExprOrNumberSchema.optional(),
+        from: z.string().optional(),
+        as: z.string().optional(),
+        indexAs: z.string().optional(),
+        startX: ExprOrNumberSchema.optional(),
+        startY: ExprOrNumberSchema.optional(),
+        stepX: ExprOrNumberSchema.optional(),
+        stepY: ExprOrNumberSchema.optional(),
+        children: z.array(DeclarativeMotionNodeSchema).max(200),
+      })
+      .strict(),
   ]),
 );
 
-export const DeclarativeMotionSpecSchema = z.object({
-  schemaVersion: z.literal(1).default(1),
-  kind: z.literal("declarative-motion").default("declarative-motion"),
-  width: ExprOrNumberSchema.default(680),
-  height: ExprOrNumberSchema.default(340),
-  padding: z.number().min(0).max(160).default(24),
-  clip: z.boolean().default(false),
-  background: z.enum(["card", "none", "glass"]).default("card"),
-  stroke: z.string().optional(),
-  nodes: z.array(DeclarativeMotionNodeSchema).max(200),
-});
+export const DeclarativeMotionSpecSchema = z
+  .object({
+    schemaVersion: z.literal(1).default(1),
+    kind: z.literal("declarative-motion").default("declarative-motion"),
+    width: ExprOrNumberSchema.default(680),
+    height: ExprOrNumberSchema.default(340),
+    padding: z.number().min(0).max(160).default(24),
+    clip: z.boolean().default(false),
+    background: z.enum(["card", "none", "glass"]).default("card"),
+    stroke: z.string().optional(),
+    nodes: z.array(DeclarativeMotionNodeSchema).max(200),
+  })
+  .strict();
 export type DeclarativeMotionSpec = z.infer<typeof DeclarativeMotionSpecSchema>;
+
+export const DECLARATIVE_NODE_ALLOWED_KEYS: Record<DeclarativeMotionNode["type"] | "$root", readonly string[]> = {
+  $root: ["schemaVersion", "kind", "width", "height", "padding", "clip", "background", "stroke", "nodes"],
+  box: [
+    "type",
+    "when",
+    "x",
+    "y",
+    "width",
+    "height",
+    "radius",
+    "fill",
+    "fillOpacity",
+    "stroke",
+    "strokeWidth",
+    "strokeOpacity",
+    "shadow",
+    "opacity",
+  ],
+  rect: [
+    "type",
+    "when",
+    "x",
+    "y",
+    "width",
+    "height",
+    "radius",
+    "fill",
+    "fillOpacity",
+    "stroke",
+    "strokeWidth",
+    "opacity",
+  ],
+  circle: ["type", "when", "cx", "cy", "r", "fill", "fillOpacity", "stroke", "strokeWidth", "opacity"],
+  line: ["type", "when", "x1", "y1", "x2", "y2", "stroke", "strokeWidth", "lineCap", "dash", "opacity"],
+  path: ["type", "when", "d", "x", "y", "scale", "fill", "stroke", "strokeWidth", "opacity"],
+  text: [
+    "type",
+    "when",
+    "x",
+    "y",
+    "content",
+    "fontSize",
+    "fontWeight",
+    "fontFamily",
+    "align",
+    "baseline",
+    "color",
+    "fill",
+    "fillOpacity",
+    "maxWidth",
+    "opacity",
+  ],
+  icon: ["type", "when", "icon", "x", "y", "size", "color", "strokeWidth", "drawProgress", "opacity"],
+  group: ["type", "when", "x", "y", "scale", "opacity", "children"],
+  repeat: ["type", "when", "opacity", "from", "as", "indexAs", "startX", "startY", "stepX", "stepY", "children"],
+};
+
+const DECLARATIVE_KEY_SUGGESTIONS: Record<string, Record<string, string>> = {
+  $root: {
+    w: "width",
+    h: "height",
+    elements: "nodes",
+    children: "nodes",
+  },
+  box: {
+    r: "radius",
+    w: "width",
+    h: "height",
+    lineWidth: "strokeWidth",
+  },
+  rect: {
+    r: "radius",
+    w: "width",
+    h: "height",
+    lineWidth: "strokeWidth",
+  },
+  circle: {
+    x: "cx",
+    y: "cy",
+    radius: "r",
+    lineWidth: "strokeWidth",
+  },
+  line: {
+    color: "stroke",
+    width: "strokeWidth",
+    lineWidth: "strokeWidth",
+  },
+  path: {
+    path: "d",
+    lineWidth: "strokeWidth",
+  },
+  text: {
+    size: "fontSize",
+    text: "content",
+    value: "content",
+    weight: "fontWeight",
+    family: "fontFamily",
+    font: "fontFamily",
+    textAlign: "align",
+    textBaseline: "baseline",
+  },
+  icon: {
+    name: "icon",
+    id: "icon",
+    fill: "color",
+  },
+  repeat: {
+    items: "from",
+    each: "from",
+    source: "from",
+    data: "from",
+    list: "from",
+    nodes: "children",
+    template: "children",
+    body: "children",
+    x: "startX",
+    y: "startY",
+    dx: "stepX",
+    gapX: "stepX",
+    dy: "stepY",
+    gapY: "stepY",
+    itemAs: "as",
+  },
+};
+
+function readAtPath(root: unknown, path: readonly (string | number)[]): unknown {
+  let cur: unknown = root;
+  for (const seg of path) {
+    if (cur === null || cur === undefined) return undefined;
+    if (typeof seg === "number" && Array.isArray(cur)) {
+      cur = cur[seg];
+    } else if (typeof cur === "object") {
+      cur = (cur as Record<string, unknown>)[String(seg)];
+    } else {
+      return undefined;
+    }
+  }
+  return cur;
+}
+
+function formatIssuePath(path: readonly (string | number)[]): string {
+  if (path.length === 0) return "<root>";
+  let out = "";
+  for (const seg of path) {
+    if (typeof seg === "number") {
+      out += `[${seg}]`;
+    } else {
+      out += out ? `.${seg}` : seg;
+    }
+  }
+  return out;
+}
+
+/** Formats declarative-motion Zod validation issues into actionable field/suggestion messages. */
+export function formatDeclarativeMotionZodError(err: z.ZodError, rawData?: unknown): string {
+  const parts: string[] = [];
+  for (const issue of err.issues.slice(0, 8)) {
+    const pathStr = formatIssuePath(issue.path);
+    const targetVal = rawData !== undefined ? readAtPath(rawData, issue.path) : undefined;
+    const nodeType =
+      issue.path.length === 0
+        ? "$root"
+        : targetVal && typeof targetVal === "object" && typeof (targetVal as Record<string, unknown>).type === "string"
+          ? String((targetVal as Record<string, unknown>).type)
+          : undefined;
+    const typeTag = nodeType && nodeType !== "$root" ? ` (type="${nodeType}")` : "";
+
+    if (issue.code === "unrecognized_keys") {
+      const suggestions = nodeType ? DECLARATIVE_KEY_SUGGESTIONS[nodeType] : undefined;
+      const keyHints = issue.keys.map((k) => {
+        const sug = suggestions?.[k];
+        return sug ? `"${k}" (请改为 "${sug}")` : `"${k}"`;
+      });
+      const allowed =
+        nodeType && nodeType in DECLARATIVE_NODE_ALLOWED_KEYS
+          ? DECLARATIVE_NODE_ALLOWED_KEYS[nodeType as keyof typeof DECLARATIVE_NODE_ALLOWED_KEYS]
+          : undefined;
+      parts.push(
+        `${pathStr}${typeTag} 存在未识别字段: ${keyHints.join(", ")}${
+          allowed ? `；允许字段: [${allowed.join(", ")}]` : ""
+        }`,
+      );
+    } else {
+      parts.push(`${pathStr}${typeTag}: ${issue.message}`);
+    }
+  }
+  if (err.issues.length > 8) {
+    parts.push(`…另有 ${err.issues.length - 8} 处校验错误`);
+  }
+  return parts.join(" | ");
+}
+
+/** Strictly parses and validates a declarative `motion-spec.json` spec, throwing actionable diagnostics on unknown keys or invalid fields. */
+export function parseDeclarativeMotionSpecStrict(raw: unknown): DeclarativeMotionSpec {
+  let data: unknown;
+  if (typeof raw === "string") {
+    try {
+      data = JSON.parse(raw) as unknown;
+    } catch (err) {
+      throw new Error(
+        `声明式动效 JSON 解析失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  } else {
+    data = raw;
+  }
+
+  const parsed = DeclarativeMotionSpecSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(formatDeclarativeMotionZodError(parsed.error, data));
+  }
+  return parsed.data;
+}

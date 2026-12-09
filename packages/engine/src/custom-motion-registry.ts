@@ -7,6 +7,7 @@ import {
   type ThemeTokens,
 } from "@mappie/schema";
 import {
+  createMotionFrame,
   motionClock,
   resolveCardBox,
   roundedRect,
@@ -33,6 +34,7 @@ import {
 import {
   BlobWorkerSandboxExecutor,
   executeDrawCommands,
+  sanitizeDrawCommands,
   type DrawCommand,
   type SandboxExecutor,
 } from "./custom-motion-sandbox.js";
@@ -79,6 +81,7 @@ export interface CustomRenderedCardResult {
   height: number;
   opacity: number;
   warning?: CustomCardWarning;
+  diagnostics?: CustomCardWarning[];
 }
 
 type ParsedBundleEntry =
@@ -116,6 +119,7 @@ interface PreparedCodeFrame {
   height: number;
   commands: DrawCommand[];
   warning?: CustomCardWarning;
+  diagnostics?: CustomCardWarning[];
 }
 
 function stableCardHash(card: MotionCardItem, progress: number, scale: number, theme: ThemeTokens): string {
@@ -489,11 +493,32 @@ export class CustomMotionRegistry {
           },
         });
       } else {
+        const diagnostics: CustomCardWarning[] = [];
+        if (res.truncated) {
+          diagnostics.push({
+            code: "CUSTOM_CODE_COMMANDS_TRUNCATED",
+            message: "单帧绘图指令数超过 2000 上限，多余指令已截断",
+          });
+        }
+        for (const w of res.warnings ?? []) {
+          diagnostics.push({
+            code: "CUSTOM_CODE_DRAW_WARNING",
+            message: w,
+          });
+        }
+        const visibleCount = res.visibleDrawCount ?? sanitizeDrawCommands(res.commands).visibleDrawCount;
+        if (visibleCount === 0) {
+          diagnostics.push({
+            code: "CUSTOM_CODE_EMPTY_RENDER",
+            message: `代码卡片 render() 执行完成但未产出任何可见绘图指令（rawCommands=${res.rawCommandCount ?? res.commands.length}，请检查 fill/stroke、非零宽高或查阅 /api/contract 中 draw 接口说明）`,
+          });
+        }
         this.codeFrames.set(frameKey, {
           key: frameKey,
           width: res.width,
           height: res.height,
           commands: res.commands,
+          ...(diagnostics.length > 0 ? { diagnostics } : {}),
         });
       }
     })().finally(() => {
@@ -527,18 +552,7 @@ export class CustomMotionRegistry {
       const effectiveTheme: ThemeTokens = item.card.accentColor
         ? { ...theme, accent: item.card.accentColor }
         : theme;
-      const frame: MotionFrame = {
-        ctx,
-        width,
-        height,
-        portrait: height > width,
-        baseS: height > width ? (width / 1080) * 1.2 : Math.min(width / 1920, height / 1080),
-        s: (height > width ? (width / 1080) * 1.2 : Math.min(width / 1920, height / 1080)) *
-          Math.max(0.6, Math.min(1.75, (effectiveTheme.cardScale ?? 1) * (item.card.scale ?? 1))),
-        cardScale: Math.max(0.6, Math.min(1.75, (effectiveTheme.cardScale ?? 1) * (item.card.scale ?? 1))),
-        fontScale: Math.max(0.75, Math.min(1.5, effectiveTheme.fontScale ?? 1)),
-        theme: effectiveTheme,
-      };
+      const frame = createMotionFrame(ctx, width, height, effectiveTheme, item.card.scale ?? 1);
       const clock = motionClock({
         progress: item.progress,
         elapsedSec: item.elapsedSec,
@@ -735,6 +749,7 @@ export class CustomMotionRegistry {
       width: cardW,
       height: cardH,
       opacity: active.opacity,
+      ...(prepared.diagnostics?.length ? { diagnostics: prepared.diagnostics } : {}),
     };
   }
 }

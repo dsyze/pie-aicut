@@ -525,6 +525,7 @@ export function resolveNumberExpr(
   val: number | string | undefined,
   scope: Record<string, unknown>,
   fallback = 0,
+  onError?: (expr: string, message: string) => void,
 ): number {
   if (typeof val === "number") return Number.isFinite(val) ? val : fallback;
   if (typeof val !== "string") return fallback;
@@ -537,7 +538,8 @@ export function resolveNumberExpr(
   try {
     const out = evaluateMotionExpr(unwrapped, scope);
     return toFiniteNumber(out, fallback);
-  } catch {
+  } catch (err) {
+    onError?.(unwrapped, err instanceof Error ? err.message : String(err));
     return fallback;
   }
 }
@@ -546,6 +548,7 @@ export function resolveBoolExpr(
   val: boolean | string | undefined,
   scope: Record<string, unknown>,
   fallback = true,
+  onError?: (expr: string, message: string) => void,
 ): boolean {
   if (typeof val === "boolean") return val;
   if (typeof val !== "string") return fallback;
@@ -555,7 +558,8 @@ export function resolveBoolExpr(
     trimmed.startsWith("{{") && trimmed.endsWith("}}") ? trimmed.slice(2, -2).trim() : trimmed;
   try {
     return Boolean(evaluateMotionExpr(unwrapped, scope));
-  } catch {
+  } catch (err) {
+    onError?.(unwrapped, err instanceof Error ? err.message : String(err));
     return fallback;
   }
 }
@@ -564,6 +568,7 @@ export function interpolateTemplateString(
   tpl: string,
   scope: Record<string, unknown>,
   escapeValue?: (s: string) => string,
+  onError?: (expr: string, message: string) => void,
 ): string {
   if (!tpl.includes("{{")) return tpl;
   return tpl.replace(/\{\{([\s\S]*?)\}\}/g, (_, rawExpr: string) => {
@@ -571,37 +576,50 @@ export function interpolateTemplateString(
       const val = evaluateMotionExpr(rawExpr, scope);
       const rendered = val === null || val === undefined ? "" : String(val);
       return escapeValue ? escapeValue(rendered) : rendered;
-    } catch {
+    } catch (err) {
+      onError?.(rawExpr.trim(), err instanceof Error ? err.message : String(err));
       return "";
     }
   });
 }
 
-const SIMPLE_REF_OR_CALL = /^(?:theme|card|params|item|progress|withAlpha|formatNumber|str)\b/;
+const CSS_COLOR_LITERAL_RE =
+  /^(?:#|rgba?\(|hsla?\(|oklch\(|lab\(|lch\(|color\(|transparent$|currentColor$|none$)/i;
+const PLAIN_ALPHA_ID_RE = /^[a-zA-Z]+$/;
 
 export function resolveStringOrColorExpr(
   val: string | undefined,
   scope: Record<string, unknown>,
   fallback: string,
+  onError?: (expr: string, message: string) => void,
 ): string {
   if (typeof val !== "string") return fallback;
   const trimmed = val.trim();
   if (!trimmed) return fallback;
   if (trimmed.includes("{{")) {
-    const out = interpolateTemplateString(trimmed, scope).trim();
+    const out = interpolateTemplateString(trimmed, scope, undefined, onError).trim();
     return out || fallback;
   }
-  if (trimmed.startsWith("#") || trimmed.startsWith("rgb") || trimmed.startsWith("hsl")) {
+  if (CSS_COLOR_LITERAL_RE.test(trimmed)) {
     return trimmed;
   }
-  if (SIMPLE_REF_OR_CALL.test(trimmed)) {
-    try {
-      const res = evaluateMotionExpr(trimmed, scope);
-      if (typeof res === "string" && res.trim()) return res.trim();
-      if (typeof res === "number" && Number.isFinite(res)) return String(res);
-    } catch {
-      return trimmed;
+  if (PLAIN_ALPHA_ID_RE.test(trimmed)) {
+    if (Object.prototype.hasOwnProperty.call(scope, trimmed)) {
+      const scopedVal = scope[trimmed];
+      if (typeof scopedVal === "string" && scopedVal.trim()) {
+        return scopedVal.trim();
+      }
     }
+    return trimmed;
   }
-  return trimmed;
+  try {
+    const res = evaluateMotionExpr(trimmed, scope);
+    if (typeof res === "string" && res.trim()) return res.trim();
+    if (typeof res === "number" && Number.isFinite(res)) return String(res);
+    onError?.(trimmed, "表达式求值为空，已回退默认颜色");
+    return fallback;
+  } catch (err) {
+    onError?.(trimmed, err instanceof Error ? err.message : String(err));
+    return fallback;
+  }
 }

@@ -50,6 +50,7 @@ export interface RenderedCardBounds {
   height: number;
   opacity: number;
   warning?: { code: string; message: string };
+  diagnostics?: Array<{ code: string; message: string }>;
 }
 
 const EDITORIAL_TEMPLATES = new Set<string>([

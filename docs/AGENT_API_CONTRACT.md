@@ -308,10 +308,90 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 | **历史纪录片 / 地图推演** | `template-history-documentary` | 历史地理底图、多阶段语义运镜与 `pie-map-kit` 专属历史地图组件 |
 | **完全自定义自由起步** | `template-blank-studio` | 空白画布起步，适合已有明确自研编排规范时使用 |
 - **自定义动效卡片（Custom Motion Cards，轨 A 数据免授权 + 轨 B 代码沙箱授权）**：
-  - `scene.motionCards[].template` 除了 21 个内置模板名，也接受 `asset://local/<id>` 与 `asset://community/<namespace>/<id>`，并通过 `card.params` 传自定义参数：
-    - **轨 A1 — 声明式 JSON 原语 (`trustLevel: "data"`, `entry: "motion-spec.json"`)**：免授权零风险，声明 `width`/`height` 与 `box`/`rect`/`circle`/`line`/`path`/`text`/`icon`/`group`/`repeat` 节点，支持安全表达式求值（如 `easeOutCubic(clamp(progress * 2, 0, 1))`、`formatNumber(item.value, 2)`），天然对齐 `resolveCardBox` 并进入 `layout_dump`。
-    - **轨 A2 — 帧驱动净化 SVG (`trustLevel: "data"`, `entry: "template.svg"`)**：支持按帧求值 `{{expr}}` 与 `data-pie-anim="width: 0 -> 260, ease: easeOutCubic"` 属性插值；严格拒绝 `<script>`、`<foreignObject>`、`on*` 事件属性、`javascript:` 与外部 URL。
-    - **轨 B — 沙箱脚本渲染器 (`trustLevel: "community-code"`, `entry: "card.mjs"`)**：导出 `measure(card, ctx)` 与 `render(draw, card, state, theme)`，在无 DOM/网络/存储的隔离 Web Worker 中输出纯 JSON 绘图指令（上限 2000 条、单帧 50ms 超时熔断）。需用户在 Studio 顶部横幅审阅源码与文件 SHA-256 后手动点击“信任并启用”（API 仅可通过 `GET /api/assets/trust` 只读查询状态，无法自授）；未授权时画布渲染安全占位框并在 `layout_dump` 报告 `CUSTOM_CODE_UNAPPROVED` / `pendingCodeApprovals`。
+  `scene.motionCards[].template` 除了 21 个内置模板名，也接受 `asset://local/<id>` 与 `asset://community/<namespace>/<id>`（通过 `assets_create_local` 写入，通过 `card.params` / `card.items` 传参）：
+
+  #### 轨 A1 — 声明式 JSON 原语 (`trustLevel: "data"`, `entry: "motion-spec.json"`)
+  - **严格校验**：顶层与所有节点均启用 `.strict()` 严格字段校验，**未识别字段会在 `assets_create_local` 保存时立即报错**（含字段拼写提示），运行时问题（空数组、表达式错误、未设颜色的空图形）会写入 `layout_dump.warnings`。
+  - **顶层字段**：`schemaVersion`（`1`）、`kind`（`"declarative-motion"`）、`width`（默认 `680`，支持数字或表达式）、`height`（默认 `340`，如 `"92 + count * 56"`）、`padding`（`0..160`，默认 `24`）、`clip`（布尔，默认 `false`）、`background`（`"card" | "none" | "glass"`，默认 `"card"`）、`stroke`（可选，颜色或表达式如 `"theme.accent"`）、`nodes`（必填，节点数组，最多 200 个）。
+  - **9 种节点契约（所有数值字段均支持数字或表达式字符串）**：
+
+  | `type` | 必填字段 | 可选字段（严格白名单，禁止未列出字段） | 说明 |
+  |---|---|---|---|
+  | `box` | — | `when`, `x`, `y`, `width`, `height`, `radius`, `fill`, `fillOpacity`, `stroke`, `strokeWidth`, `strokeOpacity`, `shadow`, `opacity` | 背景面板矩形（`fill` 默认 `theme.surface`，`stroke` 默认 `theme.hairline`） |
+  | `rect` | `width`, `height` | `when`, `x`, `y`, `radius`, `fill`, `fillOpacity`, `stroke`, `strokeWidth`, `opacity` | 矩形/进度条；未传 `fill` 与 `stroke` 时报 `CUSTOM_MOTION_EMPTY_NODE` |
+  | `circle` | `cx`, `cy`, `r` | `when`, `fill`, `fillOpacity`, `stroke`, `strokeWidth`, `opacity` | 圆形；未传 `fill` 与 `stroke` 时报 `CUSTOM_MOTION_EMPTY_NODE` |
+  | `line` | `x1`, `y1`, `x2`, `y2` | `when`, `stroke`, `strokeWidth`, `lineCap` (`butt\|round\|square`), `dash` (`number[]`), `opacity` | 直线 |
+  | `path` | `d` | `when`, `x`, `y`, `scale`, `fill`, `stroke`, `strokeWidth`, `opacity` | SVG Path 路径；`d` 支持 `{{expr}}` 插值 |
+  | `text` | `x`, `y`, `content` | `when`, `fontSize` (**注意不是 `size`**), `fontWeight`, `fontFamily` (`sans\|mono\|serif`), `align` (`left\|center\|right`), `baseline` (`top\|middle\|bottom\|alphabetic`), `color`, `fill` (`color` 别名，均支持 `"theme.accent"` / 表达式), `fillOpacity`, `maxWidth`, `opacity` | 文本；`content` 支持 `{{expr}}` 模板插值 |
+  | `icon` | `icon`, `x`, `y` | `when`, `size`, `color`, `strokeWidth`, `drawProgress`, `opacity` | 矢量图标（传入 `icons_search` 返回的 ID） |
+  | `group` | `children` | `when`, `x`, `y`, `scale`, `opacity` | 局部坐标平移/缩放容器 |
+  | `repeat` | `children` | `when`, `opacity`, `from` (默认 `"items"`，支持 `"params.bars"` 或 `"{{...}}"`), `as` (默认 `"item"`), `indexAs` (默认 `"index"`), `startX`, `startY`, `stepX`, `stepY` | 遍历数组并在 `(startX + stepX*index, startY + stepY*index)` 原点下绘制 `children`（子节点坐标相对该原点）；非数组/空数组报 `CUSTOM_MOTION_REPEAT_NON_ARRAY` / `CUSTOM_MOTION_REPEAT_EMPTY` |
+
+  - **安全表达式作用域与内置函数**：
+    - 作用域变量：`progress` (`0..1`)、`elapsedSec`、`durationSec`、`scale`、`s`、`portrait`、`width`、`height`、`padding`、`card`、`params` (`card.params ?? {}`)、`theme` (`ThemeTokens`)、`items` (`card.items ?? []`)、`count` (`items.length`)；`repeat` 内额外提供 `item`（及 `as` 别名）、`index`（及 `indexAs` 别名）、`offsetX`、`offsetY`。常量：`true`、`false`、`null`、`undefined`、`PI`。
+    - 内置函数（**严禁写 `Math.max` 等 `Math.` 前缀，直接写函数名**）：`clamp(x, lo, hi)`、`clamp01(x)`、`lerp(a, b, t)`、`min(...)`、`max(...)`、`abs(x)`、`floor(x)`、`ceil(x)`、`round(x, decimals?)`、`sin(x)`、`cos(x)`、`pow(a, b)`、`sqrt(x)`、`easeOutCubic(t)`、`easeInOutCubic(t)`、`easeOutBack(t)`、`easeOutExpo(t)`、`formatNumber(val, decimals?)`、`countDecimals(val)`、`withAlpha(color, alpha)`、`truncate(s, maxLen?)`、`len(x)`、`str(x)`、`num(x, fallback?)`。
+    - 颜色字段（`color`/`fill`/`stroke`）可直接写 `#rrggbb`、`rgba(...)`、`theme.accent`、`{{theme.accent}}`、`row.color` 或三元表达式 `index === 0 ? theme.accent : theme.textMuted`。
+  - **最小可运行 `motion-spec.json` 示例（`$0.50` 动画条形图）**：
+    ```json
+    {
+      "schemaVersion": 1,
+      "kind": "declarative-motion",
+      "width": 640,
+      "height": "96 + count * 56",
+      "background": "card",
+      "nodes": [
+        { "type": "text", "x": 24, "y": 20, "content": "{{card.title}}", "fontSize": 22, "fontWeight": 700, "fill": "theme.accent" },
+        {
+          "type": "repeat",
+          "from": "items",
+          "startX": 24,
+          "startY": 72,
+          "stepY": 56,
+          "children": [
+            { "type": "text", "x": 0, "y": 0, "content": "{{item.label}}", "fontSize": 15, "color": "theme.text" },
+            { "type": "rect", "x": 0, "y": 24, "width": "max(4, item.value * 420 * easeOutCubic(clamp01(progress * 2)))", "height": 14, "radius": 7, "fill": "index === 0 ? theme.accent : theme.accent2" },
+            { "type": "text", "x": 436, "y": 20, "content": "${{formatNumber(item.value, 2)}}", "fontSize": 15, "fontFamily": "mono", "fill": "theme.textMuted" }
+          ]
+        }
+      ]
+    }
+    ```
+
+  #### 轨 A2 — 帧驱动净化 SVG (`trustLevel: "data"`, `entry: "template.svg"`)
+  - 支持上述同款 `{{expr}}` 变量插值，以及元素上的 `data-pie-anim="width: 0 -> 260, ease: easeOutCubic, start: 0, end: 1; ..."` 多属性分号规则（`ease` 可选 `easeOutCubic | easeInOutCubic | easeOutBack | easeOutExpo | linear`）；严格拒绝 `<script>`、`<foreignObject>`、`on*` 事件属性、`javascript:` 与外部 URL。
+
+  #### 轨 B — 沙箱脚本渲染器 (`trustLevel: "community-code"`, `entry: "card.mjs"`)
+  - **导出契约**（禁止 `import` / `import()`，保存时即做静态校验）：
+    - `export function measure(card, ctx)`（可选）：`ctx` 为 `{ width, height, scale, theme }`，返回 `{ width, height }`（逻辑像素，自动按 `scale` 缩放）。
+    - `export function render(draw, card, state, theme)`（**必填且必须同步**，也支持 `export default { measure, render }` 或 `export default function render(...)`）：`state` 为 `{ progress, elapsedSec, durationSec, width, height, scale }`，`theme` 为 `ThemeTokens`。
+  - **完整 `draw` 接口表**（调用未定义方法会抛出明确错误；缺失 `fill`/`stroke` 或传入无效选项名会写入 `layout_dump.warnings`）：
+
+  | 方法签名 | 参数 / `opts` 说明 |
+  |---|---|
+  | `draw.save()` / `draw.restore()` | 保存/恢复画布变换与透明度栈（最深 32 层） |
+  | `draw.translate(x, y)` / `draw.scale(sx, sy)` / `draw.rotate(rad)` | 坐标系平移 / 缩放 / 弧度旋转 |
+  | `draw.setAlpha(alpha)` | 设置全局透明度（`0..1`） |
+  | `draw.glassCard(x, y, w, h, opts?)` | 主题毛玻璃底卡；`opts`: `{ radius?, fill?, stroke?, shadow? }` |
+  | `draw.rect(x, y, w, h, optsOrFill?)` / `draw.fillRect(x, y, w, h, fillOrOpts)` | 矩形（亦支持单对象参数 `draw.rect({ x, y, w, h, ... })` 及第 5 参直接传颜色字符串）；`opts`: `{ fill?, stroke?, lineWidth?, r? }`（含圆角 `r`/`radius` 时自动画圆角矩形） |
+  | `draw.roundedRect(x, y, w, h, r, optsOrFill?)` / `draw.roundRect(...)` | 圆角矩形；`opts`: `{ fill?, stroke?, lineWidth? }` 或直接传颜色字符串 |
+  | `draw.circle(cx, cy, r, optsOrFill?)` | 圆形；`opts`: `{ fill?, stroke?, lineWidth? }` 或颜色字符串 |
+  | `draw.line(x1, y1, x2, y2, optsOrStroke?, lineWidth?)` | 直线；`opts`: `{ stroke, lineWidth?, lineCap?, dash? }` 或直接传颜色字符串与线宽 |
+  | `draw.path(d, opts?)` | SVG 路径；`opts`: `{ x?, y?, scale?, fill?, stroke?, lineWidth? }` |
+  | `draw.text(content, x, y, optsOrColor?)` / `draw.fillText(...)` | 文本；`opts`: `{ fontSize?, fontWeight?, fontFamily?, color?, align?, baseline?, maxWidth? }`（亦容错 `fill` 别名或直接传颜色字符串；**注意用 `fontSize` 而非 `size`**） |
+  | `draw.icon(icon, x, y, size, optsOrColor?)` | 矢量图标；`opts`: `{ color?, strokeWidth?, drawProgress? }` 或颜色字符串 |
+
+  - **最小可运行 `card.mjs` 示例**：
+    ```js
+    export function measure() { return { width: 520, height: 180 }; }
+    export function render(draw, card, state, theme) {
+      draw.glassCard(0, 0, state.width, state.height, { radius: theme.radius });
+      draw.text(card.title || "Cost", 24, 22, { fontSize: 20, fontWeight: 700, color: theme.accent });
+      const w = Math.max(8, 360 * Math.min(1, state.progress * 2));
+      draw.rect(24, 72, w, 18, { fill: theme.accent, r: 9 });
+      draw.text("$0.50", 24, 108, { fontSize: 16, fontFamily: "mono", color: theme.text });
+    }
+    ```
+  - **沙箱安全与诊断码**：在无 DOM/网络/存储的隔离 Web Worker 中运行（上限 2000 条绘图指令、单帧 50ms 超时熔断）。需用户在 Studio 顶部横幅审阅源码与文件 SHA-256 后手动点击“信任并启用”（API 仅可通过 `GET /api/assets/trust` 只读查询，无法自授）。`layout_dump.warnings` 会清晰报告全部诊断码：未授权 `CUSTOM_CODE_UNAPPROVED` / `CUSTOM_CODE_HASH_MISMATCH`、导出错误 `CUSTOM_CODE_MISSING_RENDER` / `CUSTOM_CODE_ASYNC_UNSUPPORTED`、编译或运行时异常 `CUSTOM_CODE_INIT_ERROR` / `CUSTOM_CODE_RUNTIME_ERROR` / `CUSTOM_CODE_WORKER_ERROR` / `CUSTOM_CODE_TIMEOUT`、静默空绘或调用提示 `CUSTOM_CODE_EMPTY_RENDER` / `CUSTOM_CODE_DRAW_WARNING` / `CUSTOM_CODE_COMMANDS_TRUNCATED`（声明式卡片对应报告 `CUSTOM_MOTION_EXPR_ERROR` / `CUSTOM_MOTION_EMPTY_NODE` / `CUSTOM_MOTION_REPEAT_ERROR` / `CUSTOM_MOTION_REPEAT_NON_ARRAY` / `CUSTOM_MOTION_REPEAT_EMPTY`）。
 - **图层统一叠放栈 (`zIndex`) 与遮挡自检**：`videoClips`（默认 `0`）、`imageClips`（默认 `10`）、`motionCards`（默认 `15`）、`iconStickers`（默认 `30`）与字幕（`100`）按统一 `zIndex` 从小到大同栈绘制；`layout_dump` 自动检测含全屏前景覆盖（`zIndex > 0`）在内的真实遮挡，输出 `topId`/`occludedId` 与 `IoU`。
 - **卡片编排约定**：同一时刻一张主卡；`chapter-card` 居中为全屏章节页；`lower-third` 自动落在左下并避让字幕；实拍 MP4 叠字/标注优先用 `callout-spotlight`（指定 `target=[x,y]` 聚光挖空+折线卡）和 `kinetic-callout`（无底框高对比大字，不遮主体）；数据分布与多维横评用 `donut-chart`、`data-table`（`columns` + `items[].cells`）和 `bullet-list`（`listStyle`）；课程教学与演示叠加用 `keystroke-badge`（屏幕空间快捷键帽，不随推镜变形）、`cursor-click`（`points` 路径鼠标移动+点击波纹）和 `pen-annotate`（`penShape` 6 种手绘批注）；竖屏工程的所有编辑包组件均自动切换为纵向安全布局。
 - **SVG 图标使用约定**：需要图标时**先调 `icons_search`**（支持中英文如 `q="芯片"`、`q="上涨"`、`style="fill"`），再将返回的 `id` 填入动效卡片 `card.icon` / `items[].icon`，或用 `upsert_icon_sticker` 自由摆放到画布任意坐标 `(x, y)`，避免手写复杂 SVG 路径。

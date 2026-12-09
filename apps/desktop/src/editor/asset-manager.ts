@@ -1,4 +1,8 @@
-import { sharedSfxPlayer } from "@mappie/engine";
+import {
+  sanitizeCustomMotionSvg,
+  sharedSfxPlayer,
+  validateCustomCodeModuleSource,
+} from "@mappie/engine";
 import {
   AssetManifestSchema,
   BUILTIN_OFFICIAL_ASSETS,
@@ -7,6 +11,7 @@ import {
   extractLocalSfxRecords,
   HUB_MAP_KIT_REGISTRY_URL,
   MAP_KIT_REGISTRY_URL,
+  parseDeclarativeMotionSpecStrict,
   RegistryIndexSchema,
   RegistrySourceConfigSchema,
   type AssetKind,
@@ -300,6 +305,29 @@ export async function createLocalAsset(
     trustLevel: "data",
     ...manifestInput,
   });
+
+  if (manifest.kind === "motion" && files.length > 0) {
+    const declaredEntry = manifest.entry?.trim();
+    const entryFile =
+      (declaredEntry
+        ? files.find((f) => f.name.toLowerCase() === declaredEntry.toLowerCase())
+        : undefined) ?? files.find((f) => /\.(?:json|svg|mjs|js)$/i.test(f.name));
+    if (entryFile && !entryFile.base64) {
+      const low = entryFile.name.toLowerCase();
+      if (manifest.trustLevel === "community-code") {
+        const res = validateCustomCodeModuleSource(entryFile.content);
+        if (!res.ok) {
+          throw new Error(`自定义代码卡片校验未通过 (${entryFile.name}): ${res.errors.join("; ")}`);
+        }
+      } else if (low.endsWith(".json")) {
+        parseDeclarativeMotionSpecStrict(entryFile.content);
+      } else if (low.endsWith(".svg")) {
+        sanitizeCustomMotionSvg(entryFile.content);
+      } else if (low.endsWith(".js") || low.endsWith(".mjs")) {
+        throw new Error(`脚本入口 ${entryFile.name} 必须设置 trustLevel: "community-code"`);
+      }
+    }
+  }
 
   const hasHttpOrigin =
     typeof window !== "undefined" && /^https?:/i.test(window.location?.protocol ?? "");
