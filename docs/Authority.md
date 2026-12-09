@@ -11,7 +11,7 @@
 |---|---|
 | **本仓库拥有（Owns）** | Pie AICut 桌面客户端（Tauri v2 Rust 内核 + React/WebGPU 工作台）、工程 Schema（`packages/schema`）、渲染引擎（`packages/engine`）、地理/导入模块（`packages/geo` / `packages/importers`）、本地 Agent Bridge（26 项 MCP 工具 + REST API）、插件市场客户端（下载/SHA-256 校验/安全解压/伴生进程运行与 IPC） |
 | **本仓库绝不拥有（Does NOT Own）** | 中心化后端目录、发布审核与 Web 管理后台（见 `deskfamiliar-platform`）、原生 C++ / `libobs` 插件源码与打包流水线（见 `pie-ai-cut-plugins`） |
-| **核心红线** | 工程与素材归属用户/Agent 工作目录（绝不拷贝囤积）；预览与 FFmpeg 导出共用确定性管线；GPL-3.0-or-later 开源生态；离线可用（不强制依赖后端服务） |
+| **核心红线** | 工程与素材归属用户/Agent 工作目录（绝不拷贝囤积）；预览与 FFmpeg 导出共用确定性管线；主仓禁止合入特定大模型推理、账号鉴权、计费或上层 Agent 业务编排逻辑（仅通过 Schema/Patch/MCP 协议外部接入）；所有外部 PR 须签署贡献者许可协议（CLA）方可合并；GPL-3.0-or-later 开源生态；离线可用（不强制依赖后端服务） |
 
 ---
 
