@@ -1,5 +1,6 @@
 import { DEFAULT_THEME_TOKENS, MotionCardItemSchema } from "@mappie/schema";
 import { describe, expect, it } from "vitest";
+import { computeLetterboxBarHeight } from "./effects-pipeline.js";
 import {
   countDecimals,
   createMotionFrame,
@@ -8,6 +9,7 @@ import {
   monotoneTangents,
   motionClock,
   niceTicks,
+  resolveCardBox,
   safePads,
   scaledWidthCap,
   setFont,
@@ -221,5 +223,32 @@ describe("wave 2 motion helpers", () => {
     expect(portraitPlace.attachEdge).toBe("top");
     expect(portraitPlace.cy).toBeGreaterThanOrEqual(560 + 100);
     expect(portraitPlace.cy + 260).toBeLessThanOrEqual(1920 - 422);
+  });
+
+  it("computes letterbox bar height and insets safePads & corner cards below 2.35:1 bars", () => {
+    const letterboxFx = [
+      { asset: "asset://official/effect-letterbox", enabled: true, params: { ratio: "2.35:1" } },
+    ];
+    const barH = computeLetterboxBarHeight(1920, 1080, letterboxFx);
+    expect(barH).toBeCloseTo((1080 - 1920 / 2.35) / 2, 2);
+    expect(computeLetterboxBarHeight(1080, 1920, letterboxFx)).toBe(0);
+    expect(
+      computeLetterboxBarHeight(1920, 1080, [
+        { asset: "asset://official/effect-letterbox", enabled: false, params: { ratio: "2.35:1" } },
+      ]),
+    ).toBe(0);
+
+    const ctx = fakeCtx();
+    const defaultFrame = createMotionFrame(ctx, 1920, 1080, DEFAULT_THEME_TOKENS);
+    expect(safePads(defaultFrame).padTop).toBe(54);
+    expect(safePads(defaultFrame).padBottom).toBe(126);
+
+    const lbFrame = createMotionFrame(ctx, 1920, 1080, DEFAULT_THEME_TOKENS, 1, barH);
+    const lbPads = safePads(lbFrame);
+    expect(lbPads.padTop).toBeGreaterThanOrEqual(Math.round(barH + 24));
+    expect(lbPads.padBottom).toBeGreaterThanOrEqual(Math.round(barH + 24));
+
+    const [, topLeftY] = resolveCardBox(lbFrame, "top-left", 420, 180);
+    expect(topLeftY).toBeGreaterThan(barH);
   });
 });

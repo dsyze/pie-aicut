@@ -37,7 +37,11 @@ import {
   WebGPURenderer,
 } from "three/webgpu";
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
-import { renderPostEffects, renderSceneTransitionOverlay } from "./effects-pipeline.js";
+import {
+  computeLetterboxBarHeight,
+  renderPostEffects,
+  renderSceneTransitionOverlay,
+} from "./effects-pipeline.js";
 import { collectActiveFocusEffects, renderFocusEffects } from "./focus-effects.js";
 import { collectActiveFlashes, renderFlashes } from "./beat-effects.js";
 import { isMotionTransition, renderMotionTransition } from "./motion-transitions.js";
@@ -363,6 +367,7 @@ export class MapPieEngine {
   private overlayVisible = true;
   private editorHints: EditorOverlayHints = {};
   private insetData: SouthChinaSeaInsetData | null = null;
+  private waterGeo: WaterGeoPack | null = null;
   private mediaImages = new Map<string, HTMLImageElement>();
   private mediaImageUrls = new Map<string, string>();
   private videoLayer = new VideoLayerManager();
@@ -482,6 +487,9 @@ export class MapPieEngine {
     this.timeline = computeProjectTimeline(project);
     this.semanticCameraCache.clear();
     this.manualOverride = null;
+    if (opts && "waterGeo" in opts) {
+      this.waterGeo = opts.waterGeo ?? null;
+    }
     void this.preloadCustomMotionCards(project);
 
     if (project.map.enabled === false) {
@@ -718,6 +726,11 @@ export class MapPieEngine {
 
   setInsetData(data: SouthChinaSeaInsetData | null): void {
     this.insetData = data;
+    this.renderCurrent();
+  }
+
+  setWaterGeo(data: WaterGeoPack | null): void {
+    this.waterGeo = data;
     this.renderCurrent();
   }
 
@@ -1219,6 +1232,7 @@ export class MapPieEngine {
         activeMotionCards: contentCards,
         activeIconStickers,
         insetData: this.insetData,
+        waterGeo: this.waterGeo,
         insetColors,
         activeCaption,
         activeCaptionCue,
@@ -1251,6 +1265,7 @@ export class MapPieEngine {
       if (screenSpaceCards.length > 0) {
         const w = this.width;
         const h = this.height;
+        const letterboxBarH = mergedEffects.length > 0 ? computeLetterboxBarHeight(w, h, mergedEffects) : 0;
         for (const cb of renderMotionGraphicsLayer(
           this.overlayCtx,
           w,
@@ -1258,6 +1273,7 @@ export class MapPieEngine {
           screenSpaceCards,
           activeTheme,
           this.customMotionRegistry,
+          letterboxBarH,
         )) {
           ovRes.elements.push({
             id: cb.id,

@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_THEME_TOKENS,
   type CaptionCue,
+  type CustomRiver,
   type EffectItem,
   type MappieProject,
   type Place,
@@ -21,7 +22,12 @@ import {
   type ThemeTokens,
 } from "@mappie/schema";
 import { drawKaraokeCaption, drawWordPopCaption, resolveCaptionStyle } from "./caption-styles.js";
-import { renderBackgroundEffects, renderLetterboxEffects } from "./effects-pipeline.js";
+import {
+  computeLetterboxBarHeight,
+  renderBackgroundEffects,
+  renderLetterboxEffects,
+} from "./effects-pipeline.js";
+import type { WaterGeoPack } from "./elevation.js";
 import { renderSingleIconSticker, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
 import {
@@ -92,6 +98,7 @@ export interface OverlayRenderState {
   activeMotionCards?: ActiveMotionCard[];
   activeIconStickers?: ActiveIconSticker[];
   insetData?: SouthChinaSeaInsetData | null;
+  waterGeo?: WaterGeoPack | null;
   insetColors?: { chinaHex: string; twHex: string };
   activeCaption: string | null;
   /** Active caption cue + voice-relative time (drives karaoke / word-pop caption styles). */
@@ -253,6 +260,245 @@ const insetPathCache = new WeakMap<
   SouthChinaSeaInsetData,
   { china: Path2D; tw: Path2D; other: Path2D; dash: Path2D }
 >();
+
+interface ProjectedRiver {
+  sr: number;
+  pts: Array<[number, number]>;
+}
+const waterRiverLaeaCache = new WeakMap<
+  WaterGeoPack,
+  { projKey: string; rivers: ProjectedRiver[] }
+>();
+const customRiverLaeaCache = new WeakMap<
+  CustomRiver,
+  { projKey: string; pts: Array<[number, number]> }
+>();
+
+function getProjectedWaterRivers(
+  waterGeo: WaterGeoPack,
+  lon0: number,
+  lat0: number,
+): ProjectedRiver[] {
+  const projKey = `${lon0},${lat0}`;
+  const cached = waterRiverLaeaCache.get(waterGeo);
+  if (cached && cached.projKey === projKey) return cached.rivers;
+  const rivers: ProjectedRiver[] = [];
+  for (const rv of waterGeo.rivers) {
+    if (!rv.coords || rv.coords.length < 2) continue;
+    const pts = rv.coords.map(([lon, lat]) => lonLatToLaeaKm(lon!, lat!, lon0, lat0));
+    rivers.push({ sr: rv.sr, pts });
+  }
+  waterRiverLaeaCache.set(waterGeo, { projKey, rivers });
+  return rivers;
+}
+
+function getProjectedCustomRiver(
+  river: CustomRiver,
+  lon0: number,
+  lat0: number,
+): Array<[number, number]> {
+  const projKey = `${lon0},${lat0}:${river.smooth !== false ? "s" : "r"}`;
+  const cached = customRiverLaeaCache.get(river);
+  if (cached && cached.projKey === projKey) return cached.pts;
+  const raw = river.waypoints.map(([lon, lat]) => lonLatToLaeaKm(lon, lat, lon0, lat0));
+  const pts = river.smooth !== false ? buildSmoothPolyline(raw, 10).points : raw;
+  customRiverLaeaCache.set(river, { projKey, pts });
+  return pts;
+}
+
+function collectVisibleScreenSegments(
+  laeaPts: ReadonlyArray<[number, number]>,
+  laeaToScreen: (xKm: number, yKm: number, elevKm?: number) => [number, number, boolean],
+  elevKm: number,
+  width: number,
+  height: number,
+  margin: number,
+): Array<Array<[number, number]>> {
+  const segments: Array<Array<[number, number]>> = [];
+  let current: Array<[number, number]> = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let lastX = 0;
+  let lastY = 0;
+
+  const flush = () => {
+    if (
+      current.length >= 2 &&
+      maxX >= -margin &&
+      minX <= width + margin &&
+      maxY >= -margin &&
+      minY <= height + margin
+    ) {
+      segments.push(current);
+    }
+    current = [];
+    minX = Infinity;
+    minY = Infinity;
+    maxX = -Infinity;
+    maxY = -Infinity;
+  };
+
+  for (let i = 0; i < laeaPts.length; i++) {
+    const [xKm, yKm] = laeaPts[i]!;
+    const [sx, sy, vis] = laeaToScreen(xKm, yKm, elevKm);
+    if (!vis || !Number.isFinite(sx) || !Number.isFinite(sy)) {
+      flush();
+      continue;
+    }
+    if (current.length === 0) {
+      current.push([sx, sy]);
+      lastX = sx;
+      lastY = sy;
+      minX = sx;
+      maxX = sx;
+      minY = sy;
+      maxY = sy;
+    } else {
+      const isLast = i === laeaPts.length - 1;
+      if (Math.hypot(sx - lastX, sy - lastY) >= 0.75 || isLast) {
+        current.push([sx, sy]);
+        lastX = sx;
+        lastY = sy;
+        if (sx < minX) minX = sx;
+        if (sx > maxX) maxX = sx;
+        if (sy < minY) minY = sy;
+        if (sy > maxY) maxY = sy;
+      }
+    }
+  }
+  flush();
+  return segments;
+}
+
+function renderVectorRivers(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  state: OverlayRenderState,
+  laeaToScreen: (xKm: number, yKm: number, elevKm?: number) => [number, number, boolean],
+  scale: number,
+  isParchment: boolean,
+  is25D: boolean,
+): void {
+  const { project } = state;
+  if (project.map.enabled === false || !project.map.rivers.enabled) return;
+
+  const packRivers = state.waterGeo?.rivers?.length ? state.waterGeo : null;
+  const customRivers = project.map.rivers.custom ?? [];
+  if (!packRivers && customRivers.length === 0) return;
+
+  const { lon0, lat0 } = project.map.projection;
+  const widthScale = project.map.rivers.widthScale ?? 1;
+  const baseOpacity = project.map.rivers.opacity ?? (isParchment ? 0.72 : 0.78);
+  const defaultColor = project.map.rivers.color ?? (isParchment ? "#4a7596" : "#4489b5");
+  const bankColor = isParchment ? "rgba(244, 237, 222, 0.42)" : "rgba(8, 17, 28, 0.48)";
+  const zoomBoost = Math.max(0.75, Math.min(1.85, Math.sqrt(1800 / Math.max(120, state.widthKm))));
+  const elevKm = is25D ? 0.25 : 0.0;
+  const margin = 120 * scale;
+
+  const drawItems: Array<{ segments: Array<Array<[number, number]>>; lineW: number; color: string }> = [];
+  const labelItems: Array<{ text: string; sx: number; sy: number }> = [];
+
+  if (packRivers) {
+    const minRank = project.map.rivers.minScaleRank;
+    for (const rv of getProjectedWaterRivers(packRivers, lon0, lat0)) {
+      if (rv.sr > minRank) continue;
+      const segments = collectVisibleScreenSegments(rv.pts, laeaToScreen, elevKm, width, height, margin);
+      if (segments.length === 0) continue;
+      const rankW =
+        rv.sr <= 1 ? 2.6 : rv.sr === 2 ? 2.1 : rv.sr === 3 ? 1.7 : rv.sr === 4 ? 1.35 : rv.sr === 5 ? 1.1 : 0.9;
+      drawItems.push({
+        segments,
+        lineW: rankW * scale * zoomBoost * widthScale,
+        color: defaultColor,
+      });
+    }
+  }
+
+  for (const river of customRivers) {
+    if (!river.waypoints || river.waypoints.length < 2) continue;
+    const pts = getProjectedCustomRiver(river, lon0, lat0);
+    const segments = collectVisibleScreenSegments(pts, laeaToScreen, elevKm, width, height, margin);
+    if (segments.length === 0) continue;
+    drawItems.push({
+      segments,
+      lineW: (river.widthPx ?? 3.2) * scale * widthScale,
+      color: river.color ?? defaultColor,
+    });
+    if (river.label?.text) {
+      let bestSeg = segments[0]!;
+      for (const seg of segments) {
+        if (seg.length > bestSeg.length) bestSeg = seg;
+      }
+      const anchorPt =
+        river.label.at === "start"
+          ? bestSeg[0]!
+          : river.label.at === "end"
+            ? bestSeg[bestSeg.length - 1]!
+            : bestSeg[Math.floor(bestSeg.length / 2)]!;
+      labelItems.push({
+        text: river.label.text,
+        sx: anchorPt[0] + (river.label.dx ?? 0) * scale,
+        sy: anchorPt[1] + (river.label.dy ?? 0) * scale,
+      });
+    }
+  }
+
+  if (drawItems.length === 0) return;
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.setLineDash([]);
+  ctx.globalAlpha = baseOpacity;
+
+  // Pass 1: subtle bank casing so rivers remain legible on dark relief and parchment
+  ctx.strokeStyle = bankColor;
+  for (const item of drawItems) {
+    ctx.lineWidth = item.lineW + 1.5 * scale;
+    for (const seg of item.segments) {
+      ctx.beginPath();
+      ctx.moveTo(seg[0]![0], seg[0]![1]);
+      for (let i = 1; i < seg.length; i++) {
+        ctx.lineTo(seg[i]![0], seg[i]![1]);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Pass 2: river water core
+  for (const item of drawItems) {
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = item.lineW;
+    for (const seg of item.segments) {
+      ctx.beginPath();
+      ctx.moveTo(seg[0]![0], seg[0]![1]);
+      for (let i = 1; i < seg.length; i++) {
+        ctx.lineTo(seg[i]![0], seg[i]![1]);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Pass 3: custom river labels (italic serif hydrography convention)
+  if (labelItems.length > 0) {
+    ctx.globalAlpha = Math.min(1, baseOpacity + 0.15);
+    ctx.font = `italic 600 ${Math.round(17 * scale)}px ${SERIF_FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 3.5 * scale;
+    ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.85)" : "rgba(8, 14, 22, 0.88)";
+    ctx.fillStyle = isParchment ? "#2b5270" : "#8ec8ea";
+    for (const lbl of labelItems) {
+      ctx.strokeText(lbl.text, lbl.sx, lbl.sy);
+      ctx.fillText(lbl.text, lbl.sx, lbl.sy);
+    }
+  }
+
+  ctx.restore();
+}
 
 function getInsetPaths(data: SouthChinaSeaInsetData) {
   let cached = insetPathCache.get(data);
@@ -417,6 +663,7 @@ export function renderOverlay2D(
   }
   if (scene.background) paintSceneBackground(ctx, width, height, scene.background, state.theme);
   const mergedEffects = [...(project.effects ?? []), ...(scene.effects ?? [])];
+  const letterboxBarH = mergedEffects.length > 0 ? computeLetterboxBarHeight(width, height, mergedEffects) : 0;
   if (mergedEffects.length > 0) {
     renderBackgroundEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);
   }
@@ -450,6 +697,9 @@ export function renderOverlay2D(
 
   const activeRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }> = [];
   const drawnRouteIds = new Set<string>();
+
+  // -0.5. Vector river network (Natural Earth + custom campaign tributaries, renders over baked 8K & DEM basemaps)
+  renderVectorRivers(ctx, width, height, state, laeaToScreen, scale, isParchment, is25D);
 
   // 0. Historical Map Kit basemap-only atmosphere tint (night / haze)
   if (scene.mapKit?.tone) {
@@ -794,7 +1044,8 @@ export function renderOverlay2D(
   const legendFactions = Object.entries(project.factions).filter(([, f]) => f.legend);
   if (!hasTopLeftCard && (scene.yearLabel || legendFactions.length > 0)) {
     const padX = Math.round(42 * scale);
-    const padY = Math.round((state.showSafeZone && height > width ? 115 : 36) * scale);
+    const basePadY = Math.round((state.showSafeZone && height > width ? 115 : 36) * scale);
+    const padY = letterboxBarH > 0 ? Math.max(basePadY, Math.round(letterboxBarH + 20 * scale)) : basePadY;
     ctx.save();
     let curY = padY;
     if (scene.mapKit) {
@@ -873,8 +1124,9 @@ export function renderOverlay2D(
     const sxInset = boxW / inset.w;
     const padX = Math.round(36 * scale);
     const padY = Math.round(34 * scale);
+    const insetPadBottom = letterboxBarH > 0 ? Math.max(padY, Math.round(letterboxBarH + 20 * scale)) : padY;
     const ix = project.map.inset.position === "bottom-right" ? width - padX - boxW : padX;
-    const iy = height - padY - boxH;
+    const iy = height - insetPadBottom - boxH;
 
     ctx.save();
     ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
@@ -948,12 +1200,18 @@ export function renderOverlay2D(
       const cardH = Math.round(292 * scale);
       const marginX = Math.round(44 * scale);
       let cx = width - marginX - cardW;
-      let cy = height - Math.round(145 * scale) - cardH;
+      const pipPadBottom = Math.max(
+        Math.round(145 * scale),
+        letterboxBarH > 0 ? Math.round(letterboxBarH + 20 * scale) : 0,
+      );
+      const pipPadTop =
+        letterboxBarH > 0 ? Math.max(Math.round(38 * scale), Math.round(letterboxBarH + 20 * scale)) : Math.round(38 * scale);
+      let cy = height - pipPadBottom - cardH;
       if (pip.position === "top-right") {
-        cy = Math.round(38 * scale);
+        cy = pipPadTop;
       } else if (pip.position === "top-left") {
         cx = marginX;
-        cy = Math.round(38 * scale);
+        cy = pipPadTop;
       }
 
       ctx.save();
@@ -1091,7 +1349,8 @@ export function renderOverlay2D(
     stack.sort((a, b) => a.z - b.z || a.kindRank - b.kindRank || a.order - b.order);
 
     const cardTheme = state.theme ?? DEFAULT_THEME_TOKENS;
-    const baseCardFrame = activeCards.length > 0 ? createMotionFrame(ctx, width, height, cardTheme) : undefined;
+    const baseCardFrame =
+      activeCards.length > 0 ? createMotionFrame(ctx, width, height, cardTheme, 1, letterboxBarH) : undefined;
     let scrimDrawn = false;
 
     for (const entry of stack) {

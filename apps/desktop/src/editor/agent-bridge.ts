@@ -26,8 +26,10 @@ import {
   type ImageClipOverlay,
   type LabelOffset,
   type MappieProject,
+  type MapRiversConfig,
   type MotionCardItem,
   type Place,
+  type Route,
   type Scene,
   type SfxEvent,
   type StylePreset,
@@ -46,6 +48,7 @@ import {
 import {
   addPlaceToScene,
   applyPlaceLabelOffsets,
+  deleteRoute,
   updateFaction,
   updatePlace,
   updateScene,
@@ -100,6 +103,9 @@ export type ProjectPatchOp =
       aspect?: "16:9" | "9:16";
     }
   | { op: "update_faction"; factionId: string; patch: Partial<Faction> }
+  | { op: "update_rivers"; patch: Partial<MapRiversConfig> }
+  | { op: "upsert_route"; route: Route }
+  | { op: "delete_route"; routeId: string }
   | {
       op: "update_lighting";
       patch: {
@@ -153,11 +159,22 @@ export interface BridgeActivityEntry {
   ok: boolean;
 }
 
+export interface CommitProjectResult {
+  savedToDisk?: boolean;
+  filePath?: string | null;
+  diskWriteError?: string;
+}
+
 export interface AgentBridgeHost {
   getProject: () => MappieProject;
+  /** Bound `.mappie.json` disk path when opened from an external workspace file, else null. */
+  getProjectFilePath?: () => string | null;
   /** Current Studio UI language: the default copy language of official templates. */
   getUiLocale?: () => TemplateLocale;
-  commitProject: (next: MappieProject, summary?: string) => void | Promise<void>;
+  commitProject: (
+    next: MappieProject,
+    summary?: string,
+  ) => void | CommitProjectResult | Promise<void | CommitProjectResult>;
   getAutoAvoidOffsets: () => Record<string, LabelOffset>;
   getCollisionCount: () => number;
   getReviewDoc: () => ReviewNotesDocument;
@@ -385,6 +402,28 @@ export function applyProjectPatchOps(
       };
     } else if (op.op === "update_faction") {
       cur = updateFaction(cur, op.factionId, op.patch);
+    } else if (op.op === "update_rivers") {
+      cur = {
+        ...cur,
+        map: {
+          ...cur.map,
+          rivers: {
+            ...cur.map.rivers,
+            ...op.patch,
+          },
+        },
+      };
+    } else if (op.op === "upsert_route") {
+      const existing = cur.routes ?? [];
+      const has = existing.some((r) => r.id === op.route.id);
+      cur = {
+        ...cur,
+        routes: has
+          ? existing.map((r) => (r.id === op.route.id ? op.route : r))
+          : [...existing, op.route],
+      };
+    } else if (op.op === "delete_route") {
+      cur = deleteRoute(cur, op.routeId);
     } else if (op.op === "update_lighting") {
       cur = {
         ...cur,
@@ -851,6 +890,7 @@ export function executeAgentBridgeCommand(
         frontendReady: true,
         projectId: project.meta.id,
         projectTitle: project.meta.title,
+        projectFilePath: host.getProjectFilePath?.() ?? null,
         sceneCount: project.scenes.length,
         totalDurationSec: Number(tl.totalDurationSec.toFixed(2)),
         currentTimeSec: Number(host.getCurrentTimeSec().toFixed(2)),
@@ -1048,7 +1088,13 @@ export function executeAgentBridgeCommand(
         summary: `[dryRun] ${summary}`,
       };
     }
-    host.commitProject(patched.project, summary);
+    const commitRes = host.commitProject(patched.project, summary);
+    const syncCommit =
+      commitRes && typeof commitRes === "object" && !("then" in commitRes)
+        ? (commitRes as CommitProjectResult)
+        : undefined;
+    const resolvedFilePath =
+      syncCommit?.filePath !== undefined ? syncCommit.filePath : host.getProjectFilePath?.();
     return {
       ok: true,
       data: {
@@ -1057,6 +1103,9 @@ export function executeAgentBridgeCommand(
         appliedCount: patched.appliedCount,
         collisionCount: host.getCollisionCount(),
         summary,
+        ...(syncCommit?.savedToDisk !== undefined ? { savedToDisk: syncCommit.savedToDisk } : {}),
+        ...(resolvedFilePath !== undefined ? { filePath: resolvedFilePath } : {}),
+        ...(syncCommit?.diskWriteError ? { diskWriteError: syncCommit.diskWriteError } : {}),
       },
       summary,
     };
@@ -1742,7 +1791,17 @@ export async function executeAgentBridgeCommandAsync(
         summary: `[dryRun] ${summary}`,
       };
     }
-    await host.commitProject(patched.project, summary);
+    const commitRes = await host.commitProject(patched.project, summary);
+    const asyncCommit =
+      commitRes && typeof commitRes === "object" ? (commitRes as CommitProjectResult) : undefined;
+    const resolvedFilePath =
+      asyncCommit?.filePath !== undefined ? asyncCommit.filePath : host.getProjectFilePath?.();
+    const resolvedSavedToDisk =
+      asyncCommit?.savedToDisk !== undefined
+        ? asyncCommit.savedToDisk
+        : host.getProjectFilePath
+          ? false
+          : undefined;
     return {
       ok: true,
       data: {
@@ -1751,6 +1810,9 @@ export async function executeAgentBridgeCommandAsync(
         appliedCount: patched.appliedCount,
         collisionCount: host.getCollisionCount(),
         summary,
+        ...(resolvedSavedToDisk !== undefined ? { savedToDisk: resolvedSavedToDisk } : {}),
+        ...(resolvedFilePath !== undefined ? { filePath: resolvedFilePath } : {}),
+        ...(asyncCommit?.diskWriteError ? { diskWriteError: asyncCommit.diskWriteError } : {}),
       },
       summary,
     };

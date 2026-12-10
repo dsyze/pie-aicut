@@ -850,8 +850,11 @@ export default function App() {
   const effectiveMasterVolRef = useRef(effectiveMasterVol);
   effectiveMasterVolRef.current = effectiveMasterVol;
   const syncPathsRef = useRef<WorkspaceSyncPaths | null>(null);
+  const boundProjectFilePathRef = useRef<string | null>(null);
   const lastMtimeRef = useRef<{ proj: number; notes: number }>({ proj: 0, notes: 0 });
+  const pendingProjectWritesRef = useRef(0);
   const pendingNotesWritesRef = useRef(0);
+  const lastPersistedProjectRef = useRef<MappieProject | null>(null);
   const engineInitPromiseRef = useRef<Promise<void> | null>(null);
   const projectLoadSeqRef = useRef(0);
   const toolRef = useRef(tool);
@@ -924,7 +927,46 @@ export default function App() {
     syncEngineHints();
   }, [ready, syncEngineHints]);
 
-  // Debounced autosave to localStorage
+  const persistProjectToDisk = useCallback(
+    async (
+      targetProject: MappieProject,
+      explicitPath?: string | null,
+    ): Promise<{ savedToDisk: boolean; filePath: string | null; diskWriteError?: string }> => {
+      const filePath = explicitPath ?? boundProjectFilePathRef.current;
+      if (!filePath) {
+        return { savedToDisk: false, filePath: null };
+      }
+      const serialized = JSON.stringify(targetProject, null, 2) + "\n";
+      pendingProjectWritesRef.current += 1;
+      try {
+        if (isTauriRuntime()) {
+          const mt = await writeTextFile(filePath, serialized);
+          if (mt > lastMtimeRef.current.proj) {
+            lastMtimeRef.current.proj = mt;
+          }
+        } else {
+          const resp = await fetch("/__bridge/write-file", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: filePath, content: serialized, overwrite: true }),
+          });
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
+            return { savedToDisk: false, filePath, diskWriteError: errText || `HTTP ${resp.status}` };
+          }
+        }
+        lastPersistedProjectRef.current = targetProject;
+        return { savedToDisk: true, filePath };
+      } catch (err) {
+        return { savedToDisk: false, filePath, diskWriteError: String(err) };
+      } finally {
+        pendingProjectWritesRef.current = Math.max(0, pendingProjectWritesRef.current - 1);
+      }
+    },
+    [],
+  );
+
+  // Debounced autosave to localStorage + bound external .mappie.json file on disk
   useEffect(() => {
     if (!ready) return;
     const handle = window.setTimeout(() => {
@@ -933,9 +975,12 @@ export default function App() {
       } catch {
         // Ignore quota errors for large custom imports
       }
+      if (boundProjectFilePathRef.current && lastPersistedProjectRef.current !== project) {
+        void persistProjectToDisk(project);
+      }
     }, 450);
     return () => window.clearTimeout(handle);
-  }, [project, ready]);
+  }, [persistProjectToDisk, project, ready]);
 
   const mediaFingerprintsRef = useRef<Map<string, string>>(new Map());
 
@@ -1223,10 +1268,12 @@ export default function App() {
       const freshHist = createHistory(nextProject);
       historyRef.current = freshHist;
       setHistory(freshHist);
+      lastPersistedProjectRef.current = nextProject;
 
       // Load/bind director review notes for this project
       let loadedDoc = loadReviewDocFromStorage(nextProject);
       if (opts?.filePath) {
+        boundProjectFilePathRef.current = opts.filePath;
         const normalized = opts.filePath.replace(/\\/g, "/");
         const dir = normalized.includes("/") ? normalized.slice(0, normalized.lastIndexOf("/")) : ".";
         const notesPath = `${dir}/review.notes.json`;
@@ -1247,6 +1294,7 @@ export default function App() {
           }
         }
       } else if (isTauriRuntime()) {
+        boundProjectFilePathRef.current = null;
         try {
           const paths = await resolveWorkspaceReviewPaths(nextProject.meta.id);
           syncPathsRef.current = paths;
@@ -1264,6 +1312,9 @@ export default function App() {
         } catch {
           // Ignore workspace path sync errors during initial load
         }
+      } else {
+        boundProjectFilePathRef.current = null;
+        syncPathsRef.current = null;
       }
       reviewDocRef.current = loadedDoc;
       setReviewDoc(loadedDoc);
@@ -1962,7 +2013,10 @@ export default function App() {
         },
         setQuality: async (q: QualityPreset) => {
           setQualityPreset(q);
-          await applyProjectToEngine(historyRef.current.present, geoJsonRef.current, q);
+          await applyProjectToEngine(historyRef.current.present, geoJsonRef.current, q, "", {
+            recordRecent: false,
+            filePath: boundProjectFilePathRef.current ?? undefined,
+          });
           return engine.getStatus();
         },
         setParams: (patch: Parameters<MapPieEngine["setProjectParams"]>[0]) => {
@@ -2155,11 +2209,16 @@ export default function App() {
           getFileMtime(paths.notesPath),
         ]);
         if (disposed) return;
-        if (projMt > 0 && projMt > lastMtimeRef.current.proj) {
+        if (
+          projMt > 0 &&
+          projMt > lastMtimeRef.current.proj &&
+          pendingProjectWritesRef.current === 0
+        ) {
           lastMtimeRef.current.proj = projMt;
           const rawProj = await readTextFile(paths.projectPath);
           if (disposed) return;
           const parsed = MappieProjectSchema.parse(JSON.parse(rawProj));
+          lastPersistedProjectRef.current = parsed;
           commitProject(parsed);
           setHotReloadStatus("已检测到外部修改，画布已热重载");
         }
@@ -2336,6 +2395,7 @@ export default function App() {
     const runCommand = async (command: string, params: Record<string, unknown>) => {
       const host: AgentBridgeHost = {
         getProject: () => historyRef.current.present,
+        getProjectFilePath: () => boundProjectFilePathRef.current,
         commitProject: async (next) => {
           const prevAspect = historyRef.current.present.meta.aspect;
           if (next.meta.aspect !== prevAspect && (next.meta.aspect === "9:16" || next.meta.aspect === "16:9")) {
@@ -2353,12 +2413,14 @@ export default function App() {
           if (enteringFromHub || prevMapEnabled !== nextMapEnabled) {
             await applyProjectToEngine(next, geoJsonRef.current, undefined, "", {
               recordRecent: true,
-              filePath: syncPathsRef.current?.projectPath,
+              filePath: boundProjectFilePathRef.current ?? undefined,
             });
-            return;
+            return await persistProjectToDisk(next);
           }
           commitProject(next);
-          setRecentProjects(upsertRecentProject(next));
+          const boundPath = boundProjectFilePathRef.current;
+          setRecentProjects(upsertRecentProject(next, { filePath: boundPath ?? undefined }));
+          const diskSavePromise = persistProjectToDisk(next, boundPath);
           const fpChanged = await refreshMediaFingerprints(next, syncPathsRef.current?.projectPath);
           const patchMediaResolver = buildProjectMediaResolver(syncPathsRef.current?.projectPath);
           audioPreviewRef.current?.prepareProject(next, patchMediaResolver, fpChanged);
@@ -2373,6 +2435,7 @@ export default function App() {
           setPendingCodeApprovals(engineRef.current?.getPendingCodeMotionApprovals() ?? []);
           const st = engineRef.current?.renderAt(currentTimeRef.current);
           if (st) publishEngineStatus(st);
+          return await diskSavePromise;
         },
         getAutoAvoidOffsets: () => engineRef.current?.computeAutoAvoidOffsets() ?? {},
         getUiLocale: () => uiLocaleRef.current,
@@ -2503,7 +2566,7 @@ export default function App() {
         },
         openProjectFile: async (filePath) => {
           const prevProj = historyRef.current.present;
-          const prevPath = syncPathsRef.current?.projectPath;
+          const prevPath = boundProjectFilePathRef.current;
           const wasInStudio = viewRef.current === "studio";
           const isWin =
             typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || "");
@@ -2522,28 +2585,13 @@ export default function App() {
             let autoSaved = false;
             try {
               localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(prevProj));
-              upsertRecentProject(prevProj, { filePath: prevPath });
+              upsertRecentProject(prevProj, { filePath: prevPath ?? undefined });
             } catch {
               // Ignore localStorage quota failures
             }
             if (prevPath) {
-              try {
-                const serialized = JSON.stringify(prevProj, null, 2);
-                if (isTauriRuntime()) {
-                  await writeTextFile(prevPath, serialized);
-                  lastMtimeRef.current.proj = await getFileMtime(prevPath);
-                  autoSaved = true;
-                } else {
-                  const resp = await fetch("/__bridge/write-file", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ path: prevPath, content: serialized, overwrite: true }),
-                  });
-                  autoSaved = resp.ok;
-                }
-              } catch {
-                // Disk auto-save best-effort; never block AI project switching
-              }
+              const saveRes = await persistProjectToDisk(prevProj, prevPath);
+              autoSaved = saveRes.savedToDisk;
             } else {
               autoSaved = true;
             }
@@ -2562,7 +2610,7 @@ export default function App() {
             setProjectSwitchToast({
               fromId: prevProj.meta.id,
               fromTitle: prevProj.meta.title,
-              fromFilePath: prevPath,
+              fromFilePath: prevPath ?? undefined,
               fromSnapshot: prevProj,
               toTitle: opened.meta.title,
               toFilePath: filePath,
@@ -3133,6 +3181,7 @@ export default function App() {
     buildProjectMediaResolver,
     commitProject,
     openExternalProjectFile,
+    persistProjectToDisk,
     persistReviewDoc,
     refreshEnvironment,
   ]);
@@ -4595,7 +4644,10 @@ export default function App() {
             onChangeQualityPreset={async (q) => {
               if (q === qualityPreset) return;
               setQualityPreset(q);
-              await applyProjectToEngine(project, geoJsonRef.current, q);
+              await applyProjectToEngine(project, geoJsonRef.current, q, "", {
+                recordRecent: false,
+                filePath: boundProjectFilePathRef.current ?? undefined,
+              });
             }}
             sunAzimuth={project.map.lighting.sunAzimuthDeg}
             onChangeSunAzimuth={(sunAzimuthDeg) => updateProjectLighting({ sunAzimuthDeg })}

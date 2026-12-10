@@ -16,6 +16,7 @@ import {
   niceTicks,
   resolveCardBox,
   roundedRect,
+  safePads,
   scaledWidthCap,
   setFont,
   setTracking,
@@ -133,20 +134,34 @@ function renderChapterCard(f: MotionFrame, active: EditorialActive): EditorialBo
     return box(card, x, y, w, h);
   }
 
-  // Full-frame slate
-  const slateIn = easeOutCubic(clock.at(0, 0.45));
-  ctx.save();
-  ctx.globalAlpha *= slateIn;
-  ctx.fillStyle = withAlpha(theme.canvas, 0.96);
-  ctx.fillRect(0, 0, width, height);
-  if (theme.canvasGlow) {
-    const g = ctx.createRadialGradient(width * 0.8, height * 0.45, 0, width * 0.8, height * 0.45, Math.max(width, height) * 0.6);
-    g.addColorStop(0, `rgba(${theme.canvasGlow}, 0.14)`);
-    g.addColorStop(1, `rgba(${theme.canvasGlow}, 0)`);
-    ctx.fillStyle = g;
+  // Full-frame slate (defaults to 0.96 when backdropDim is omitted/0; explicit backdropDim > 0 or params.backdropOpacity controls opacity)
+  const explicitOpacity =
+    typeof card.params?.backdropOpacity === "number" && Number.isFinite(card.params.backdropOpacity)
+      ? Math.max(0, Math.min(1, card.params.backdropOpacity))
+      : undefined;
+  const slateAlpha =
+    explicitOpacity !== undefined
+      ? explicitOpacity
+      : card.backdropDim > 0
+        ? card.backdropDim
+        : 0.96;
+
+  if (slateAlpha > 0.005) {
+    const slateIn = easeOutCubic(clock.at(0, 0.45));
+    ctx.save();
+    ctx.globalAlpha *= slateIn;
+    ctx.fillStyle = withAlpha(theme.canvas, slateAlpha);
     ctx.fillRect(0, 0, width, height);
+    if (theme.canvasGlow) {
+      const glowAlpha = 0.14 * Math.min(1, slateAlpha / 0.96);
+      const g = ctx.createRadialGradient(width * 0.8, height * 0.45, 0, width * 0.8, height * 0.45, Math.max(width, height) * 0.6);
+      g.addColorStop(0, `rgba(${theme.canvasGlow}, ${glowAlpha.toFixed(4)})`);
+      g.addColorStop(1, `rgba(${theme.canvasGlow}, 0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   const x0 = portrait ? width * 0.09 : width * 0.12;
   const maxW = width - x0 * 2;
@@ -163,11 +178,17 @@ function renderChapterCard(f: MotionFrame, active: EditorialActive): EditorialBo
     ctx.fillText(digits.padStart(2, "0"), portrait ? width * 0.5 + drift : width * 0.94 + drift, portrait ? height * 0.24 : yc);
   }
 
+  ctx.save();
+  if (slateAlpha < 0.6) {
+    ctx.shadowColor = theme.mode === "light" ? "rgba(255, 255, 255, 0.72)" : "rgba(0, 0, 0, 0.78)";
+    ctx.shadowBlur = 18 * s;
+    ctx.shadowOffsetY = 3 * s;
+  }
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
 
   // Kicker
-  let y = yc - 110 * s;
+  let y = Math.max(safePads(f).padTop, yc - 110 * s);
   if (card.kicker) {
     const kA = easeOutCubic(clock.at(0.12, 0.5));
     ctx.save();
@@ -214,6 +235,7 @@ function renderChapterCard(f: MotionFrame, active: EditorialActive): EditorialBo
     });
     ctx.restore();
   }
+  ctx.restore();
   return box(card, 0, 0, width, height);
 }
 

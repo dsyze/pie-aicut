@@ -220,6 +220,36 @@ export function renderBackgroundEffects(
   }
 }
 
+function resolveLetterboxBarPx(width: number, height: number, fx: EffectItem): number {
+  if (fx.enabled === false) return 0;
+  if (resolveAssetId(fx.asset) !== "effect-letterbox") return 0;
+  const ratioStr = strParam(fx.params, "ratio", "2.35:1");
+  const m = ratioStr.match(/^([\d.]+)\s*:\s*([\d.]+)$/);
+  const ratio = m ? Number(m[1]) / Math.max(0.01, Number(m[2])) : 2.35;
+  const visibleH = width / Math.max(1, ratio);
+  if (visibleH >= height) return 0;
+  const amount = Math.max(0, Math.min(1, numParam(fx.params, "amount", 1)));
+  return ((height - visibleH) / 2) * amount;
+}
+
+/**
+ * Maximum top/bottom letterbox bar height in pixels for the active landscape effects
+ * (0 in portrait or when no letterbox effect is active).
+ */
+export function computeLetterboxBarHeight(
+  width: number,
+  height: number,
+  effects: readonly EffectItem[],
+): number {
+  if (height > width) return 0;
+  let maxBarH = 0;
+  for (const fx of effects) {
+    const barH = resolveLetterboxBarPx(width, height, fx);
+    if (barH > maxBarH) maxBarH = barH;
+  }
+  return maxBarH;
+}
+
 /**
  * Letterbox bars are composited BEFORE captions so subtitles stay readable on top of the bars
  * (cinema convention). Called from the overlay pass; `renderPostEffects` skips it.
@@ -234,15 +264,8 @@ export function renderLetterboxEffects(
   void timeSec;
   if (height > width) return;
   for (const fx of effects) {
-    if (fx.enabled === false) continue;
-    if (resolveAssetId(fx.asset) !== "effect-letterbox") continue;
-    const ratioStr = strParam(fx.params, "ratio", "2.35:1");
-    const m = ratioStr.match(/^([\d.]+)\s*:\s*([\d.]+)$/);
-    const ratio = m ? Number(m[1]) / Math.max(0.01, Number(m[2])) : 2.35;
-    const visibleH = width / Math.max(1, ratio);
-    if (visibleH >= height) continue;
-    const amount = Math.max(0, Math.min(1, numParam(fx.params, "amount", 1)));
-    const barH = ((height - visibleH) / 2) * amount;
+    const barH = resolveLetterboxBarPx(width, height, fx);
+    if (barH <= 0) continue;
     ctx.save();
     ctx.fillStyle = strParam(fx.params, "color", "#000000");
     ctx.fillRect(0, 0, width, barH);

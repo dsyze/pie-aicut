@@ -27,6 +27,8 @@ export interface MotionFrame {
   fontScale: number;
   portrait: boolean;
   theme: ThemeTokens;
+  /** Top/bottom cinema letterbox bar height in px (0 when disabled or portrait). */
+  letterboxBarH?: number;
 }
 
 let currentFontScale = 1;
@@ -53,6 +55,7 @@ export function createMotionFrame(
   height: number,
   theme: ThemeTokens,
   cardScaleOverride = 1,
+  letterboxBarH = 0,
 ): MotionFrame {
   const portrait = height > width;
   // Portrait (9:16) gets a 1.2× type boost: phone viewers read at arm's length on a narrow frame.
@@ -62,7 +65,18 @@ export function createMotionFrame(
   const cardScale = clampScale(themeCardScale * itemScale, 0.6, 1.75);
   const fontScale = clampScale(theme.fontScale, 0.75, 1.5);
   const s = baseS * cardScale;
-  return { ctx, width, height, baseS, s, cardScale, fontScale, portrait, theme };
+  return {
+    ctx,
+    width,
+    height,
+    baseS,
+    s,
+    cardScale,
+    fontScale,
+    portrait,
+    theme,
+    letterboxBarH: Number.isFinite(letterboxBarH) ? Math.max(0, letterboxBarH) : 0,
+  };
 }
 
 /** Expand width fraction cap smoothly when `cardScale > 1`, clamped at `maxFrac` (default 92%). */
@@ -254,10 +268,12 @@ export function safePads(f: MotionFrame): SafePads {
     return { padX: Math.round(width * 0.07), padTop: Math.round(height * 0.12), padBottom: Math.round(height * 0.22) };
   }
   const capFactor = Math.max(1, theme.captionScale ?? 1);
+  const lb = Math.max(0, f.letterboxBarH ?? 0);
+  const lbPad = lb > 0 ? Math.round(lb + 24 * baseS) : 0;
   return {
     padX: Math.round(52 * baseS),
-    padTop: Math.round(54 * baseS),
-    padBottom: Math.round((80 + 46 * capFactor) * baseS),
+    padTop: Math.max(Math.round(54 * baseS), lbPad),
+    padBottom: Math.max(Math.round((80 + 46 * capFactor) * baseS), lbPad),
   };
 }
 

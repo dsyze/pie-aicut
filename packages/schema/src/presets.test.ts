@@ -5,11 +5,16 @@ import {
   BUILTIN_OFFICIAL_ASSETS,
   BuiltinMotionTemplateSchema,
   DEFAULT_THEME_TOKENS,
+  LabelOffsetSchema,
   MappieProjectSchema,
+  MapRiversConfigSchema,
   MotionCardItemSchema,
   MotionTemplateSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
   OFFICIAL_THEME_TOKENS,
+  PlaceSchema,
+  RouteSchema,
+  StylePresetSchema,
   createProjectFromTemplate,
   getIconById,
   getSfxById,
@@ -310,5 +315,53 @@ describe("theme token resolution", () => {
       to: { sec: 4 },
     });
     expect(list.listStyle).toBe("check");
+  });
+
+  it("documents all map route kinds, place tiers, labelOffset, stylePreset, and rivers fields in docs/AGENT_API_CONTRACT.md", () => {
+    const contractPath = resolve(import.meta.dirname, "../../../docs/AGENT_API_CONTRACT.md");
+    const md = readFileSync(contractPath, "utf-8");
+
+    for (const kind of RouteSchema.shape.kind.removeDefault().options) {
+      expect(md, `missing route.kind "${kind}" in AGENT_API_CONTRACT.md`).toContain(`"${kind}"`);
+    }
+    for (const tier of PlaceSchema.shape.tier.removeDefault().options) {
+      expect(md, `missing place.tier "${tier}" in AGENT_API_CONTRACT.md`).toContain(`"${tier}"`);
+    }
+    for (const offset of LabelOffsetSchema.options) {
+      expect(md, `missing labelOffset "${offset}" in AGENT_API_CONTRACT.md`).toContain(`"${offset}"`);
+    }
+    for (const preset of StylePresetSchema.options) {
+      expect(md, `missing stylePreset "${preset}" in AGENT_API_CONTRACT.md`).toContain(`"${preset}"`);
+    }
+    expect(md).toContain("labelOffset");
+    expect(md).toContain("minScaleRank");
+    expect(md).toContain("map.rivers");
+    expect(md).toContain("custom");
+  });
+
+  it("validates extended map.rivers config with custom river paths and labels", () => {
+    const parsed = MapRiversConfigSchema.parse({
+      enabled: true,
+      minScaleRank: 3,
+      color: "#4489b5",
+      opacity: 0.85,
+      widthScale: 1.2,
+      custom: [
+        {
+          id: "chishui-river",
+          name: "赤水河",
+          waypoints: [
+            [105.12, 27.62],
+            [105.78, 28.08],
+            [105.84, 28.81],
+          ],
+          widthPx: 3.6,
+          label: { text: "赤水河", at: "middle" },
+        },
+      ],
+    });
+    expect(parsed.minScaleRank).toBe(3);
+    expect(parsed.custom).toHaveLength(1);
+    expect(parsed.custom?.[0]?.label?.at).toBe("middle");
   });
 });

@@ -616,4 +616,94 @@ describe("Milestone 6 Agent Bridge command executor", () => {
     }
     expect(committed).toBe(1);
   });
+
+  it("reports disk persistence metadata on project_apply_patch & studio_health and supports update_rivers / upsert_route / delete_route", async () => {
+    let project = createChinaStarterProject();
+    const doc = createEmptyReviewDoc(project);
+    const boundPath = "D:/work/chishui/project.mappie.json";
+
+    const host: AgentBridgeHost = {
+      getProject: () => project,
+      getProjectFilePath: () => boundPath,
+      getReviewDoc: () => doc,
+      getAutoAvoidOffsets: () => ({}),
+      getCollisionCount: () => 0,
+      commitProject: async (next) => {
+        project = next;
+        return { savedToDisk: true, filePath: boundPath };
+      },
+      updateReviewStatus: () => null,
+      captureFrameForAgent: () => ({ base64: "", width: 1280, height: 720, collisionCount: 0 }),
+      captureStoryboardStrip: () => ({ base64: "", width: 1280, height: 720, timestamps: [] }),
+      getCurrentTimeSec: () => 0,
+      renderAt: () => 0,
+      getAspectMode: () => "16:9",
+      getWorkspaceMode: () => "review",
+    };
+
+    const healthRes = executeAgentBridgeCommand("studio_health", {}, host);
+    expect(healthRes.ok).toBe(true);
+    if (healthRes.ok) {
+      expect((healthRes.data as { projectFilePath?: string | null }).projectFilePath).toBe(boundPath);
+    }
+
+    const patchRes = await executeAgentBridgeCommandAsync(
+      "project_apply_patch",
+      {
+        ops: [
+          {
+            op: "update_rivers",
+            patch: {
+              enabled: true,
+              minScaleRank: 4,
+              custom: [
+                {
+                  id: "chishui",
+                  name: "赤水河",
+                  waypoints: [
+                    [105.12, 27.62],
+                    [105.84, 28.81],
+                  ],
+                  widthPx: 3.2,
+                  smooth: true,
+                  label: { text: "赤水河", at: "middle", dx: 0, dy: 0 },
+                },
+              ],
+            },
+          },
+          {
+            op: "upsert_route",
+            route: {
+              id: "r_chishui_1",
+              kind: "trail",
+              faction: Object.keys(project.factions)[0] ?? "gm",
+              waypoints: [
+                [105.6, 27.8],
+                [105.9, 28.2],
+              ],
+              widthPx: 4.5,
+            },
+          },
+        ],
+      },
+      host,
+    );
+    expect(patchRes.ok).toBe(true);
+    if (patchRes.ok) {
+      const data = patchRes.data as { savedToDisk?: boolean; filePath?: string | null };
+      expect(data.savedToDisk).toBe(true);
+      expect(data.filePath).toBe(boundPath);
+    }
+    expect(project.map.rivers.minScaleRank).toBe(4);
+    expect(project.map.rivers.custom).toHaveLength(1);
+    expect(project.routes.some((r) => r.id === "r_chishui_1")).toBe(true);
+
+    const delRes = await executeAgentBridgeCommandAsync(
+      "project_apply_patch",
+      { ops: [{ op: "delete_route", routeId: "r_chishui_1" }] },
+      host,
+    );
+    expect(delRes.ok).toBe(true);
+    expect(project.routes.some((r) => r.id === "r_chishui_1")).toBe(false);
+  });
 });

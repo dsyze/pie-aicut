@@ -71,10 +71,11 @@ export function drawMotionBackdropScrim(
   theme: ThemeTokens = DEFAULT_THEME_TOKENS,
 ): void {
   // Draw at most one shared backdrop dim scrim if any card specifies backdropDim > 0.
-  // Skip callout-spotlight because it renders its own radial cutout scrim around the target.
+  // Skip callout-spotlight and centered chapter-card because each renders its own backdrop layer.
   let maxDim = 0;
   for (const item of cards) {
     if (item.card.template === "callout-spotlight") continue;
+    if (item.card.template === "chapter-card" && item.card.anchor === "center") continue;
     maxDim = Math.max(maxDim, (item.card.backdropDim ?? 0) * item.opacity);
   }
   if (maxDim > 0.01) {
@@ -98,7 +99,7 @@ export function renderSingleMotionCard(
   const f = baseFrame ?? createMotionFrame(ctx, width, height, theme);
   const cardF =
     active.card.scale && active.card.scale !== 1
-      ? createMotionFrame(ctx, width, height, theme, active.card.scale)
+      ? createMotionFrame(ctx, width, height, theme, active.card.scale, f.letterboxBarH ?? 0)
       : f;
   ctx.save();
   ctx.globalAlpha = active.opacity;
@@ -129,9 +130,10 @@ export function renderMotionGraphicsLayer(
   cards: readonly ActiveMotionCard[],
   theme: ThemeTokens = DEFAULT_THEME_TOKENS,
   customMotionRegistry?: CustomMotionRegistry,
+  letterboxBarH = 0,
 ): RenderedCardBounds[] {
   if (cards.length === 0) return [];
-  const f = createMotionFrame(ctx, width, height, theme);
+  const f = createMotionFrame(ctx, width, height, theme, 1, letterboxBarH);
   const renderedBounds: RenderedCardBounds[] = [];
   drawMotionBackdropScrim(ctx, width, height, cards, theme);
   for (const active of cards) {

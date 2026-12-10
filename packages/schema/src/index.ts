@@ -373,7 +373,7 @@ export const MotionCardItemSchema = z.object({
   scale: z.number().min(0.6).max(1.6).optional(),
   /** Optional: when omitted the active project theme accent is used. */
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  backdropDim: z.number().min(0).max(0.9).default(0),
+  backdropDim: z.number().min(0).max(1).default(0),
   /**
    * Optional card entrance. Omitted = default ~0.3s opacity fade. `"cut"` / `"none"` = hard cut on the
    * exact frame (fast-cut edits); other kinds (pop, slide-*, zoom-*, wipe-*, tilt-in, fade) reuse the media transition set.
@@ -786,6 +786,34 @@ export const AudioConfigSchema = z.object({
 });
 export type AudioConfig = z.infer<typeof AudioConfigSchema>;
 
+export const CustomRiverSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  waypoints: z.array(z.tuple([z.number(), z.number()])).min(2),
+  widthPx: z.number().min(0.5).max(20).default(3.2),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  smooth: z.boolean().default(true),
+  label: z
+    .object({
+      text: z.string().min(1),
+      at: z.enum(["start", "middle", "end"]).default("middle"),
+      dx: z.number().default(0),
+      dy: z.number().default(0),
+    })
+    .optional(),
+});
+export type CustomRiver = z.infer<typeof CustomRiverSchema>;
+
+export const MapRiversConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  minScaleRank: z.number().int().min(1).max(12).default(7),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+  widthScale: z.number().min(0.25).max(4).optional(),
+  custom: z.array(CustomRiverSchema).optional(),
+});
+export type MapRiversConfig = z.infer<typeof MapRiversConfigSchema>;
+
 const MapLayerConfigSchema = z.object({
   enabled: z.boolean().default(true),
   geopack: z.string().optional(),
@@ -800,12 +828,7 @@ const MapLayerConfigSchema = z.object({
     ambientOcclusion: 0.55,
   }),
   stylePreset: StylePresetSchema.default("mappie-classic-dark"),
-  rivers: z
-    .object({
-      enabled: z.boolean().default(true),
-      minScaleRank: z.number().int().min(1).max(12).default(7),
-    })
-    .default({ enabled: true, minScaleRank: 7 }),
+  rivers: MapRiversConfigSchema.default({ enabled: true, minScaleRank: 7 }),
   inset: z
     .object({
       enabled: z.boolean().default(false),

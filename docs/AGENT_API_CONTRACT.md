@@ -49,7 +49,7 @@
 | `render_audio_clip` | `GET/POST /api/preview/audio?start=0&end=5&sampleRate=24000&format=wav` | `startSec`、`endSec`（最长 30s）、`sampleRate`（8000–48000，默认 24000） | **音频模态审听切片**：混音裁切后的 16-bit PCM WAV 路径 `{ filePath, durationSec, hasSourceAudio, activeTracks, bytes }`（REST `format=wav` 直出二进制流） |
 | `audio_qc_check` | `GET /api/qc/audio?start=0&end=30` | `startSec`、`endSec`（可选时间窗） | **非听觉结构化音频体检**：每条音轨 RMS/Peak dBFS、削波点、1.2–2.2kHz 哨音、长静音空洞，以及缺失音轨、字幕超长漂移与多音字告警 |
 | `qc_check` | `GET /api/qc?t=10` | `timeSec`（可选，REST `t`） | `{ collisionCount, polyphoneCount, highRiskCount, polyphones }` |
-| `project_apply_patch` | `POST /api/project/patch` | JSON Body: `{ "ops": ProjectPatchOp[], "summary"?: string, "dryRun"?: boolean }` | `{ ok, dryRun, appliedCount, collisionCount, summary }`（`dryRun: true` 仅校验与试跑，**不写入工程或撤销栈**；默认提交并自动进 `Ctrl+Z` 撤销栈，失败返 Zod 明细） |
+| `project_apply_patch` | `POST /api/project/patch` | JSON Body: `{ "ops": ProjectPatchOp[], "summary"?: string, "dryRun"?: boolean }` | `{ ok, dryRun, appliedCount, collisionCount, summary, savedToDisk, filePath }`（`dryRun: true` 仅校验与试跑，**不写入工程或撤销栈**；默认提交并自动进 `Ctrl+Z` 撤销栈，**同时自动写回当前绑定的外部 `.mappie.json` 磁盘文件**，失败返 Zod 明细） |
 | `review_mark_resolved` | `POST /api/review/notes/{noteId}/resolve` | `noteId`、`reply`、`status`（默认 `"resolved"`，可选 `"open" \| "approved"`） | 更新后的 `ReviewNote`（时间轴旗标变绿待人类验收） |
 | `project_export_v2` | `GET /api/project/v2` | 无 | **只读时间轴视图**：Schema v2 多轨对象与已求值的 DAG 时间轴（**非** `.mappie.json` 保存格式；主工程文件格式见下方 §4.1） |
 | `assets_list` | `GET /api/assets?kind=&source=&q=` | `kind`（7 类资产）、`source`（`official\|local\|community`）、`q` | `{ count, assets: AssetRecord[] }`（含 `asset://` URI 与 `paramsSchema`） |
@@ -98,6 +98,9 @@ type ProjectPatchOp =
   | { op: "update_scene"; sceneId: string; patch: { title?: string; leadSec?: number; tailSec?: number; background?: SceneBackground; captionStyle?: CaptionStyle; [k: string]: unknown } }
   | { op: "update_camera_keyframe"; sceneId: string; index: number; aspect?: "16:9" | "9:16"; patch: { at?: TimeAnchor; center?: [number, number]; widthKm?: number; pitchDeg?: number; bearingDeg?: number; ease?: "linear" | "easeInOutCubic" } }
   | { op: "update_faction"; factionId: string; patch: { name?: string; fill?: string; stroke?: string; legend?: boolean } }
+  | { op: "update_rivers"; patch: { enabled?: boolean; minScaleRank?: number; color?: string; opacity?: number; widthScale?: number; custom?: CustomRiver[] } }
+  | { op: "upsert_route"; route: { id: string; kind?: "attack" | "retreat" | "dashed" | "railway" | "blockade" | "frontline" | "trail"; faction: string; waypoints: Array<[number, number]>; widthPx?: number; label?: { text: string; at?: "start" | "end"; dx?: number; dy?: number } } }
+  | { op: "delete_route"; routeId: string }
   | { op: "update_lighting"; patch: { renderMode?: "2d" | "2.5d"; stylePreset?: "mappie-classic-dark" | "parchment-antique" | "tactical-slate"; sunAzimuthDeg?: number; sunAltitudeDeg?: number; exaggeration?: number; reliefHeightKm?: number; shadowSoftness?: number; ambientOcclusion?: number } }
   | { op: "upsert_motion_card"; sceneId: string; card: { id: string; template: MotionTemplate /* 内置 21 种模板名，或自定义资产 URI asset://local/<id> / asset://community/<ns>/<id> */; title?: string; subtitle?: string; body?: string; kicker?: string; footnote?: string; unit?: string; decimals?: number /* 全局小数位数 0..6（如 0.50）；可被 items[].decimals 覆盖 */; maxValue?: number /* metric-bars 自定义坐标上限 */; columns?: string[] /* compare-split 2 列，data-table 2–6 列 */; target?: [number, number] /* callout-spotlight 归一化焦点 0..1 */; targetRadius?: number /* 0.02..0.45 */; points?: Array<{ x: number; y: number; click?: boolean; label?: string } | [number, number]> /* cursor-click / pen-annotate 归一化 0..1 控制点：推荐对象 { x, y, click?, label? }，同时兼容 [x, y] 元组简写 */; penShape?: "circle" | "box" | "underline" | "arrow" | "check" | "cross" /* pen-annotate 形状 */; listStyle?: "numbered" | "check" | "bullet" /* bullet-list */; icon?: string; zIndex?: number /* 跨层统一栈顺序（video=0, image=10, motionCard=15, iconSticker=30, caption=100） */; params?: Record<string, unknown> /* 自定义动效卡片专属入参 */; sfx?: string /* 入场音效 ID */; sfxVolume?: number; items?: Array<{ label: string; value?: number; decimals?: number /* 单项小数位数 0..6 */; unit?: string; highlight?: boolean; detail?: string; cells?: string[] /* data-table 后续各列 */; side?: "left" | "right"; icon?: string }>; anchor?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"; scale?: number /* 单卡尺寸缩放 0.6..1.6，与 themeOverrides.cardScale 相乘 */; accentColor?: string /* 省略则跟随主题 */; backdropDim?: number; from: TimeAnchor; to: TimeAnchor } }
   | { op: "delete_motion_card"; sceneId: string; cardId: string }
@@ -251,7 +254,7 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 
 ## 4.2 全部 21 个动效卡片模板字段速查 (`card.template`)
 
-所有模板共用可选字段：`id`、`template`、`anchor`（`"center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"`）、`scale`（`0.6..1.6`）、`accentColor`（`#rrggbb`）、`backdropDim`（`0..0.9`）、`icon`、`sfx`、`sfxVolume`、`from`、`to`，以及快切节奏字段：`enter` / `exit`（`MediaTransitionSpec`；`"cut"` = 硬切无淡入淡出、`exit: "cut"` 时卡片在 `to` 精确消失便于背靠背硬切；省略则保持旧版 0.3s 淡入淡出）、`tempo`（`0.25..4`，内部入场/计数/逐行动画整体加速倍率，快切推荐 `1.5–2`）。
+所有模板共用可选字段：`id`、`template`、`anchor`（`"center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"`；当启用 `effect-letterbox` 如 `2.35:1` 遮幅时，角落/边缘锚点、地图左上角 HUD 与 PiP 会自动缩进到可见安全区内）、`scale`（`0.6..1.6`）、`accentColor`（`#rrggbb`）、`backdropDim`（`0..1`）、`icon`、`sfx`、`sfxVolume`、`from`、`to`，以及快切节奏字段：`enter` / `exit`（`MediaTransitionSpec`；`"cut"` = 硬切无淡入淡出、`exit: "cut"` 时卡片在 `to` 精确消失便于背靠背硬切；省略则保持旧版 0.3s 淡入淡出）、`tempo`（`0.25..4`，内部入场/计数/逐行动画整体加速倍率，快切推荐 `1.5–2`）。
 
 | 分类 | `template` | 核心正文字段 | `items[]` / 专用字段说明 |
 |---|---|---|---|
@@ -260,7 +263,7 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 | **AI 科普包** | `code-card` | `title`（窗口文件名）、`body`（`\n` 换行代码） | 无 `items`（打字机逐字揭示 + 行号） |
 | **AI 科普包** | `flow-steps` | `title`、`subtitle` | `items[].label`（步骤）+ `detail`（说明）+ `icon` |
 | **AI 科普包** | `metric-bars` | `title`、`unit`、`decimals`、`maxValue` | `items[].label` + `value`（支持小数与 `< 1` 量纲）+ `decimals` + `unit` + `highlight` + `icon` |
-| **编辑包 W1** | `chapter-card` | `kicker`（章节号水印）、`title`、`subtitle` | `anchor="center"` 为全屏页；其他锚点为紧凑角标 |
+| **编辑包 W1** | `chapter-card` | `kicker`（章节号水印）、`title`、`subtitle` | `anchor="center"` 时：省略/`0` 默认 `0.96` 整屏遮罩，传入 `backdropDim` (`0.05..0.9`) 精确控制遮罩透明度以透出底层画面（传 `params: { backdropOpacity: 0 }` 可完全透明）；其他锚点为紧凑角标 |
 | **编辑包 W1** | `lower-third` | `kicker`（顶部标签）、`title`（姓名/地名）、`subtitle`（头衔）、`icon` | 自动避让字幕，适合人物/地点介绍 |
 | **编辑包 W1** | `quote-highlight` | `title`、`kicker`（署名）、`body`（引文正文）、`footnote` | `items[].label`（需要荧光笔划出的原文片段） |
 | **编辑包 W1** | `kpi-counter` | `title`、`unit`、`footnote` | `items[].label` + `value` + `unit` + `detail`（`+`/`−` 自动着色）+ `highlight` + `icon` |
@@ -302,6 +305,55 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 | **文字与排版** | `fontDisplay` / `fontSans` / `fontMono` / `fontSerif` | `string`（CSS 字体栈） | 标题大字 / 正文 / 等宽代码数字 / 衬线字体 |
 | **文字与排版** | `displayWeight` / `quoteFont` | `number` / `"serif" \| "sans"` | 大标题字重（如 `700`–`900`）/ 引文卡正文字体风格 |
 | **底部字幕** | `captionFill` / `captionStroke` | `#rrggbb` / `rgba(...)` | 字幕填充色 / 字幕描边色 |
+
+---
+
+## 4.4 历史地图工程 Schema 速查 (`map` / `factions` / `places` / `routes`)
+
+启用地图模式（`map.enabled: true`）时，工程顶层与场次支持以下完整字段契约：
+
+- **阵营 (`project.factions`)**：`Record<string, { name: string; fill: "#rrggbb"; stroke?: "#rrggbb"; fillOpacity?: number (0..1); hatched?: boolean; legend?: boolean (默认 true) }>`
+- **地名点 (`project.places[]`)**：`{ id: string; name: string; lon: number (-180..180); lat: number (-90..90); tier?: "capital" | "major" | "city" | "battle" | "region" (默认 "city"); labelOffset?: "right" | "left" | "top" | "bottom" }`
+  - `labelOffset` 省略时由引擎/用户手动布局决定（默认 `"right"`），也可用 `auto_avoid_labels` 批量自动避让。
+- **军事/行军路线 (`project.routes[]`)**：
+  ```ts
+  {
+    id: string;
+    kind: "attack" | "retreat" | "dashed" | "railway" | "blockade" | "frontline" | "trail"; // 默认 "attack"
+    faction: string; // 对应 project.factions 的键
+    waypoints: Array<[number, number]>; // 至少 2 个 [lon, lat] 控制点，自动样条平滑
+    widthPx?: number; // 1..24，默认 5.0
+    label?: { text: string; at?: "start" | "end"; dx?: number; dy?: number };
+  }
+  ```
+  - 7 种 `kind` 语义：`attack`（实线进攻箭头）、`retreat`（虚线撤退箭头）、`dashed`（虚线行军/调动）、`railway`（铁路线，无箭头）、`blockade`（封锁线）、`frontline`（战线）、`trail`（小路/转战轨迹）。
+- **河流网络 (`project.map.rivers`)**：**在 8K 烘焙底图 (`bakedBasemap`) 与 Terrarium DEM 模式下均会渲染矢量河网层**：
+  ```ts
+  {
+    enabled?: boolean;      // 默认 true（map.enabled=false 时默认 false）
+    minScaleRank?: number;  // 1..12，默认 7。过滤内置 Natural Earth 河网 (sr <= minScaleRank)；数字越小代表越主干的大河（如 1=长江/黄河级，6=主要支流）
+    color?: string;         // #rrggbb，省略时随 stylePreset 自适应（暗色 #4489b5 / 羊皮纸 #4a7596）
+    opacity?: number;       // 0..1
+    widthScale?: number;    // 0.25..4 河网线宽倍率
+    custom?: Array<{        // 自定义战役级支流（如赤水河），无需再用 route.kind="trail" 模拟河流
+      id: string;
+      name?: string;
+      waypoints: Array<[number, number]>; // [lon, lat][]
+      widthPx?: number;     // 0.5..20，默认 3.2
+      color?: string;       // #rrggbb
+      smooth?: boolean;     // 默认 true（样条平滑）
+      label?: { text: string; at?: "start" | "middle" | "end"; dx?: number; dy?: number };
+    }>;
+  }
+  ```
+- **底图与视觉配置 (`project.map`)**：
+  - `stylePreset`：`"mappie-classic-dark" | "parchment-antique" | "tactical-slate"`
+  - `geopack`（如 `"asset://official/geopack-china-cycles-8k"`）、`bakedBasemap`（`{ url, boundsMeters: [minX, minY, maxX, maxY], lon0?, lat0? }`）、`projection`（`{ type: "laea", lon0, lat0 }`）、`bounds`（`[minLon, minLat, maxLon, maxLat]`）、`inset`（`{ enabled, preset: "south-china-sea" | "custom", position: "bottom-left" | "bottom-right", linkedRegionId? }`）。
+- **场次地图事件 (`scene`)**：
+  - `camera` / `camera916`：`Array<{ at: TimeAnchor; center: [lon, lat]; widthKm: number; pitchDeg?: number (0..70); bearingDeg?: number (-180..180); ease?: "linear" | "easeInOutCubic" }>`
+  - `routeEvents[]`：`{ routeId: string; from: TimeAnchor; to: TimeAnchor }`
+  - `territoryChanges[]`：`{ regionId: string; toFaction: string; at: TimeAnchor; durationSec?: number; mode?: "fade" | "ripple" }`
+  - `visiblePlaces: string[]`（引用 `project.places[].id`）
 
 ---
 - **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-fast-cut-launch`（快切/发布会卡点示例）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：

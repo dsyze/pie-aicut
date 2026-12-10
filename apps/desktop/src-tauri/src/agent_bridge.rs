@@ -692,7 +692,7 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "project_apply_patch",
-            "description": "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack and refreshing the WebGPU canvas immediately). Set dryRun=true to validate ops and schema without committing.",
+            "description": "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack, refreshing the WebGPU canvas immediately, and auto-persisting back to the bound .mappie.json file on disk). Set dryRun=true to validate ops and schema without committing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

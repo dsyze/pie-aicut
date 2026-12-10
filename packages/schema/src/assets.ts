@@ -551,7 +551,7 @@ function OFFICIAL_PRESETS_WAVE1(): AssetRecord[] {
       "motion",
       "motion-chapter-card",
       "章节过场卡 (Chapter Card)",
-      "全屏章节标题页：kicker=章节号（如「第一章 · 01」，数字会放大成背景水印），title=章节名（遮罩逐行上升），subtitle=导语。anchor=center 为全屏版；其他锚点为紧凑章节角标。",
+      "全屏章节标题页：kicker=章节号（如「第一章 · 01」，数字会放大成背景水印），title=章节名（遮罩逐行上升），subtitle=导语。anchor=center 时省略/0 默认 0.96 遮罩，传 backdropDim(0.05..0.9) 可精确控制半透明遮罩透出底图（params.backdropOpacity=0 可全透明）；非 center 锚点为紧凑章节角标并自动避让 2.35:1 遮幅黑边。",
       ["chapter", "title", "slate", "editorial"],
       ACCENT_PARAM,
       "chapter-card",
