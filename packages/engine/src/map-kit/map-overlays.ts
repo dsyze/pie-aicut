@@ -1,5 +1,7 @@
 import { lonLatToLaeaKm } from "@mappie/geo";
-import type { MappieProject, Scene } from "@mappie/schema";
+import type { MapTitleSpec, MappieProject, Scene } from "@mappie/schema";
+import type { TacticalMarkBox } from "./tactical-geo.js";
+import type { TimedMapTitle } from "./tactical-state.js";
 
 const GOLD = "#e8c87a";
 const ASIDE_COLOR = "#a9bccd";
@@ -46,6 +48,17 @@ export function renderMapKitOverlays(
   const dur = Math.max(0.1, sceneDurSec);
   const progress = clamp01(localSec / dur);
 
+  if (kit?.captionScrim) {
+    const h = 260 * s;
+    const grad = ctx.createLinearGradient(0, height, 0, height - h);
+    grad.addColorStop(0, "rgba(5, 6, 10, 0.75)");
+    grad.addColorStop(1, "rgba(5, 6, 10, 0)");
+    ctx.save();
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, height - h, width, h);
+    ctx.restore();
+  }
+
   // 1. Top-left Rolling Year Counter (when mapKit is active on the scene)
   if (kit && scene.yearLabel) {
     renderRollingYearCounter(ctx, scene, prevScene, localSec, kit.brandLabel, s);
@@ -65,6 +78,120 @@ export function renderMapKitOverlays(
   if (kit?.pointers && kit.pointers.length > 0 && projectToScreen) {
     renderOffscreenPointers(ctx, project, kit.pointers, progress, width, height, s, projectToScreen);
   }
+}
+
+/** `mapKit.title`: centered title over the live map. Returns its box for layout checks. */
+export function renderMapKitTitle(
+  ctx: CanvasRenderingContext2D,
+  timed: TimedMapTitle,
+  width: number,
+  height: number,
+): TacticalMarkBox {
+  const title: MapTitleSpec = timed.spec;
+  const s = Math.min(width / 1920, height / 1080);
+  const maxW = Math.min(width * 0.9, 1400 * s);
+  const spacing = title.big ? 0.2 : 0.04;
+  const setFont = (size: number, weight: number, em: number): void => {
+    ctx.font = `${weight} ${size}px ${SERIF_FONT}`;
+    ctx.letterSpacing = `${(size * em).toFixed(2)}px`;
+  };
+  ctx.save();
+  let size = (title.big ? 150 : 60) * s;
+  setFont(size, 900, spacing);
+  const wide = ctx.measureText(title.text).width;
+  if (title.big && wide > maxW) {
+    size *= maxW / wide;
+    setFont(size, 900, spacing);
+  }
+  const lines = wrapBalanced((t) => ctx.measureText(t).width, title.text, maxW);
+  const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const subSize = title.sub ? 40 * s : 0;
+  const subH = title.sub ? subSize * 1.45 + 10 * s : 0;
+  const lineH = size * 1.25;
+  const blockH = subH + lineH * lines.length;
+
+  const k = 0.94 + 0.06 * easeOutExpo(clamp01(timed.ageSec));
+  ctx.globalAlpha = timed.opacity;
+  ctx.translate(width / 2, height / 2 + title.dy * s);
+  ctx.scale(k, k);
+
+  // Soft dark pool so the title reads on any relief
+  const rx = textW / 2 + 110 * s;
+  const ry = blockH / 2 + 60 * s;
+  ctx.save();
+  ctx.scale(1, ry / rx);
+  const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  pool.addColorStop(0, "rgba(8, 8, 10, 0.62)");
+  pool.addColorStop(1, "rgba(8, 8, 10, 0)");
+  ctx.fillStyle = pool;
+  ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+  ctx.restore();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+  ctx.shadowBlur = 12 * s;
+  ctx.shadowOffsetY = 2 * s;
+  let y = -blockH / 2;
+  if (title.sub) {
+    setFont(subSize, 700, 0.08);
+    ctx.fillStyle = "#efe6cf";
+    ctx.fillText(title.sub, 0, y + subSize * 0.72, maxW);
+    y += subH;
+  }
+  setFont(size, 900, spacing);
+  ctx.fillStyle = title.big ? GOLD : "#f6e7bd";
+  // Letter spacing also trails the last glyph; shift by half of it to stay optically centered.
+  lines.forEach((l, i) => ctx.fillText(l, (size * spacing) / 2, y + lineH * (i + 0.5)));
+  ctx.restore();
+  return {
+    id: timed.id,
+    kind: "hud",
+    label: title.text,
+    x: width / 2 - textW / 2,
+    y: height / 2 + title.dy * s - blockH / 2,
+    width: textW,
+    height: blockH,
+    opacity: timed.opacity,
+  };
+}
+
+/** Characters that must not start a line (closing punctuation). */
+const NO_LINE_START = /^[，。、；：？！）」』》”’…·,.;:?!)\]%]/;
+
+/**
+ * Split text into lines of roughly equal width, none wider than `maxW`. CJK breaks between any two
+ * glyphs (never before closing punctuation); Latin words and numbers stay whole.
+ */
+export function wrapBalanced(measure: (t: string) => number, text: string, maxW: number): string[] {
+  const total = measure(text);
+  if (total <= maxW) return [text];
+  const tokens = text.match(/[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}.,:/%'’–-]*|\s+|./gu) ?? [text];
+  const fill = (limit: number): string[] => {
+    const lines: string[] = [];
+    let cur = "";
+    for (const tok of tokens) {
+      const next = cur + tok;
+      if (cur && measure(next.trimEnd()) > limit && !NO_LINE_START.test(tok)) {
+        lines.push(cur.trimEnd());
+        cur = tok.trimStart();
+      } else {
+        cur = next;
+      }
+    }
+    if (cur.trim()) lines.push(cur.trimEnd());
+    return lines;
+  };
+  const target = fill(maxW).length;
+  // Tighten the limit as long as the line count stays minimal, so the last line is not a stub.
+  let lo = total / target;
+  let hi = maxW;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2;
+    if (fill(mid).length <= target) hi = mid;
+    else lo = mid;
+  }
+  return fill(hi);
 }
 
 function parseLeadingYear(label?: string): number | null {
@@ -162,9 +289,12 @@ function renderDocumentaryNotes(
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.font = `800 ${fontSize}px ${SERIF_FONT}`;
-    const textW = Math.min(maxCardW - padX * 2 - badgeW - badgeGap, ctx.measureText(note.text).width);
+    const maxTextW = maxCardW - padX * 2 - badgeW - badgeGap;
+    const lines = wrapBalanced((t) => ctx.measureText(t).width, note.text, maxTextW);
+    const textW = Math.min(maxTextW, Math.max(...lines.map((l) => ctx.measureText(l).width)));
+    const lineH = Math.round(fontSize * 1.3);
     const cardW = textW + padX * 2 + badgeW + badgeGap;
-    const cardH = fontSize + padY * 2;
+    const cardH = fontSize + (lines.length - 1) * lineH + padY * 2;
     const x = rightX - cardW + slideX;
 
     // Gradient backdrop matching mappie-toolkit Notes
@@ -208,7 +338,10 @@ function renderDocumentaryNotes(
     ctx.textBaseline = "middle";
     ctx.shadowColor = "rgba(0,0,0,0.85)";
     ctx.shadowBlur = 8 * s;
-    ctx.fillText(note.text, x + padX + badgeW + badgeGap, curY + cardH / 2, textW + 4);
+    lines.forEach((line, n) => {
+      const ly = curY + cardH / 2 + (n - (lines.length - 1) / 2) * lineH;
+      ctx.fillText(line, x + padX + badgeW + badgeGap, ly, textW + 4);
+    });
     ctx.restore();
 
     curY += cardH + Math.round(12 * s);

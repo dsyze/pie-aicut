@@ -312,8 +312,9 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 
 启用地图模式（`map.enabled: true`）时，工程顶层与场次支持以下完整字段契约：
 
-- **阵营 (`project.factions`)**：`Record<string, { name: string; fill: "#rrggbb"; stroke?: "#rrggbb"; fillOpacity?: number (0..1); hatched?: boolean; legend?: boolean (默认 true) }>`
-- **地名点 (`project.places[]`)**：`{ id: string; name: string; lon: number (-180..180); lat: number (-90..90); tier?: "capital" | "major" | "city" | "battle" | "region" (默认 "city"); labelOffset?: "right" | "left" | "top" | "bottom" }`
+- **阵营 (`project.factions`)**：`Record<string, { name: string; fill: "#rrggbb"; stroke?: "#rrggbb"; fillOpacity?: number (0..1); hatched?: boolean; hatchColor?: "#rrggbb"; legend?: boolean (默认 true) }>`
+  - `fillOpacity` 省略时沿用引擎内置透明度；`hatched` 在疆域和图例上画 45° 斜线。
+- **地名点 (`project.places[]`)**：`{ id: string; name: string; lon: number (-180..180); lat: number (-90..90); tier?: "capital" | "major" | "city" | "battle" | "region" (默认 "city"); labelOffset?: "right" | "left" | "top" | "bottom"; symbol?: "dot" (默认) | "diamond" (战场) | "ring" (空心圈); symbolColor?: string }`
   - `labelOffset` 省略时由引擎/用户手动布局决定（默认 `"right"`），也可用 `auto_avoid_labels` 批量自动避让。
 - **军事/行军路线 (`project.routes[]`)**：
   ```ts
@@ -323,10 +324,11 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
     faction: string; // 对应 project.factions 的键
     waypoints: Array<[number, number]>; // 至少 2 个 [lon, lat] 控制点，自动样条平滑
     widthPx?: number; // 1..24，默认 5.0
+    arrowScale?: number; // 0..3，箭头大小倍率，默认 1，0 = 无箭头
     label?: { text: string; at?: "start" | "end"; dx?: number; dy?: number };
   }
   ```
-  - 7 种 `kind` 语义：`attack`（实线进攻箭头）、`retreat`（虚线撤退箭头）、`dashed`（虚线行军/调动）、`railway`（铁路线，无箭头）、`blockade`（封锁线）、`frontline`（战线）、`trail`（小路/转战轨迹）。
+  - 7 种 `kind` 语义：`attack`（实线进攻箭头）、`retreat`（虚线撤退箭头）、`dashed`（虚线行军/调动）、`railway`（铁路线，无箭头）、`blockade`（封锁线，虚线、无箭头）、`frontline`（战线，无箭头）、`trail`（小路/转战轨迹）。
 - **河流网络 (`project.map.rivers`)**：**在 8K 烘焙底图 (`bakedBasemap`) 与 Terrarium DEM 模式下均会渲染矢量河网层**：
   ```ts
   {
@@ -348,12 +350,69 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
   ```
 - **底图与视觉配置 (`project.map`)**：
   - `stylePreset`：`"mappie-classic-dark" | "parchment-antique" | "tactical-slate"`
-  - `geopack`（如 `"asset://official/geopack-china-cycles-8k"`）、`bakedBasemap`（`{ url, boundsMeters: [minX, minY, maxX, maxY], lon0?, lat0? }`）、`projection`（`{ type: "laea", lon0, lat0 }`）、`bounds`（`[minLon, minLat, maxLon, maxLat]`）、`inset`（`{ enabled, preset: "south-china-sea" | "custom", position: "bottom-left" | "bottom-right", linkedRegionId? }`）。
+  - `geopack`（如 `"asset://official/geopack-china-cycles-8k"`）、`bakedBasemap`（`{ url, boundsMeters: [minX, minY, maxX, maxY], lon0?, lat0? }`；`url` 可为 `asset://`、http(s)、绝对路径或相对工程文件的路径；边长上限随显卡，通常 16384，超出时自动缩小）、`projection`（`{ type: "laea", lon0, lat0 }`）、`bounds`（`[minLon, minLat, maxLon, maxLat]`）、`inset`（`{ enabled, preset: "south-china-sea" | "custom", position: "bottom-left" | "bottom-right", linkedRegionId? }`）。
+  - `labelScale?: number`（0.6..2，地名字号倍率）。
+  - `lakes?: { enabled?: boolean; color?: "#rrggbb"; opacity?: number }`：湖泊盖在疆域填色之上；省略时，有疆域数据的工程默认开启。
+  - `borders?: { mode?: "all" (默认) | "faction" | "none"; color?: "#rrggbb"; opacity?: number }`：`faction` 只画不同势力之间的界线，同一势力内部不画，并随 `territoryChanges` 更新。
+  - `territoryBlend?: "linear" (默认) | "srgb"`：`srgb` 时 `fillOpacity` 的观感与 CSS / SVG / Photoshop 一致，暗部不会偏色。
+- **疆域数据**：打开 `<工程目录>/project.mappie.json` 时自动读取同目录的 `geo/territories.geojson`（每个 feature 需要 `properties.id`、`name`、`initialOwner`）。没有该文件时不显示疆域，也不会沿用上一个工程的疆域。
 - **场次地图事件 (`scene`)**：
   - `camera` / `camera916`：`Array<{ at: TimeAnchor; center: [lon, lat]; widthKm: number; pitchDeg?: number (0..70); bearingDeg?: number (-180..180); ease?: "linear" | "easeInOutCubic" }>`
-  - `routeEvents[]`：`{ routeId: string; from: TimeAnchor; to: TimeAnchor }`
+  - `routeEvents[]`：`{ routeId: string; from: TimeAnchor; to: TimeAnchor; ease?: "linear" (默认) | "smooth" (先快后缓); until?: string; fadeOutSec?: number (0..5) }`；`until` 让画好的路线保留到该场次（id）结束，`fadeOutSec` 为之后的淡出时长。
   - `territoryChanges[]`：`{ regionId: string; toFaction: string; at: TimeAnchor; durationSec?: number; mode?: "fade" | "ripple" }`
   - `visiblePlaces: string[]`（引用 `project.places[].id`）
+- **历史地图组件 (`scene.mapKit`)**：随场次写入，可用 `update_scene` 的 `patch: { mapKit: {...} }` 设置（**整个 `mapKit` 对象会被替换**，请先取回再合并）。已有 `shots` / `notes` / `ripples` / `ranges` / `pointers` / `counter` / `tone` / `brandLabel`，另有：
+  ```ts
+  type MapTime = number /* 0..1，本场占比 */ | TimeAnchor;
+  type MapAnchor = string /* 地名 id，或 "r:<routeId>"（终点）/ "r:<routeId>@0.4"（沿线比例） */ | [lon: number, lat: number];
+
+  marks?: Array<{
+    id?: string;
+    kind: "unit" /* 兵力框 + 番号 */ | "flash" /* 交火闪点 */ | "siege" /* 合围圈 */ | "cross" /* 红叉 */ | "fort" /* 工事菱形 */
+        | "occupied" | "ring" | "dot" | "mine" /* 水雷 */ | "break" /* 破袭 */ | "whiteflag" | "doubtful" /* 存疑虚线圈 */;
+    at: MapAnchor | MapAnchor[];          // 给多个时依次出现，间隔 0.2 s
+    faction?: string; color?: "#rrggbb";  // color 优先
+    text?: string;                        // unit：番号 / 兵力文字
+    unitType?: "infantry" | "armor" | "mech" | "artillery" | "airborne" | "recon" | "hq" | "none"; // 默认 infantry
+    unitSize?: "squad" | "platoon" | "company" | "battalion" | "regiment" | "brigade" | "division";
+    side?: "left" | "right" | "center";   // unit：省略时自动放在地名的另一侧
+    dx?: number; dy?: number;             // 1080p 像素偏移
+    scale?: number;                       // 0.4..3
+    from?: MapTime; to?: MapTime;         // 默认 0.1 出现，随本场结束淡出
+    until?: string;                       // 保留到该场次（id）结束
+  }>;
+
+  areas?: Array<{                         // 叠加区域：画在路线之下
+    id?: string;
+    ring?: Array<[number, number]>;       // 3..4000 个 [lon, lat]，自动闭合；与 circle 二选一
+    circle?: { at: MapAnchor; km: number };
+    faction?: string; color?: "#rrggbb";
+    fillOpacity?: number;                 // 默认 0.2；0 = 只描边。填充与描边要用不同颜色时写成两条
+    hatched?: boolean; outline?: boolean /* 默认 true */; dashed?: boolean; smooth?: boolean;
+    label?: string; labelAt?: MapAnchor;
+    from?: MapTime; to?: MapTime; until?: string;
+  }>;
+
+  equipment?: Array<{                     // 84 种军事剪影（坦克 / 火炮 / 飞机 / 舰艇 / 列车…）
+    id?: string;
+    icon: string;                         // 如 "tank_ww2" "bomber_ww2" "destroyer" "carrier_side"；完整 ID 见 packages/schema/src/military-icons.ts
+    at?: MapAnchor; on?: string;          // 停放点，或沿 routeId 移动，二选一
+    from?: MapTime; to?: MapTime;         // on 的路线在本场有 routeEvent 时默认跟随箭头尖端
+    gone?: MapTime; along?: [number, number];
+    count?: number /* 1..24 */; formation?: "line" | "vee" | "column";
+    fate?: { at: MapTime; kind: "sink" | "down" | "burn" };
+    size?: number /* 16..160，默认 34 */; dx?: number; dy?: number; routeSide?: "left" | "right";
+    faction?: string; color?: "#rrggbb";
+    names?: string[]; labelPos?: "right" | "left" | "above" | "below";
+  }>;
+
+  title?: { text: string; sub?: string; big?: boolean /* 默认 true = 金色片名 */; from?: MapTime; to?: MapTime; dy?: number }; // 地图上的居中大标题，不遮地图
+  captionScrim?: boolean;                 // 字幕后方压暗
+  labelOffsets?: Record<string, "right" | "left" | "top" | "bottom">; // 本场地名方向，覆盖 place.labelOffset
+  ```
+  - `notes[].text` 超过卡片宽度时自动均衡折行（不拆数字、不让标点落到行首）。
+  - 使用 `mapKit` 的场次，图例只列画面内出现的势力（疆域、路线、标记、区域、装备）；未使用的场次仍列出全部 `legend: true` 的势力。
+  - `GET /api/layout?t=<秒>` / `layout_dump` 会返回 `kind: "map-mark"` 元素，并对标记压地名、标记互压，以及无法解析的锚点 / 路线 / `until` 给出 `warnings`。
 
 ---
 - **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-fast-cut-launch`（快切/发布会卡点示例）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：

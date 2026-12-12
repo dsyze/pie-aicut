@@ -37,9 +37,19 @@ import {
 } from "./motion-graphics-layer.js";
 import { createMotionFrame } from "./motion-kit.js";
 import {
+  renderMapKitAreas,
+  renderMapKitEquipment,
+  renderMapKitMarks,
   renderMapKitOverlays,
   renderMapKitTacticalEffects,
+  renderMapKitTitle,
   renderMapKitTone,
+  strokeHatchLines,
+  type ActiveMapTactics,
+  type TacticalDrawContext,
+  type TacticalDrawResult,
+  type TacticalMarkBox,
+  type TacticalWarning,
 } from "./map-kit/index.js";
 import type { CustomMotionRegistry } from "./custom-motion-registry.js";
 import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
@@ -47,6 +57,8 @@ import type { ActiveVideoClip, RenderedVideoBounds } from "./video-layer.js";
 export interface ActiveRouteState {
   route: Route;
   progress: number;
+  /** Fade-out of a route lingering after its scene (default 1). */
+  opacity?: number;
 }
 
 export interface SouthChinaSeaInsetData {
@@ -99,6 +111,10 @@ export interface OverlayRenderState {
   activeIconStickers?: ActiveIconSticker[];
   insetData?: SouthChinaSeaInsetData | null;
   waterGeo?: WaterGeoPack | null;
+  /** Timed `mapKit` marks / areas / equipment, including those lingering from earlier scenes. */
+  tactics?: ActiveMapTactics | null;
+  /** Factions owning territory inside the current view; null when the project has no territories. */
+  territoryFactionsInView?: ReadonlySet<string> | null;
   insetColors?: { chinaHex: string; twHex: string };
   activeCaption: string | null;
   /** Active caption cue + voice-relative time (drives karaoke / word-pop caption styles). */
@@ -225,7 +241,7 @@ export function renderOverlayChrome(
 
 export interface LayoutElementBox {
   id: string;
-  kind: "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "pip-image" | "caption" | "place-label";
+  kind: "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "pip-image" | "caption" | "place-label" | "map-mark";
   label: string;
   template?: string;
   anchor?: string;
@@ -250,6 +266,8 @@ export interface OverlayRenderResult {
   routeHandleScreenPos: RouteHandleScreenPos[];
   activeRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }>;
   elements: LayoutElementBox[];
+  /** Unresolved map-kit anchors, routes or `until` scenes in this frame. */
+  mapWarnings: TacticalWarning[];
 }
 
 const SERIF_FONT = `"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif`;
@@ -290,6 +308,83 @@ function getProjectedWaterRivers(
   }
   waterRiverLaeaCache.set(waterGeo, { projKey, rivers });
   return rivers;
+}
+
+interface ProjectedLake {
+  rings: Array<Array<[number, number]>>;
+  bbox: [number, number, number, number];
+}
+const waterLakeLaeaCache = new WeakMap<WaterGeoPack, { projKey: string; lakes: ProjectedLake[] }>();
+
+function getProjectedLakes(waterGeo: WaterGeoPack, lon0: number, lat0: number): ProjectedLake[] {
+  const projKey = `${lon0},${lat0}`;
+  const cached = waterLakeLaeaCache.get(waterGeo);
+  if (cached && cached.projKey === projKey) return cached.lakes;
+  const lakes: ProjectedLake[] = [];
+  for (const poly of waterGeo.lakes) {
+    const rings = poly
+      .filter((ring) => ring.length >= 3)
+      .map((ring) => ring.map(([lon, lat]) => lonLatToLaeaKm(lon!, lat!, lon0, lat0)));
+    const outer = rings[0];
+    if (!outer) continue;
+    const bbox: ProjectedLake["bbox"] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of outer) {
+      bbox[0] = Math.min(bbox[0], x);
+      bbox[1] = Math.min(bbox[1], y);
+      bbox[2] = Math.max(bbox[2], x);
+      bbox[3] = Math.max(bbox[3], y);
+    }
+    lakes.push({ rings, bbox });
+  }
+  waterLakeLaeaCache.set(waterGeo, { projKey, lakes });
+  return lakes;
+}
+
+/**
+ * Repaint open lakes above territory fills. By default only runs when territories are on screen
+ * (the basemap already shows untinted lakes otherwise).
+ */
+function renderVectorLakes(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  state: OverlayRenderState,
+  laeaToScreen: (xKm: number, yKm: number, elevKm?: number) => [number, number, boolean],
+  scale: number,
+  isParchment: boolean,
+): void {
+  const { map } = state.project;
+  const waterGeo = state.waterGeo;
+  if (map.enabled === false || !waterGeo?.lakes?.length) return;
+  if (!(map.lakes?.enabled ?? Boolean(state.territoryFactionsInView))) return;
+
+  const { lon0, lat0 } = map.projection;
+  ctx.save();
+  ctx.globalAlpha = map.lakes?.opacity ?? 1;
+  ctx.fillStyle = map.lakes?.color ?? (isParchment ? "#a9bccb" : "#1d3447");
+  ctx.strokeStyle = isParchment ? "rgba(74, 117, 150, 0.45)" : "rgba(127, 178, 214, 0.35)";
+  ctx.lineWidth = 0.8 * scale;
+  ctx.lineJoin = "round";
+  for (const lake of getProjectedLakes(waterGeo, lon0, lat0)) {
+    const [ax, ay] = laeaToScreen(lake.bbox[0], lake.bbox[3]);
+    const [bx, by] = laeaToScreen(lake.bbox[2], lake.bbox[1]);
+    if (Math.max(ax, bx) < 0 || Math.min(ax, bx) > width || Math.max(ay, by) < 0 || Math.min(ay, by) > height) {
+      continue;
+    }
+    if (Math.abs(bx - ax) < 1.5 * scale && Math.abs(by - ay) < 1.5 * scale) continue;
+    ctx.beginPath();
+    for (const ring of lake.rings) {
+      ring.forEach(([x, y], i) => {
+        const [sx, sy] = laeaToScreen(x, y);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+    }
+    ctx.fill("evenodd");
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function getProjectedCustomRiver(
@@ -526,7 +621,7 @@ function getSampledRoute(route: Route, lon0: number, lat0: number): SampledPolyl
 function drawStyledRoute(
   ctx: CanvasRenderingContext2D,
   screenPts: Array<[number, number]>,
-  route: { kind: Route["kind"]; faction: string; widthPx: number },
+  route: { kind: Route["kind"]; faction: string; widthPx: number; arrowScale?: number },
   project: MappieProject,
   scale: number,
   drawArrow: boolean,
@@ -542,6 +637,8 @@ function drawStyledRoute(
   ctx.lineJoin = "round";
   if (route.kind === "dashed" || route.kind === "retreat") {
     ctx.setLineDash([12 * scale, 8 * scale]);
+  } else if (route.kind === "blockade") {
+    ctx.setLineDash([16 * scale, 10 * scale]);
   }
 
   ctx.beginPath();
@@ -567,8 +664,11 @@ function drawStyledRoute(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Arrowhead at tip for attack/retreat routes
-  if (drawArrow && route.kind !== "railway") {
+  // Arrowhead at the tip. Railways, front lines and blockade lines are positions, not movements.
+  const arrowScale = route.arrowScale ?? 1;
+  const isLine = route.kind === "railway" || route.kind === "frontline" || route.kind === "blockade";
+  const hasArrow = !isLine && arrowScale > 0;
+  if (drawArrow && hasArrow) {
     const tip = screenPts[screenPts.length - 1]!;
     const prev = screenPts[Math.max(0, screenPts.length - 3)]!;
     const dx = tip[0] - prev[0];
@@ -576,7 +676,7 @@ function drawStyledRoute(
     const len = Math.hypot(dx, dy);
     if (len > 1) {
       const ang = Math.atan2(dy, dx);
-      const headLen = (14 + lineW * 1.4) * scale;
+      const headLen = (14 + lineW * 1.4) * scale * arrowScale;
       ctx.translate(tip[0], tip[1]);
       ctx.rotate(ang);
       ctx.beginPath();
@@ -698,6 +798,9 @@ export function renderOverlay2D(
   const activeRouteScreenPolys: Array<{ routeId: string; points: Array<[number, number]> }> = [];
   const drawnRouteIds = new Set<string>();
 
+  // -0.6. Lakes above territory fills
+  if (!is25D) renderVectorLakes(ctx, width, height, state, laeaToScreen, scale, isParchment);
+
   // -0.5. Vector river network (Natural Earth + custom campaign tributaries, renders over baked 8K & DEM basemaps)
   renderVectorRivers(ctx, width, height, state, laeaToScreen, scale, isParchment, is25D);
 
@@ -712,9 +815,30 @@ export function renderOverlay2D(
     });
   }
 
+  // 0b. Map Kit overlay areas (below routes)
+  const tactics = project.map.enabled === false ? null : state.tactics;
+  const markBoxes: TacticalMarkBox[] = [];
+  const mapWarnings: TacticalWarning[] = [...(tactics?.warnings ?? [])];
+  const labelDirs = new Map<string, "right" | "left" | "top" | "bottom">();
+  const collectTactical = (res: TacticalDrawResult) => {
+    markBoxes.push(...res.boxes);
+    mapWarnings.push(...res.warnings);
+  };
+  const tacticalCtx: TacticalDrawContext = {
+    project,
+    width,
+    height,
+    scale,
+    widthKm: state.widthKm,
+    toScreen: (xKm, yKm) => laeaToScreen(xKm, yKm, is25D ? 0.6 : 0.0),
+    sampleRoute: (route) => getSampledRoute(route, lon0, lat0),
+    labelDirOf: (placeId) => labelDirs.get(placeId) ?? null,
+  };
+  if (tactics?.areas.length) collectTactical(renderMapKitAreas(ctx, tactics.areas, tacticalCtx));
+
   // 1. Draw animated marching routes
-  for (const { route, progress } of state.activeRoutes) {
-    if (progress <= 0.01) continue;
+  for (const { route, progress, opacity = 1 } of state.activeRoutes) {
+    if (progress <= 0.01 || opacity <= 0.004) continue;
     drawnRouteIds.add(route.id);
     const poly = getSampledRoute(route, lon0, lat0);
     const sliced = slicePolylineByProgress(poly, progress);
@@ -726,6 +850,8 @@ export function renderOverlay2D(
       screenPts.push([sx, sy]);
     }
     activeRouteScreenPolys.push({ routeId: route.id, points: screenPts });
+    ctx.save();
+    ctx.globalAlpha *= opacity;
     drawStyledRoute(
       ctx,
       screenPts,
@@ -735,6 +861,7 @@ export function renderOverlay2D(
       true,
       editorHints?.selectedRouteId === route.id,
     );
+    ctx.restore();
   }
 
   // 1b. Historical Map Kit tactical geo effects (expanding golden ripples & dashed range circles)
@@ -931,6 +1058,9 @@ export function renderOverlay2D(
     b.x + b.width <= width - 12 * scale &&
     b.y + b.height <= height - 96 * scale;
 
+  // Label text is drawn after the map-kit symbols, so a battle flash covers its city dot, not its name.
+  const placeLabels: Array<{ place: Place; x: number; y: number; font: string; color: string }> = [];
+
   ctx.save();
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
@@ -945,13 +1075,13 @@ export function renderOverlay2D(
     const isCapital = place.tier === "capital";
     const isMajor = place.tier === "major";
     const radius = (isCapital ? 7.2 : isMajor ? 5.5 : 4.2) * scale;
-    const fontSize = Math.round((isCapital ? 34 : isMajor ? 27 : 22) * scale);
+    const fontSize = Math.round((isCapital ? 34 : isMajor ? 27 : 22) * scale * (project.map.labelScale ?? 1));
 
     ctx.font = `${isCapital ? 700 : 600} ${fontSize}px ${SERIF_FONT}`;
     const metrics = ctx.measureText(place.name);
     const labelW = metrics.width;
     const labelH = fontSize * 1.18;
-    const preferredDir = place.labelOffset ?? "right";
+    const preferredDir = scene.mapKit?.labelOffsets?.[place.id] ?? place.labelOffset ?? "right";
     const candidateDirs: Array<"right" | "left" | "top" | "bottom"> = [
       preferredDir,
       ...((["right", "left", "top", "bottom"] as const).filter((d) => d !== preferredDir)),
@@ -1010,40 +1140,98 @@ export function renderOverlay2D(
       ctx.stroke();
     }
 
-    // Marker dot
-    ctx.beginPath();
-    ctx.arc(sx, sy, radius + 1.8 * scale, 0, Math.PI * 2);
+    // Marker: dot, battlefield diamond or hollow ring, always on a dark outline
+    const symbol = place.symbol ?? "dot";
+    const tracePin = (r: number): void => {
+      ctx.beginPath();
+      if (symbol === "diamond") {
+        const d = r * 1.3;
+        ctx.moveTo(sx, sy - d);
+        ctx.lineTo(sx + d, sy);
+        ctx.lineTo(sx, sy + d);
+        ctx.lineTo(sx - d, sy);
+        ctx.closePath();
+      } else {
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      }
+    };
+    const pinColor = isSelected
+      ? "#7de2d1"
+      : (place.symbolColor ?? (symbol === "diamond" ? "#e05a3c" : isCapital ? "#f4d17a" : "#f4efe6"));
+    tracePin(radius + 1.8 * scale);
     ctx.fillStyle = "rgba(10, 14, 20, 0.88)";
     ctx.fill();
+    if (symbol === "ring") {
+      tracePin(radius - 0.6 * scale);
+      ctx.strokeStyle = pinColor;
+      ctx.lineWidth = 2.6 * scale;
+      ctx.stroke();
+    } else {
+      tracePin(radius);
+      ctx.fillStyle = pinColor;
+      ctx.fill();
+    }
 
-    ctx.beginPath();
-    ctx.arc(sx, sy, radius, 0, Math.PI * 2);
-    ctx.fillStyle = isSelected ? "#7de2d1" : isCapital ? "#f4d17a" : "#f4efe6";
-    ctx.fill();
-
-    const labelX = chosenBox.x;
-    const labelY = chosenBox.y + chosenBox.height / 2;
-
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 5.4 * scale;
-    ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.92)" : "rgba(10, 14, 20, 0.9)";
-    ctx.strokeText(place.name, labelX, labelY);
-    ctx.fillStyle = isSelected ? "#7de2d1" : isParchment ? "#1e1c1a" : isCapital ? "#fbe6a2" : "#f4efe6";
-    ctx.fillText(place.name, labelX, labelY);
-
+    placeLabels.push({
+      place,
+      x: chosenBox.x,
+      y: chosenBox.y + chosenBox.height / 2,
+      font: ctx.font,
+      color: isSelected ? "#7de2d1" : isParchment ? "#1e1c1a" : isCapital ? "#fbe6a2" : "#f4efe6",
+    });
+    labelDirs.set(place.id, chosenDir);
     labelAnchors.push({ ...anchorBase, currentDir: chosenDir });
     boxes.push(chosenBox);
     dotBoxes.push(dotBox);
   }
   ctx.restore();
 
+  // 2b. Map Kit symbols and equipment: above city dots, below city names
+  if (tactics?.marks.length) {
+    const symbols = tactics.marks.filter((m) => m.spec.kind !== "unit");
+    collectTactical(renderMapKitMarks(ctx, symbols, tacticalCtx));
+  }
+  if (tactics?.equipment.length) collectTactical(renderMapKitEquipment(ctx, tactics.equipment, tacticalCtx));
+
+  ctx.save();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 5.4 * scale;
+  ctx.strokeStyle = isParchment ? "rgba(246, 240, 226, 0.92)" : "rgba(10, 14, 20, 0.9)";
+  for (const { place, x, y, font, color } of placeLabels) {
+    ctx.font = font;
+    ctx.strokeText(place.name, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(place.name, x, y);
+  }
+  ctx.restore();
+
+  // 2c. Unit boxes carry text and sit opposite the resolved place label, so they come last
+  if (tactics?.marks.length) {
+    const units = tactics.marks.filter((m) => m.spec.kind === "unit");
+    collectTactical(renderMapKitMarks(ctx, units, tacticalCtx));
+  }
+
   // 3. Top-left Year & Faction Legend HUD (suppress cleanly if a top-left MotionCard covers it)
   const hasTopLeftCard = Boolean(
     state.activeMotionCards?.some((c) => c.card.anchor === "top-left" && c.opacity > 0.2),
   );
-  const legendFactions = Object.entries(project.factions).filter(([, f]) => f.legend);
+  // Map Kit scenes list only the factions actually on screen; other scenes keep the full legend.
+  const onScreen = scene.mapKit ? new Set<string>(state.territoryFactionsInView ?? []) : null;
+  if (onScreen) {
+    for (const r of state.activeRoutes) if (r.progress > 0.01) onScreen.add(r.route.faction);
+    for (const list of [tactics?.marks, tactics?.areas, tactics?.equipment]) {
+      for (const item of list ?? []) if (item.spec.faction) onScreen.add(item.spec.faction);
+    }
+  }
+  const legendFactions = Object.entries(project.factions).filter(
+    ([id, f]) => f.legend && (!onScreen || onScreen.has(id)),
+  );
   if (!hasTopLeftCard && (scene.yearLabel || legendFactions.length > 0)) {
-    const padX = Math.round(42 * scale);
+    // Map Kit scenes line the legend up with the rolling year counter (same left margin and serif face).
+    const kitScale = Math.min(width / 1920, height / 1080);
+    const padX = scene.mapKit ? Math.round(84 * kitScale) : Math.round(42 * scale);
     const basePadY = Math.round((state.showSafeZone && height > width ? 115 : 36) * scale);
     const padY = letterboxBarH > 0 ? Math.max(basePadY, Math.round(letterboxBarH + 20 * scale)) : basePadY;
     ctx.save();
@@ -1076,8 +1264,8 @@ export function renderOverlay2D(
       curY += dateFont + 14 * scale;
     }
 
-    const legFont = Math.round(23 * scale);
-    ctx.font = `600 ${legFont}px ${SANS_FONT}`;
+    const legFont = Math.round((scene.mapKit ? 26 : 23) * scale);
+    ctx.font = scene.mapKit ? `700 ${legFont}px ${SERIF_FONT}` : `600 ${legFont}px ${SANS_FONT}`;
     ctx.textBaseline = "middle";
     for (const [, f] of legendFactions) {
       const boxS = 19 * scale;
@@ -1085,6 +1273,15 @@ export function renderOverlay2D(
       ctx.strokeStyle = "rgba(12, 16, 22, 0.88)";
       ctx.lineWidth = 1.8 * scale;
       ctx.fillRect(padX, curY, boxS, boxS);
+      if (f.hatched) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padX, curY, boxS, boxS);
+        ctx.clip();
+        ctx.strokeStyle = f.hatchColor ?? "#3a0e06";
+        strokeHatchLines(ctx, [padX, curY, padX + boxS, curY + boxS], scale);
+        ctx.restore();
+      }
       ctx.strokeRect(padX, curY, boxS, boxS);
 
       ctx.lineWidth = 4.2 * scale;
@@ -1113,6 +1310,7 @@ export function renderOverlay2D(
         return [sx, sy];
       },
     });
+    if (tactics?.title) markBoxes.push(renderMapKitTitle(ctx, tactics.title, width, height));
   }
 
   // 3b. Linked South China Sea Inset Box (for wide 16:9 views when project.map.inset.enabled)
@@ -1283,6 +1481,20 @@ export function renderOverlay2D(
       height: Math.round(lb.height),
       normBox: toNormBox(lb.x, lb.y, lb.width, lb.height),
       opacity: 1,
+    });
+  }
+
+  for (const mb of markBoxes) {
+    layoutElements.push({
+      id: mb.id,
+      kind: "map-mark",
+      label: mb.label,
+      x: Math.round(mb.x),
+      y: Math.round(mb.y),
+      width: Math.round(mb.width),
+      height: Math.round(mb.height),
+      normBox: toNormBox(mb.x, mb.y, mb.width, mb.height),
+      opacity: Number(mb.opacity.toFixed(3)),
     });
   }
 
@@ -1513,5 +1725,6 @@ export function renderOverlay2D(
     routeHandleScreenPos,
     activeRouteScreenPolys,
     elements: layoutElements,
+    mapWarnings,
   };
 }

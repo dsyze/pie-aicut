@@ -62,6 +62,10 @@ my-xinhai-project/
     },
     "stylePreset": "mappie-classic-dark",
     "rivers": { "enabled": true, "minScaleRank": 7 },
+    "lakes": { "enabled": true },        // 湖泊盖在疆域填色之上
+    "borders": { "mode": "faction" },    // "all" | "faction"（只画势力之间的界线）| "none"
+    "labelScale": 1.25,                  // 地名字号倍率
+    "territoryBlend": "srgb",            // "linear"（默认）| "srgb"（透明度观感同 CSS / SVG）
     "inset": {
       "enabled": true,
       "preset": "south-china-sea",
@@ -73,7 +77,7 @@ my-xinhai-project/
   // 2. 阵营色板
   "factions": {
     "qg":  { "name": "清朝", "fill": "#8a7f68", "stroke": "#c4b89c", "legend": true },
-    "gm":  { "name": "革命方（宣布独立各省）", "fill": "#3f9a8c", "stroke": "#86d0c2", "legend": true },
+    "gm":  { "name": "革命方（宣布独立各省）", "fill": "#3f9a8c", "stroke": "#86d0c2", "legend": true, "fillOpacity": 0.3, "hatched": true },
     "pq":  { "name": "清帝退位以后", "fill": "#cfc8ba", "stroke": "#e6e0d4", "legend": false },
     "jpl": { "name": "日本统治（台湾）", "fill": "#b85c6b", "stroke": "#d88a96", "legend": true }
   },
@@ -86,7 +90,7 @@ my-xinhai-project/
   "routes": [
     {
       "id": "a15_hankou",
-      "kind": "attack",          // "attack" | "retreat" | "dashed" | "railway"
+      "kind": "attack",          // "attack" | "retreat" | "dashed" | "railway" | "blockade" | "frontline" | "trail"
       "faction": "qj",
       "waypoints": [[114.20, 31.10], [114.28, 30.58]],
       "widthPx": 5.5
@@ -129,8 +133,19 @@ my-xinhai-project/
       ],
       // 路线绘制事件
       "routeEvents": [
-        { "routeId": "a15_hankou", "from": { "keyword": "攻向楚望台" }, "to": { "keyword": "占领武昌" } }
+        { "routeId": "a15_hankou", "from": { "keyword": "攻向楚望台" }, "to": { "keyword": "占领武昌" },
+          "ease": "smooth", "until": "S03", "fadeOutSec": 2 }   // 保留到 S03 结束，再用 2 秒淡出
       ],
+      // 历史地图组件：兵力框、闪点、叠加区域、装备图标（字段全表见 AGENT_API_CONTRACT.md §4.4）
+      "mapKit": {
+        "title": { "text": "武昌起义", "sub": "1911", "from": 0.12, "to": 0.6, "dy": -160 },
+        "marks": [
+          { "kind": "unit", "at": "wuchang", "faction": "gm", "text": "工程第八营", "unitSize": "battalion", "from": 0.2 },
+          { "kind": "flash", "at": "hankou", "from": { "keyword": "攻向楚望台" } }
+        ],
+        "areas": [{ "circle": { "at": "wuchang", "km": 30 }, "faction": "gm", "dashed": true, "until": "S02" }],
+        "equipment": [{ "icon": "artillery_towed", "on": "a15_hankou", "count": 3, "formation": "column" }]
+      },
       // 显示的点位、名牌与画中画
       "visiblePlaces": ["wuchang", "hankou", "hanyang"],
       "overlays": [],

@@ -48,7 +48,8 @@ import { isMotionTransition, renderMotionTransition } from "./motion-transitions
 import type { ActiveIconSticker } from "./icon-renderer.js";
 import { renderMotionGraphicsLayer, type ActiveMotionCard } from "./motion-graphics-layer.js";
 import { cardEndsWithHardCut, evaluateCardTransitionPose, isIdentityPose } from "./card-transitions.js";
-import { resolveSemanticMapCameraKeyframes } from "./map-kit/index.js";
+import { evaluateMapTactics, resolveSemanticMapCameraKeyframes, routeEase, type TacticalWarning } from "./map-kit/index.js";
+import { fitBasemapBitmap, pickTextureLimits } from "./basemap-texture.js";
 import {
   renderOverlay2D,
   renderOverlayChrome,
@@ -89,6 +90,8 @@ import {
   type GeoJsonFeatureCollection,
   type TerritoryColorTarget,
   type TerritoryHitResult,
+  territoryFillOpacity,
+  territoryHatchColor,
 } from "./territory-layer.js";
 import { ImageLayerManager, type ActiveImageClip } from "./image-layer.js";
 import { normalizeMediaMotion, normalizeMediaTransition } from "./media-motion.js";
@@ -166,7 +169,23 @@ export function analyzeLayoutElements(
     return (e.zIndex ?? defaultZ) <= 0;
   };
 
-  const major = elements.filter((e) => e.kind !== "place-label" && !isFullscreenMediaBg(e));
+  // Map annotations only clash with each other and with place names, never with screen-space cards.
+  const mapText = elements.filter((e) => (e.kind === "place-label" || e.kind === "map-mark") && e.opacity > 0.3);
+  mapText.forEach((m, i) => {
+    if (m.kind !== "map-mark") return;
+    mapText.forEach((o, j) => {
+      if (o.kind === "map-mark" && j <= i) return;
+      const iw = Math.min(m.x + m.width, o.x + o.width) - Math.max(m.x, o.x);
+      const ih = Math.min(m.y + m.height, o.y + o.height) - Math.max(m.y, o.y);
+      if (iw > 3 && ih > 3) {
+        warnings.push(`地图标记 ${m.id}「${m.label}」与 ${o.id}「${o.label}」重叠，可调整 side / dx / dy`);
+      }
+    });
+  });
+
+  const major = elements.filter(
+    (e) => e.kind !== "place-label" && e.kind !== "map-mark" && !isFullscreenMediaBg(e),
+  );
   for (let i = 0; i < major.length; i++) {
     const a = major[i]!;
     if (a.x < 0 || a.y < 0 || a.x + a.width > tw || a.y + a.height > th) {
@@ -382,6 +401,7 @@ export class MapPieEngine {
 
   private lastCollisions: CollisionPair[] = [];
   private lastLayoutElements: LayoutElementBox[] = [];
+  private lastMapWarnings: TacticalWarning[] = [];
   private lastActiveTransition: { asset: string; phase: "in" | "out"; progress: number } | null = null;
   private lastLabelAnchors: LabelAnchorInput[] = [];
   private lastLabelBoxes: LayoutBox[] = [];
@@ -425,7 +445,11 @@ export class MapPieEngine {
     this.height = height;
     this.dpr = 1;
 
-    const renderer = new WebGPURenderer({ antialias: true, alpha: false });
+    const renderer = new WebGPURenderer({
+      antialias: true,
+      alpha: false,
+      requiredLimits: await pickTextureLimits(),
+    } as ConstructorParameters<typeof WebGPURenderer>[0]);
     await renderer.init();
     if (this.disposed) {
       // Disposed while the GPU device was still initializing (e.g. React StrictMode remount):
@@ -481,6 +505,8 @@ export class MapPieEngine {
       waterGeo?: WaterGeoPack | null;
       drawRivers?: boolean;
       onProgress?: (loaded: number, total: number) => void;
+      /** Resolve project-relative / absolute disk paths (e.g. a custom basemap) to a fetchable URL. */
+      resolveFileUrl?: (file: string) => string;
     },
   ): Promise<ElevationGrid> {
     this.project = project;
@@ -534,11 +560,14 @@ export class MapPieEngine {
 
     if (baked && bakedProjectionMatches) {
       try {
-        const resolvedUrl = resolveBakedBasemapUrl(baked.url, opts?.isTauri);
+        const resolvedUrl =
+          opts?.resolveFileUrl && !/^asset:\/\//i.test(baked.url.trim())
+            ? opts.resolveFileUrl(baked.url)
+            : resolveBakedBasemapUrl(baked.url, opts?.isTauri);
         const resp = await fetch(resolvedUrl);
         if (!resp.ok) throw new Error(`HTTP ${resp.status} loading baked basemap ${resolvedUrl}`);
         const blob = await resp.blob();
-        const bitmap = await createImageBitmap(blob);
+        const bitmap = await fitBasemapBitmap(await createImageBitmap(blob), this.renderer);
 
         const [minXM, minYM, maxXM, maxYM] = baked.boundsMeters;
         const boundsKm = {
@@ -1031,8 +1060,13 @@ export class MapPieEngine {
     for (const entry of this.territoryLayer.getRegions()) {
       const faction = this.project.factions[entry.initialOwner];
       if (faction) {
-        const op = entry.initialOwner === "nb" || entry.initialOwner === "ru" || entry.initialOwner === "other" ? 0.10 : entry.initialOwner === "qg" ? 0.24 : 0.38;
-        regionColors[entry.regionId] = { hex: faction.fill, opacity: op, prevHex: faction.fill, prevOpacity: op, progress: 1.0 };
+        regionColors[entry.regionId] = {
+          owner: entry.initialOwner,
+          hex: faction.fill,
+          opacity: territoryFillOpacity(entry.initialOwner, faction, false),
+          hatchHex: territoryHatchColor(faction),
+          progress: 1.0,
+        };
       }
     }
     for (let sIdx = 0; sIdx <= timed.index; sIdx++) {
@@ -1044,12 +1078,16 @@ export class MapPieEngine {
           const faction = this.project.factions[tc.toFaction];
           if (faction) {
             const prev = regionColors[tc.regionId];
-            const nextOpacity = tc.toFaction === "pq" ? 0.20 : 0.42;
+            const nextOpacity = territoryFillOpacity(tc.toFaction, faction, true);
+            const hatchHex = territoryHatchColor(faction);
             const dur = Math.max(0.01, tc.durationSec ?? 0.7);
             const progress = Math.max(0, Math.min(1, (this.currentTimeSec - absStart) / dur));
             regionColors[tc.regionId] = {
+              owner: tc.toFaction,
               hex: faction.fill,
               opacity: nextOpacity,
+              hatchHex,
+              prevHatchHex: prev ? (prev.hatchHex ?? null) : hatchHex,
               prevHex: prev?.hex ?? faction.fill,
               prevOpacity: prev?.opacity ?? nextOpacity,
               progress,
@@ -1060,6 +1098,9 @@ export class MapPieEngine {
       }
     }
     this.territoryLayer.updateColors(regionColors);
+    this.territoryLayer.updateBorders(this.project.map.borders, regionColors);
+    this.territoryLayer.setBlend(this.project.map.territoryBlend);
+    this.territoryLayer.setHatchScale((Math.max(this.width, this.height * 0.85) / 1920) * this.dpr);
 
     // Render 3D terrain + territories only when map layer is enabled
     if (this.project.map.enabled !== false) {
@@ -1068,6 +1109,19 @@ export class MapPieEngine {
 
     // Evaluate active routes & caption for 2D overlay
     const activeRoutes: ActiveRouteState[] = [];
+    // Routes of earlier scenes that persist (`until`) or are still fading out
+    for (let sIdx = 0; sIdx < timed.index && !timed.scene.background; sIdx++) {
+      const ts = this.timeline.scenes[sIdx]!;
+      for (const ev of ts.scene.routeEvents) {
+        if (!ev.until && !ev.fadeOutSec) continue;
+        const route = this.project.routes.find((r) => r.id === ev.routeId);
+        if (!route || timed.scene.routeEvents.some((e) => e.routeId === ev.routeId)) continue;
+        const last = this.timeline.scenes[Math.max(sIdx, this.timeline.scenes.findIndex((t) => t.scene.id === ev.until))]!;
+        const over = this.currentTimeSec - (last.startSec + last.durationSec);
+        const opacity = over <= 0 ? 1 : ev.fadeOutSec ? 1 - over / ev.fadeOutSec : 0;
+        if (opacity > 0) activeRoutes.push({ route, progress: 1, opacity });
+      }
+    }
     for (const ev of timed.scene.routeEvents) {
       const route = this.project.routes.find((r) => r.id === ev.routeId);
       if (!route) continue;
@@ -1075,7 +1129,7 @@ export class MapPieEngine {
       const tTo = this.anchorSec(timed, ev.to);
       if (localSec < tFrom) continue;
       const span = Math.max(0.05, tTo - tFrom);
-      const progress = Math.max(0, Math.min(1, (localSec - tFrom) / span));
+      const progress = routeEase(ev.ease, (localSec - tFrom) / span);
       activeRoutes.push({ route, progress });
     }
 
@@ -1207,11 +1261,27 @@ export class MapPieEngine {
     const sceneIdx = this.timeline.scenes.findIndex((s) => s.scene.id === timed.scene.id);
     const prevScene = sceneIdx > 0 ? this.timeline.scenes[sceneIdx - 1]?.scene ?? null : null;
 
+    const tactics = evaluateMapTactics(this.timeline, this.currentTimeSec, timed.index, (ts, anchor) =>
+      this.anchorSec(ts, anchor),
+    );
+    if (timed.scene.background) {
+      // An opaque scene background hides the map: nothing lingers on top of it from earlier scenes.
+      tactics.marks = tactics.marks.filter((m) => m.inCurrentScene);
+      tactics.areas = tactics.areas.filter((m) => m.inCurrentScene);
+      tactics.equipment = tactics.equipment.filter((m) => m.inCurrentScene);
+    }
+    const territoryFactionsInView =
+      this.territoryLayer.hasRegions && !isTilted
+        ? this.territoryLayer.factionsInView([camX - halfW, camY - halfH, camX + halfW, camY + halfH], regionColors)
+        : null;
+
     const ovRes = renderOverlay2D(
       this.overlayCtx,
       this.width,
       this.height,
       {
+        tactics,
+        territoryFactionsInView,
         project: this.project,
         scene: timed.scene,
         prevScene,
@@ -1348,6 +1418,7 @@ export class MapPieEngine {
     this.lastActiveTransition = activeTrans;
     this.lastCollisions = ovRes.collisions;
     this.lastLayoutElements = ovRes.elements;
+    this.lastMapWarnings = ovRes.mapWarnings;
     this.lastLabelAnchors = ovRes.labelAnchors;
     this.lastLabelBoxes = ovRes.labelBoxes;
     this.lastLabelGapPx = ovRes.labelGapPx;
@@ -1880,6 +1951,7 @@ export class MapPieEngine {
         th,
         this.lastCollisions.length,
       );
+      for (const w of this.lastMapWarnings) warnings.push(`${w.code} [${w.id}]: ${w.message}`);
       const activeEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])]
         .filter((e) => e.enabled !== false)
         .map((e) => e.asset);

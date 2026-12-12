@@ -113,6 +113,7 @@ import {
   upsertRecentProject,
   type RecentProjectEntry,
 } from "./editor/recent-projects";
+import { loadProjectTerritories } from "./editor/project-territories";
 import {
   addReviewNote,
   buildAiReviewPromptPacket,
@@ -1243,6 +1244,7 @@ export default function App() {
       }
       const grid = await engine.loadProject(nextProject, geoJson, {
         isTauri: isTauriRuntime(),
+        resolveFileUrl: buildProjectMediaResolver(opts?.filePath, mediaBaseUrl),
         gridWidth: cfg.width,
         gridHeight: cfg.height,
         zoom: cfg.zoom,
@@ -1496,25 +1498,27 @@ export default function App() {
     async (filePath: string) => {
       const trimmed = filePath.trim();
       if (!trimmed) throw new Error("工程文件路径不能为空");
-      let rawText: string;
-      if (isTauriRuntime()) {
-        rawText = await readTextFile(trimmed);
-      } else {
+      const readText = async (path: string): Promise<string> => {
+        if (isTauriRuntime()) return readTextFile(path);
         const resp = await fetch("/__bridge/read-file", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path: trimmed }),
+          body: JSON.stringify({ path }),
         });
         if (!resp.ok) {
           throw new Error(`读取工程文件失败 (${resp.status}): ${await resp.text()}`);
         }
-        const payload = (await resp.json()) as { content: string };
-        rawText = payload.content;
-      }
-      const parsed = MappieProjectSchema.parse(JSON.parse(rawText));
+        return ((await resp.json()) as { content: string }).content;
+      };
+      const parsed = MappieProjectSchema.parse(JSON.parse(await readText(trimmed)));
+      const geoJson = await loadProjectTerritories(trimmed, readText, {
+        geoJson: geoJsonRef.current,
+        projectId: historyRef.current.present.meta.id,
+        nextProjectId: parsed.meta.id,
+      });
       viewRef.current = "studio";
       setView("studio");
-      await applyProjectToEngine(parsed, geoJsonRef.current, undefined, "", {
+      await applyProjectToEngine(parsed, geoJson, undefined, "", {
         recordRecent: true,
         filePath: trimmed,
       });

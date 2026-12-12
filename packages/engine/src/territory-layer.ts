@@ -1,7 +1,23 @@
 import { lonLatToLaeaKm } from "@mappie/geo";
-import type { Faction } from "@mappie/schema";
+import type { Faction, MapBordersConfig } from "@mappie/schema";
 import earcut from "earcut";
-import { attribute, float, length, max, mix, positionLocal, smoothstep, uniform, vec2, vec3 } from "three/tsl";
+import {
+  attribute,
+  float,
+  fract,
+  length,
+  max,
+  mix,
+  positionLocal,
+  screenCoordinate,
+  smoothstep,
+  sRGBTransferEOTF,
+  sRGBTransferOETF,
+  uniform,
+  vec2,
+  vec3,
+  viewportSharedTexture,
+} from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -39,12 +55,85 @@ interface TerritoryPolygonKm {
 }
 
 export interface TerritoryColorTarget {
+  /** Faction currently owning the region (drives faction-mode borders and the in-view legend). */
+  owner?: string;
   hex: string;
   opacity: number;
+  /** Hatch line color, or null for a plain fill. */
+  hatchHex?: string | null;
   prevHex?: string;
   prevOpacity?: number;
+  prevHatchHex?: string | null;
   progress?: number;
   mode?: "fade" | "ripple";
+}
+
+const DEFAULT_BORDER_COLOR = "#181614";
+const DEFAULT_BORDER_OPACITY = 0.45;
+const HATCH_OPACITY = 0.5;
+
+/**
+ * Fill opacity of a faction's territory. An explicit `faction.fillOpacity` always wins; otherwise
+ * the built-in values (tuned for the bundled Xinhai sample's faction IDs) keep old projects identical.
+ */
+export function territoryFillOpacity(factionId: string, faction: Faction | undefined, viaChange: boolean): number {
+  if (faction?.fillOpacity !== undefined) return faction.fillOpacity;
+  if (viaChange) return factionId === "pq" ? 0.2 : 0.42;
+  if (factionId === "nb" || factionId === "ru" || factionId === "other") return 0.1;
+  return factionId === "qg" ? 0.24 : 0.38;
+}
+
+export function territoryHatchColor(faction: Faction | undefined): string | null {
+  return faction?.hatched ? (faction.hatchColor ?? "#3a0e06") : null;
+}
+
+export interface SharedBorderGroup {
+  a: string;
+  /** Neighbouring region, or null when the edge only belongs to `a` (coast / outer limit). */
+  b: string | null;
+  /** Flat x1,y1,x2,y2,… segment list in LAEA km. */
+  segments: number[];
+}
+
+/**
+ * Split region outlines into edges shared by two regions and free edges. Neighbours must use the
+ * same vertices along their common border (topology-preserving data); vertices match within ~20 m.
+ */
+export function buildSharedBorders(
+  regions: ReadonlyArray<{ regionId: string; rings: ReadonlyArray<ReadonlyArray<[number, number]>> }>,
+): SharedBorderGroup[] {
+  const q = (p: readonly [number, number]) => `${Math.round(p[0] * 50)},${Math.round(p[1] * 50)}`;
+  const edges = new Map<string, { a: string; b: string | null; p0: [number, number]; p1: [number, number] }>();
+  for (const region of regions) {
+    for (const ring of region.rings) {
+      for (let i = 1; i < ring.length; i++) {
+        const k0 = q(ring[i - 1]!);
+        const k1 = q(ring[i]!);
+        if (k0 === k1) continue;
+        const key = k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`;
+        const seen = edges.get(key);
+        if (!seen) edges.set(key, { a: region.regionId, b: null, p0: ring[i - 1]!, p1: ring[i]! });
+        else if (seen.a !== region.regionId) seen.b ??= region.regionId;
+      }
+    }
+  }
+  const groups = new Map<string, SharedBorderGroup>();
+  for (const e of edges.values()) {
+    const key = e.b === null ? `${e.a}|` : e.a < e.b ? `${e.a}|${e.b}` : `${e.b}|${e.a}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { a: e.a, b: e.b, segments: [] };
+      groups.set(key, g);
+    }
+    g.segments.push(e.p0[0], e.p0[1], e.p1[0], e.p1[1]);
+  }
+  return [...groups.values()];
+}
+
+interface FactionBorderEntry {
+  a: string;
+  b: string | null;
+  line: LineSegments;
 }
 
 interface TerritoryMeshEntry {
@@ -54,6 +143,7 @@ interface TerritoryMeshEntry {
   polygonsKm: TerritoryPolygonKm[];
   mesh: Mesh;
   material: MeshBasicNodeMaterial;
+  setSrgbBlend: (srgb: boolean) => void;
   borderLine: LineSegments;
   borderMat: LineBasicMaterial;
   uPrevColor: any;
@@ -62,6 +152,10 @@ interface TerritoryMeshEntry {
   uOpacity: any;
   uProgress: any;
   uMode: any;
+  uPrevHatch: any;
+  uHatch: any;
+  uPrevHatchColor: any;
+  uHatchColor: any;
 }
 
 function pointInRing(x: number, y: number, ring: ReadonlyArray<[number, number]>): boolean {
@@ -80,6 +174,13 @@ function pointInRing(x: number, y: number, ring: ReadonlyArray<[number, number]>
 export class TerritoryLayerManager {
   readonly group = new Group();
   private entries: TerritoryMeshEntry[] = [];
+  /** Shared-edge lines, built on first use of `borders.mode: "faction"`. */
+  private factionBorders: FactionBorderEntry[] | null = null;
+  private factionBorderMat: LineBasicMaterial | null = null;
+  private srgbBlend = false;
+  /** Hatch line spacing / width in physical pixels. */
+  private readonly uHatchPeriod = uniform(7 * Math.SQRT2);
+  private readonly uHatchWidth = uniform(2 * Math.SQRT2);
 
   loadGeoJson(
     fc: GeoJsonFeatureCollection | null | undefined,
@@ -161,7 +262,7 @@ export class TerritoryLayerManager {
 
       const ownerId = defaultOwners[regionId] ?? String(props["initialOwner"] ?? props["owner"] ?? "qg");
       const hex = initialFactions[ownerId]?.fill ?? "#8a7f68";
-      const initOpacity = ownerId === "nb" || ownerId === "ru" || ownerId === "other" ? 0.10 : ownerId === "qg" ? 0.24 : 0.38;
+      const initOpacity = territoryFillOpacity(ownerId, initialFactions[ownerId], false);
 
       // Compute LAEA centroid & max radius for radial ripple transitions
       let sumX = 0;
@@ -205,14 +306,45 @@ export class TerritoryLayerManager {
         .mul(uMode)
         .mul(float(1.0).sub(smoothstep(float(0.92), float(1.0), uProgress)));
 
+      // 45° screen-space hatch composited over the fill, so it follows the same ripple / fade mask.
+      const uPrevHatch = uniform(0);
+      const uHatch = uniform(0);
+      const uPrevHatchColor = uniform(new Color("#3a0e06"));
+      const uHatchColor = uniform(new Color("#3a0e06"));
+      const hatchPos = fract(screenCoordinate.x.add(screenCoordinate.y).div(this.uHatchPeriod));
+      const hatchDist = hatchPos.sub(0.5).abs().mul(this.uHatchPeriod);
+      const hatchHalf = this.uHatchWidth.mul(0.5);
+      const hatchLine = float(1.0).sub(smoothstep(hatchHalf.sub(0.7), hatchHalf.add(0.7), hatchDist));
+      const hatchAlpha = mix(uPrevHatch, uHatch, blendT).mul(HATCH_OPACITY).mul(hatchLine);
+      const fillColor = mix(uPrevColor, uColor, blendT).add(vec3(0.22, 0.19, 0.08).mul(edgeGlow));
+      const fillAlpha = mix(uPrevOpacity, uOpacity, blendT);
+      const outAlpha = hatchAlpha.add(fillAlpha.mul(float(1.0).sub(hatchAlpha)));
+
       const mat = new MeshBasicNodeMaterial();
       mat.side = DoubleSide;
       mat.transparent = true;
       mat.depthWrite = false;
       mat.depthTest = false;
       mat.blending = NormalBlending;
-      mat.colorNode = mix(uPrevColor, uColor, blendT).add(vec3(0.22, 0.19, 0.08).mul(edgeGlow));
-      mat.opacityNode = mix(uPrevOpacity, uOpacity, blendT);
+      const linearColor = mix(
+        fillColor,
+        mix(uPrevHatchColor, uHatchColor, blendT),
+        hatchAlpha.div(max(outAlpha, float(0.0001))),
+      );
+      const setSrgbBlend = (srgb: boolean): void => {
+        if (srgb) {
+          // The framebuffer is linear, so mix with the pixels already drawn in sRGB and write the result.
+          const below = sRGBTransferOETF(viewportSharedTexture().rgb) as typeof linearColor;
+          const above = sRGBTransferOETF(linearColor) as typeof linearColor;
+          mat.colorNode = sRGBTransferEOTF(mix(below, above, outAlpha)) as typeof linearColor;
+          mat.opacityNode = float(1);
+        } else {
+          mat.colorNode = linearColor;
+          mat.opacityNode = outAlpha;
+        }
+        mat.needsUpdate = true;
+      };
+      setSrgbBlend(this.srgbBlend);
 
       const mesh = new Mesh(geo, mat);
       mesh.renderOrder = 2;
@@ -221,9 +353,9 @@ export class TerritoryLayerManager {
       const borderGeo = new BufferGeometry();
       borderGeo.setAttribute("position", new BufferAttribute(new Float32Array(borderPositions), 3));
       const borderMat = new LineBasicMaterial({
-        color: 0x181614,
+        color: DEFAULT_BORDER_COLOR,
         transparent: true,
-        opacity: 0.45,
+        opacity: DEFAULT_BORDER_OPACITY,
         depthWrite: false,
         depthTest: false,
       });
@@ -238,6 +370,7 @@ export class TerritoryLayerManager {
         polygonsKm,
         mesh,
         material: mat,
+        setSrgbBlend,
         borderLine,
         borderMat,
         uPrevColor,
@@ -246,7 +379,95 @@ export class TerritoryLayerManager {
         uOpacity,
         uProgress,
         uMode,
+        uPrevHatch,
+        uHatch,
+        uPrevHatchColor,
+        uHatchColor,
       });
+    }
+  }
+
+  get hasRegions(): boolean {
+    return this.entries.length > 0;
+  }
+
+  /** Keep hatch spacing constant in 1080p-reference pixels at any preview / export resolution. */
+  /** Composite fills over the basemap in sRGB (CSS-like opacity) instead of linear light. */
+  setBlend(mode: "linear" | "srgb" | undefined): void {
+    const srgb = mode === "srgb";
+    if (srgb === this.srgbBlend) return;
+    this.srgbBlend = srgb;
+    for (const entry of this.entries) entry.setSrgbBlend(srgb);
+  }
+
+  setHatchScale(physicalPxPerRefPx: number): void {
+    this.uHatchPeriod.value = 7 * Math.SQRT2 * physicalPxPerRefPx;
+    // x + y grows by √2 per perpendicular pixel, so a 2 px line spans 2√2 in that coordinate.
+    this.uHatchWidth.value = 2 * Math.SQRT2 * physicalPxPerRefPx;
+  }
+
+  /** Factions owning at least one visible region whose polygons touch the LAEA view rectangle. */
+  factionsInView(
+    view: readonly [number, number, number, number],
+    regionColors: Record<string, TerritoryColorTarget>,
+  ): Set<string> {
+    const out = new Set<string>();
+    for (const entry of this.entries) {
+      const target = regionColors[entry.regionId];
+      if (!target?.owner || out.has(target.owner) || target.opacity <= 0.01) continue;
+      const hit = entry.polygonsKm.some(
+        ({ bbox }) => bbox[0] < view[2] && bbox[2] > view[0] && bbox[1] < view[3] && bbox[3] > view[1],
+      );
+      if (hit) out.add(target.owner);
+    }
+    return out;
+  }
+
+  private ensureFactionBorders(): FactionBorderEntry[] {
+    if (this.factionBorders) return this.factionBorders;
+    const mat = new LineBasicMaterial({ transparent: true, depthWrite: false, depthTest: false });
+    this.factionBorderMat = mat;
+    this.factionBorders = buildSharedBorders(
+      this.entries.map((e) => ({ regionId: e.regionId, rings: e.polygonsKm.flatMap((p) => p.rings) })),
+    ).map((g) => {
+      const pos = new Float32Array((g.segments.length / 2) * 3);
+      for (let i = 0, o = 0; i < g.segments.length; i += 2) {
+        pos[o++] = g.segments[i]!;
+        pos[o++] = 0.45;
+        pos[o++] = -g.segments[i + 1]!;
+      }
+      const geo = new BufferGeometry();
+      geo.setAttribute("position", new BufferAttribute(pos, 3));
+      const line = new LineSegments(geo, mat);
+      line.renderOrder = 3;
+      this.group.add(line);
+      return { a: g.a, b: g.b, line };
+    });
+    return this.factionBorders;
+  }
+
+  /** Apply `project.map.borders`. Call after `updateColors`. */
+  updateBorders(config: MapBordersConfig | undefined, regionColors: Record<string, TerritoryColorTarget>): void {
+    const mode = config?.mode ?? "all";
+    const color = config?.color ?? DEFAULT_BORDER_COLOR;
+    const opacity = config?.opacity ?? DEFAULT_BORDER_OPACITY;
+    for (const entry of this.entries) {
+      entry.borderLine.visible = mode === "all" && entry.mesh.visible;
+      entry.borderMat.color.set(color);
+      entry.borderMat.opacity = opacity;
+    }
+    if (mode !== "faction") {
+      for (const b of this.factionBorders ?? []) b.line.visible = false;
+      return;
+    }
+    const ownerOf = (id: string | null): string | null => {
+      const t = id === null ? undefined : regionColors[id];
+      return t && Math.max(t.opacity, t.prevOpacity ?? 0) > 0.01 ? (t.owner ?? id) : null;
+    };
+    for (const b of this.ensureFactionBorders()) b.line.visible = ownerOf(b.a) !== ownerOf(b.b);
+    if (this.factionBorderMat) {
+      this.factionBorderMat.color.set(color);
+      this.factionBorderMat.opacity = opacity;
     }
   }
 
@@ -298,6 +519,13 @@ export class TerritoryLayerManager {
         entry.uOpacity.value = target.opacity;
         entry.uProgress.value = target.progress ?? 1.0;
         entry.uMode.value = target.mode === "fade" ? 0.0 : 1.0;
+        const hatch = target.hatchHex ?? null;
+        const prevHatch = target.prevHatchHex === undefined ? hatch : target.prevHatchHex;
+        entry.uHatch.value = hatch ? 1 : 0;
+        entry.uPrevHatch.value = prevHatch ? 1 : 0;
+        // Fading to / from a plain fill keeps the hatch hue instead of blending through a default.
+        entry.uHatchColor.value.set(hatch ?? prevHatch ?? "#3a0e06");
+        entry.uPrevHatchColor.value.set(prevHatch ?? hatch ?? "#3a0e06");
         entry.mesh.visible = Math.max(target.opacity, target.prevOpacity ?? 0) > 0.01;
         entry.borderLine.visible = entry.mesh.visible;
       } else {
@@ -317,6 +545,13 @@ export class TerritoryLayerManager {
       this.group.remove(e.borderLine);
     }
     this.entries = [];
+    for (const b of this.factionBorders ?? []) {
+      b.line.geometry.dispose();
+      this.group.remove(b.line);
+    }
+    this.factionBorderMat?.dispose();
+    this.factionBorders = null;
+    this.factionBorderMat = null;
   }
 }
 

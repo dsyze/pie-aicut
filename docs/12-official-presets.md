@@ -131,3 +131,16 @@
 > **中英双语模板**：除 `template-history-documentary`（仅中文）外，所有官方模板（含 `template-blank-studio` 与 AI 科普演示）都提供中文与英文两套文案，结构、时长、卡点与锚点完全一致。语言在**创建工程时**确定：项目首页与素材库预览跟随界面语言，`project_create` / `load_template` 省略 `locale` 时同样跟随界面语言；生成后的工程是用户数据，切换界面语言不会改写。新增模板请用 `localePicker(locale)` 的 `L("中文", "English")` 并排书写文案，[template-locale.test.ts](../packages/schema/src/template-locale.test.ts) 会拦截英文版残留的中文。
 
 > **为什么不是「双画面叠化」**：确定性渲染要求每帧只解码一个场景的视频，真双场景合成会让导出时的视频解码与内存翻倍。快切包改为在切点两侧各自做带动态模糊的重投影，运动峰值落在切点，视觉上与双画面甩镜/穿梭一致，且预览与导出逐帧一致。
+
+## 9. 历史地图战术组件（`map-tactical-marks`）
+
+`pie-map-kit` 的地图标注层，写在 `scene.mapKit`，与地图投影同步，时间可用本场占比或 `TimeAnchor`（源码：[map-kit/](../packages/engine/src/map-kit)，图标：[military-icons.ts](../packages/schema/src/military-icons.ts)）：
+
+| 能力 | 字段 | 说明 |
+|---|---|---|
+| 兵力框与战场标记 | `marks[]` | NATO 式兵力框（兵种、级别、番号文字）、交火闪点、合围圈、红叉、工事、占领圈、水雷、破袭、白旗、存疑圈 |
+| 叠加区域 | `areas[]` | 多边形或真实公里半径的圆；填充、斜线、实线/虚线描边、平滑、标签 |
+| 装备图标 | `equipment[]` | 84 种剪影；停放或沿路线移动，支持横队 / 楔形 / 纵队，`fate` 为沉没、坠落、起火 |
+| 片名与压暗 | `title` `captionScrim` | 金色居中片名不遮地图；字幕后方压暗 |
+
+跨场保留用 `until: "<sceneId>"`；压字、锚点写错会在 `layout_dump` 的 `warnings` 里报告。字段全表见 [AGENT_API_CONTRACT.md §4.4](AGENT_API_CONTRACT.md)。

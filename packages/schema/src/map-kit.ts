@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { AssetRecord } from "./assets.js";
+import { MilIconIdSchema, NatoUnitSizeSchema, NatoUnitTypeSchema } from "./military-icons.js";
+import { TimeAnchorSchema } from "./time-anchor.js";
 
 /**
  * Isolated Historical Map Presentation Kit (`pie-map-kit`) schemas & asset catalog.
@@ -101,6 +103,166 @@ export const MapToneSpecSchema = z.object({
 });
 export type MapToneSpec = z.infer<typeof MapToneSpecSchema>;
 
+const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+
+/**
+ * Time inside the scene: a bare `0..1` fraction (like the other map-kit fields) or a full
+ * `TimeAnchor` (`{ sec }`, `{ pct }`, `{ keyword }`, `{ beat }`). Keywords land on the spoken word.
+ */
+export const MapTimeSchema = z.union([z.number().min(0).max(1), TimeAnchorSchema]);
+export type MapTime = z.infer<typeof MapTimeSchema>;
+
+/**
+ * Map position: a place ID, `"r:<routeId>"` (route end), `"r:<routeId>@0.4"` (fraction along the
+ * route) or a raw `[lon, lat]` pair.
+ */
+export const MapAnchorSchema = z.union([
+  z.string().min(1),
+  z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]),
+]);
+export type MapAnchor = z.infer<typeof MapAnchorSchema>;
+
+export const MapMarkKindSchema = z.enum([
+  "unit",
+  "flash",
+  "siege",
+  "cross",
+  "fort",
+  "occupied",
+  "ring",
+  "dot",
+  "mine",
+  "break",
+  "whiteflag",
+  "doubtful",
+]);
+export type MapMarkKind = z.infer<typeof MapMarkKindSchema>;
+
+export const MapMarkSpecSchema = z.object({
+  id: z.string().min(1).optional(),
+  /**
+   * `unit` NATO-style unit box + designation text · `flash` pulsing battle point · `siege` closing
+   * encirclement ring · `cross` red X · `fort` faction diamond · `occupied` faction ring around a
+   * city · `ring` gold ring · `dot` small faction dot · `mine` naval mines · `break` cut railway ·
+   * `whiteflag` surrender · `doubtful` dashed, fading "unconfirmed" circle.
+   */
+  kind: MapMarkKindSchema,
+  /** One anchor, or several that appear one after another (0.2 s apart). */
+  at: z.union([MapAnchorSchema, z.array(MapAnchorSchema).min(1)]),
+  /** Faction ID driving the color (and the legend entry for `unit`). */
+  faction: z.string().min(1).optional(),
+  /** Explicit color; overrides `faction`. */
+  color: HexColorSchema.optional(),
+  /** `unit`: designation / strength text beside the box. */
+  text: z.string().min(1).optional(),
+  /** `unit`: NATO branch symbol inside the box (default `infantry`). */
+  unitType: NatoUnitTypeSchema.optional(),
+  /** `unit`: NATO echelon mark above the box. */
+  unitSize: NatoUnitSizeSchema.optional(),
+  /** `unit`: which side of the anchor the box sits on. Omit to use the side opposite the place label. */
+  side: z.enum(["left", "right", "center"]).optional(),
+  /** Screen-pixel offset (1080p reference). */
+  dx: z.number().min(-600).max(600).optional(),
+  dy: z.number().min(-600).max(600).optional(),
+  /** Symbol size multiplier (default 1). */
+  scale: z.number().min(0.4).max(3).optional(),
+  /** Appearance time (default 0.1). */
+  from: MapTimeSchema.optional(),
+  /** Optional fade-out time inside the scene. */
+  to: MapTimeSchema.optional(),
+  /** Keep the mark until the END of this later scene ID instead of fading with its own scene. */
+  until: z.string().min(1).optional(),
+});
+export type MapMarkSpec = z.infer<typeof MapMarkSpecSchema>;
+
+export const MapAreaSpecSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    /** Polygon ring in `[lon, lat]` (closed automatically). Give either `ring` or `circle`. */
+    ring: z
+      .array(z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]))
+      .min(3)
+      .max(4000)
+      .optional(),
+    /** True geographic circle. */
+    circle: z.object({ at: MapAnchorSchema, km: z.number().positive() }).optional(),
+    /** Faction ID driving the color and the legend entry. */
+    faction: z.string().min(1).optional(),
+    /** Explicit color; overrides `faction` (default gold). */
+    color: HexColorSchema.optional(),
+    /** Fill opacity (default 0.2; 0 = outline only). */
+    fillOpacity: z.number().min(0).max(1).default(0.2),
+    /** 45° hatch lines clipped to the area. */
+    hatched: z.boolean().default(false),
+    outline: z.boolean().default(true),
+    dashed: z.boolean().default(false),
+    /** Smooth the ring into a closed curve (good for hand-written pockets). */
+    smooth: z.boolean().default(false),
+    label: z.string().min(1).optional(),
+    /** Label position; defaults to the area centre. */
+    labelAt: MapAnchorSchema.optional(),
+    from: MapTimeSchema.optional(),
+    to: MapTimeSchema.optional(),
+    /** Keep the area until the END of this later scene ID. */
+    until: z.string().min(1).optional(),
+  })
+  .refine((a) => Boolean(a.ring) !== Boolean(a.circle), {
+    message: "map area needs exactly one of `ring` or `circle`",
+  });
+export type MapAreaSpec = z.infer<typeof MapAreaSpecSchema>;
+
+export const MapEquipmentSpecSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    /** Military silhouette ID (see `MIL_ICON_IDS`), e.g. `tank_ww2`, `destroyer`, `bomber_ww2`. */
+    icon: MilIconIdSchema,
+    faction: z.string().min(1).optional(),
+    color: HexColorSchema.optional(),
+    /** Parked at this anchor … */
+    at: MapAnchorSchema.optional(),
+    /** … or travelling along this route ID. A route without a `routeEvent` acts as an invisible track. */
+    on: z.string().min(1).optional(),
+    /**
+     * Visible window (parked) or travel window (moving). When `on` has a `routeEvent` in the same
+     * scene the default is that event's window, so the icon rides exactly on the arrow tip.
+     */
+    from: MapTimeSchema.optional(),
+    to: MapTimeSchema.optional(),
+    /** Disappear at this time (default: scene end). */
+    gone: MapTimeSchema.optional(),
+    /** Only travel this fraction range of the route. */
+    along: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]).optional(),
+    count: z.number().int().min(1).max(24).default(1),
+    formation: z.enum(["line", "vee", "column"]).optional(),
+    /** `sink` (ships), `down` (aircraft), `burn` (vehicles) at the given time; movement stops there. */
+    fate: z.object({ at: MapTimeSchema, kind: z.enum(["sink", "down", "burn"]) }).optional(),
+    /** Icon size in px at 1080p (default 34, hero 48). */
+    size: z.number().min(16).max(160).default(34),
+    dx: z.number().min(-600).max(600).optional(),
+    dy: z.number().min(-600).max(600).optional(),
+    /** Move beside the drawn route instead of on top of it. */
+    routeSide: z.enum(["left", "right"]).optional(),
+    /** Per-unit names in formation order (`""` = no label). */
+    names: z.array(z.string()).max(24).optional(),
+    labelPos: z.enum(["right", "left", "above", "below"]).optional(),
+  })
+  .refine((e) => Boolean(e.at) !== Boolean(e.on), {
+    message: "map equipment needs exactly one of `at` or `on`",
+  });
+export type MapEquipmentSpec = z.infer<typeof MapEquipmentSpecSchema>;
+
+export const MapTitleSpecSchema = z.object({
+  text: z.string().min(1),
+  sub: z.string().optional(),
+  /** `big` (default) = film title in gold; otherwise a smaller centered statement. */
+  big: z.boolean().default(true),
+  from: MapTimeSchema.default(0.1),
+  to: MapTimeSchema.default(0.6),
+  /** Vertical offset from the frame center in 1080p pixels (negative = up). */
+  dy: z.number().default(0),
+});
+export type MapTitleSpec = z.infer<typeof MapTitleSpecSchema>;
+
 export const SceneMapKitSchema = z.object({
   /** Semantic camera shot list (focus + safe-zone avoidance + multi-shot relay + 3% drift). */
   shots: z.array(MapShotSpecSchema).optional(),
@@ -112,10 +274,22 @@ export const SceneMapKitSchema = z.object({
   ranges: z.array(MapRangeCircleSpecSchema).optional(),
   /** Screen-edge directional arrows pointing toward off-screen places. */
   pointers: z.array(MapPointerSpecSchema).optional(),
+  /** Map-anchored tactical marks: NATO unit boxes, battle flashes, encirclements, forts… */
+  marks: z.array(MapMarkSpecSchema).max(80).optional(),
+  /** Overlay areas (fire zones, pockets, occupied zones) drawn above rivers and below routes. */
+  areas: z.array(MapAreaSpecSchema).max(40).optional(),
+  /** Military silhouettes parked on the map or travelling along routes in formation. */
+  equipment: z.array(MapEquipmentSpecSchema).max(40).optional(),
   /** Animated numeric counter badge (e.g. independent provinces, troop counts). */
   counter: MapCounterSpecSchema.optional(),
   /** Basemap-only night/haze atmosphere tint (vectors and labels stay bright). */
   tone: MapToneSpecSchema.optional(),
+  /** Large centered title over the live map (gold serif, with an optional smaller line above it). */
+  title: MapTitleSpecSchema.optional(),
+  /** Darken the bottom of the frame behind the captions. */
+  captionScrim: z.boolean().optional(),
+  /** Per-scene label direction by place ID; overrides `place.labelOffset` (framing differs per scene). */
+  labelOffsets: z.record(z.string(), z.enum(["right", "left", "top", "bottom"])).optional(),
   /** Optional brand eyebrow above the top-left rolling year counter. */
   brandLabel: z.string().optional(),
 });
@@ -488,6 +662,24 @@ export const MAP_KIT_ASSETS: readonly AssetRecord[] = [
     trustLevel: "data",
     source: "official",
     uri: "asset://official/map-tactical-effects",
+    registryId: MAP_KIT_REGISTRY_ID,
+    installed: true,
+    builtin: true,
+  },
+  {
+    schemaVersion: 1,
+    id: "map-tactical-marks",
+    kind: "effect",
+    name: "历史地图战术标记（兵力框 / 交火点 / 叠加区 / 装备）",
+    version: "1.0.0",
+    description:
+      "北约式兵力框与番号、交火闪点、包围圈、火力区与占领区（填充 / 斜线 / 虚线描边），以及 84 种军事装备剪影沿路线行进、编队、沉没与坠落。全部锚定经纬度，时间可对齐旁白关键词。",
+    author: "Pie AICut Map Kit",
+    license: "GPL-3.0-or-later",
+    tags: ["map-kit", "unit", "nato", "battle", "area", "siege", "ship", "aircraft", "tactical"],
+    trustLevel: "data",
+    source: "official",
+    uri: "asset://official/map-tactical-marks",
     registryId: MAP_KIT_REGISTRY_ID,
     installed: true,
     builtin: true,

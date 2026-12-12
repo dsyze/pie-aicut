@@ -1,26 +1,9 @@
 import { z } from "zod";
 import { SceneMapKitSchema } from "./map-kit.js";
 import { ThemeOverridesSchema } from "./themes.js";
+import { TimeAnchorSchema } from "./time-anchor.js";
 
-export const TimeAnchorSchema = z.union([
-  z.object({ sec: z.number().min(0) }),
-  z.object({ pct: z.number().min(0).max(1) }),
-  z.object({
-    keyword: z.string().min(1),
-    offsetSec: z.number().optional(),
-    /** 1-based match index when the keyword appears several times in the scene captions (default 1). */
-    occurrence: z.number().int().min(1).optional(),
-  }),
-  z.object({
-    /**
-     * 0-based index into the project music beat grid (`audio.beatGrid.beats`, absolute timeline
-     * seconds). Resolved into scene-local time, so cards / SFX / effects land exactly on the beat.
-     */
-    beat: z.number().int().min(0),
-    offsetSec: z.number().optional(),
-  }),
-]);
-export type TimeAnchor = z.infer<typeof TimeAnchorSchema>;
+export { TimeAnchorSchema, type TimeAnchor } from "./time-anchor.js";
 
 export const ProjectionSchema = z.object({
   type: z.literal("laea").default("laea"),
@@ -68,8 +51,12 @@ export const FactionSchema = z.object({
   name: z.string().min(1),
   fill: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   stroke: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  /** Territory fill opacity (0..1). Omit for the engine's built-in default. */
   fillOpacity: z.number().min(0).max(1).optional(),
+  /** Draw 45° hatch lines over this faction's territory (occupied / disputed land). */
   hatched: z.boolean().optional(),
+  /** Hatch line color (default dark red-brown `#3a0e06`). */
+  hatchColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   legend: z.boolean().default(true),
 });
 export type Faction = z.infer<typeof FactionSchema>;
@@ -84,6 +71,10 @@ export const PlaceSchema = z.object({
   lat: z.number().min(-90).max(90),
   tier: z.enum(["capital", "major", "city", "battle", "region"]).default("city"),
   labelOffset: LabelOffsetSchema.optional(),
+  /** Marker shape: `dot` (default), `diamond` (battlefield), `ring` (island / hollow marker). */
+  symbol: z.enum(["dot", "diamond", "ring"]).optional(),
+  /** Marker color; diamonds default to battle red, everything else to the tier color. */
+  symbolColor: z.string().optional(),
 });
 export type Place = z.infer<typeof PlaceSchema>;
 
@@ -93,6 +84,8 @@ export const RouteSchema = z.object({
   faction: z.string().min(1),
   waypoints: z.array(z.tuple([z.number(), z.number()])).min(2),
   widthPx: z.number().min(1).max(24).default(5.0),
+  /** Arrowhead size multiplier (default 1, 0 = plain line). Railways, front lines and blockades never have one. */
+  arrowScale: z.number().min(0).max(3).optional(),
   label: z
     .object({
       text: z.string().min(1),
@@ -136,6 +129,12 @@ export const RouteEventSchema = z.object({
   routeId: z.string().min(1),
   from: TimeAnchorSchema,
   to: TimeAnchorSchema,
+  /** Growth pacing: `linear` (default) or `smooth` (quick start, long settle into the target). */
+  ease: z.enum(["linear", "smooth"]).optional(),
+  /** Keep the drawn route until the END of this later scene ID instead of clearing it with its own scene. */
+  until: z.string().min(1).optional(),
+  /** Fade the route out over this many seconds after its last scene (default 0 = cut with the scene). */
+  fadeOutSec: z.number().min(0).max(5).optional(),
 });
 export type RouteEvent = z.infer<typeof RouteEventSchema>;
 
@@ -814,6 +813,26 @@ export const MapRiversConfigSchema = z.object({
 });
 export type MapRiversConfig = z.infer<typeof MapRiversConfigSchema>;
 
+/**
+ * Territory border lines. `"all"` (default) outlines every region; `"faction"` only draws a line
+ * where the two neighbouring regions currently belong to different factions, so one faction's
+ * land reads as a single block (neighbours must share identical border vertices). `"none"` hides borders.
+ */
+export const MapBordersConfigSchema = z.object({
+  mode: z.enum(["all", "faction", "none"]).default("all"),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+});
+export type MapBordersConfig = z.infer<typeof MapBordersConfigSchema>;
+
+/** Vector lakes painted above territory fills, so faction colors never tint open water. */
+export const MapLakesConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+});
+export type MapLakesConfig = z.infer<typeof MapLakesConfigSchema>;
+
 const MapLayerConfigSchema = z.object({
   enabled: z.boolean().default(true),
   geopack: z.string().optional(),
@@ -829,6 +848,16 @@ const MapLayerConfigSchema = z.object({
   }),
   stylePreset: StylePresetSchema.default("mappie-classic-dark"),
   rivers: MapRiversConfigSchema.default({ enabled: true, minScaleRank: 7 }),
+  /** Place-name size multiplier (default 1; documentary maps with few labels read well at 1.25). */
+  labelScale: z.number().min(0.6).max(2).optional(),
+  lakes: MapLakesConfigSchema.optional(),
+  borders: MapBordersConfigSchema.optional(),
+  /**
+   * Color space in which territory fills are composited over the basemap. `linear` (default) keeps
+   * the existing look; `srgb` matches CSS / SVG / Photoshop opacity, so a `fillOpacity` tuned there
+   * gives the same color here (linear blending lifts the fill hue in dark relief).
+   */
+  territoryBlend: z.enum(["linear", "srgb"]).optional(),
   inset: z
     .object({
       enabled: z.boolean().default(false),
@@ -885,6 +914,7 @@ export type MappieProject = z.infer<typeof MappieProjectSchema>;
 
 export * from "./assets.js";
 export * from "./map-kit.js";
+export * from "./military-icons.js";
 export * from "./icons.js";
 export * from "./sfx.js";
 export * from "./themes.js";
