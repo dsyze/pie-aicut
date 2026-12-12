@@ -10,6 +10,13 @@
 
 ---
 
+## 编写工程前先确认格式
+
+- 新建视频项目时，优先用 `project_create`（`template: "template-blank-studio"`）生成工程骨架，并沿用返回的 `project` 字段。
+- `project_open_file` 读取 `schemaVersion: 1` 的工程。纯视频可直接省略 `map`，也可写 `"map": { "enabled": false }`。完整示例见 §4.1。
+- 如需显式填写 `map.projection`，使用 JSON 对象 `{ "type": "laea", "lon0": 104.5, "lat0": 35 }`。`type` 目前只接受 `"laea"`。`"projection": "laea"` 和 `"projection": "mercator"` 均会触发类型校验错误，即使 `map.enabled` 为 `false`。
+- 用 `project_apply_patch` 提交手写的 `replace_project` 时，可先传 `dryRun: true` 校验完整工程。
+
 ## 1. 服务发现与协议入口
 
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）

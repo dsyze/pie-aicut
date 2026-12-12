@@ -29,6 +29,8 @@ my-xinhai-project/
 
 ## 2. `project.mappie.json` 核心结构（v1 草案）
 
+纯视频工程可以省略整个 `map`，或只写 `"map": { "enabled": false }`。如果填写 `map.projection`，字段值须为对象，例如 `{ "type": "laea", "lon0": 104.5, "lat0": 35 }`。`type` 目前只接受 `"laea"`，字符串形式的 `projection` 会报类型错误。
+
 `scene.videoClips[]` 的 `playbackRate` 默认为 1，范围为 0.05–16。设置 `speedRamp` 时，源片时间等于 `trimInSec` 加上片段内速度曲线的积分。以下片段从 1 倍开始，逐渐加速至 3 倍，再保持到片尾。
 
 ```json
