@@ -24,6 +24,7 @@ import {
   type WaterGeoPack,
 } from "@mappie/engine";
 import {
+  buildSpeedAudioSegments,
   collectProjectSfxCues,
   computeProjectTimeline,
   createAiScienceDemoProject,
@@ -32,6 +33,7 @@ import {
   createProjectFromTemplate,
   DOWNLOADABLE_OFFICIAL_ASSETS,
   findSceneAtTime,
+  getClipMediaTimeSec,
   MAP_KIT_ASSETS,
   MappieProjectSchema,
   resolveSceneAnchorSec,
@@ -366,6 +368,7 @@ function resolveProjectAudioTracks(
       const clipDur = Math.max(0.05, tTo - tFrom);
       const resolvedVideo = resolveFile(vc.file);
       if (!resolvedVideo) continue;
+      const speedContext = { clipGlobalStartSec: ts.startSec + tFrom, beats: project.audio?.beatGrid?.beats };
       tracks.push({
         id: `video:${ts.scene.id}:${vc.id}`,
         kind: "video",
@@ -374,6 +377,7 @@ function resolveProjectAudioTracks(
         durationSec: clipDur,
         sourceOffsetSec: vc.trimInSec ?? 0,
         playbackRate: vc.playbackRate ?? 1,
+        speedSegments: buildSpeedAudioSegments(vc, 0, tTo - tFrom, tTo - tFrom, speedContext),
         gain: vc.volume ?? 1,
         audioFadeSec: vc.audioFadeSec,
       });
@@ -502,6 +506,7 @@ interface ExportJobRecord {
     effectiveFps: number;
     uniqueFrames: number;
     repeatedFrames: number;
+    frameMismatch?: number;
   };
   error: string | null;
 }
@@ -543,20 +548,23 @@ async function buildExportAudioMixConfig(
       if (vc.muted || (vc.volume ?? 1) <= 0.001) continue;
       const tFrom = resolveSceneAnchorSec(project, ts, vc.from);
       const tTo = resolveSceneAnchorSec(project, ts, vc.to);
+      if (tTo <= tFrom) continue;
       const cStart = ts.startSec + tFrom;
-      const cEnd = cStart + Math.max(0.05, tTo - tFrom);
+      const cEnd = cStart + (vc.speedRamp ? tTo - tFrom : Math.max(0.05, tTo - tFrom));
       if (cEnd <= s0 || cStart >= s1) continue;
       const oStart = Math.max(cStart, s0);
       const oEnd = Math.min(cEnd, s1);
-      const rate = vc.playbackRate ?? 1;
       const resolvedVideo = resolveFile(vc.file);
       if (!resolvedVideo) continue;
+      const speedContext = { clipGlobalStartSec: cStart, beats: project.audio?.beatGrid?.beats };
+      const sourceOffset = getClipMediaTimeSec(vc, oStart - cStart, tTo - tFrom, speedContext);
       videoAudioClips.push({
         file: resolvedVideo,
-        startSec: Number((oStart - s0).toFixed(3)),
-        durationSec: Number((oEnd - oStart).toFixed(3)),
-        sourceOffsetSec: Number(((vc.trimInSec ?? 0) + (oStart - cStart) * rate).toFixed(3)),
-        playbackRate: rate,
+        startSec: oStart - s0,
+        durationSec: oEnd - oStart,
+        sourceOffsetSec: sourceOffset,
+        playbackRate: vc.playbackRate ?? 1,
+        speedSegments: buildSpeedAudioSegments(vc, oStart - cStart, oEnd - cStart, tTo - tFrom, speedContext),
         gain: vc.volume ?? 1,
         audioFadeSec: vc.audioFadeSec,
       });
@@ -1945,6 +1953,18 @@ export default function App() {
     if (!container) return;
 
     const engine = new MapPieEngine();
+    engine.setVideoProbeFps(async (file, url) => {
+      try {
+        const mediaUrl = new URL(url, location.href);
+        const diskPath = mediaUrl.pathname === "/api/media/file" ? mediaUrl.searchParams.get("path") : null;
+        const info = await inspectProbeMedia(diskPath ?? file);
+        // An irregular frame clock cannot be represented by a single frame rate.
+        if (info.fps && info.nominalFps && Math.abs(info.fps - info.nominalFps) > 1e-6) return undefined;
+        return typeof info.fps === "number" && info.fps > 0 ? info.fps : undefined;
+      } catch {
+        return undefined;
+      }
+    });
     engine.setCustomMotionLoader(assetsReadMotionBundle);
     engineRef.current = engine;
 

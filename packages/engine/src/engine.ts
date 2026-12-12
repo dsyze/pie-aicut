@@ -2,6 +2,7 @@ import {
   anchorContextFor,
   computeProjectTimeline,
   findSceneAtTime,
+  getClipMediaTimeSec,
   resolveSceneAnchorSec,
   resolveThemeTokens,
   type LabelOffset,
@@ -11,6 +12,7 @@ import {
   type ThemeTokens,
   type AnchorContext,
   type CaptionCue,
+  type EffectAnchor,
   type TimeAnchor,
   type TimedScene,
 } from "@mappie/schema";
@@ -39,6 +41,7 @@ import {
 import { buildLaeaElevationGrid, type ElevationGrid, type WaterGeoPack } from "./elevation.js";
 import {
   computeLetterboxBarHeight,
+  filterEffectsAtProjectTime,
   renderPostEffects,
   renderSceneTransitionOverlay,
 } from "./effects-pipeline.js";
@@ -266,6 +269,7 @@ export interface ExportStreamPerf {
   effectiveFps: number;
   uniqueFrames: number;
   repeatedFrames: number;
+  frameMismatch?: number;
 }
 
 export interface CapturedPreviewClipFrames {
@@ -390,6 +394,7 @@ export class MapPieEngine {
   private mediaImages = new Map<string, HTMLImageElement>();
   private mediaImageUrls = new Map<string, string>();
   private videoLayer = new VideoLayerManager();
+  private videoUrlResolver: VideoUrlResolver = "";
   private imageLayer = new ImageLayerManager();
   private customMotionRegistry = new CustomMotionRegistry({
     onAsyncReady: () => {
@@ -763,7 +768,12 @@ export class MapPieEngine {
     this.renderCurrent();
   }
 
+  setVideoProbeFps(fn: ((file: string, url: string) => Promise<number | undefined>) | null): void {
+    this.videoLayer.setProbeFps(fn);
+  }
+
   async preloadProjectMedia(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
+    this.videoUrlResolver = urlResolver;
     await Promise.all([
       this.videoLayer.preload(project, urlResolver),
       this.imageLayer.preload(project, urlResolver),
@@ -1237,12 +1247,15 @@ export class MapPieEngine {
     const activeImageClips = this.computeActiveImageClips(timed, localSec);
     const activeTheme = this.themeOf(this.project);
 
-    const mergedEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])];
+    const mergedEffects = filterEffectsAtProjectTime(
+      [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])],
+      this.currentTimeSec,
+    );
+    const effectAnchorSec = (anchor: EffectAnchor) =>
+      "abs" in anchor ? anchor.abs - timed.startSec : this.anchorSec(timed, anchor);
     // Frame-level focus effects (magnifier / focus-zoom) sample the full composite, so content is
     // drawn first, lenses applied, and only then letterbox + captions ("chrome") on top.
-    const activeFocus = collectActiveFocusEffects(mergedEffects, localSec, timed.durationSec, (a) =>
-      this.anchorSec(timed, a),
-    );
+    const activeFocus = collectActiveFocusEffects(mergedEffects, localSec, timed.durationSec, effectAnchorSec);
     const deferChrome = activeFocus.length > 0;
     // Screen-space annotations (keystroke badges) must stay put while the frame zooms/magnifies.
     const screenSpaceCards = deferChrome
@@ -1411,7 +1424,7 @@ export class MapPieEngine {
       }
     }
     // Beat flashes sit on top of everything (captions and transitions included).
-    const activeFlashes = collectActiveFlashes(mergedEffects, localSec, timed.durationSec, (a) => this.anchorSec(timed, a));
+    const activeFlashes = collectActiveFlashes(mergedEffects, localSec, timed.durationSec, effectAnchorSec);
     if (activeFlashes.length > 0) {
       renderFlashes(this.overlayCtx, this.width, this.height, activeFlashes, activeTheme.accent);
     }
@@ -1459,7 +1472,6 @@ export class MapPieEngine {
       const span = Math.max(0.1, tTo - tFrom);
       const elapsed = localSec - tFrom;
       const progress = Math.max(0, Math.min(1, elapsed / span));
-      const rate = vc.playbackRate ?? 1;
       const defaultFade = vc.layout === "fullscreen" && !vc.rect ? 0 : Math.min(0.25, span * 0.2);
       const fadeSec = vc.fadeSec !== undefined ? vc.fadeSec : defaultFade;
       let opacity = 1;
@@ -1470,7 +1482,11 @@ export class MapPieEngine {
       }
       activeVideoClips.push({
         clip: vc,
-        mediaTimeSec: (vc.trimInSec ?? 0) + elapsed * rate,
+        sceneId: timed.scene.id,
+        mediaTimeSec: getClipMediaTimeSec(vc, elapsed, tTo - tFrom, {
+          clipGlobalStartSec: timed.startSec + tFrom,
+          beats: this.project?.audio?.beatGrid?.beats,
+        }),
         progress,
         opacity,
         elapsedSec: elapsed,
@@ -2343,6 +2359,10 @@ export class MapPieEngine {
     const hasAnyVideoClips = Boolean(
       this.project?.scenes.some((sc) => (sc.videoClips?.length ?? 0) > 0),
     );
+    const proxyProject = this.project?.scenes.some((sc) => sc.videoClips?.some((clip) => clip.proxyFile))
+      ? this.project
+      : undefined;
+    const videoUrlResolver = this.videoUrlResolver;
 
     let framesRendered = 0;
     let cancelled = false;
@@ -2397,6 +2417,16 @@ export class MapPieEngine {
       this.showCollisions = false;
       this.activeAspect = aspect;
       this.applyResizeInternal(tw, th);
+      if (proxyProject) {
+        await this.videoLayer.preload({
+          ...proxyProject,
+          scenes: proxyProject.scenes.map((scene) => ({
+            ...scene,
+            videoClips: scene.videoClips?.map((clip) => ({ ...clip, proxyFile: undefined })),
+          })),
+        }, videoUrlResolver);
+      }
+      this.videoLayer.resetExportTelemetry();
       const mapEnabled = this.project?.map.enabled !== false;
 
       for (let i = 0; i < totalFrames; i++) {
@@ -2483,10 +2513,14 @@ export class MapPieEngine {
           effectiveFps: Number((framesRendered / wallSec).toFixed(1)),
           uniqueFrames,
           repeatedFrames,
+          frameMismatch: this.videoLayer.getExportTelemetry().frameMismatch,
         },
       };
     } finally {
       await awaitPendingUpload().catch(() => {});
+      if (proxyProject && this.project === proxyProject) {
+        await this.videoLayer.preload(proxyProject, videoUrlResolver).catch(() => {});
+      }
       this.exportSizeLock = false;
       this.dpr = prevDpr;
       this.manualOverride = prevManual;

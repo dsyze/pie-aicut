@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { EffectItemSchema } from "@mappie/schema";
+import { collectActiveFlashes } from "./beat-effects.js";
+import { filterEffectsAtProjectTime } from "./effects-pipeline.js";
 import {
   collectActiveFocusEffects,
   computeFocusZoomViewport,
@@ -9,6 +12,20 @@ import { buildPenStrokes, computeCursorSchedule, formatKeyLabel } from "./motion
 
 const W = 1920;
 const H = 1080;
+
+it("continues absolute flashes and shakes across a scene boundary", () => {
+  const effects = ["flash", "shake", "letterbox"].map((asset) => EffectItemSchema.parse({
+    asset: `asset://official/effect-${asset}`, from: { abs: 1.75 }, to: { abs: 2.25 },
+  }));
+  for (const [time, start] of [[1.875, 0], [2.125, 2]] as const) {
+    const selected = filterEffectsAtProjectTime(effects, time);
+    const resolve = (anchor: { abs: number } | object) => "abs" in anchor ? Number(anchor.abs) - start : 0;
+    expect(collectActiveFlashes(selected, time - start, 2, resolve)[0]?.elapsedSec).toBe(time - 1.75);
+    expect(collectActiveFocusEffects(selected, time - start, 2, resolve)[0]?.elapsedSec).toBe(time - 1.75);
+    expect(selected).toHaveLength(3);
+  }
+  expect(filterEffectsAtProjectTime(effects, 2.25)).toHaveLength(0);
+});
 
 describe("focus-effects: focus zoom viewport", () => {
   const params = { x: 0.8, y: 0.2, zoom: 2, easeSec: 0.5 };

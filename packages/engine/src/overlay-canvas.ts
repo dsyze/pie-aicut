@@ -24,6 +24,7 @@ import {
 import { drawKaraokeCaption, drawWordPopCaption, resolveCaptionStyle } from "./caption-styles.js";
 import {
   computeLetterboxBarHeight,
+  filterEffectsAtProjectTime,
   renderBackgroundEffects,
   renderLetterboxEffects,
 } from "./effects-pipeline.js";
@@ -157,7 +158,9 @@ export function renderOverlayChrome(
   >,
   mergedEffectsIn?: readonly EffectItem[],
 ): LayoutElementBox | null {
-  const mergedEffects = mergedEffectsIn ?? [...(state.project.effects ?? []), ...(state.scene.effects ?? [])];
+  const mergedEffects = mergedEffectsIn ?? filterEffectsAtProjectTime(
+    [...(state.project.effects ?? []), ...(state.scene.effects ?? [])], state.timeSec ?? state.localSec,
+  );
   const scale = Math.max(width, height * 0.85) / 1920;
   if (mergedEffects.length > 0) {
     renderLetterboxEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);
@@ -762,7 +765,9 @@ export function renderOverlay2D(
     ctx.fillRect(0, 0, width, height);
   }
   if (scene.background) paintSceneBackground(ctx, width, height, scene.background, state.theme);
-  const mergedEffects = [...(project.effects ?? []), ...(scene.effects ?? [])];
+  const mergedEffects = filterEffectsAtProjectTime(
+    [...(project.effects ?? []), ...(scene.effects ?? [])], state.timeSec ?? state.localSec,
+  );
   const letterboxBarH = mergedEffects.length > 0 ? computeLetterboxBarHeight(width, height, mergedEffects) : 0;
   if (mergedEffects.length > 0) {
     renderBackgroundEffects(ctx, width, height, mergedEffects, state.timeSec ?? state.localSec);

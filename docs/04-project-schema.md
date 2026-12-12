@@ -29,6 +29,25 @@ my-xinhai-project/
 
 ## 2. `project.mappie.json` 核心结构（v1 草案）
 
+`scene.videoClips[]` 的 `playbackRate` 默认为 1，范围为 0.05–16。设置 `speedRamp` 时，源片时间等于 `trimInSec` 加上片段内速度曲线的积分。以下片段从 1 倍开始，逐渐加速至 3 倍，再保持到片尾。
+
+```json
+{
+  "speedRamp": {
+    "keys": [
+      { "at": { "sec": 0 }, "rate": 1, "ease": "easeInOut" },
+      { "at": { "pct": 0.75 }, "rate": 3, "ease": "hold" }
+    ]
+  }
+}
+```
+
+`at.sec` 和 `at.pct` 均相对于片段入点。`at.beat` 使用项目鼓点的零基索引，支持 `offsetSec`。`ease` 作用于当前关键帧到下一关键帧之间，默认 `linear`，也支持 `hold`、`easeIn`、`easeOut` 和 `easeInOut`。如果多个锚点解析到同一时刻，使用最后一项。第一项之前和最后一项之后延续对应端点的速度。拆分缓动曲线时生成的可选 `easeRange` 保存原缓动的归一化子区间。
+
+`upsert_video_clip` 可通过 `speedRamp.preserveDuration: true` 保持源片入点和出点，并重新计算时间轴上的 `to`。变速后的出点须在场景之内。
+
+项目特效可用 `effects[].from: { "abs": 1.75 }` 与 `effects[].to: { "abs": 2.25 }` 指定项目时间。闪白、震屏和遮幅可以跨场景，结束时刻为开区间。
+
 ```jsonc
 {
   "schemaVersion": 1,

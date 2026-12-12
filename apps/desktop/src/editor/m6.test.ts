@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createChinaStarterProject } from "@mappie/schema";
+import { createChinaStarterProject, SpeedRampSchema, VideoClipOverlaySchema } from "@mappie/schema";
 import {
   applyProjectPatchOps,
   executeAgentBridgeCommand,
@@ -9,6 +9,39 @@ import {
 import { addReviewNote, createEmptyReviewDoc, updateReviewNoteStatus } from "./review-notes";
 
 describe("Milestone 6 Agent Bridge command executor", () => {
+  it("preserves the source range on request and generates repeatable beat ramps", () => {
+    const project = createChinaStarterProject();
+    const scene = project.scenes[0]!;
+    const clip = VideoClipOverlaySchema.parse({
+      id: "retime", file: "a.mp4", trimInSec: 1, from: { sec: 0 }, to: { sec: 2 },
+    });
+    const preset = SpeedRampSchema.parse({
+      keys: [{ at: { sec: 0 }, rate: 2 }], preserveDuration: true,
+    });
+    const changed = applyProjectPatchOps(project, [
+      { op: "upsert_video_clip", sceneId: scene.id, clip },
+      { op: "upsert_video_clip", sceneId: scene.id, clip: { ...clip, speedRamp: preset } },
+      { op: "set_beat_grid", beats: [0, 0.5, 1], bpm: 120 },
+    ], () => ({}));
+    expect(changed.ok).toBe(true);
+    if (!changed.ok) return;
+    const adjusted = changed.project.scenes[0]!.videoClips![0]!;
+    expect(adjusted.trimInSec).toBe(1);
+    expect("sec" in adjusted.to && adjusted.to.sec).toBeCloseTo(1, 9);
+
+    const beatOp = { op: "speed_ramp_beats" as const, sceneId: scene.id, clipId: clip.id, beats: [1] };
+    const one = applyProjectPatchOps(changed.project, [beatOp], () => ({}));
+    const two = applyProjectPatchOps(changed.project, [beatOp, beatOp], () => ({}));
+    expect(one.ok).toBe(true);
+    expect(two.ok).toBe(true);
+    if (one.ok && two.ok) {
+      expect(two.project).toEqual(one.project);
+      expect(one.project.scenes[0]!.videoClips![0]!.speedRamp?.keys)
+        .toContainEqual({ at: { sec: 0.5 }, rate: 4, ease: "hold" });
+    }
+    expect(applyProjectPatchOps(changed.project, [{ ...beatOp, beats: [20] }], () => ({})).ok).toBe(false);
+  });
+
   it("applies structured patch ops and rejects invalid faction hex colors", () => {
     const proj = createChinaStarterProject();
     const firstPlace = proj.places[0]!;

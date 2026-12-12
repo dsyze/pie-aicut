@@ -692,11 +692,13 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "project_apply_patch",
-            "description": "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack, refreshing the WebGPU canvas immediately, and auto-persisting back to the bound .mappie.json file on disk). Set dryRun=true to validate ops and schema without committing.",
+            "description": "Apply atomic edits to the live project and add them to the Undo stack. Use upsert_video_clip with clip.speedRamp to set speed keys, or speed_ramp_beats with sceneId and clipId to generate keys from audio.beatGrid. Set dryRun=true to validate without committing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "ops": { "type": "array", "items": { "type": "object" } },
+                    "ops": { "type": "array", "items": { "type": "object", "properties": {
+                        "op": { "type": "string", "examples": ["upsert_video_clip", "split_video_clip", "speed_ramp_beats"] }
+                    }, "required": ["op"] } },
                     "summary": { "type": "string" },
                     "dryRun": { "type": "boolean", "description": "When true, validate and simulate ops without mutating or committing the live project." }
                 },

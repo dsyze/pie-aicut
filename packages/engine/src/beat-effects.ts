@@ -1,4 +1,4 @@
-import { parseAssetUri, type EffectItem, type TimeAnchor } from "@mappie/schema";
+import { parseAssetUri, type EffectAnchor, type EffectItem } from "@mappie/schema";
 
 /**
  * Pie AICut · Fast-cut beat effects (frame-level, deterministic).
@@ -105,13 +105,14 @@ export function collectActiveFlashes(
   effects: readonly EffectItem[],
   localSec: number,
   sceneDurationSec: number,
-  resolveAnchor: (anchor: TimeAnchor) => number,
+  resolveAnchor: (anchor: EffectAnchor) => number,
 ): ActiveFlash[] {
   const out: ActiveFlash[] = [];
   for (const item of effects) {
     if (item.enabled === false || effectIdOf(item.asset) !== FLASH_EFFECT_ID) continue;
     const from = item.from ? resolveAnchor(item.from) : 0;
-    const to = item.to ? resolveAnchor(item.to) : Math.min(sceneDurationSec, from + 0.4);
+    const to = item.to ? resolveAnchor(item.to)
+      : item.from && "abs" in item.from ? from + 0.4 : Math.min(sceneDurationSec, from + 0.4);
     if (to <= from + 0.005 || localSec < from || localSec > to) continue;
     out.push({ item, elapsedSec: localSec - from, remainSec: to - localSec });
   }

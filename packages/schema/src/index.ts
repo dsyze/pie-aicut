@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { SceneMapKitSchema } from "./map-kit.js";
+import { SpeedRampSchema } from "./speed-ramp.js";
 import { ThemeOverridesSchema } from "./themes.js";
 import { TimeAnchorSchema } from "./time-anchor.js";
 
 export { TimeAnchorSchema, type TimeAnchor } from "./time-anchor.js";
+export * from "./speed-ramp.js";
 
 export const ProjectionSchema = z.object({
   type: z.literal("laea").default("laea"),
@@ -593,7 +595,8 @@ export const VideoClipOverlaySchema = z.object({
   rect: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().positive().max(1), z.number().positive().max(1)]).optional(),
   fit: z.enum(["cover", "contain", "fill"]).default("cover"),
   trimInSec: z.number().min(0).default(0),
-  playbackRate: z.number().min(0.25).max(4).default(1),
+  playbackRate: z.number().min(0.05).max(16).default(1),
+  speedRamp: SpeedRampSchema.optional(),
   volume: z.number().min(0).max(2).default(1),
   muted: z.boolean().default(false),
   fadeSec: z.number().min(0).max(2).optional(),
@@ -675,16 +678,18 @@ export const SceneTransitionSchema = z.object({
 });
 export type SceneTransition = z.infer<typeof SceneTransitionSchema>;
 
+export const EffectAnchorSchema = z.union([TimeAnchorSchema, z.object({ abs: z.number().min(0) })]);
+export type EffectAnchor = z.infer<typeof EffectAnchorSchema>;
+
 export const EffectItemSchema = z.object({
   asset: z.string().min(1),
   enabled: z.boolean().default(true),
   params: z.record(z.string(), z.unknown()).default({}),
   /**
-   * Optional scene-relative active window (scene-level effects only). Frame-level focus effects
-   * such as `effect-magnifier` / `effect-focus-zoom` use it to appear only while being explained.
+   * Relative anchors resolve within the scene. Absolute anchors use the project clock.
    */
-  from: TimeAnchorSchema.optional(),
-  to: TimeAnchorSchema.optional(),
+  from: EffectAnchorSchema.optional(),
+  to: EffectAnchorSchema.optional(),
 });
 export type EffectItem = z.infer<typeof EffectItemSchema>;
 

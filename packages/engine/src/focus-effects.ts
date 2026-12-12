@@ -1,4 +1,4 @@
-import { DEFAULT_THEME_TOKENS, parseAssetUri, type EffectItem, type ThemeTokens, type TimeAnchor } from "@mappie/schema";
+import { DEFAULT_THEME_TOKENS, parseAssetUri, type EffectAnchor, type EffectItem, type ThemeTokens } from "@mappie/schema";
 import { computeShakeOffset, computeZoomPunchScale, FRAME_BEAT_EFFECT_IDS, renderStrobe } from "./beat-effects.js";
 
 /**
@@ -53,7 +53,7 @@ export function collectActiveFocusEffects(
   effects: readonly EffectItem[],
   localSec: number,
   sceneDurationSec: number,
-  resolveAnchor: (anchor: TimeAnchor) => number,
+  resolveAnchor: (anchor: EffectAnchor) => number,
 ): ActiveFocusEffect[] {
   const out: ActiveFocusEffect[] = [];
   for (const item of effects) {

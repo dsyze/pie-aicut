@@ -378,6 +378,7 @@ export interface VideoAudioClipSpec {
   durationSec: number;
   sourceOffsetSec?: number;
   playbackRate?: number;
+  speedSegments?: import("@mappie/schema").SpeedAudioSegment[];
   gain?: number;
   audioFadeSec?: number;
 }
@@ -955,6 +956,7 @@ export interface AudioSliceTrackDto {
   gain?: number;
   sourceOffsetSec?: number;
   playbackRate?: number;
+  speedSegments?: import("@mappie/schema").SpeedAudioSegment[];
   audioFadeSec?: number;
 }
 
@@ -969,6 +971,7 @@ export interface MediaProbeResultDto {
   width: number | null;
   height: number | null;
   fps: number | null;
+  nominalFps?: number | null;
   videoCodec: string | null;
   pixelFormat: string | null;
   rotationDeg: number;

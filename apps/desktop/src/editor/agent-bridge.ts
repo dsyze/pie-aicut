@@ -3,18 +3,26 @@ import {
   type TemplateLocale,
   anchorContextFor,
   BUILTIN_OFFICIAL_ASSETS,
+  buildBeatSpeedRampKeys,
   computeProjectTimeline,
   createProjectFromTemplate,
   DOWNLOADABLE_OFFICIAL_ASSETS,
   evaluateTimelineV2,
   extractLocalSfxRecords,
   findSceneAtTime,
+  getClipMediaTimeSec,
+  integrateSpeedRamp,
   MappieProjectSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
   parseDeclarativeMotionSpecStrict,
   resolveTimeAnchor,
+  resolveSceneAnchorSec,
   searchIcons,
   searchSfx,
+  solveTimelineDurationForSourceSpan,
+  sourceOffsetToClipSec,
+  splitSpeedRamp,
+  SpeedRampSchema,
   upcastV1ToV2,
   type AssetKind,
   type AssetRecord,
@@ -32,6 +40,7 @@ import {
   type Route,
   type Scene,
   type SfxEvent,
+  type SpeedRamp,
   type StylePreset,
   type ThemeOverrides,
   type VideoClipOverlay,
@@ -67,6 +76,7 @@ export interface TalkingHeadCutSpec {
   outSec: number;
   title?: string;
   playbackRate?: number;
+  speedRamp?: SpeedRamp;
   zoom?: number;
   zoomScale?: number;
   narration?: string;
@@ -128,6 +138,18 @@ export type ProjectPatchOp =
   | { op: "upsert_video_clip"; sceneId: string; clip: VideoClipOverlay }
   | { op: "delete_video_clip"; sceneId: string; clipId: string }
   | { op: "split_video_clip"; sceneId: string; clipId: string; atSec: number; newClipId?: string }
+  | {
+      op: "speed_ramp_beats";
+      sceneId: string;
+      clipId: string;
+      base?: number;
+      peak?: number;
+      hitHoldFrames?: number;
+      decaySec?: number;
+      preCutAccel?: boolean;
+      beats?: number[];
+      everyNthBeat?: number;
+    }
   | { op: "upsert_image_clip"; sceneId: string; clip: ImageClipOverlay }
   | { op: "delete_image_clip"; sceneId: string; clipId: string }
   | {
@@ -519,22 +541,71 @@ export function applyProjectPatchOps(
             : sc,
         ),
       };
-    } else if (op.op === "upsert_video_clip") {
-      const targetScene = cur.scenes.find((sc) => sc.id === op.sceneId);
-      if (!targetScene) {
+    } else if (op.op === "upsert_video_clip" || op.op === "speed_ramp_beats") {
+      const timed = computeProjectTimeline(cur).scenes.find((t) => t.scene.id === op.sceneId);
+      if (!timed) {
         return { ok: false, error: `未找到场景: ${op.sceneId}` };
+      }
+      const existing = timed.scene.videoClips ?? [];
+      let clip: VideoClipOverlay;
+      if (op.op === "speed_ramp_beats") {
+        const target = existing.find((vc) => vc.id === op.clipId);
+        if (!target) return { ok: false, error: `场景 ${op.sceneId} 中未找到视频片段: ${op.clipId}` };
+        const grid = cur.audio?.beatGrid?.beats;
+        if (!grid?.length) return { ok: false, error: "speed_ramp_beats 需要 audio.beatGrid" };
+        if ((op.beats !== undefined && (!Array.isArray(op.beats) ||
+            op.beats.some((beat) => !Number.isInteger(beat) || beat < 0 || beat >= grid.length))) ||
+            (op.beats !== undefined && op.everyNthBeat !== undefined) ||
+            (op.everyNthBeat !== undefined && (!Number.isInteger(op.everyNthBeat) || op.everyNthBeat < 1)) ||
+            (op.hitHoldFrames !== undefined && (!Number.isInteger(op.hitHoldFrames) || op.hitHoldFrames < 0)) ||
+            (op.decaySec !== undefined && (!Number.isFinite(op.decaySec) || op.decaySec <= 0)) ||
+            (op.preCutAccel !== undefined && typeof op.preCutAccel !== "boolean") ||
+            [op.base, op.peak].some((rate) => rate !== undefined && !(Number.isFinite(rate) && rate >= 0.05 && rate <= 16))) {
+          return { ok: false, error: "speed_ramp_beats 的鼓点选择、倍速或时间参数无效" };
+        }
+        const from = resolveSceneAnchorSec(cur, timed, target.from);
+        const to = resolveSceneAnchorSec(cur, timed, target.to);
+        if (to <= from) return { ok: false, error: "speed_ramp_beats 需要正时长片段" };
+        const beatTimesSec = op.beats ? [...new Set(op.beats)].sort((a, b) => a - b).map((i) => grid[i]!) : grid;
+        clip = { ...target, speedRamp: { keys: buildBeatSpeedRampKeys({
+          ...op,
+          beatTimesSec,
+          clipGlobalStartSec: timed.startSec + from,
+          clipDurationSec: to - from,
+          fps: cur.meta.fps,
+        }) } };
+      } else {
+        clip = op.clip;
+        if (clip.speedRamp?.preserveDuration) {
+          const parsed = SpeedRampSchema.safeParse(clip.speedRamp);
+          if (!parsed.success) return { ok: false, error: parsed.error.message };
+          const previous = existing.find((vc) => vc.id === clip.id) ?? { ...clip, speedRamp: undefined };
+          const oldFrom = resolveSceneAnchorSec(cur, timed, previous.from);
+          const oldTo = resolveSceneAnchorSec(cur, timed, previous.to);
+          const beats = cur.audio?.beatGrid?.beats;
+          const sourceSpan = integrateSpeedRamp(previous, oldTo - oldFrom, oldTo - oldFrom, {
+            clipGlobalStartSec: timed.startSec + oldFrom, beats,
+          });
+          const from = resolveSceneAnchorSec(cur, timed, clip.from);
+          const clipDuration = solveTimelineDurationForSourceSpan({ ...clip, speedRamp: parsed.data }, sourceSpan, {
+            clipGlobalStartSec: timed.startSec + from, beats,
+          });
+          if (clipDuration <= 0 || from + clipDuration > timed.durationSec + 1e-8) {
+            return { ok: false, error: "speedRamp.preserveDuration 调整后的片段超出场景时间范围" };
+          }
+          clip = { ...clip, trimInSec: previous.trimInSec, to: { sec: Math.min(timed.durationSec, from + clipDuration) } };
+        }
       }
       cur = {
         ...cur,
         scenes: cur.scenes.map((sc) => {
           if (sc.id !== op.sceneId) return sc;
-          const existing = sc.videoClips ?? [];
-          const has = existing.some((vc) => vc.id === op.clip.id);
+          const has = existing.some((vc) => vc.id === clip.id);
           return {
             ...sc,
             videoClips: has
-              ? existing.map((vc) => (vc.id === op.clip.id ? op.clip : vc))
-              : [...existing, op.clip],
+              ? existing.map((vc) => (vc.id === clip.id ? clip : vc))
+              : [...existing, clip],
           };
         }),
       };
@@ -569,9 +640,12 @@ export function applyProjectPatchOps(
           error: `分割时间点 atSec (${op.atSec}) 必须严格位于片段区间 (${tFrom.toFixed(2)}s, ${tTo.toFixed(2)}s) 内（两端至少保留 0.05s）`,
         };
       }
-      const splitSec = Number(op.atSec.toFixed(3));
-      const rate = clip.playbackRate ?? 1;
-      const rightTrimIn = Number(((clip.trimInSec ?? 0) + (splitSec - tFrom) * rate).toFixed(3));
+      const splitSec = op.atSec;
+      const speedContext = { beats: splitCtx?.beats, clipGlobalStartSec: (splitTimed?.startSec ?? 0) + tFrom };
+      const rightTrimIn = getClipMediaTimeSec(clip, splitSec - tFrom, tTo - tFrom, speedContext);
+      const [leftRamp, rightRamp] = clip.speedRamp
+        ? splitSpeedRamp(clip.speedRamp, splitSec - tFrom, tTo - tFrom, speedContext)
+        : [undefined, undefined];
       const usedIds = new Set(existing.map((vc) => vc.id));
       let rightId = op.newClipId?.trim() || `${clip.id}_b`;
       if (usedIds.has(rightId)) {
@@ -579,10 +653,11 @@ export function applyProjectPatchOps(
         while (usedIds.has(`${rightId}_${suffix}`)) suffix += 1;
         rightId = `${rightId}_${suffix}`;
       }
-      const leftClip: VideoClipOverlay = { ...clip, to: { sec: splitSec }, exit: undefined };
+      const leftClip: VideoClipOverlay = { ...clip, speedRamp: leftRamp, to: { sec: splitSec }, exit: undefined };
       const rightClip: VideoClipOverlay = {
         ...clip,
         id: rightId,
+        speedRamp: rightRamp,
         trimInSec: rightTrimIn,
         from: { sec: splitSec },
         enter: undefined,
@@ -643,6 +718,7 @@ export function applyProjectPatchOps(
           : 0.035;
 
       const assembledScenes: Scene[] = [];
+      let startSec = 0;
       for (let i = 0; i < op.cuts.length; i++) {
         const cut = op.cuts[i]!;
         const inSec = Math.max(0, Number(cut.inSec) || 0);
@@ -651,7 +727,18 @@ export function applyProjectPatchOps(
           typeof cut.playbackRate === "number" && Number.isFinite(cut.playbackRate)
             ? Math.max(0.25, Math.min(4, cut.playbackRate))
             : 1;
-        const dur = Number(((outSec - inSec) / rate).toFixed(3));
+        const parsedRamp = SpeedRampSchema.optional().safeParse(cut.speedRamp);
+        if (!parsedRamp.success) return { ok: false, error: parsedRamp.error.message };
+        const speedRamp = parsedRamp.data;
+        const speedSpec = { playbackRate: rate, speedRamp };
+        const speedContext = { clipGlobalStartSec: startSec, beats: op.bgm?.file ? undefined : cur.audio?.beatGrid?.beats };
+        const dur = speedRamp
+          ? solveTimelineDurationForSourceSpan(speedSpec, outSec - inSec, speedContext)
+          : Number(((outSec - inSec) / rate).toFixed(3));
+        const captionTime = (t: number) => looksSourceAbs
+          ? sourceOffsetToClipSec(speedSpec, t - inSec, dur, speedContext)
+          : t;
+        startSec += dur;
         const sceneId = cut.id?.trim() || `C${String(i + 1).padStart(2, "0")}`;
 
         // Auto-convert source-absolute caption timestamps into cut-relative [0..dur]
@@ -660,16 +747,16 @@ export function applyProjectPatchOps(
           inSec > 0.5 && rawCaps.length > 0 && rawCaps.every((c) => c.start >= inSec - 0.5);
         let captions = rawCaps
           .map((c) => {
-            const s = looksSourceAbs ? (c.start - inSec) / rate : c.start;
-            const e = looksSourceAbs ? (c.end - inSec) / rate : c.end;
+            const s = captionTime(c.start);
+            const e = captionTime(c.end);
             const cs = Math.max(0, Math.min(dur - 0.04, Number(s.toFixed(3))));
             const ce = Math.max(cs + 0.04, Math.min(dur, Number(e.toFixed(3))));
             const words = Array.isArray(c.words)
               ? c.words
                   .filter((w) => w && typeof w.text === "string" && w.text.trim())
                   .map((w) => {
-                    const ws = looksSourceAbs ? (w.start - inSec) / rate : w.start;
-                    const we = looksSourceAbs ? (w.end - inSec) / rate : w.end;
+                    const ws = captionTime(w.start);
+                    const we = captionTime(w.end);
                     const a = Math.max(0, Math.min(dur, Number(ws.toFixed(3))));
                     return { text: w.text.trim(), start: a, end: Math.max(a, Math.min(dur, Number(we.toFixed(3)))) };
                   })
@@ -701,8 +788,9 @@ export function applyProjectPatchOps(
           ...(op.proxyFile?.trim() ? { proxyFile: op.proxyFile.trim() } : {}),
           layout: "fullscreen",
           fit: "cover",
-          trimInSec: Number(inSec.toFixed(3)),
+          trimInSec: speedRamp ? inSec : Number(inSec.toFixed(3)),
           playbackRate: rate,
+          speedRamp,
           volume: 1,
           muted: false,
           fadeSec: 0,

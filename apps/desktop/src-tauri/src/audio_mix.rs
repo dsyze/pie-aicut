@@ -70,6 +70,8 @@ pub struct VideoAudioClipSpec {
     pub source_offset_sec: f64,
     #[serde(default = "default_video_playback_rate")]
     pub playback_rate: f64,
+    #[serde(default)]
+    pub speed_segments: Vec<crate::inspect_media::SpeedAudioSegment>,
     #[serde(default = "default_video_gain")]
     pub gain: f64,
     #[serde(default = "default_video_audio_fade")]
@@ -273,22 +275,28 @@ pub fn build_mix_filter_complex(
         for (idx, vc) in video_audio_clips.iter().enumerate() {
             let in_idx = next_input_idx + idx;
             let delay_ms = (vc.start_sec.max(0.0) * 1000.0).round() as u64;
-            let out_len = vc.duration_sec.max(0.05);
+            let retimed = !vc.speed_segments.is_empty();
+            let out_len = if retimed { vc.duration_sec } else { vc.duration_sec.max(0.05) };
             let rate = if vc.playback_rate.is_finite() {
-                vc.playback_rate.clamp(0.25, 4.0)
+                vc.playback_rate.clamp(0.05, 16.0)
             } else {
                 1.0
             };
             let src_len = (out_len * rate).max(0.05);
             let gain = vc.gain.clamp(0.0, 2.0);
-            let mut chain = vec![
-                format!("[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"),
-                format!("atrim=duration={src_len:.3}"),
-                "asetpts=PTS-STARTPTS".to_string(),
-            ];
-            chain.extend(crate::inspect_media::build_atempo_filters(rate));
-            chain.push(format!("atrim=duration={out_len:.3}"));
-            chain.push("asetpts=PTS-STARTPTS".to_string());
+            let input = format!("[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo");
+            let mut chain = if retimed {
+                let label = format!("va_speed{idx}");
+                crate::inspect_media::push_speed_audio_filters(&mut lines, &input, &label,
+                    48000, &vc.speed_segments, 0.0, out_len);
+                vec![format!("[{label}]anull")]
+            } else {
+                let mut chain = vec![input, format!("atrim=duration={src_len:.3}"), "asetpts=PTS-STARTPTS".to_string()];
+                chain.extend(crate::inspect_media::build_atempo_filters(rate));
+                chain.push(format!("atrim=duration={out_len:.3}"));
+                chain.push("asetpts=PTS-STARTPTS".to_string());
+                chain
+            };
             // Anti-click micro-fade on jump-cut edges
             let edge_fade = vc.audio_fade_sec.clamp(0.0, (out_len * 0.4).min(0.5));
             if edge_fade > 0.002 {
@@ -437,9 +445,9 @@ fn push_audio_inputs(
     }
     for vc in video_audio_clips {
         let ss = vc.source_offset_sec.max(0.0);
-        if ss > 0.001 {
+        if ss > 0.0 {
             args.push("-ss".to_string());
-            args.push(format!("{ss:.3}"));
+            args.push(format!("{ss:.8}"));
         }
         args.push("-i".to_string());
         args.push(vc.file.clone());
@@ -820,6 +828,7 @@ mod tests {
             duration_sec: 3.0,
             source_offset_sec: 12.0,
             playback_rate: 1.5,
+            speed_segments: vec![],
             gain: 0.9,
             audio_fade_sec: 0.03,
         }];

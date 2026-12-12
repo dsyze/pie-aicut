@@ -28,3 +28,4 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
    - 图像模态：`render_frame_at(timeSec, noteId)`（自动叠红框）或 `render_strip(startSec, endSec, count)`（2–12 帧拼图）；
    - 无视觉 / 外挂工具：`layout_dump(timeSec)` 获取全量元素边界框与重叠 IoU，或传 `output="path"` 落盘到自动清理临时目录。
 7. **原子改片、待验回写与成片交付**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收；定稿后可直接调用 `project_export_video` + `export_status` 异步渲染带 EBU R128 混音的 H.264+AAC 成片 MP4 交付。
+   - 片段变速用 `upsert_video_clip.clip.speedRamp` 编排速度关键帧，或先设置 `audio.beatGrid` 再用 `speed_ramp_beats` 生成。导出后查看 `export_status.perf.frameMismatch`。

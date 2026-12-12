@@ -28,7 +28,8 @@
     "verify:m6": "node tools/verify-m6.mjs",
     "verify:m7": "node tools/verify-m7.mjs",
     "verify:presets": "pnpm --filter @mappie/desktop build && tsx tools/verify-presets.mjs",
-    "verify:course": "pnpm --filter @mappie/desktop build && tsx tools/verify-course-kit.mjs"
+    "verify:course": "pnpm --filter @mappie/desktop build && tsx tools/verify-course-kit.mjs",
+    "verify:video-speed": "node tools/verify-video-speed.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

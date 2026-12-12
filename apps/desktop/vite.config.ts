@@ -16,6 +16,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import type { SpeedAudioSegment } from "@mappie/schema";
 
 function serveExamplesPlugin(): Plugin {
   const examplesDir = resolve(import.meta.dirname, "../../examples");
@@ -587,11 +588,15 @@ const MCP_TOOLS_SCHEMA = [
   {
     name: "project_apply_patch",
     description:
-      "Apply atomic edits to the live MapPie project (pushing cleanly to the human Undo stack, refreshing the WebGPU canvas immediately, and auto-persisting back to the bound .mappie.json file on disk). Set dryRun=true to validate ops and schema without committing.",
+      "Apply atomic edits to the live project and add them to the Undo stack. Use upsert_video_clip with clip.speedRamp to set speed keys, or speed_ramp_beats with sceneId and clipId to generate keys from audio.beatGrid. Set dryRun=true to validate without committing.",
     inputSchema: {
       type: "object",
       properties: {
-        ops: { type: "array", items: { type: "object" } },
+        ops: { type: "array", items: {
+          type: "object", properties: {
+            op: { type: "string", examples: ["upsert_video_clip", "split_video_clip", "speed_ramp_beats"] },
+          }, required: ["op"],
+        } },
         summary: { type: "string" },
         dryRun: {
           type: "boolean",
@@ -1068,7 +1073,7 @@ function parseByteRange(header: string, totalLen: number): [number, number] | nu
 }
 
 function buildAtempoFilters(rate: number): string[] {
-  let r = Number.isFinite(rate) ? Math.max(0.25, Math.min(4, rate)) : 1;
+  let r = Number.isFinite(rate) ? Math.max(0.05, Math.min(16, rate)) : 1;
   if (Math.abs(r - 1) <= 0.001) return [];
   const filters: string[] = [];
   while (r > 2.0 + 1e-6) {
@@ -1085,6 +1090,40 @@ function buildAtempoFilters(rate: number): string[] {
   return filters;
 }
 
+function buildSpeedAudioFilters(
+  input: string,
+  label: string,
+  sampleRate: number,
+  segments: SpeedAudioSegment[],
+  from: number,
+  to: number,
+): string[] {
+  const chains = [];
+  for (const segment of segments) {
+    const start = Math.max(from, segment.startSec);
+    const end = Math.min(to, segment.startSec + segment.durationSec);
+    if (!(end > start)) continue;
+    const rate = Math.max(0.05, Math.min(16, Number(segment.playbackRate)));
+    const sourceStart = Number(segment.sourceOffsetSec) + (start - segment.startSec) * rate;
+    const duration = end - start;
+    const sourceEnd = sourceStart + duration * rate;
+    const adjustedRate = Math.round(sampleRate * rate);
+    chains.push(
+      `atrim=start=${sourceStart.toFixed(8)}:end=${sourceEnd.toFixed(8)},asetpts=PTS-STARTPTS,` +
+      `asetrate=${adjustedRate},aresample=${sampleRate},apad=whole_dur=${duration.toFixed(8)},` +
+      `atrim=duration=${duration.toFixed(8)},asetpts=PTS-STARTPTS`,
+    );
+  }
+  if (chains.length === 0) return [`${input},atrim=duration=0[${label}]`];
+  if (chains.length === 1) return [`${input},${chains[0]}[${label}]`];
+  const labels = (prefix: string) => chains.map((_, i) => `[${label}${prefix}${i}]`).join("");
+  return [
+    `${input},asplit=${chains.length}${labels("in")}`,
+    ...chains.map((chain, i) => `[${label}in${i}]${chain}[${label}out${i}]`),
+    `${labels("out")}concat=n=${chains.length}:v=0:a=1[${label}]`,
+  ];
+}
+
 function parseFfprobeRatio(raw: unknown): number | null {
   if (typeof raw !== "string") return null;
   const s = raw.trim();
@@ -1098,7 +1137,7 @@ function parseFfprobeRatio(raw: unknown): number | null {
   } else {
     val = Number(s);
   }
-  return Number.isFinite(val) && val > 0 ? Math.round(val * 1000) / 1000 : null;
+  return Number.isFinite(val) && val > 0 ? val : null;
 }
 
 function parseStreamRotation(stream: any): number {
@@ -1186,6 +1225,7 @@ async function probeMediaFile(filePath: string) {
   let width: number | null = null;
   let height: number | null = null;
   let fps: number | null = null;
+  let nominalFps: number | null = null;
   let videoCodec: string | null = null;
   let pixelFormat: string | null = null;
   let rotationDeg = 0;
@@ -1202,7 +1242,8 @@ async function probeMediaFile(filePath: string) {
       width = codedW;
       height = codedH;
     }
-    fps = parseFfprobeRatio(vs.avg_frame_rate) ?? parseFfprobeRatio(vs.r_frame_rate);
+    nominalFps = parseFfprobeRatio(vs.r_frame_rate);
+    fps = parseFfprobeRatio(vs.avg_frame_rate) ?? nominalFps;
     videoCodec = typeof vs.codec_name === "string" ? vs.codec_name : null;
     pixelFormat = typeof vs.pix_fmt === "string" ? vs.pix_fmt : null;
     if (durationSec === null) {
@@ -1239,6 +1280,7 @@ async function probeMediaFile(filePath: string) {
     width,
     height,
     fps,
+    nominalFps,
     videoCodec,
     pixelFormat,
     rotationDeg,
@@ -2067,6 +2109,7 @@ function agentBridgePreviewPlugin(): Plugin {
             gain?: number;
             sourceOffsetSec?: number;
             playbackRate?: number;
+            speedSegments?: SpeedAudioSegment[];
             audioFadeSec?: number;
           }>;
           startSec?: number;
@@ -2086,7 +2129,7 @@ function agentBridgePreviewPlugin(): Plugin {
               t.file &&
               Number(t.gain ?? 1) > 0.0001 &&
               existsSync(t.file) &&
-              t.startSec + Math.max(0.05, t.durationSec) > s0 &&
+              t.startSec + (t.speedSegments?.length ? t.durationSec : Math.max(0.05, t.durationSec)) > s0 &&
               t.startSec < s1,
           );
         const overlapping: typeof candidateTracks = [];
@@ -2119,21 +2162,29 @@ function agentBridgePreviewPlugin(): Plugin {
         const activeTracks: string[] = [];
         overlapping.forEach((tr, idx) => {
           const inIdx = idx + 1;
+          const speedSegments = Array.isArray(tr.speedSegments) && tr.speedSegments.length ? tr.speedSegments : undefined;
           const winStart = Math.max(s0, tr.startSec);
-          const winEnd = Math.min(s1, tr.startSec + Math.max(0.05, tr.durationSec));
-          const outLen = Math.max(0.05, winEnd - winStart);
+          const winEnd = Math.min(s1, tr.startSec + (speedSegments ? tr.durationSec : Math.max(0.05, tr.durationSec)));
+          const outLen = speedSegments ? winEnd - winStart : Math.max(0.05, winEnd - winStart);
           const rawRate = Number(tr.playbackRate ?? 1);
-          const rate = Number.isFinite(rawRate) ? Math.max(0.25, Math.min(4, rawRate)) : 1;
-          const srcStart = Math.max(0, Number(tr.sourceOffsetSec ?? 0)) + Math.max(0, winStart - tr.startSec) * rate;
+          const rate = Number.isFinite(rawRate) ? Math.max(0.05, Math.min(16, rawRate)) : 1;
+          const srcStart = Math.max(0, Number(tr.sourceOffsetSec ?? 0)) +
+            (speedSegments ? 0 : Math.max(0, winStart - tr.startSec) * rate);
           const srcLen = Math.max(0.05, outLen * rate);
           const delayMs = Math.round(Math.max(0, winStart - s0) * 1000);
           const gain = Math.max(0, Math.min(2, Number(tr.gain ?? 1)));
-          if (srcStart > 0.001) {
-            ffArgs.push("-ss", srcStart.toFixed(3));
+          if (srcStart > 0) {
+            ffArgs.push("-ss", srcStart.toFixed(8));
           }
           ffArgs.push("-i", tr.file);
-          const chain = [
-            `[${inIdx}:a]aformat=sample_rates=${sr}:channel_layouts=mono`,
+          const input = `[${inIdx}:a]aformat=sample_rates=${sr}:channel_layouts=mono`;
+          const retimeLabel = `speed${inIdx}`;
+          if (speedSegments) {
+            filters.push(...buildSpeedAudioFilters(input, retimeLabel, sr, speedSegments,
+              winStart - tr.startSec, winEnd - tr.startSec));
+          }
+          const chain = speedSegments ? [`[${retimeLabel}]anull`] : [
+            input,
             `atrim=duration=${srcLen.toFixed(3)}`,
             "asetpts=PTS-STARTPTS",
             ...buildAtempoFilters(rate),
@@ -2154,8 +2205,10 @@ function agentBridgePreviewPlugin(): Plugin {
           activeTracks.push(tr.id);
         });
         filters.push(`${mixInputs.join("")}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`);
-        ffArgs.push("-filter_complex", filters.join(";"), "-map", "[out]", "-t", dur.toFixed(3), "-c:a", "pcm_s16le", outPath);
-        const run = await runFfmpeg(ffArgs);
+        const filterPath = outPath + ".filters";
+        writeFileSync(filterPath, filters.join(";"), "utf8");
+        ffArgs.push("-filter_complex_script", filterPath, "-map", "[out]", "-t", dur.toFixed(3), "-c:a", "pcm_s16le", outPath);
+        const run = await runFfmpeg(ffArgs).finally(() => rmSync(filterPath, { force: true }));
         if (run.code !== 0) {
           return sendJson(res, 500, { ok: false, error: `ffmpeg audio slice failed: ${run.stderr.slice(-400)}` });
         }

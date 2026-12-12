@@ -1,4 +1,12 @@
-import type { AnchorContext, CaptionCue, MappieProject, ThemeTokens, VideoClipOverlay } from "@mappie/schema";
+import {
+  computeProjectTimeline,
+  resolveSceneAnchorSec,
+  type AnchorContext,
+  type CaptionCue,
+  type MappieProject,
+  type ThemeTokens,
+  type VideoClipOverlay,
+} from "@mappie/schema";
 import {
   computeClipZoomViewport,
   drawVectorCursor,
@@ -12,6 +20,7 @@ export type VideoUrlResolver = string | ((file: string) => string);
 
 export interface ActiveVideoClip {
   clip: VideoClipOverlay;
+  sceneId: string;
   mediaTimeSec: number;
   progress: number;
   opacity: number;
@@ -55,10 +64,143 @@ function resolveMediaUrl(file: string, urlResolver: VideoUrlResolver): string {
   return `${prefix}/${file}`;
 }
 
-function clampVideoTargetSec(video: HTMLVideoElement, mediaTimeSec: number): number {
+function clampVideoTargetSec(video: HTMLVideoElement, mediaTimeSec: number, srcFps?: number): number {
   const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
-  const maxSec = Number.isFinite(dur) ? Math.max(0, dur - 0.02) : mediaTimeSec;
+  const eps = srcFps && srcFps > 0 ? Math.min(0.004, 0.25 / srcFps) : 0.004;
+  const maxSec = Number.isFinite(dur) ? Math.max(0, dur - eps) : mediaTimeSec;
   return Math.max(0, Math.min(mediaTimeSec, maxSec));
+}
+
+/**
+ * Convert a media timestamp (seconds) to a zero-based source frame index.
+ * Adding 1e-6 avoids floating-point boundary drift (e.g. k / fps landing at k - 1e-16).
+ */
+export function computeSourceFrameIndex(mediaTimeSec: number, srcFps: number): number {
+  const safeT = Number.isFinite(mediaTimeSec) ? Math.max(0, mediaTimeSec) : 0;
+  const safeFps = Number.isFinite(srcFps) && srcFps > 0 ? srcFps : 60;
+  return Math.max(0, Math.floor(safeT * safeFps + 1e-6));
+}
+
+/**
+ * Compute the midpoint timestamp (seconds) of a source frame so seeking lands
+ * squarely inside the frame rather than on its boundary.
+ */
+export function computeFrameMidpointSec(
+  frameIndex: number,
+  srcFps: number,
+  durationSec?: number,
+): number {
+  const safeIdx = Math.max(0, Math.floor(frameIndex));
+  const safeFps = Number.isFinite(srcFps) && srcFps > 0 ? srcFps : 60;
+  const raw = (safeIdx + 0.5) / safeFps;
+  if (typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0) {
+    const eps = Math.min(0.004, 0.25 / safeFps);
+    return Math.max(0, Math.min(raw, Math.max(0, durationSec - eps)));
+  }
+  return raw;
+}
+
+/**
+ * Decide whether a video element needs to re-seek for the target media time.
+ * When `srcFps` is known, compares integer source frame indices instead of a
+ * coarse 0.015s time threshold (which breaks slow-motion playback).
+ */
+export function shouldReseekVideo(
+  lastSeekedFrameIdx: number | undefined,
+  videoCurrentTime: number,
+  mediaTimeSec: number,
+  srcFps?: number,
+): boolean {
+  if (srcFps && srcFps > 0) {
+    const targetIdx = computeSourceFrameIndex(mediaTimeSec, srcFps);
+    if (lastSeekedFrameIdx === undefined || lastSeekedFrameIdx !== targetIdx) {
+      return true;
+    }
+    const currentIdx = computeSourceFrameIndex(videoCurrentTime, srcFps);
+    return currentIdx !== targetIdx;
+  }
+  return Math.abs(videoCurrentTime - Math.max(0, mediaTimeSec)) > 1e-6;
+}
+
+/**
+ * Pool `<video>` elements by URL and non-overlapping timeline intervals across the
+ * whole project, so sequential clips of the same file share a single decoder.
+ */
+export function assignVideoPoolKeys(
+  project: MappieProject,
+  urlResolver: VideoUrlResolver = "",
+): {
+  clipPoolKey: Map<string, string>;
+  requiredPool: Map<string, { url: string; fallbackUrl?: string }>;
+} {
+  const clipPoolKey = new Map<string, string>();
+  const requiredPool = new Map<string, { url: string; fallbackUrl?: string }>();
+
+  interface ClipInterval {
+    clipId: string;
+    url: string;
+    fallbackUrl?: string;
+    startSec: number;
+    endSec: number;
+  }
+
+  const byUrl = new Map<string, ClipInterval[]>();
+  const tl = computeProjectTimeline(project);
+
+  for (const timed of tl.scenes) {
+    const s = timed.scene;
+    for (const vc of s.videoClips ?? []) {
+      const url = resolveMediaUrl(vc.proxyFile || vc.file, urlResolver);
+      const fallbackUrl =
+        vc.proxyFile && vc.proxyFile !== vc.file ? resolveMediaUrl(vc.file, urlResolver) : undefined;
+      const localFrom = resolveSceneAnchorSec(project, timed, vc.from);
+      const localTo = resolveSceneAnchorSec(project, timed, vc.to);
+      if (localTo <= localFrom) continue;
+      const startSec = timed.startSec + localFrom;
+      const endSec = timed.startSec + localTo;
+      const mediaKey = fallbackUrl ? JSON.stringify([url, fallbackUrl]) : url;
+      const list = byUrl.get(mediaKey) ?? [];
+      list.push({ clipId: videoClipKey(s.id, vc.id), url, fallbackUrl, startSec, endSec });
+      byUrl.set(mediaKey, list);
+    }
+  }
+
+  for (const [mediaKey, items] of byUrl.entries()) {
+    items.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    const slotEndTimes: number[] = [];
+    for (const item of items) {
+      let assignedSlot = -1;
+      for (let slot = 0; slot < slotEndTimes.length; slot++) {
+        if (slotEndTimes[slot]! <= item.startSec) {
+          assignedSlot = slot;
+          slotEndTimes[slot] = Math.max(slotEndTimes[slot]!, item.endSec);
+          break;
+        }
+      }
+      if (assignedSlot < 0) {
+        assignedSlot = slotEndTimes.length;
+        slotEndTimes.push(item.endSec);
+      }
+      const poolKey = `${mediaKey}#${assignedSlot}`;
+      clipPoolKey.set(item.clipId, poolKey);
+      if (!requiredPool.has(poolKey)) {
+        requiredPool.set(poolKey, {
+          url: item.url,
+          fallbackUrl: item.fallbackUrl,
+        });
+      }
+    }
+  }
+
+  return { clipPoolKey, requiredPool };
+}
+
+function videoClipKey(sceneId: string, clipId: string): string {
+  return JSON.stringify([sceneId, clipId]);
+}
+
+function activeClipKey(active: ActiveVideoClip): string {
+  return videoClipKey(active.sceneId, active.clip.id);
 }
 
 function teardownVideoElement(video: HTMLVideoElement): void {
@@ -75,16 +217,47 @@ function teardownVideoElement(video: HTMLVideoElement): void {
   }
 }
 
+interface VideoPoolEntry {
+  video: HTMLVideoElement;
+  url: string;
+  lastClipId?: string;
+  lastSeekedFrameIdx?: number;
+  mismatchedTargetSec?: number;
+  pendingNotify?: () => void;
+}
+
 export class VideoLayerManager {
-  private mediaPool = new Map<
-    string,
-    { video: HTMLVideoElement; url: string; lastClipId?: string; pendingNotify?: () => void }
-  >();
+  private mediaPool = new Map<string, VideoPoolEntry>();
   private clipPoolKey = new Map<string, string>();
   private failedPoolKeys = new Set<string>();
   private cursorTracks = new Map<string, { url: string; track: ParsedCursorTrack }>();
   private clipCursorUrl = new Map<string, string>();
+  private srcFpsCache = new Map<string, number | undefined>();
+  private probeFpsFn: ((file: string, url: string) => Promise<number | undefined>) | null = null;
+  private frameMismatchCount = 0;
+  private preloadVersion = 0;
   private onFrameReady: (() => void) | null = null;
+
+  setProbeFps(fn: ((file: string, url: string) => Promise<number | undefined>) | null): void {
+    this.probeFpsFn = fn;
+  }
+
+  setCachedSrcFps(fileOrUrl: string, fps: number): void {
+    if (Number.isFinite(fps) && fps > 0) {
+      this.srcFpsCache.set(fileOrUrl, fps);
+    }
+  }
+
+  resetExportTelemetry(): void {
+    this.frameMismatchCount = 0;
+    for (const entry of this.mediaPool.values()) {
+      entry.mismatchedTargetSec = undefined;
+    }
+  }
+
+  getExportTelemetry(): { frameMismatch: number } {
+    return { frameMismatch: this.frameMismatchCount };
+  }
 
   private clearPendingNotify(entry: { video: HTMLVideoElement; pendingNotify?: () => void }): void {
     if (entry.pendingNotify) {
@@ -104,31 +277,22 @@ export class VideoLayerManager {
 
   async preload(project: MappieProject, urlResolver: VideoUrlResolver = ""): Promise<void> {
     if (typeof document === "undefined") return;
-    const nextClipMap = new Map<string, string>();
-    const requiredPool = new Map<string, { url: string; fallbackUrl?: string }>();
+    const version = ++this.preloadVersion;
+    const { clipPoolKey: nextClipMap, requiredPool } = assignVideoPoolKeys(project, urlResolver);
     const nextCursorUrlMap = new Map<string, string>();
     const requiredCursorUrls = new Set<string>();
+    const filesToProbe = new Map<string, string>();
     for (const s of project.scenes) {
-      // Pool HTMLVideoElements per unique URL slot within a scene so 60 sequential
-      // talking-head jump cuts referencing the same 30-min MP4/proxy share ONE decoder!
-      const urlCountInScene = new Map<string, number>();
       for (const vc of s.videoClips ?? []) {
-        const url = resolveMediaUrl(vc.proxyFile || vc.file, urlResolver);
-        const fallbackUrl =
-          vc.proxyFile && vc.proxyFile !== vc.file
-            ? resolveMediaUrl(vc.file, urlResolver)
-            : undefined;
-        const slot = urlCountInScene.get(url) ?? 0;
-        urlCountInScene.set(url, slot + 1);
-        const poolKey = `${url}#${slot}`;
-        nextClipMap.set(vc.id, poolKey);
-        if (!requiredPool.has(poolKey)) {
-          requiredPool.set(poolKey, { url, fallbackUrl });
+        for (const file of [vc.file, vc.proxyFile]) {
+          if (!file) continue;
+          const url = resolveMediaUrl(file, urlResolver);
+          if (!this.srcFpsCache.has(url)) filesToProbe.set(url, file);
         }
         if (vc.cursorTrack?.file) {
           const cursorUrl = resolveMediaUrl(vc.cursorTrack.file, urlResolver);
           if (cursorUrl) {
-            nextCursorUrlMap.set(vc.id, cursorUrl);
+            nextCursorUrlMap.set(videoClipKey(s.id, vc.id), cursorUrl);
             requiredCursorUrls.add(cursorUrl);
           }
         }
@@ -142,6 +306,20 @@ export class VideoLayerManager {
       }
     }
 
+    if (this.probeFpsFn && filesToProbe.size > 0) {
+      await Promise.all(
+        Array.from(filesToProbe).map(async ([url, file]) => {
+          try {
+            const fps = await this.probeFpsFn!(file, url);
+            this.srcFpsCache.set(url, typeof fps === "number" && Number.isFinite(fps) && fps > 0 ? fps : undefined);
+          } catch {
+            // Non-fatal: fallback to time-based seeking if ffprobe is unavailable
+          }
+        }),
+      );
+    }
+
+    if (version !== this.preloadVersion) return;
     for (const [poolKey, entry] of this.mediaPool.entries()) {
       if (!requiredPool.has(poolKey)) {
         teardownVideoElement(entry.video);
@@ -172,6 +350,11 @@ export class VideoLayerManager {
           if (settled) return;
           settled = true;
           cleanup();
+          if (version !== this.preloadVersion) {
+            teardownVideoElement(video);
+            resolve(false);
+            return;
+          }
           this.mediaPool.set(poolKey, { video, url: targetUrl });
           this.failedPoolKeys.delete(poolKey);
           resolve(true);
@@ -187,7 +370,7 @@ export class VideoLayerManager {
           if (settled) return;
           settled = true;
           cleanup();
-          if (video.readyState >= 2 && video.videoWidth > 0) {
+          if (version === this.preloadVersion && video.readyState >= 2 && video.videoWidth > 0) {
             this.mediaPool.set(poolKey, { video, url: targetUrl });
             this.failedPoolKeys.delete(poolKey);
             resolve(true);
@@ -221,10 +404,11 @@ export class VideoLayerManager {
         }
 
         let ok = await loadVideoSrc(poolKey, spec.url);
+        if (version !== this.preloadVersion) return;
         if (!ok && spec.fallbackUrl && spec.fallbackUrl !== spec.url) {
           ok = await loadVideoSrc(poolKey, spec.fallbackUrl);
         }
-        if (!ok) {
+        if (version === this.preloadVersion && !ok) {
           this.failedPoolKeys.add(poolKey);
         }
       }),
@@ -239,7 +423,9 @@ export class VideoLayerManager {
             if (!resp.ok) return;
             const text = await resp.text();
             const parsed = parseCursorTrackJsonl(text);
-            this.cursorTracks.set(cursorUrl, { url: cursorUrl, track: parsed });
+            if (version === this.preloadVersion) {
+              this.cursorTracks.set(cursorUrl, { url: cursorUrl, track: parsed });
+            }
           } catch {
             // Non-fatal: video still draws even if events.jsonl is unavailable
           }
@@ -248,69 +434,100 @@ export class VideoLayerManager {
     }
   }
 
+  private seekSingleEntry(
+    entry: VideoPoolEntry,
+    targetSec: number,
+    targetFrameIdx: number | undefined,
+    srcFps: number | undefined,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    const { video } = entry;
+    return new Promise((resolve) => {
+      const verifyFrame = srcFps !== undefined && targetFrameIdx !== undefined &&
+        typeof video.requestVideoFrameCallback === "function";
+      let callbackId: number | undefined;
+      let frameMatched = false;
+      let seeked = false;
+
+      const finish = (verified: boolean) => {
+        window.clearTimeout(timer);
+        if (callbackId !== undefined) video.cancelVideoFrameCallback?.(callbackId);
+        video.removeEventListener("seeked", onSeeked);
+        video.removeEventListener("error", onError);
+        resolve(verified);
+      };
+
+      const onError = () => finish(false);
+      const onSeeked = () => {
+        if (video.seeking || video.readyState < 2 || Math.abs(video.currentTime - targetSec) > 0.002) return;
+        seeked = true;
+        if (!verifyFrame || frameMatched) finish(true);
+      };
+
+      const timer = window.setTimeout(() => finish(false), timeoutMs);
+      video.addEventListener("seeked", onSeeked);
+      video.addEventListener("error", onError);
+      if (verifyFrame) {
+        const verify: VideoFrameRequestCallback = (_now, metadata) => {
+          callbackId = undefined;
+          // Decoded PTS can be rounded to microseconds on the browser media clock.
+          frameMatched = Math.round(metadata.mediaTime * srcFps) === targetFrameIdx;
+          if (seeked && frameMatched) finish(true);
+          else if (!frameMatched) callbackId = video.requestVideoFrameCallback(verify);
+        };
+        callbackId = video.requestVideoFrameCallback(verify);
+      }
+      try {
+        video.currentTime = targetSec;
+      } catch {
+        finish(false);
+      }
+    });
+  }
+
+  private getSeekTarget(entry: VideoPoolEntry, mediaTimeSec: number) {
+    const srcFps = this.srcFpsCache.get(entry.url);
+    const clampedTime = clampVideoTargetSec(entry.video, mediaTimeSec, srcFps);
+    const frameIndex = srcFps ? computeSourceFrameIndex(clampedTime, srcFps) : undefined;
+    const midpoint = srcFps && frameIndex !== undefined
+      ? computeFrameMidpointSec(frameIndex, srcFps, entry.video.duration)
+      : clampedTime;
+    return { frameIndex, midpoint, srcFps, clampedTime };
+  }
+
   async seekActiveVideos(clips: readonly ActiveVideoClip[], timeoutMs = 2000): Promise<void> {
     if (typeof window === "undefined" || clips.length === 0) return;
-    await Promise.all(
-      clips.map(
-        (active) =>
-          new Promise<void>((resolve) => {
-            const entry = this.getEntryForClip(active.clip.id);
-            if (!entry) {
-              resolve();
-              return;
-            }
-            const { video } = entry;
-            // Cancel any stale drawSingleClip seek-complete callback (e.g. from a prior frame capture's
-            // finally { renderAt(prevTime) }) so it cannot snap video.currentTime back when our seek finishes!
-            this.clearPendingNotify(entry);
-            if (video.readyState < 1 || video.error) {
-              resolve();
-              return;
-            }
-            if (!video.paused) {
-              try {
-                video.pause();
-              } catch {
-                // ignore
-              }
-            }
-            video.muted = true;
-            const targetSec = clampVideoTargetSec(video, active.mediaTimeSec);
-            if (Math.abs(video.currentTime - targetSec) <= 0.015 && video.readyState >= 2 && !video.seeking) {
-              resolve();
-              return;
-            }
+    await Promise.all(clips.map(async (active) => {
+      const entry = this.getEntryForClip(activeClipKey(active));
+      if (!entry) return;
+      const { video } = entry;
+      this.clearPendingNotify(entry);
+      if (video.readyState < 1 || video.error) return;
+      if (!video.paused) {
+        video.pause();
+        entry.lastSeekedFrameIdx = undefined;
+      }
+      video.muted = true;
 
-            let settled = false;
-            const cleanup = () => {
-              window.clearTimeout(timer);
-              video.removeEventListener("seeked", checkReady);
-              video.removeEventListener("error", done);
-            };
-            const done = () => {
-              if (settled) return;
-              settled = true;
-              cleanup();
-              resolve();
-            };
-            const checkReady = () => {
-              // Ignore stale "seeked" events from an earlier in-flight seek until the
-              // target timestamp is actually reached and a decoded frame is ready.
-              if (!video.seeking && video.readyState >= 2 && Math.abs(video.currentTime - targetSec) <= 0.12) {
-                done();
-              }
-            };
-            const timer = window.setTimeout(done, timeoutMs);
-            video.addEventListener("seeked", checkReady);
-            video.addEventListener("error", done);
-            try {
-              video.currentTime = targetSec;
-            } catch {
-              done();
-            }
-          }),
-      ),
-    );
+      const { srcFps, frameIndex, midpoint, clampedTime } = this.getSeekTarget(entry, active.mediaTimeSec);
+      if (
+        entry.mismatchedTargetSec === undefined &&
+        !shouldReseekVideo(entry.lastSeekedFrameIdx, video.currentTime, clampedTime, srcFps) &&
+        video.readyState >= 2 && !video.seeking
+      ) return;
+
+      let verified = await this.seekSingleEntry(entry, midpoint, frameIndex, srcFps, timeoutMs);
+      if (!verified) {
+        // Change the retry timestamp within the same frame to force Chromium to seek again.
+        const retry = srcFps && frameIndex !== undefined
+          ? clampVideoTargetSec(video, (frameIndex + 0.375) / srcFps, srcFps)
+          : midpoint;
+        verified = await this.seekSingleEntry(entry, retry, frameIndex, srcFps, timeoutMs);
+      }
+      entry.lastSeekedFrameIdx = verified ? frameIndex : undefined;
+      entry.mismatchedTargetSec = verified ? undefined : active.mediaTimeSec;
+      if (!verified) this.frameMismatchCount += 1;
+    }));
   }
 
   syncPlayback(
@@ -335,14 +552,13 @@ export class VideoLayerManager {
 
     const activeByPool = new Map<string, ActiveVideoClip>();
     for (const c of clips) {
-      const poolKey = this.clipPoolKey.get(c.clip.id);
+      const poolKey = this.clipPoolKey.get(activeClipKey(c));
       if (poolKey) activeByPool.set(poolKey, c);
     }
 
     for (const [poolKey, entry] of this.mediaPool.entries()) {
       const active = activeByPool.get(poolKey);
       const { video } = entry;
-      this.clearPendingNotify(entry);
       if (!active) {
         if (!video.paused) {
           try {
@@ -355,7 +571,15 @@ export class VideoLayerManager {
       }
       if (video.readyState < 2 || video.error) continue;
 
-      const rate = Math.max(0.25, Math.min(4, (active.clip.playbackRate ?? 1) * speedMultiplier));
+      const rate = (active.clip.playbackRate ?? 1) * speedMultiplier;
+      if (active.clip.speedRamp || rate < 0.25 || rate > 4) {
+        if (!video.paused) video.pause();
+        video.muted = true;
+        continue;
+      }
+      this.clearPendingNotify(entry);
+      entry.lastSeekedFrameIdx = undefined;
+      entry.mismatchedTargetSec = undefined;
       if (Math.abs(video.playbackRate - rate) > 0.01) {
         try {
           video.playbackRate = rate;
@@ -373,9 +597,10 @@ export class VideoLayerManager {
 
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const targetSec = clampVideoTargetSec(video, active.mediaTimeSec);
-      const switchedClip = entry.lastClipId !== active.clip.id;
+      const clipKey = activeClipKey(active);
+      const switchedClip = entry.lastClipId !== clipKey;
       const driftLimit = switchedClip ? 0.08 : 0.25;
-      entry.lastClipId = active.clip.id;
+      entry.lastClipId = clipKey;
       if (Math.abs(video.currentTime - targetSec) > driftLimit && (!video.seeking || switchedClip)) {
         try {
           video.currentTime = targetSec;
@@ -433,41 +658,49 @@ export class VideoLayerManager {
 
     if (pose.opacity <= 0.01) return null;
 
-    const poolKey = this.clipPoolKey.get(clip.id);
-    const entry = this.getEntryForClip(clip.id);
+    const clipKey = activeClipKey(active);
+    const poolKey = this.clipPoolKey.get(clipKey);
+    const entry = this.getEntryForClip(clipKey);
     const video = entry?.video;
     const ready = Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
     const isMissing = !ready && Boolean(poolKey && this.failedPoolKeys.has(poolKey));
-    if (ready && video && entry) {
-      const targetSec = clampVideoTargetSec(video, mediaTimeSec);
-      if (video.paused && !video.seeking && Math.abs(video.currentTime - targetSec) > 0.04) {
+    const frameMismatched = entry?.mismatchedTargetSec === mediaTimeSec;
+    if (ready && video && entry && !frameMismatched) {
+      const { frameIndex, midpoint, srcFps, clampedTime } = this.getSeekTarget(entry, mediaTimeSec);
+      if (
+        video.paused &&
+        !video.seeking &&
+        shouldReseekVideo(frameIndex, video.currentTime, clampedTime, srcFps)
+      ) {
         this.clearPendingNotify(entry);
         const notifyReady = () => {
           this.clearPendingNotify(entry);
           this.onFrameReady?.();
         };
         entry.pendingNotify = notifyReady;
+        entry.lastSeekedFrameIdx = undefined;
+        entry.mismatchedTargetSec = undefined;
         video.addEventListener("seeked", notifyReady, { once: true });
         try {
-          video.currentTime = targetSec;
+          video.currentTime = midpoint;
         } catch {
           this.clearPendingNotify(entry);
         }
       }
     }
 
-    const srcW = ready && video ? video.videoWidth : 0;
-    const srcH = ready && video ? video.videoHeight : 0;
+    const srcW = ready && !frameMismatched && video ? video.videoWidth : 0;
+    const srcH = ready && !frameMismatched && video ? video.videoHeight : 0;
     const srcCrop =
       srcW > 0 && srcH > 0
         ? computeClipZoomViewport(clip.zoomTracks, mediaTimeSec, elapsedSec, srcW, srcH)
         : null;
-    const cursorUrl = clip.cursorTrack ? this.clipCursorUrl.get(clip.id) : undefined;
+    const cursorUrl = clip.cursorTrack ? this.clipCursorUrl.get(clipKey) : undefined;
     const parsedCursor = cursorUrl ? this.cursorTracks.get(cursorUrl)?.track : undefined;
 
     drawFramedMediaSource(
       ctx,
-      ready && video ? video : null,
+      ready && !frameMismatched && video ? video : null,
       srcW,
       srcH,
       pose,
@@ -590,6 +823,7 @@ export class VideoLayerManager {
   }
 
   dispose(): void {
+    this.preloadVersion++;
     for (const entry of this.mediaPool.values()) {
       teardownVideoElement(entry.video);
     }

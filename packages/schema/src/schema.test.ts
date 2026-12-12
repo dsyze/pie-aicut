@@ -94,7 +94,7 @@ describe("@mappie/schema", () => {
       VideoClipOverlaySchema.parse({
         id: "bad-rate",
         file: "a.mp4",
-        playbackRate: 10,
+        playbackRate: 20,
         from: { sec: 0 },
         to: { sec: 2 },
       }),
