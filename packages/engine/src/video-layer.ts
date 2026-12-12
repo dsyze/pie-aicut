@@ -224,6 +224,11 @@ interface VideoPoolEntry {
   lastSeekedFrameIdx?: number;
   mismatchedTargetSec?: number;
   pendingNotify?: () => void;
+  previewStill?: { canvas: HTMLCanvasElement; mediaTimeSec: number };
+}
+
+function hasDrawableVideoFrame(video: HTMLVideoElement): boolean {
+  return !video.error && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
 }
 
 export class VideoLayerManager {
@@ -495,6 +500,26 @@ export class VideoLayerManager {
     return { frameIndex, midpoint, srcFps, clampedTime };
   }
 
+  private seekPreview(entry: VideoPoolEntry, targetSec: number): void {
+    const { video } = entry;
+    if (!video.seeking && hasDrawableVideoFrame(video)) {
+      // Changing currentTime can drop readyState before a new frame is decoded.
+      const canvas = entry.previewStill?.canvas ?? document.createElement("canvas");
+      if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+      if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      try {
+        if (ctx) {
+          ctx.drawImage(video, 0, 0);
+          entry.previewStill = { canvas, mediaTimeSec: video.currentTime };
+        }
+      } catch {
+        // The decoder may have invalidated the frame since the readyState check.
+      }
+    }
+    video.currentTime = targetSec;
+  }
+
   async seekActiveVideos(clips: readonly ActiveVideoClip[], timeoutMs = 2000): Promise<void> {
     if (typeof window === "undefined" || clips.length === 0) return;
     await Promise.all(clips.map(async (active) => {
@@ -502,6 +527,7 @@ export class VideoLayerManager {
       if (!entry) return;
       const { video } = entry;
       this.clearPendingNotify(entry);
+      entry.previewStill = undefined;
       if (video.readyState < 1 || video.error) return;
       if (!video.paused) {
         video.pause();
@@ -560,6 +586,8 @@ export class VideoLayerManager {
       const active = activeByPool.get(poolKey);
       const { video } = entry;
       if (!active) {
+        entry.previewStill = undefined;
+        this.clearPendingNotify(entry);
         if (!video.paused) {
           try {
             video.pause();
@@ -603,7 +631,7 @@ export class VideoLayerManager {
       entry.lastClipId = clipKey;
       if (Math.abs(video.currentTime - targetSec) > driftLimit && (!video.seeking || switchedClip)) {
         try {
-          video.currentTime = targetSec;
+          this.seekPreview(entry, targetSec);
         } catch {
           // ignore
         }
@@ -662,10 +690,9 @@ export class VideoLayerManager {
     const poolKey = this.clipPoolKey.get(clipKey);
     const entry = this.getEntryForClip(clipKey);
     const video = entry?.video;
-    const ready = Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
-    const isMissing = !ready && Boolean(poolKey && this.failedPoolKeys.has(poolKey));
+    const isMissing = Boolean(video?.error || (poolKey && this.failedPoolKeys.has(poolKey)));
     const frameMismatched = entry?.mismatchedTargetSec === mediaTimeSec;
-    if (ready && video && entry && !frameMismatched) {
+    if (video && entry && video.readyState >= 1 && !isMissing && !frameMismatched) {
       const { frameIndex, midpoint, srcFps, clampedTime } = this.getSeekTarget(entry, mediaTimeSec);
       if (
         video.paused &&
@@ -682,25 +709,30 @@ export class VideoLayerManager {
         entry.mismatchedTargetSec = undefined;
         video.addEventListener("seeked", notifyReady, { once: true });
         try {
-          video.currentTime = midpoint;
+          this.seekPreview(entry, midpoint);
         } catch {
           this.clearPendingNotify(entry);
         }
       }
     }
 
-    const srcW = ready && !frameMismatched && video ? video.videoWidth : 0;
-    const srcH = ready && !frameMismatched && video ? video.videoHeight : 0;
+    const canDraw = !isMissing && !frameMismatched;
+    const liveFrame = canDraw && video && !video.seeking && hasDrawableVideoFrame(video) ? video : undefined;
+    const still = canDraw && !liveFrame ? entry?.previewStill : undefined;
+    const source = liveFrame ?? still?.canvas ?? null;
+    const srcW = liveFrame?.videoWidth ?? still?.canvas.width ?? 0;
+    const srcH = liveFrame?.videoHeight ?? still?.canvas.height ?? 0;
+    const frameMediaTimeSec = still?.mediaTimeSec ?? mediaTimeSec;
     const srcCrop =
       srcW > 0 && srcH > 0
-        ? computeClipZoomViewport(clip.zoomTracks, mediaTimeSec, elapsedSec, srcW, srcH)
+        ? computeClipZoomViewport(clip.zoomTracks, frameMediaTimeSec, elapsedSec, srcW, srcH)
         : null;
     const cursorUrl = clip.cursorTrack ? this.clipCursorUrl.get(clipKey) : undefined;
     const parsedCursor = cursorUrl ? this.cursorTracks.get(cursorUrl)?.track : undefined;
 
     drawFramedMediaSource(
       ctx,
-      ready && !frameMismatched && video ? video : null,
+      source,
       srcW,
       srcH,
       pose,
@@ -727,7 +759,7 @@ export class VideoLayerManager {
           parsedCursor && clip.cursorTrack && srcW > 0 && srcH > 0
             ? (drawCtx, dest, canvasScale) => {
                 const ct = clip.cursorTrack!;
-                const state = evaluateCursorAtTime(parsedCursor, mediaTimeSec, ct);
+                const state = evaluateCursorAtTime(parsedCursor, frameMediaTimeSec, ct);
                 if (!state) return;
                 drawVectorCursor(drawCtx, state, srcW, srcH, srcCrop, dest, {
                   style: ct.style ?? "macos",
@@ -739,6 +771,7 @@ export class VideoLayerManager {
             : undefined,
       },
       (lx, ly, lw, lh, scale) => {
+        if (entry && canDraw) return;
         if (isMissing) {
           ctx.fillStyle = "#1d1314";
           ctx.fillRect(lx, ly, lw, lh);

@@ -111,8 +111,40 @@ const script = (await build({
       const compareProjects = ${JSON.stringify(comparisons)};
       const compareFps = ${JSON.stringify(Object.fromEntries([...media.values()].map((entry) => [entry.url, entry.fps])))};
       engine.setVideoProbeFps(async (file) => compareFps[file] ?? 60);
+      const readFrameId = (rgba, width, height) => {
+        let id = 0;
+        for (let bit = 0; bit < 12; bit++) {
+          const x = Math.floor((bit + 0.5) * width / 12);
+          if (rgba[(Math.floor(height / 2) * width + x) * 4] > 127) id |= 1 << bit;
+        }
+        return id;
+      };
       try {
         await engine.init(document.body, 320, 180);
+        const preview = MappieProjectSchema.parse({
+          schemaVersion: 1, meta: { id: "preview-seek", title: "Preview seek", fps: 60 },
+          map: { enabled: false },
+          scenes: [scene("preview", [video("v", 0, 1, 1, 0, "/a.mp4", {
+            keys: [{ at: { sec: 0 }, rate: 1 }, { at: { pct: 1 }, rate: 3 }],
+          })])],
+        });
+        await engine.loadProject(preview);
+        await engine.preloadProjectMedia(preview);
+        await engine.prepareVideosForTime(0);
+        const previewFrameId = () => readFrameId(engine.captureCompositeRGBA(), 320, 180);
+        engine.renderAt(0);
+        if (previewFrameId() !== 1) throw new Error("Preview failed to draw the initial frame");
+        engine.renderAt(0.25);
+        engine.syncVideoPlayback(true);
+        if (previewFrameId() !== 1) throw new Error("Preview replaced a decoded frame while the new frame was seeking");
+        const seekDeadline = performance.now() + 2000;
+        while (previewFrameId() === 1 && performance.now() < seekDeadline) {
+          await new Promise(requestAnimationFrame);
+        }
+        if (previewFrameId() !== 19) throw new Error("Preview failed to paint the decoded target frame");
+        engine.syncVideoPlayback(false);
+        await fetch("/result", { method: "POST", body: "preview: retained the initial frame until the target decoded" });
+
         for (const [name, scenes, expected] of cases) {
           const project = MappieProjectSchema.parse({
             schemaVersion: 1, meta: { id: name, title: name, fps: 60, resolution: [1920, 1080] },
@@ -122,10 +154,7 @@ const script = (await build({
           await engine.preloadProjectMedia(project);
           const result = await engine.streamRenderFramesAsync(0, expected.length / 60, {
             fps: 60, width: 1920, height: 1080, onFrame: async (rgba, index) => {
-              let actual = 0;
-              for (let bit = 0; bit < 12; bit++) {
-                if (rgba[(540 * 1920 + bit * 160 + 80) * 4] > 127) actual |= 1 << bit;
-              }
+              const actual = readFrameId(rgba, 1920, 1080);
               if (actual !== expected[index]) {
                 throw new Error(name + ": output frame " + index + " decoded " + actual + ", expected " + expected[index]);
               }

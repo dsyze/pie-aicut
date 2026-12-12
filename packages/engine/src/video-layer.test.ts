@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MappieProject } from "@mappie/schema";
+import { VideoClipOverlaySchema, type MappieProject } from "@mappie/schema";
 import {
   assignVideoPoolKeys,
   computeFrameMidpointSec,
@@ -169,6 +169,76 @@ describe("P0 frame-accurate video seeking", () => {
     const { clipPoolKey } = assignVideoPoolKeys(project);
     expect(clipPoolKey.get(JSON.stringify(["s1", "v"]))).toBe("a.mp4#0");
     expect(clipPoolKey.get(JSON.stringify(["s2", "v"]))).toBe("b.mp4#0");
+  });
+
+  it("holds the decoded preview frame during a seek and keeps real media errors visible", () => {
+    const snapshotDraw = vi.fn();
+    const snapshot = { width: 0, height: 0, getContext: () => ({ drawImage: snapshotDraw }) };
+    vi.stubGlobal("document", { createElement: () => snapshot });
+    try {
+      const manager = new VideoLayerManager();
+      manager.setCachedSrcFps("a.mp4", 60);
+      const repaint = vi.fn();
+      manager.setOnFrameReady(repaint);
+
+      const seeked = new Set<() => void>();
+      let currentTime = 0;
+      const video = {
+        readyState: 4,
+        error: null as MediaError | null,
+        paused: true,
+        seeking: false,
+        duration: 5,
+        videoWidth: 320,
+        videoHeight: 180,
+        addEventListener: (_event: string, fn: () => void) => seeked.add(fn),
+        removeEventListener: (_event: string, fn: () => void) => seeked.delete(fn),
+        get currentTime() { return currentTime; },
+        set currentTime(value: number) {
+          currentTime = value;
+          this.readyState = 1;
+          this.seeking = true;
+        },
+      };
+      const pool = manager as unknown as { mediaPool: Map<string, unknown>; clipPoolKey: Map<string, string> };
+      pool.mediaPool.set("a.mp4#0", { video, url: "a.mp4" });
+      pool.clipPoolKey.set(JSON.stringify(["s1", "c1"]), "a.mp4#0");
+
+      const drawImage = vi.fn();
+      const fillText = vi.fn();
+      const noop = () => {};
+      const ctx = {
+        globalAlpha: 1, drawImage, fillText, save: noop, restore: noop, translate: noop,
+        beginPath: noop, rect: noop, closePath: noop, clip: noop, fillRect: noop, strokeRect: noop,
+      } as unknown as CanvasRenderingContext2D;
+      const active = {
+        sceneId: "s1", progress: 0.5, opacity: 1, mediaTimeSec: 0.5, durationSec: 1,
+        clip: VideoClipOverlaySchema.parse({
+          id: "c1", file: "a.mp4", layout: "fullscreen", fadeSec: 0, from: { sec: 0 }, to: { sec: 1 },
+          speedRamp: { keys: [{ at: { sec: 0 }, rate: 1 }] },
+        }),
+      };
+      manager.drawSingleClip(ctx, 320, 180, active);
+      manager.drawSingleClip(ctx, 320, 180, { ...active, mediaTimeSec: 0.6 });
+      expect(video.seeking).toBe(true);
+      expect(snapshotDraw).toHaveBeenCalledExactlyOnceWith(video, 0, 0);
+      expect(drawImage.mock.calls.map(([source]) => source)).toEqual([snapshot, snapshot]);
+      expect(fillText).not.toHaveBeenCalled();
+
+      video.seeking = false;
+      video.readyState = 4;
+      for (const callback of seeked) callback();
+      expect(repaint).toHaveBeenCalledOnce();
+      manager.drawSingleClip(ctx, 320, 180, active);
+      expect(drawImage.mock.calls.at(-1)?.[0]).toBe(video);
+
+      video.error = { code: 3, message: "decode failed" } as MediaError;
+      manager.drawSingleClip(ctx, 320, 180, active);
+      expect(drawImage).toHaveBeenCalledTimes(3);
+      expect(fillText.mock.calls.some(([message]) => message === "MISSING VIDEO · a.mp4")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("verifies presented frame via requestVideoFrameCallback, retries on mismatch, and records frameMismatch telemetry", async () => {
