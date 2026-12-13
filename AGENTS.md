@@ -6,7 +6,7 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
 - **运行状态发现文件**：`~/.pie-aicut/bridge.json`（Windows: `%USERPROFILE%\.pie-aicut\bridge.json`）
 - **默认本地地址**：`http://127.0.0.1:17420`（Web 开发预览态为 `http://127.0.0.1:5176`）
 - **双协议入口**：
-  - MCP JSON-RPC 2.0：`POST <url>/mcp`（32 项核心工具 + 已安装伴生插件动态注册的 `plugin__*` 扩展工具）
+  - MCP JSON-RPC 2.0：`POST <url>/mcp`（40 项核心工具 + 已安装伴生插件动态注册的 `plugin__*` 扩展工具）
   - REST API：`<url>/api/*`（含 `/api/plugins/tools` 动态插件工具发现）
 
 ## 2. 接口契约（操作前请先读）
@@ -27,6 +27,9 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
    - 音频模态：`render_audio_clip(startSec, endSec)` 直接听混音 WAV；无音频模态调 `audio_qc_check` 获取响度/削波/哨音/静音结构化报告；
    - 图像模态：`render_frame_at(timeSec, noteId)`（自动叠红框）或 `render_strip(startSec, endSec, count)`（2–12 帧拼图）；
    - 无视觉 / 外挂工具：`layout_dump(timeSec)` 获取全量元素边界框与重叠 IoU，或传 `output="path"` 落盘到自动清理临时目录。
-7. **原子改片、待验回写与成片交付**：调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈），复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收；定稿后可直接调用 `project_export_video` + `export_status` 异步渲染带 EBU R128 混音的 H.264+AAC 成片 MP4 交付。
+7. **原子改片、多工程并行、批量导出队列与成片交付**：
+   - 调用 `project_apply_patch(ops, summary)` 施加最小修改（含 `assemble_talking_head_cut` / `upsert_video_clip` / `split_video_clip` / `delete_video_clip` 等原子操作，自动进入 `Ctrl+Z` 撤销栈）；需要**同时并行制作多条视频**时，可在 `project_apply_patch` / `render_frame_at` / `render_strip` / `render_preview_clip` / `layout_dump` / `project_export_video` 等工具中直接传入 `projectPath`，系统会按文件加锁并在独立后台渲染子窗口（`render-worker-inspect` / `render-worker-1..3`）中执行，**无需切换 Studio 当前工程，也不会互相阻塞**。
+   - 复检确认无告警后再调用 `review_mark_resolved(noteId, reply)` 标绿等待人类验收；定稿后调用 `project_export_video` 将工程快照投入**批量导出队列**（独立 Render Worker 渲染，支持边导出边剪辑、连续入队多个工程以及通过 `tasks_config` 调节并发导出数 `1–3`），通过 `export_status` / `export_list_jobs` / `tasks_list` 监控进度与重试。
+   - 长耗时媒体与本地 AI 预处理（`media_transcribe`、`media_index_visual`、`media_analyze_talking_head`、`media_ensure_proxy`、`media_synthesize_voice`）均支持传 `async: true` 进入后台任务队列立即返回 `jobId`，通过 `tasks_status(jobId)` 取回结果。
    - 片段变速用 `upsert_video_clip.clip.speedRamp` 编排速度关键帧，或先设置 `audio.beatGrid` 再用 `speed_ramp_beats` 生成。导出会自动重取错帧，取不对则任务 `failed`，原因看 `export_status.error`。
    - 自由排版的文字用 `upsert_text_clip`（任意已安装字体、位置、字距、描边、阴影、关键帧），用户可在编辑模式里直接改字和拖动；不要再把文字做成图片贴上去。

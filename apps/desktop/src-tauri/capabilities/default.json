@@ -1,8 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for Pie AICut main and floating recorder windows",
-  "windows": ["main", "recorder-bar"],
+  "description": "Default capability for Pie AICut main, floating recorder, and background render worker windows",
+  "windows": [
+    "main",
+    "recorder-bar",
+    "render-worker-1",
+    "render-worker-2",
+    "render-worker-3",
+    "render-worker-inspect"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

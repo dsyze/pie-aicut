@@ -16,6 +16,7 @@ export interface FfmpegCapabilities {
 }
 
 export interface ExportSessionInfo {
+  sessionId?: string;
   port: number;
   token: string;
   encoder: string;
@@ -345,8 +346,10 @@ export async function signalExportFinish(session: ExportSessionInfo): Promise<vo
   }
 }
 
-export async function finishExportSession(): Promise<ExportResult> {
-  return invoke<ExportResult>("export_finish");
+export async function finishExportSession(sessionId?: string): Promise<ExportResult> {
+  return invoke<ExportResult>("export_finish", {
+    sessionId: sessionId ?? null,
+  });
 }
 
 export interface VoiceClipSpec {
@@ -405,8 +408,10 @@ export interface AudioMixResult {
   bytes: number;
 }
 
-export async function cancelExportSession(): Promise<void> {
-  return invoke<void>("export_cancel");
+export async function cancelExportSession(sessionId?: string): Promise<void> {
+  return invoke<void>("export_cancel", {
+    sessionId: sessionId ?? null,
+  });
 }
 
 export interface WhistleHit {
@@ -1948,6 +1953,323 @@ export async function listenMediaIndexProgress(
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   return listen<MediaIndexProgressEventDto>("pie-aicut://media-index-progress", (e) => {
+    if (e.payload) handler(e.payload);
+  });
+}
+
+// ---------------- Background Task Center & Batch Export Queue ----------------
+
+export type BackgroundTaskKind =
+  | "export"
+  | "transcribe"
+  | "visual-index"
+  | "talking-head"
+  | "video-proxy"
+  | "synthesize-voice";
+
+export type BackgroundTaskStatus =
+  | "queued"
+  | "running"
+  | "muxing"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export interface TasksConfigDto {
+  maxConcurrentExports: number;
+  maxConcurrentAi: number;
+}
+
+export interface BackgroundTaskDto {
+  jobId: string;
+  kind: BackgroundTaskKind;
+  title: string;
+  subtitle?: string | null;
+  status: BackgroundTaskStatus;
+  stage: string;
+  percent: number;
+  queuePosition?: number | null;
+  workerId?: string | null;
+  projectId?: string | null;
+  projectTitle?: string | null;
+  projectPath?: string | null;
+  outputPath?: string | null;
+  outNoBgmPath?: string | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  aspect?: "16:9" | "9:16" | string | null;
+  startSec?: number | null;
+  endSec?: number | null;
+  durationSec?: number | null;
+  totalFrames?: number | null;
+  renderedFrames?: number | null;
+  encoder?: string | null;
+  bytes?: number | null;
+  integratedLufs?: number | null;
+  truePeakDb?: number | null;
+  perf?: Record<string, unknown> | null;
+  message?: string | null;
+  result?: unknown;
+  error: string | null;
+  createdAtMs: number;
+  startedAtMs: number;
+  updatedAtMs: number;
+  completedAtMs?: number | null;
+  elapsedSec: number;
+  etaSec: number | null;
+  priority: "normal" | "high" | string;
+}
+
+export interface TasksQueueSummaryDto {
+  activeExportCount: number;
+  queuedExportCount: number;
+  activeAiCount: number;
+  queuedAiCount: number;
+  totalActiveCount: number;
+  completedCount: number;
+  failedCount: number;
+  config: TasksConfigDto;
+}
+
+export interface TasksEventPayloadDto {
+  tasks: BackgroundTaskDto[];
+  summary: TasksQueueSummaryDto;
+  changedId: string | null;
+}
+
+export interface ExportJobEnqueueRequestDto {
+  projectSnapshot: unknown;
+  territoriesGeojson?: unknown | null;
+  projectFilePath?: string | null;
+  mediaBaseUrl?: string | null;
+  projectId: string;
+  projectTitle: string;
+  outputPath: string;
+  width: number;
+  height: number;
+  fps: number;
+  aspect: "16:9" | "9:16";
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  totalFrames: number;
+  withAudio: boolean;
+  alsoExportNoBgm: boolean;
+  encoder?: string | null;
+  quality?: "fast" | "balanced" | "high" | null;
+  priority?: "normal" | "high" | null;
+}
+
+export interface ExportWorkerDispatchPayloadDto {
+  jobId: string;
+  workerId: string;
+  request: ExportJobEnqueueRequestDto;
+}
+
+export interface RenderWorkerInspectRequestDto {
+  requestId: string;
+  workerId: string;
+  command: string;
+  payload: Record<string, unknown>;
+}
+
+export async function tauriListTasks(): Promise<TasksEventPayloadDto> {
+  if (!isTauriRuntime()) {
+    return {
+      tasks: [],
+      summary: {
+        activeExportCount: 0,
+        queuedExportCount: 0,
+        activeAiCount: 0,
+        queuedAiCount: 0,
+        totalActiveCount: 0,
+        completedCount: 0,
+        failedCount: 0,
+        config: { maxConcurrentExports: 1, maxConcurrentAi: 2 },
+      },
+      changedId: null,
+    };
+  }
+  return invoke<TasksEventPayloadDto>("tasks_list");
+}
+
+export async function tauriGetTask(
+  jobId?: string,
+  exportOnly?: boolean,
+): Promise<BackgroundTaskDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<BackgroundTaskDto | null>("tasks_get", {
+    jobId: jobId ?? null,
+    exportOnly: exportOnly ?? false,
+  });
+}
+
+export async function tauriGetTasksConfig(): Promise<TasksConfigDto> {
+  if (!isTauriRuntime()) return { maxConcurrentExports: 1, maxConcurrentAi: 2 };
+  return invoke<TasksConfigDto>("tasks_get_config");
+}
+
+export async function tauriSetTasksConfig(opts: {
+  maxConcurrentExports?: number;
+  maxConcurrentAi?: number;
+}): Promise<TasksConfigDto> {
+  if (!isTauriRuntime()) {
+    return {
+      maxConcurrentExports: opts.maxConcurrentExports ?? 1,
+      maxConcurrentAi: opts.maxConcurrentAi ?? 2,
+    };
+  }
+  return invoke<TasksConfigDto>("tasks_set_config", {
+    maxConcurrentExports: opts.maxConcurrentExports ?? null,
+    maxConcurrentAi: opts.maxConcurrentAi ?? null,
+  });
+}
+
+export async function tauriEnqueueExport(
+  request: ExportJobEnqueueRequestDto,
+): Promise<BackgroundTaskDto> {
+  return invoke<BackgroundTaskDto>("tasks_enqueue_export", { request });
+}
+
+export async function tauriWaitForTask(
+  jobId: string,
+  timeoutSecs?: number,
+): Promise<BackgroundTaskDto> {
+  return invoke<BackgroundTaskDto>("tasks_wait_for", {
+    jobId,
+    timeoutSecs: timeoutSecs ?? null,
+  });
+}
+
+export async function tauriReportExportProgress(report: {
+  jobId: string;
+  status?: BackgroundTaskStatus;
+  stage?: string;
+  renderedFrames?: number;
+  totalFrames?: number;
+  percent?: number;
+  etaSec?: number | null;
+  encoder?: string;
+  message?: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("tasks_report_export_progress", { report });
+}
+
+export async function tauriCompleteExport(report: {
+  jobId: string;
+  outputPath: string;
+  outNoBgmPath?: string | null;
+  bytes?: number | null;
+  integratedLufs?: number | null;
+  truePeakDb?: number | null;
+  renderedFrames?: number | null;
+  encoder?: string | null;
+  perf?: Record<string, unknown> | null;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("tasks_complete_export", { report });
+}
+
+export async function tauriFailExport(
+  jobId: string,
+  error: string,
+  cancelled = false,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("tasks_fail_export", { jobId, error, cancelled });
+}
+
+export async function tauriCancelTask(jobId: string): Promise<BackgroundTaskDto> {
+  return invoke<BackgroundTaskDto>("tasks_cancel", { jobId });
+}
+
+export async function tauriRetryTask(jobId: string): Promise<BackgroundTaskDto> {
+  return invoke<BackgroundTaskDto>("tasks_retry", { jobId });
+}
+
+export async function tauriRemoveTask(jobId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("tasks_remove", { jobId });
+}
+
+export async function tauriClearFinishedTasks(): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("tasks_clear_finished");
+}
+
+export async function tauriEnqueueAiTask(request: {
+  kind: string;
+  params: Record<string, unknown>;
+  title?: string;
+  subtitle?: string;
+  priority?: "normal" | "high";
+}): Promise<BackgroundTaskDto> {
+  return invoke<BackgroundTaskDto>("tasks_enqueue_ai", { request });
+}
+
+export async function tauriListenTasks(
+  handler: (payload: TasksEventPayloadDto) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<TasksEventPayloadDto>("pie-aicut://tasks-updated", (e) => {
+    if (e.payload) handler(e.payload);
+  });
+}
+
+export async function tauriRenderWorkerReady(workerId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("render_worker_ready", { workerId });
+}
+
+export async function tauriRenderWorkerInspectRespond(payload: {
+  requestId: string;
+  ok: boolean;
+  data: unknown;
+  error?: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("render_worker_inspect_respond", {
+    payload: {
+      requestId: payload.requestId,
+      ok: payload.ok,
+      data: payload.data ?? null,
+      error: payload.error ?? null,
+    },
+  });
+}
+
+export async function tauriRenderWorkerDispatchInspect(
+  command: string,
+  payload: Record<string, unknown>,
+): Promise<unknown> {
+  return invoke<unknown>("render_worker_dispatch_inspect", { command, payload });
+}
+
+export async function tauriListenRenderWorkerExport(
+  handler: (payload: ExportWorkerDispatchPayloadDto) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<ExportWorkerDispatchPayloadDto>("pie-aicut://render-worker-export", (e) => {
+    if (e.payload) handler(e.payload);
+  });
+}
+
+export async function tauriListenRenderWorkerCancel(
+  handler: (payload: { jobId: string; workerId: string }) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ jobId: string; workerId: string }>("pie-aicut://render-worker-cancel", (e) => {
+    if (e.payload) handler(e.payload);
+  });
+}
+
+export async function tauriListenRenderWorkerInspect(
+  handler: (payload: RenderWorkerInspectRequestDto) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<RenderWorkerInspectRequestDto>("pie-aicut://render-worker-inspect", (e) => {
     if (e.payload) handler(e.payload);
   });
 }

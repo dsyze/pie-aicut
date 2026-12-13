@@ -364,6 +364,7 @@ export interface AgentBridgeHost {
   }) => Promise<unknown>;
   runAudioQc?: (opts: { startSec?: number; endSec?: number }) => Promise<unknown>;
   exportVideo?: (opts: {
+    projectPath?: string;
     outputPath?: string;
     aspect?: "16:9" | "9:16";
     width?: number;
@@ -375,9 +376,20 @@ export interface AgentBridgeHost {
     alsoExportNoBgm?: boolean;
     encoder?: string;
     quality?: "fast" | "balanced" | "high";
+    priority?: "normal" | "high";
     wait?: boolean;
   }) => Promise<unknown>;
   getExportStatus?: (opts: { jobId?: string; cancel?: boolean }) => Promise<unknown>;
+  /**
+   * Optional multi-project router: when an Agent passes an explicit `projectPath` that
+   * differs from the currently open Studio project, runs `fn` against an isolated
+   * per-file host (locked per path + backed by `render-worker-inspect` for visual ops)
+   * without switching the Studio UI!
+   */
+  withExternalProjectHost?: <T>(
+    projectPath: string,
+    fn: (externalHost: AgentBridgeHost) => Promise<T>,
+  ) => Promise<T>;
   getEnvironmentStatus?: (opts?: { refresh?: boolean }) => Promise<unknown> | unknown;
   importRecordingBundle?: (opts: {
     bundlePath: string;
@@ -1300,11 +1312,51 @@ export function executeAgentBridgeCommand(
   return { ok: false, error: `未知 Bridge 指令: ${command}` };
 }
 
+const PROJECT_SCOPED_EXTERNAL_COMMANDS = new Set([
+  "project_apply_patch",
+  "project_get_context",
+  "project_export_v2",
+  "review_list_notes",
+  "review_mark_resolved",
+  "qc_check",
+  "render_frame_at",
+  "render_strip",
+  "render_preview_clip",
+  "render_audio_clip",
+  "layout_dump",
+  "audio_qc_check",
+  "tts_pronunciations",
+]);
+
+function normalizeBridgePath(p: string | null | undefined): string {
+  return (p ?? "").trim().replace(/\\/g, "/");
+}
+
 export async function executeAgentBridgeCommandAsync(
   command: string,
   params: Record<string, unknown>,
   host: AgentBridgeHost,
 ): Promise<{ ok: true; data: unknown; summary: string } | { ok: false; error: string }> {
+  const requestedProjectPath =
+    typeof params.projectPath === "string" && params.projectPath.trim()
+      ? params.projectPath.trim()
+      : null;
+  if (
+    requestedProjectPath &&
+    PROJECT_SCOPED_EXTERNAL_COMMANDS.has(command) &&
+    host.withExternalProjectHost &&
+    normalizeBridgePath(requestedProjectPath) !== normalizeBridgePath(host.getProjectFilePath?.())
+  ) {
+    try {
+      const { projectPath: _consumed, ...restParams } = params;
+      return await host.withExternalProjectHost(requestedProjectPath, (extHost) =>
+        executeAgentBridgeCommandAsync(command, restParams, extHost),
+      );
+    } catch (err) {
+      return { ok: false, error: `外部工程 (${requestedProjectPath}) 执行 ${command} 失败: ${String(err)}` };
+    }
+  }
+
   if (command === "project_open_file") {
     if (!host.openProjectFile) {
       return { ok: false, error: "当前宿主未启用外部工程路径打开能力" };
@@ -2078,6 +2130,7 @@ export async function executeAgentBridgeCommandAsync(
     if (!host.exportVideo) {
       return { ok: false, error: "当前宿主未启用成片视频导出能力（需运行在 Pie AICut 桌面端）" };
     }
+    const projectPath = typeof params.projectPath === "string" && params.projectPath.trim() ? params.projectPath.trim() : undefined;
     const outputPath = typeof params.outputPath === "string" && params.outputPath.trim() ? params.outputPath.trim() : undefined;
     const aspect = params.aspect === "9:16" ? "9:16" : params.aspect === "16:9" ? "16:9" : undefined;
     const width = typeof params.width === "number" && Number.isFinite(params.width) ? Math.round(params.width) : undefined;
@@ -2092,9 +2145,11 @@ export async function executeAgentBridgeCommandAsync(
       params.quality === "fast" || params.quality === "balanced" || params.quality === "high"
         ? params.quality
         : undefined;
+    const priority = params.priority === "high" ? "high" : params.priority === "normal" ? "normal" : undefined;
     const wait = params.wait === true;
     try {
       const data = await host.exportVideo({
+        projectPath,
         outputPath,
         aspect,
         width,
@@ -2106,13 +2161,15 @@ export async function executeAgentBridgeCommandAsync(
         alsoExportNoBgm,
         encoder,
         quality,
+        priority,
         wait,
       });
-      const rec = data as { jobId?: string; status?: string; width?: number; height?: number; fps?: number };
+      const rec = data as { jobId?: string; status?: string; width?: number; height?: number; fps?: number; queuePosition?: number | null };
+      const qNote = rec.status === "queued" && rec.queuePosition ? ` · 队列 #${rec.queuePosition}` : "";
       return {
         ok: true,
         data,
-        summary: `启动成片导出 ${rec.jobId ?? ""} (${rec.width ?? width ?? ""}×${rec.height ?? height ?? ""} ${rec.fps ?? fps ?? ""}fps · ${rec.status ?? "running"})`,
+        summary: `加入导出队列 ${rec.jobId ?? ""} (${rec.width ?? width ?? ""}×${rec.height ?? height ?? ""} ${rec.fps ?? fps ?? ""}fps · ${rec.status ?? "running"}${qNote})`,
       };
     } catch (err) {
       return { ok: false, error: `成片导出失败: ${String(err)}` };

@@ -16,6 +16,8 @@ mod media_proxy;
 mod plugins;
 mod project_io;
 mod recorder_window;
+mod render_worker;
+mod tasks;
 mod tiles;
 mod transcribe;
 mod updater;
@@ -244,6 +246,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             setup_macos_menu(app)?;
             downloads::init_download_manager(app.handle().clone());
+            tasks::init_task_manager(app.handle().clone());
             agent_bridge::start_agent_bridge(app.handle().clone());
             Ok(())
         })
@@ -294,6 +297,23 @@ pub fn run() {
             export::export_finish,
             export::export_cancel,
             export::export_default_output_path,
+            render_worker::render_worker_ready,
+            render_worker::render_worker_inspect_respond,
+            render_worker::render_worker_dispatch_inspect,
+            tasks::tasks_list,
+            tasks::tasks_get,
+            tasks::tasks_get_config,
+            tasks::tasks_set_config,
+            tasks::tasks_enqueue_export,
+            tasks::tasks_wait_for,
+            tasks::tasks_report_export_progress,
+            tasks::tasks_complete_export,
+            tasks::tasks_fail_export,
+            tasks::tasks_cancel,
+            tasks::tasks_retry,
+            tasks::tasks_remove,
+            tasks::tasks_clear_finished,
+            tasks::tasks_enqueue_ai,
             audio_mix::mix_audio_and_mux,
             audio_qc::analyze_audio_qc,
             audio_qc::detect_audio_silences,
@@ -344,9 +364,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pie AICut")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 recorder_window::stop_global_hotkeys();
+                render_worker::close_all_render_workers(app_handle);
+                export::export_cancel_all();
                 local_ai::stop_vlm_server();
                 plugins::shutdown_all_plugins();
             }

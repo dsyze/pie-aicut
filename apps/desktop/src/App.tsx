@@ -56,6 +56,7 @@ import { AssetsHub } from "./components/AssetsHub";
 import { AudioPolyphoneQcModal } from "./components/AudioPolyphoneQcModal";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { DownloadManagerPopover } from "./components/DownloadCenter";
+import { TaskCenterPopover } from "./components/TaskCenter";
 import { EnvironmentNotice } from "./components/EnvironmentNotice";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { HubNoticeBanner } from "./components/HubNoticeBanner";
@@ -85,6 +86,19 @@ import {
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, toggleSoloAudioTrack, type AudioTrackMutes } from "./editor/audio-preview";
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
+import {
+  loadExternalProjectBundle,
+  normalizeProjectPathKey,
+} from "./editor/export-pipeline";
+import { runWithExternalProjectHost } from "./editor/external-project-host";
+import {
+  cancelBackgroundTask,
+  initTaskManager,
+  isTaskActive,
+  openTaskCenterPopover,
+  useTaskManagerState,
+  type BackgroundTaskDto,
+} from "./editor/task-manager";
 import { notifyLocalAiChanged, summarizeLocalAiForHealth } from "./editor/local-ai";
 import { ensureFontFaceLoaded, resolveAssetStoreUrl, syncInstalledFontFaces } from "./editor/font-loader";
 import {
@@ -257,6 +271,11 @@ import {
   revealInExplorer,
   signalExportFinish,
   startExportSession,
+  tauriCancelTask,
+  tauriEnqueueExport,
+  tauriGetTask,
+  tauriListTasks,
+  tauriWaitForTask,
   transcribeMedia,
   writeTextFile,
   type AsrCapabilities,
@@ -815,15 +834,11 @@ export default function App() {
     mediaBaseUrl: string;
   } | null>(null);
   const prevMissingKeysRef = useRef<Set<string>>(new Set());
-  const exportJobsRef = useRef<Map<string, ExportJobRecord>>(new Map());
-  const latestExportJobIdRef = useRef<string | null>(null);
-  const activeExportRef = useRef<{
-    jobId: string;
-    cancelRequested: boolean;
-    promise: Promise<ExportJobRecord>;
-  } | null>(null);
   const renderQueueRef = useRef<Promise<unknown>>(Promise.resolve());
-  const [activeExportBanner, setActiveExportBanner] = useState<ExportJobRecord | null>(null);
+  const taskCenterState = useTaskManagerState();
+  const [recentCompletedExportBanner, setRecentCompletedExportBanner] =
+    useState<BackgroundTaskDto | null>(null);
+  const lastBannerNotifiedJobRef = useRef<string | null>(null);
 
   // DeskFamiliar Hub (updates, notices & optional zero-PII telemetry)
   const [hubRuntime, setHubRuntime] = useState<HubRuntimeInfoDto>(() => ({
@@ -2466,6 +2481,7 @@ export default function App() {
   useEffect(() => {
     let cleanupListen: (() => void) | null = null;
     let disposed = false;
+    void initTaskManager();
     void initDownloadManager().then((unlisten) => {
       if (disposed) {
         unlisten();
@@ -2519,6 +2535,157 @@ export default function App() {
   useEffect(() => {
     sharedSfxPlayer.setExternalUrlResolver(resolveAssetStoreUrl);
   }, []);
+
+  // Sync interrupted-export crash guard and short-lived completion toast from Rust TaskCenter
+  useEffect(() => {
+    const activeExports = taskCenterState.tasks.filter(
+      (t) => t.kind === "export" && isTaskActive(t.status),
+    );
+    if (activeExports.length > 0) {
+      markExporting(activeExports[0]?.outputPath ?? "batch-export");
+    } else {
+      markExporting(null);
+    }
+
+    const latestExport = taskCenterState.tasks.find((t) => t.kind === "export");
+    if (
+      latestExport &&
+      !isTaskActive(latestExport.status) &&
+      latestExport.completedAtMs &&
+      Date.now() - latestExport.completedAtMs < 6000 &&
+      lastBannerNotifiedJobRef.current !== `${latestExport.jobId}:${latestExport.status}`
+    ) {
+      lastBannerNotifiedJobRef.current = `${latestExport.jobId}:${latestExport.status}`;
+      setRecentCompletedExportBanner(latestExport);
+      const tid = window.setTimeout(() => {
+        setRecentCompletedExportBanner((cur) =>
+          cur?.jobId === latestExport.jobId ? null : cur,
+        );
+      }, 6500);
+      return () => window.clearTimeout(tid);
+    }
+    return undefined;
+  }, [taskCenterState.tasks]);
+
+  const enqueueExportProject = useCallback(
+    async (opts: {
+      projectPath?: string;
+      outputPath?: string;
+      aspect?: "16:9" | "9:16";
+      width?: number;
+      height?: number;
+      fps?: number;
+      startSec?: number;
+      endSec?: number;
+      withAudio?: boolean;
+      alsoExportNoBgm?: boolean;
+      encoder?: string;
+      quality?: "fast" | "balanced" | "high";
+      priority?: "normal" | "high";
+      wait?: boolean;
+    }): Promise<BackgroundTaskDto> => {
+      if (!isTauriRuntime()) {
+        throw new Error("成片视频导出需要运行在 Pie AICut 桌面端（依赖本地 FFmpeg 流式管道）");
+      }
+
+      const activeProjPath = syncPathsRef.current?.projectPath;
+      const requestedPath = opts.projectPath?.trim() || undefined;
+      const isExternal =
+        Boolean(requestedPath) &&
+        normalizeProjectPathKey(requestedPath) !== normalizeProjectPathKey(activeProjPath);
+
+      let targetProj: MappieProject;
+      let targetGeo: GeoJsonFeatureCollection | null;
+      let targetFilePath: string | undefined;
+      let targetMediaBaseUrl = "";
+
+      if (isExternal && requestedPath) {
+        const loaded = await loadExternalProjectBundle(requestedPath);
+        targetProj = loaded.project;
+        targetGeo = loaded.territoriesGeojson;
+        targetFilePath = requestedPath;
+      } else {
+        targetProj = structuredClone(historyRef.current.present);
+        targetGeo = geoJsonRef.current;
+        targetFilePath = activeProjPath;
+        targetMediaBaseUrl = mediaBaseUrlRef.current;
+      }
+
+      const tl = computeProjectTimeline(targetProj);
+      const targetAspect: "16:9" | "9:16" =
+        opts.aspect ??
+        (targetProj.meta.aspect === "9:16"
+          ? "9:16"
+          : isExternal
+            ? "16:9"
+            : aspectRef.current);
+      const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
+      const defaultW = targetAspect === "9:16" ? 1080 : 1920;
+      const tw = makeEven(Math.max(320, Math.min(3840, Math.round(opts.width ?? defaultW))));
+      const defaultH =
+        targetAspect === "9:16" ? Math.round((tw * 16) / 9) : Math.round((tw * 9) / 16);
+      const th = makeEven(Math.max(180, Math.min(3840, Math.round(opts.height ?? defaultH))));
+      const fps = Math.max(10, Math.min(60, Math.round(opts.fps ?? targetProj.meta.fps ?? 30)));
+
+      const s0 = Math.max(0, Math.min(tl.totalDurationSec, opts.startSec ?? 0));
+      const s1 = Math.max(
+        s0 + 1 / fps,
+        Math.min(tl.totalDurationSec, opts.endSec ?? tl.totalDurationSec),
+      );
+      const durationSec = Number((s1 - s0).toFixed(3));
+      const totalFrames = Math.max(1, Math.round(durationSec * fps));
+      const withAudio = opts.withAudio !== false;
+
+      let finalOutPath = opts.outputPath
+        ? resolveProjectLocalPath(opts.outputPath, targetFilePath)
+        : await getDefaultExportOutputPath(targetProj.meta.id, targetFilePath);
+      if (!/\.mp4$/i.test(finalOutPath)) {
+        finalOutPath = `${finalOutPath}.mp4`;
+      }
+
+      const enqueued = await tauriEnqueueExport({
+        projectSnapshot: targetProj,
+        territoriesGeojson: targetGeo,
+        projectFilePath: targetFilePath ?? null,
+        mediaBaseUrl: targetMediaBaseUrl || null,
+        projectId: targetProj.meta.id,
+        projectTitle: targetProj.meta.title,
+        outputPath: finalOutPath,
+        width: tw,
+        height: th,
+        fps,
+        aspect: targetAspect,
+        startSec: Number(s0.toFixed(3)),
+        endSec: Number(s1.toFixed(3)),
+        durationSec,
+        totalFrames,
+        withAudio,
+        alsoExportNoBgm: Boolean(opts.alsoExportNoBgm),
+        encoder: opts.encoder ?? null,
+        quality: opts.quality ?? null,
+        priority: opts.priority ?? null,
+      });
+
+      if (opts.wait) {
+        return tauriWaitForTask(enqueued.jobId, 900);
+      }
+      return enqueued;
+    },
+    [],
+  );
+
+  const liveExportBanner = useMemo<BackgroundTaskDto | null>(() => {
+    const running = taskCenterState.tasks.find(
+      (t) => t.kind === "export" && (t.status === "running" || t.status === "muxing"),
+    );
+    if (running) return running;
+    const queued = taskCenterState.tasks.find((t) => t.kind === "export" && t.status === "queued");
+    if (queued) return queued;
+    return recentCompletedExportBanner;
+  }, [taskCenterState.tasks, recentCompletedExportBanner]);
+
+  const activeExportQueueCount =
+    taskCenterState.summary.activeExportCount + taskCenterState.summary.queuedExportCount;
 
   // Milestone 6: Live Local Port Agent Bridge (Tauri native HTTP/MCP or Vite preview long-poll mirror)
   useEffect(() => {
@@ -2803,14 +2970,9 @@ export default function App() {
           if (!engineRef.current) {
             throw new Error("WebGPU engine not initialized");
           }
-          if (activeExportRef.current) {
-            const curJob = exportJobsRef.current.get(activeExportRef.current.jobId);
-            throw new Error(
-              `当前正在导出成片 (${activeExportRef.current.jobId}, ${curJob?.percent ?? 0}%)，请等待完成或取消后再渲染预览短片`,
-            );
-          }
 
-          // Serialize concurrent `render_preview_clip` calls so they never collide on WebGPU/FFmpeg
+          // Serialize concurrent `render_preview_clip` calls on the main engine (background
+          // exports run in isolated Render Worker WebViews + multi-session export.rs so they never collide!)
           const runJob = async () => {
             const engine = engineRef.current;
             if (!engine) throw new Error("WebGPU engine not initialized");
@@ -2866,7 +3028,7 @@ export default function App() {
                   onRepeatFrames: (count) => postExportRepeat(session, count),
                 });
                 await signalExportFinish(session);
-                const finished = await finishExportSession();
+                const finished = await finishExportSession(session.sessionId);
                 return {
                   filePath: finished.outPath,
                   mimeType: "video/mp4",
@@ -2883,7 +3045,7 @@ export default function App() {
                   encoder: session.encoder,
                 };
               } catch (err) {
-                await cancelExportSession().catch(() => {});
+                await cancelExportSession(session.sessionId).catch(() => {});
                 throw err;
               }
             }
@@ -2917,268 +3079,35 @@ export default function App() {
           return chained;
         },
         exportVideo: async (opts) => {
-          if (!isTauriRuntime()) {
-            throw new Error("成片视频导出需要运行在 Pie AICut 桌面端（依赖本地 FFmpeg 流式管道）");
-          }
-          if (!engineRef.current) {
-            throw new Error("WebGPU engine not initialized");
-          }
-          if (activeExportRef.current) {
-            const curJob = exportJobsRef.current.get(activeExportRef.current.jobId);
-            throw new Error(
-              `已有正在进行的导出任务 (${activeExportRef.current.jobId}, ${curJob?.percent ?? 0}%)，请先通过 export_status 等待完成或取消`,
-            );
-          }
-
-          // Wait for any in-flight short preview clip to finish before taking the export session
-          await renderQueueRef.current.catch(() => {});
-
-          const engine = engineRef.current;
-          if (!engine) throw new Error("WebGPU engine not initialized");
-          const curProj = historyRef.current.present;
-          const projFilePath = syncPathsRef.current?.projectPath;
-          await ensureFreshProjectMedia(curProj, projFilePath, mediaBaseUrlRef.current);
-          // A file that exists but failed to open would export as a placeholder, so retry it and then refuse.
-          const findUnopenedVideos = async (): Promise<string[]> => {
-            const failed = engine.getFailedVideoFiles().map((f) => resolveProjectLocalPath(f, projFilePath));
-            if (failed.length === 0) return [];
-            return (await checkMediaFilesExist(failed)).filter((item) => item.exists).map((item) => item.raw);
+          const snap = await enqueueExportProject(opts);
+          const list = await tauriListTasks().catch(() => null);
+          return {
+            ...snap,
+            queueSummary: list?.summary ?? null,
           };
-          if ((await findUnopenedVideos()).length > 0) {
-            await engine.preloadProjectMedia(
-              curProj,
-              buildProjectMediaResolver(projFilePath, mediaBaseUrlRef.current),
-            );
-            const unopened = await findUnopenedVideos();
-            if (unopened.length > 0) {
-              throw new Error(`以下视频素材打不开，无法导出：${unopened.join("、")}`);
-            }
-          }
-          await syncInstalledFontFaces(await listInstalledAssets()).catch(() => []);
-          const tl = computeProjectTimeline(curProj);
-          const targetAspect: "16:9" | "9:16" =
-            opts.aspect ?? (curProj.meta.aspect === "9:16" ? "9:16" : aspectRef.current);
-          const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
-          const defaultW = targetAspect === "9:16" ? 1080 : 1920;
-          const tw = makeEven(Math.max(320, Math.min(3840, Math.round(opts.width ?? defaultW))));
-          const defaultH =
-            targetAspect === "9:16" ? Math.round((tw * 16) / 9) : Math.round((tw * 9) / 16);
-          const th = makeEven(Math.max(180, Math.min(3840, Math.round(opts.height ?? defaultH))));
-          const fps = Math.max(10, Math.min(60, Math.round(opts.fps ?? curProj.meta.fps ?? 30)));
-
-          const s0 = Math.max(0, Math.min(tl.totalDurationSec, opts.startSec ?? 0));
-          const s1 = Math.max(
-            s0 + 1 / fps,
-            Math.min(tl.totalDurationSec, opts.endSec ?? tl.totalDurationSec),
-          );
-          const durationSec = Number((s1 - s0).toFixed(3));
-          const totalFrames = Math.max(1, Math.round(durationSec * fps));
-          const withAudio = opts.withAudio !== false;
-
-          let finalOutPath = opts.outputPath
-            ? resolveProjectLocalPath(opts.outputPath, projFilePath)
-            : await getDefaultExportOutputPath(curProj.meta.id, projFilePath);
-          if (!/\.mp4$/i.test(finalOutPath)) {
-            finalOutPath = `${finalOutPath}.mp4`;
-          }
-          const videoStageOutPath = withAudio
-            ? finalOutPath.replace(/\.mp4$/i, ".video-tmp.mp4")
-            : finalOutPath;
-
-          // Pause live playback so animation loop does not compete with export rendering
-          setPlaying(false);
-
-          const session = await startExportSession({
-            width: tw,
-            height: th,
-            fps,
-            totalFrames,
-            outPath: videoStageOutPath,
-            encoder: opts.encoder,
-            quality: opts.quality,
-            fastPreview: false,
-          });
-
-          const jobId = `exp-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-          const startedAtMs = Date.now();
-          const job: ExportJobRecord = {
-            jobId,
-            status: "running",
-            stage: "rendering",
-            projectId: curProj.meta.id,
-            projectTitle: curProj.meta.title,
-            outputPath: finalOutPath,
-            outNoBgmPath: null,
-            width: tw,
-            height: th,
-            fps,
-            aspect: targetAspect,
-            startSec: Number(s0.toFixed(3)),
-            endSec: Number(s1.toFixed(3)),
-            durationSec,
-            totalFrames,
-            renderedFrames: 0,
-            percent: 0,
-            startedAtMs,
-            elapsedSec: 0,
-            etaSec: null,
-            encoder: session.encoder,
-            bytes: null,
-            integratedLufs: null,
-            truePeakDb: null,
-            error: null,
-          };
-
-          exportJobsRef.current.set(jobId, job);
-          latestExportJobIdRef.current = jobId;
-          setActiveExportBanner({ ...job });
-
-          const control = {
-            jobId,
-            cancelRequested: false,
-            promise: Promise.resolve(job),
-          };
-
-          markExporting(finalOutPath);
-          let lastUiPaintMs = 0;
-          const runPipeline = async (): Promise<ExportJobRecord> => {
-            try {
-              const updateRenderProgress = (doneFrames: number, total: number) => {
-                const now = Date.now();
-                const elapsed = Math.max(0.01, (now - startedAtMs) / 1000);
-                const rate = doneFrames / elapsed;
-                const remaining = Math.max(0, total - doneFrames);
-                const renderWeight = withAudio ? 92 : 100;
-                job.renderedFrames = doneFrames;
-                job.elapsedSec = Number(elapsed.toFixed(1));
-                job.percent = Math.min(renderWeight, Math.floor((doneFrames / Math.max(1, total)) * renderWeight));
-                job.etaSec = rate > 0.1 ? Math.ceil(remaining / rate) : null;
-                if (now - lastUiPaintMs >= 250 || doneFrames === total) {
-                  lastUiPaintMs = now;
-                  setActiveExportBanner({ ...job });
-                }
-              };
-              const streamRes = await engine.streamRenderFramesAsync(s0, s1, {
-                fps,
-                width: tw,
-                height: th,
-                aspect: targetAspect,
-                exactVideoFrames: true,
-                shouldCancel: () => control.cancelRequested,
-                onFrame: async (rgba, frameIdx, total) => {
-                  await postExportFrame(session, rgba);
-                  updateRenderProgress(frameIdx + 1, total);
-                },
-                onRepeatFrames: async (count, lastFrameIdx, total) => {
-                  await postExportRepeat(session, count);
-                  updateRenderProgress(lastFrameIdx + 1, total);
-                },
-              });
-              job.perf = streamRes.perf;
-
-              if (streamRes.cancelled || control.cancelRequested) {
-                await cancelExportSession().catch(() => {});
-                job.status = "cancelled";
-                job.stage = "cancelled";
-                job.etaSec = 0;
-                job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
-                setActiveExportBanner({ ...job });
-                setTimeout(() => {
-                  setActiveExportBanner((cur) => (cur?.jobId === jobId ? null : cur));
-                }, 3000);
-                return { ...job };
-              }
-
-              await signalExportFinish(session);
-              const finished = await finishExportSession();
-
-              if (withAudio) {
-                job.status = "muxing";
-                job.stage = "muxing-audio";
-                job.percent = 94;
-                job.etaSec = null;
-                job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
-                setActiveExportBanner({ ...job });
-
-                const mixCfg = await buildExportAudioMixConfig(
-                  curProj,
-                  projFilePath,
-                  finished.outPath,
-                  finalOutPath,
-                  s0,
-                  s1,
-                  Boolean(opts.alsoExportNoBgm),
-                );
-                const mixRes = await mixAudioAndMux(mixCfg);
-                job.outputPath = mixRes.outPath;
-                job.outNoBgmPath = mixRes.outNoBgmPath;
-                job.bytes = mixRes.bytes;
-                job.integratedLufs = Number(mixRes.integratedLufs.toFixed(2));
-                job.truePeakDb = Number(mixRes.truePeakDb.toFixed(2));
-              } else {
-                job.outputPath = finished.outPath;
-                job.bytes = finished.bytes;
-              }
-
-              job.status = "done";
-              job.stage = "done";
-              job.percent = 100;
-              job.etaSec = 0;
-              job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
-              setActiveExportBanner({ ...job });
-              setTimeout(() => {
-                setActiveExportBanner((cur) => (cur?.jobId === jobId ? null : cur));
-              }, 8000);
-              return { ...job };
-            } catch (err) {
-              await cancelExportSession().catch(() => {});
-              job.status = control.cancelRequested ? "cancelled" : "failed";
-              job.stage = job.status;
-              job.error = control.cancelRequested ? null : String(err);
-              job.etaSec = 0;
-              job.elapsedSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(1));
-              setActiveExportBanner({ ...job });
-              setTimeout(() => {
-                setActiveExportBanner((cur) => (cur?.jobId === jobId ? null : cur));
-              }, 8000);
-              return { ...job };
-            } finally {
-              markExporting(null);
-              if (activeExportRef.current?.jobId === jobId) {
-                activeExportRef.current = null;
-              }
-            }
-          };
-
-          control.promise = runPipeline();
-          activeExportRef.current = control;
-
-          if (opts.wait) {
-            return await control.promise;
-          }
-          return { ...job };
         },
         getExportStatus: async ({ jobId, cancel }) => {
-          const targetId = jobId ?? latestExportJobIdRef.current;
-          if (!targetId) {
+          if (!isTauriRuntime()) {
             return { status: "idle", jobId: null };
           }
-          const job = exportJobsRef.current.get(targetId);
-          if (!job) {
-            throw new Error(`未找到导出任务: ${targetId}`);
+          const target = await tauriGetTask(jobId, true);
+          if (!target) {
+            if (jobId) {
+              throw new Error(`未找到导出任务: ${jobId}`);
+            }
+            const list = await tauriListTasks().catch(() => null);
+            return {
+              status: "idle",
+              jobId: null,
+              queueSummary: list?.summary ?? null,
+            };
           }
-          if (cancel && activeExportRef.current?.jobId === targetId) {
-            activeExportRef.current.cancelRequested = true;
-            await cancelExportSession().catch(() => {});
-            job.status = "cancelled";
-            job.stage = "cancelled";
-            job.etaSec = 0;
-            job.elapsedSec = Number(((Date.now() - job.startedAtMs) / 1000).toFixed(1));
-            setActiveExportBanner({ ...job });
-          } else if (job.status === "running" || job.status === "muxing") {
-            job.elapsedSec = Number(((Date.now() - job.startedAtMs) / 1000).toFixed(1));
-          }
-          return { ...job };
+          const finalSnap = cancel ? await tauriCancelTask(target.jobId) : target;
+          const list = await tauriListTasks().catch(() => null);
+          return {
+            ...finalSnap,
+            queueSummary: list?.summary ?? null,
+          };
         },
         runAudioQc: async ({ startSec, endSec }) => {
           const curProj = historyRef.current.present;
@@ -3226,6 +3155,9 @@ export default function App() {
           showToast(`收到录制交接：${payload.bundleId ?? "bundle.json"}，可一键生成粗剪工程`);
         },
       };
+
+      host.withExternalProjectHost = (extPath, fn) =>
+        runWithExternalProjectHost(extPath, host, fn);
 
       const res = await executeAgentBridgeCommandAsync(command, params, host);
       const ts = new Date().toLocaleTimeString("zh-CN", { hour12: false });
@@ -4487,39 +4419,38 @@ export default function App() {
             </div>
           )}
 
-          {activeExportBanner && (
+          {liveExportBanner && (
             <div
               data-testid="export-live-banner"
               className="absolute top-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#a8c7fa]/35 bg-[#131722]/95 px-4 py-1.5 font-mono text-xs text-[#e3e3e3] shadow-xl backdrop-blur"
             >
-              <span
-                className={
-                  activeExportBanner.status === "done"
+              <button
+                type="button"
+                onClick={() => openTaskCenterPopover()}
+                className={`text-left hover:underline ${
+                  liveExportBanner.status === "done"
                     ? "text-[#81c995]"
-                    : activeExportBanner.status === "failed"
+                    : liveExportBanner.status === "failed"
                       ? "text-[#f28b82]"
                       : "text-[#a8c7fa]"
-                }
+                }`}
               >
-                {activeExportBanner.status === "done"
-                  ? `成片导出完成 (${activeExportBanner.bytes ? `${(activeExportBanner.bytes / 1048576).toFixed(1)} MB` : ""})`
-                  : activeExportBanner.status === "muxing"
-                    ? `正在混音封装 (${activeExportBanner.percent}%)…`
-                    : activeExportBanner.status === "failed"
-                      ? `导出失败: ${activeExportBanner.error ?? "未知错误"}`
-                      : activeExportBanner.status === "cancelled"
-                        ? "已取消导出"
-                        : `渲染成片 ${activeExportBanner.percent}% · ${activeExportBanner.renderedFrames}/${activeExportBanner.totalFrames} 帧${activeExportBanner.etaSec !== null ? ` · 约剩 ${activeExportBanner.etaSec}s` : ""}`}
-              </span>
-              {(activeExportBanner.status === "running" || activeExportBanner.status === "muxing") && (
+                {liveExportBanner.status === "done"
+                  ? `后台导出完成《${liveExportBanner.title}》(${liveExportBanner.bytes ? `${(liveExportBanner.bytes / 1048576).toFixed(1)} MB` : ""})`
+                  : liveExportBanner.status === "muxing"
+                    ? `后台混音《${liveExportBanner.title}》(${Math.round(liveExportBanner.percent)}%)…`
+                    : liveExportBanner.status === "failed"
+                      ? `导出失败《${liveExportBanner.title}》: ${liveExportBanner.error ?? "未知错误"}`
+                      : liveExportBanner.status === "cancelled"
+                        ? `已取消导出《${liveExportBanner.title}》`
+                        : liveExportBanner.status === "queued"
+                          ? `导出排队中《${liveExportBanner.title}》${activeExportQueueCount > 1 ? ` · 共 ${activeExportQueueCount} 项` : ""}`
+                          : `后台导出《${liveExportBanner.title}》${Math.round(liveExportBanner.percent)}% · ${liveExportBanner.renderedFrames ?? 0}/${liveExportBanner.totalFrames ?? 0} 帧${liveExportBanner.etaSec !== null ? ` · 约剩 ${Math.ceil(liveExportBanner.etaSec)}s` : ""}${activeExportQueueCount > 1 ? ` · 队列 ${activeExportQueueCount}` : ""} · 可继续剪辑`}
+              </button>
+              {isTaskActive(liveExportBanner.status) && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (activeExportRef.current?.jobId === activeExportBanner.jobId) {
-                      activeExportRef.current.cancelRequested = true;
-                      void cancelExportSession();
-                    }
-                  }}
+                  onClick={() => void cancelBackgroundTask(liveExportBanner.jobId)}
                   className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-[#f28b82] hover:bg-white/20"
                 >
                   取消
@@ -4540,7 +4471,7 @@ export default function App() {
           {projectSwitchToast && (
             <div
               data-testid="project-switch-toast"
-              className={`pointer-events-auto absolute ${activeExportBanner ? "top-24" : "top-14"} left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-[#a8c7fa]/40 bg-[#131722]/95 px-4 py-1.5 text-xs text-[#e3e3e3] shadow-xl backdrop-blur`}
+              className={`pointer-events-auto absolute ${liveExportBanner ? "top-24" : "top-14"} left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-[#a8c7fa]/40 bg-[#131722]/95 px-4 py-1.5 text-xs text-[#e3e3e3] shadow-xl backdrop-blur`}
             >
               <span>
                 已打开「{projectSwitchToast.toTitle}」· 原工程「{projectSwitchToast.fromTitle}」
@@ -4588,9 +4519,9 @@ export default function App() {
             <div
               data-testid="custom-code-consent-banner"
               className={`pointer-events-auto absolute ${
-                activeExportBanner && projectSwitchToast
+                liveExportBanner && projectSwitchToast
                   ? "top-36"
-                  : activeExportBanner || projectSwitchToast
+                  : liveExportBanner || projectSwitchToast
                     ? "top-24"
                     : "top-14"
               } left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-amber-400/50 bg-[#271b0c]/95 px-4 py-1.5 text-xs text-amber-100 shadow-xl backdrop-blur`}
@@ -5203,6 +5134,23 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <TaskCenterPopover
+        canEnqueueCurrentProject={view === "studio"}
+        currentProjectTitle={project.meta.title}
+        onEnqueueCurrentProject={async () => {
+          try {
+            const job = await enqueueExportProject({});
+            setAgentToast(
+              `已加入后台导出队列《${job.title}》（${job.status === "queued" ? `排队 #${job.queuePosition ?? 1}` : "正在渲染"}，可继续剪辑）`,
+            );
+            window.setTimeout(() => setAgentToast((cur) => (cur?.includes(job.title) ? null : cur)), 4500);
+          } catch (err) {
+            setAgentToast(`加入导出队列失败：${String(err)}`);
+            window.setTimeout(() => setAgentToast(null), 5000);
+          }
+        }}
+      />
 
       <DownloadManagerPopover />
 

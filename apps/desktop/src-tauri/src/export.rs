@@ -1,11 +1,12 @@
 use crate::ffmpeg::{ffmpeg_command, probe_ffmpeg_sync};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -32,6 +33,7 @@ pub struct ExportConfig {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSessionInfo {
+    pub session_id: String,
     pub port: u16,
     pub token: String,
     pub encoder: String,
@@ -63,7 +65,42 @@ struct ActiveExport {
     _awake: Option<crate::keep_awake::KeepAwake>,
 }
 
-static EXPORT_STATE: Mutex<Option<ActiveExport>> = Mutex::new(None);
+struct ExportSessionRegistry {
+    sessions: HashMap<String, ActiveExport>,
+    latest_session_id: Option<String>,
+}
+
+static EXPORT_REGISTRY: OnceLock<Mutex<ExportSessionRegistry>> = OnceLock::new();
+static NEXT_EXPORT_SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn export_registry() -> &'static Mutex<ExportSessionRegistry> {
+    EXPORT_REGISTRY.get_or_init(|| {
+        Mutex::new(ExportSessionRegistry {
+            sessions: HashMap::new(),
+            latest_session_id: None,
+        })
+    })
+}
+
+fn teardown_active_export(active: ActiveExport, delete_output: bool) {
+    active.accept_stop.store(true, Ordering::Relaxed);
+    active.abort.store(true, Ordering::Relaxed);
+    poke_loopback_listener(active.port);
+    if let Some(mut child) = active.child.lock().unwrap().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if let Some(h) = active.server_handle {
+        let _ = h.join();
+    }
+    if let Some(h) = active.writer_handle {
+        let _ = h.join();
+    }
+    if delete_output {
+        // FFmpeg was killed before writing the index, so what is on disk cannot be played.
+        let _ = std::fs::remove_file(&active.out_path);
+    }
+}
 
 enum ExportPipeMsg {
     Frame(Vec<u8>),
@@ -369,43 +406,36 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
 
     let expected_bytes = (safe_w as usize) * (safe_h as usize) * 4;
     let pipe = spawn_export_server_and_writer(listener, stdin, expected_bytes, token.clone());
+    let seq = NEXT_EXPORT_SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
+    let session_id = format!("exp-sess-{}-{seq}", std::process::id());
 
-    // Replace any stale session cleanly before storing the new one
-    let prev = {
-        let mut global = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
-        global.replace(ActiveExport {
-            port,
-            fps: safe_fps,
-            out_path: out_path.clone(),
-            fast_preview: config.fast_preview,
-            accept_stop: pipe.accept_stop,
-            abort: pipe.abort,
-            frames_written: pipe.frames_written,
-            child: Mutex::new(Some(child)),
-            server_handle: Some(pipe.server_handle),
-            writer_handle: Some(pipe.writer_handle),
-            stderr_handle,
-            _awake: (!config.fast_preview).then(crate::keep_awake::KeepAwake::new),
-        })
-    };
-    if let Some(stale) = prev {
-        stale.accept_stop.store(true, Ordering::Relaxed);
-        stale.abort.store(true, Ordering::Relaxed);
-        poke_loopback_listener(stale.port);
-        if let Some(mut c) = stale.child.lock().unwrap().take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        if let Some(h) = stale.server_handle {
-            let _ = h.join();
-        }
-        if let Some(h) = stale.writer_handle {
-            let _ = h.join();
-        }
+    {
+        let mut reg = export_registry()
+            .lock()
+            .map_err(|_| "Export mutex poisoned")?;
+        reg.sessions.insert(
+            session_id.clone(),
+            ActiveExport {
+                port,
+                fps: safe_fps,
+                out_path: out_path.clone(),
+                fast_preview: config.fast_preview,
+                accept_stop: pipe.accept_stop,
+                abort: pipe.abort,
+                frames_written: pipe.frames_written,
+                child: Mutex::new(Some(child)),
+                server_handle: Some(pipe.server_handle),
+                writer_handle: Some(pipe.writer_handle),
+                stderr_handle,
+                _awake: (!config.fast_preview).then(crate::keep_awake::KeepAwake::new),
+            },
+        );
+        reg.latest_session_id = Some(session_id.clone());
     }
     let _ = config.total_frames;
 
     Ok(ExportSessionInfo {
+        session_id,
         port,
         token,
         encoder,
@@ -677,11 +707,27 @@ pub async fn export_start(config: ExportConfig) -> Result<ExportSessionInfo, Str
         .map_err(|e| format!("export_start task failed: {e}"))?
 }
 
-fn export_finish_sync() -> Result<ExportResult, String> {
-    let active = {
-        let mut guard = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
-        guard.take().ok_or("No active export")?
+fn take_active_export(session_id: Option<&str>) -> Result<Option<ActiveExport>, String> {
+    let mut reg = export_registry()
+        .lock()
+        .map_err(|_| "Export mutex poisoned")?;
+    let key = session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| reg.latest_session_id.clone());
+    let Some(id) = key else {
+        return Ok(None);
     };
+    let removed = reg.sessions.remove(&id);
+    if reg.latest_session_id.as_deref() == Some(id.as_str()) {
+        reg.latest_session_id = reg.sessions.keys().next().cloned();
+    }
+    Ok(removed)
+}
+
+fn export_finish_sync(session_id: Option<String>) -> Result<ExportResult, String> {
+    let active = take_active_export(session_id.as_deref())?.ok_or("No active export")?;
     active.accept_stop.store(true, Ordering::Relaxed);
     poke_loopback_listener(active.port);
     if let Some(h) = active.server_handle {
@@ -733,43 +779,39 @@ fn export_finish_sync() -> Result<ExportResult, String> {
 }
 
 #[tauri::command]
-pub async fn export_finish() -> Result<ExportResult, String> {
-    tauri::async_runtime::spawn_blocking(export_finish_sync)
+pub async fn export_finish(session_id: Option<String>) -> Result<ExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || export_finish_sync(session_id))
         .await
         .map_err(|e| format!("export_finish task failed: {e}"))?
 }
 
 /// Runs off the main thread: it waits for FFmpeg and both pipe threads to end.
 #[tauri::command]
-pub async fn export_cancel() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(export_cancel_sync)
+pub async fn export_cancel(session_id: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || export_cancel_sync(session_id))
         .await
         .map_err(|e| format!("export_cancel task failed: {e}"))?
 }
 
-fn export_cancel_sync() -> Result<(), String> {
-    let active = {
-        let mut guard = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
-        guard.take()
-    };
-    if let Some(active) = active {
-        active.accept_stop.store(true, Ordering::Relaxed);
-        active.abort.store(true, Ordering::Relaxed);
-        poke_loopback_listener(active.port);
-        if let Some(mut child) = active.child.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(h) = active.server_handle {
-            let _ = h.join();
-        }
-        if let Some(h) = active.writer_handle {
-            let _ = h.join();
-        }
-        // FFmpeg was killed before writing the index, so what is on disk cannot be played.
-        let _ = std::fs::remove_file(&active.out_path);
+fn export_cancel_sync(session_id: Option<String>) -> Result<(), String> {
+    if let Some(active) = take_active_export(session_id.as_deref())? {
+        teardown_active_export(active, true);
     }
     Ok(())
+}
+
+/// Abort all active export sessions cleanly (e.g. on desktop exit).
+pub fn export_cancel_all() {
+    let drained: Vec<ActiveExport> = {
+        let Ok(mut reg) = export_registry().lock() else {
+            return;
+        };
+        reg.latest_session_id = None;
+        reg.sessions.drain().map(|(_, v)| v).collect()
+    };
+    for active in drained {
+        teardown_active_export(active, true);
+    }
 }
 
 #[cfg(test)]
@@ -874,5 +916,42 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("receiver must not wait for a next frame");
         drop(sock);
+    }
+
+    #[test]
+    fn registry_isolates_multiple_concurrent_export_sessions() {
+        let make_dummy = |port: u16, out_path: &str| ActiveExport {
+            port,
+            fps: 30,
+            out_path: out_path.to_string(),
+            fast_preview: true,
+            accept_stop: Arc::new(AtomicBool::new(false)),
+            abort: Arc::new(AtomicBool::new(false)),
+            frames_written: Arc::new(AtomicU64::new(12)),
+            child: Mutex::new(None),
+            server_handle: None,
+            writer_handle: None,
+            stderr_handle: None,
+            _awake: None,
+        };
+
+        {
+            let mut reg = export_registry().lock().unwrap();
+            reg.sessions
+                .insert("test-sess-a".to_string(), make_dummy(1, "/tmp/test-a.mp4"));
+            reg.sessions
+                .insert("test-sess-b".to_string(), make_dummy(2, "/tmp/test-b.mp4"));
+            reg.latest_session_id = Some("test-sess-b".to_string());
+        }
+
+        // Taking session A must not disturb session B
+        let a = take_active_export(Some("test-sess-a")).unwrap();
+        assert!(a.is_some());
+        assert_eq!(a.unwrap().out_path, "/tmp/test-a.mp4");
+
+        // Session B is still present and can be taken cleanly
+        let b = take_active_export(Some("test-sess-b")).unwrap();
+        assert!(b.is_some());
+        assert_eq!(b.unwrap().out_path, "/tmp/test-b.mp4");
     }
 }

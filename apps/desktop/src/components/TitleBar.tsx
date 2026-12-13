@@ -18,6 +18,7 @@ import type { UpdateLevel } from "../editor/hub-client";
 import { useI18n } from "../i18n";
 import { isMacOS, isTauriRuntime, type BridgeInfo } from "../tauri-bridge";
 import { DownloadTitleBarTrigger } from "./DownloadCenter";
+import { TaskCenterTitleBarTrigger } from "./TaskCenter";
 import { EnvironmentNotice } from "./EnvironmentNotice";
 import { PieLogo } from "./PieLogo";
 
@@ -291,6 +292,7 @@ export function TitleBar(props: TitleBarProps) {
         data-tauri-drag-region
         className={`flex items-center justify-end gap-2 ${inDesktop && !macDesktop ? "pr-0" : "pr-3.5"}`}
       >
+        <TaskCenterTitleBarTrigger />
         <DownloadTitleBarTrigger />
 
         {props.hubUpdateVersion && (

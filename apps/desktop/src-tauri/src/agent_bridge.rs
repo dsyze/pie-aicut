@@ -138,6 +138,14 @@ pub fn start_agent_bridge<R: tauri::Runtime>(app: AppHandle<R>) {
             "POST /api/export/video",
             "GET /api/export/status?jobId=",
             "POST /api/export/cancel",
+            "GET /api/export/jobs",
+            "POST /api/export/retry",
+            "GET /api/tasks",
+            "GET /api/tasks/status?jobId=",
+            "POST /api/tasks/cancel",
+            "POST /api/tasks/retry",
+            "GET /api/tasks/config",
+            "POST /api/tasks/config",
             "POST /api/recordings/handoff",
             "POST /api/recordings/import",
             "GET /api/plugins/tools",
@@ -217,18 +225,20 @@ fn dispatch_to_frontend<R: tauri::Runtime>(
     }
 
     let timeout_secs = match command {
+        "project_export_video" => 900,
         "media_index_visual" | "media_analyze_talking_head" => 600,
         "media_transcribe" | "media_synthesize_voice" => 300,
-        "media_ensure_proxy" | "project_export_video" => 180,
-        "render_preview_clip" => 90,
+        "media_ensure_proxy" => 180,
+        "render_preview_clip" => 120,
         "media_detect_silences" | "media_analyze_beats" => 60,
         "render_strip"
         | "render_frame_at"
+        | "layout_dump"
         | "project_apply_patch"
         | "project_create"
         | "project_open_file"
         | "render_audio_clip"
-        | "tts_list_voices" => 30,
+        | "tts_list_voices" => 45,
         _ => 15,
     };
 
@@ -641,28 +651,30 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "review_list_notes",
-            "description": "List director review notes written on the timeline, including timestamps, caption context, normalized canvas regionBox, and status.",
+            "description": "List director review notes written on the timeline, including timestamps, caption context, normalized canvas regionBox, and status. Optionally pass projectPath to inspect an external .mappie.json without switching Studio.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "status": { "type": "string", "enum": ["open", "resolved", "approved", "all"], "default": "open" }
+                    "status": { "type": "string", "enum": ["open", "resolved", "approved", "all"], "default": "open" },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path to inspect without switching the active Studio project." }
                 }
             }
         },
         {
             "name": "project_get_context",
-            "description": "Get compact JSON context (scene config, camera keyframes, visible places, active routes, factions) around a given timeSec or sceneId.",
+            "description": "Get compact JSON context (scene config, camera keyframes, visible places, active routes, factions) around a given timeSec or sceneId. Optionally pass projectPath to inspect an external .mappie.json in parallel.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "timeSec": { "type": "number" },
-                    "sceneId": { "type": "string" }
+                    "sceneId": { "type": "string" },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path to inspect without switching the active Studio project." }
                 }
             }
         },
         {
             "name": "render_frame_at",
-            "description": "L1 single-frame visual inspection: render the real WebGPU frame at timeSec as PNG. Supports output='inline' (MCP image block) or output='path' (auto-pruned temp file path for external vision tools / low token usage).",
+            "description": "L1 single-frame visual inspection: render the real WebGPU frame at timeSec as PNG. Supports output='inline' (MCP image block) or output='path', and optional projectPath (rendered off-screen in a dedicated worker without switching Studio or blocking exports).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -670,14 +682,15 @@ pub fn mcp_tools_schema() -> Value {
                     "noteId": { "type": "string" },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
                     "width": { "type": "integer", "default": 1280 },
-                    "output": { "type": "string", "enum": ["inline", "path"], "default": "inline" }
+                    "output": { "type": "string", "enum": ["inline", "path"], "default": "inline" },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path to render off-screen in parallel." }
                 },
                 "required": ["timeSec"]
             }
         },
         {
             "name": "render_strip",
-            "description": "L2 multi-frame temporal contact sheet PNG across [startSec, endSec] (up to 12 frames) for image-only Agents to inspect pacing and transitions. Supports output='inline' or output='path'.",
+            "description": "L2 multi-frame temporal contact sheet PNG across [startSec, endSec] (up to 12 frames) for image-only Agents to inspect pacing and transitions. Supports output='inline' or output='path', and optional projectPath for parallel off-screen inspection.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -685,14 +698,15 @@ pub fn mcp_tools_schema() -> Value {
                     "endSec": { "type": "number" },
                     "count": { "type": "integer", "default": 4 },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
-                    "output": { "type": "string", "enum": ["inline", "path"], "default": "inline" }
+                    "output": { "type": "string", "enum": ["inline", "path"], "default": "inline" },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path to render off-screen in parallel." }
                 },
                 "required": ["startSec", "endSec"]
             }
         },
         {
             "name": "project_apply_patch",
-            "description": "Apply atomic edits to the live project and add them to the Undo stack. Use upsert_video_clip with clip.speedRamp to set speed keys, or speed_ramp_beats with sceneId and clipId to generate keys from audio.beatGrid. Set dryRun=true to validate without committing.",
+            "description": "Apply atomic edits to the active project (or any external projectPath without switching Studio) and add live edits to the Undo stack. Use upsert_video_clip with clip.speedRamp to set speed keys, or speed_ramp_beats with sceneId and clipId to generate keys from audio.beatGrid. Set dryRun=true to validate without committing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -700,7 +714,8 @@ pub fn mcp_tools_schema() -> Value {
                         "op": { "type": "string", "examples": ["upsert_video_clip", "split_video_clip", "speed_ramp_beats"] }
                     }, "required": ["op"] } },
                     "summary": { "type": "string" },
-                    "dryRun": { "type": "boolean", "description": "When true, validate and simulate ops without mutating or committing the live project." }
+                    "dryRun": { "type": "boolean", "description": "When true, validate and simulate ops without mutating or committing the live project." },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path to patch atomically in parallel without switching the open Studio project." }
                 },
                 "required": ["ops"]
             }
@@ -713,7 +728,8 @@ pub fn mcp_tools_schema() -> Value {
                 "properties": {
                     "noteId": { "type": "string" },
                     "reply": { "type": "string" },
-                    "status": { "type": "string", "enum": ["open", "resolved", "approved"], "default": "resolved" }
+                    "status": { "type": "string", "enum": ["open", "resolved", "approved"], "default": "resolved" },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path." }
                 },
                 "required": ["noteId", "reply"]
             }
@@ -724,16 +740,19 @@ pub fn mcp_tools_schema() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "timeSec": { "type": "number" }
+                    "timeSec": { "type": "number" },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path." }
                 }
             }
         },
         {
             "name": "project_export_v2",
-            "description": "Upcast the live project to multi-track Schema v2 and resolve all DAG semantic timing anchors (afterClip / captionKeyword).",
+            "description": "Upcast the live project (or external projectPath) to multi-track Schema v2 and resolve all DAG semantic timing anchors (afterClip / captionKeyword).",
             "inputSchema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path." }
+                }
             }
         },
         {
@@ -852,7 +871,8 @@ pub fn mcp_tools_schema() -> Value {
                     "language": { "type": "string", "description": "Language code e.g. 'zh', 'en', or 'auto'" },
                     "model": { "type": "string", "description": "Local Whisper model size e.g. 'base', 'small', 'medium', 'large-v3'", "default": "base" },
                     "forceTranscribe": { "type": "boolean", "default": false },
-                    "snapToSilence": { "type": "boolean", "default": true, "description": "Snap drifted segment boundaries onto nearby true acoustic silence valleys using the audio RMS energy curve." }
+                    "snapToSilence": { "type": "boolean", "default": true, "description": "Snap drifted segment boundaries onto nearby true acoustic silence valleys using the audio RMS energy curve." },
+                    "async": { "type": "boolean", "default": false, "description": "If true, enqueue into the background task queue and return { jobId, status } immediately; poll result via tasks_status." }
                 },
                 "required": ["path"]
             }
@@ -871,7 +891,8 @@ pub fn mcp_tools_schema() -> Value {
                     },
                     "windowSec": { "type": "number", "default": 24 },
                     "maxWindows": { "type": "integer", "default": 90 },
-                    "force": { "type": "boolean", "default": false }
+                    "force": { "type": "boolean", "default": false },
+                    "async": { "type": "boolean", "default": false, "description": "If true, run in background task queue and return jobId immediately; poll progress/result via tasks_status." }
                 },
                 "required": ["path"]
             }
@@ -891,7 +912,8 @@ pub fn mcp_tools_schema() -> Value {
                     "maxWindows": { "type": "integer", "default": 90 },
                     "thresholdDb": { "type": "number", "default": -38 },
                     "minSilenceSec": { "type": "number", "default": 0.45 },
-                    "force": { "type": "boolean", "default": false }
+                    "force": { "type": "boolean", "default": false },
+                    "async": { "type": "boolean", "default": false, "description": "If true, enqueue into the background task queue and return jobId immediately; poll via tasks_status." }
                 },
                 "required": ["path"]
             }
@@ -920,7 +942,8 @@ pub fn mcp_tools_schema() -> Value {
                     "returnCaptions": { "type": "boolean", "default": true, "description": "Whether to return aligned `captions[]` for `scene.voice.captions`" },
                     "captionMaxChars": { "type": "integer", "default": 26, "description": "Max characters per auto-split subtitle cue when using `text` (12..80)" },
                     "sentencePauseMs": { "type": "integer", "default": 220, "description": "Silence gap inserted between synthesized segments in milliseconds (0..1000)" },
-                    "pronunciations": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional term->spoken pronunciation map for this call (e.g. { \"Claude\": \"克劳德\" } or { \"Claude\": \"ipa:k l ˈ ɔ d\" })" }
+                    "pronunciations": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional term->spoken pronunciation map for this call (e.g. { \"Claude\": \"克劳德\" } or { \"Claude\": \"ipa:k l ˈ ɔ d\" })" },
+                    "async": { "type": "boolean", "default": false, "description": "If true, run in background task queue and return jobId immediately; poll via tasks_status." }
                 }
             }
         },
@@ -943,7 +966,8 @@ pub fn mcp_tools_schema() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Local master MP4/MOV path" }
+                    "path": { "type": "string", "description": "Local master MP4/MOV path" },
+                    "async": { "type": "boolean", "default": false, "description": "If true, enqueue proxy generation into the background task queue and return jobId immediately." }
                 },
                 "required": ["path"]
             }
@@ -982,20 +1006,21 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "layout_dump",
-            "description": "L0 vision-free spatial layout inspection: returns exact pixel and normalized [0..1] bounding boxes of all motion cards, video layers, captions, and map labels, plus overlap IoU, edge-clipping warnings, and canvas occupancy ratio.",
+            "description": "L0 vision-free spatial layout inspection: returns exact pixel and normalized [0..1] bounding boxes of all motion cards, video layers, captions, and map labels, plus overlap IoU, edge-clipping warnings, and canvas occupancy ratio. Supports optional projectPath for parallel off-screen inspection.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "timeSec": { "type": "number" },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
-                    "width": { "type": "integer", "default": 1920 }
+                    "width": { "type": "integer", "default": 1920 },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path to inspect off-screen in parallel." }
                 },
                 "required": ["timeSec"]
             }
         },
         {
             "name": "render_preview_clip",
-            "description": "L3 native 4D video+audio inspection: renders a short lightweight H.264+AAC MP4 clip across [startSec, endSec] into an auto-pruned temp directory so video-native AI models can inspect motion pacing, transitions, and A/V sync.",
+            "description": "L3 native 4D video+audio inspection: renders a short lightweight H.264+AAC MP4 clip across [startSec, endSec] into an auto-pruned temp directory so video-native AI models can inspect motion pacing, transitions, and A/V sync. Runs in parallel with background exports and supports optional projectPath.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1004,41 +1029,45 @@ pub fn mcp_tools_schema() -> Value {
                     "fps": { "type": "integer", "default": 15 },
                     "width": { "type": "integer", "default": 960 },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
-                    "withAudio": { "type": "boolean", "default": true }
+                    "withAudio": { "type": "boolean", "default": true },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path to render off-screen in parallel." }
                 },
                 "required": ["startSec", "endSec"]
             }
         },
         {
             "name": "render_audio_clip",
-            "description": "Native audio modality inspection: slices and mixes active project voice & BGM tracks over [startSec, endSec] into an auto-pruned temp WAV file so audio-capable Agents can directly listen to pacing, pronunciation, and mix balance.",
+            "description": "Native audio modality inspection: slices and mixes project voice & BGM tracks over [startSec, endSec] into an auto-pruned temp WAV file so audio-capable Agents can directly listen to pacing, pronunciation, and mix balance. Supports optional projectPath.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "startSec": { "type": "number" },
                     "endSec": { "type": "number" },
-                    "sampleRate": { "type": "integer", "default": 24000 }
+                    "sampleRate": { "type": "integer", "default": 24000 },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path." }
                 },
                 "required": ["startSec", "endSec"]
             }
         },
         {
             "name": "audio_qc_check",
-            "description": "Non-audio LLM structured audio inspection: analyzes voice/BGM tracks for RMS/peak dBFS, clipping, 1800Hz whistles, long silence gaps, caption-vs-voice sync drift, missing disk audio files, and polyphones.",
+            "description": "Non-audio LLM structured audio inspection: analyzes voice/BGM tracks for RMS/peak dBFS, clipping, 1800Hz whistles, long silence gaps, caption-vs-voice sync drift, missing disk audio files, and polyphones. Supports optional projectPath.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "startSec": { "type": "number" },
-                    "endSec": { "type": "number" }
+                    "endSec": { "type": "number" },
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json path." }
                 }
             }
         },
         {
             "name": "project_export_video",
-            "description": "Render and export the active project (full movie or [startSec, endSec] range) to a deliverable H.264+AAC MP4 using streaming binary RGBA frames, hardware encoding (NVENC/VideoToolbox/AMF/QSV/x264), and two-pass EBU R128 audio mastering (voice + ducked BGM + DSP SFX + video audio). Defaults to async background mode returning jobId immediately; poll progress or cancel via export_status. Set wait=true for short exports (<=60s) to block until done.",
+            "description": "Enqueue a snapshot of the active project (or any external projectPath without opening it in Studio) into the background batch export queue. Renders in a dedicated background Render Worker WebView so users and Agents can immediately keep editing or enqueue more exports! Returns jobId, status ('queued'|'running'), and queuePosition; poll progress/cancel via export_status or export_list_jobs. Set wait=true to block until this job completes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "projectPath": { "type": "string", "description": "Optional external .mappie.json disk path to export directly in the background without switching the open Studio project." },
                     "outputPath": { "type": "string", "description": "Optional absolute .mp4 output path. Defaults to <projectDir>/exports/<projectId>-<ts>.mp4 or ~/Videos/PieAICut/." },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
                     "width": { "type": "integer", "description": "Output width in pixels (320..3840, defaults to 1920 for 16:9 or 1080 for 9:16)." },
@@ -1050,18 +1079,92 @@ pub fn mcp_tools_schema() -> Value {
                     "alsoExportNoBgm": { "type": "boolean", "default": false, "description": "Also write a sibling -nobgm.mp4 track without BGM." },
                     "encoder": { "type": "string", "description": "Optional FFmpeg H.264 encoder override (e.g. h264_nvenc, libx264)." },
                     "quality": { "type": "string", "enum": ["fast", "balanced", "high"], "default": "balanced", "description": "Encoding speed/quality trade-off preset." },
-                    "wait": { "type": "boolean", "default": false, "description": "If true (for short exports <= 60s), wait until rendering & audio mux finish before returning." }
+                    "priority": { "type": "string", "enum": ["normal", "high"], "default": "normal", "description": "Queue priority ('high' jumps to front of queued exports)." },
+                    "wait": { "type": "boolean", "default": false, "description": "If true (for short exports <= 60s), wait until this queued export finishes before returning." }
                 }
             }
         },
         {
             "name": "export_status",
-            "description": "Check live progress (status, renderedFrames/totalFrames, percent, etaSec, outputPath, bytes, integratedLufs, error) of an active or recent project_export_video job, or pass cancel=true to abort an in-progress export cleanly.",
+            "description": "Check live progress (status, queuePosition, renderedFrames/totalFrames, percent, etaSec, outputPath, bytes, integratedLufs, error) of an active, queued, or recent export job, or pass cancel=true to cancel it cleanly.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "jobId": { "type": "string", "description": "Job ID returned by project_export_video. Omit to query the latest export job." },
-                    "cancel": { "type": "boolean", "default": false, "description": "Set true to cancel the active export job." }
+                    "cancel": { "type": "boolean", "default": false, "description": "Set true to cancel the queued or active export job." }
+                }
+            }
+        },
+        {
+            "name": "export_list_jobs",
+            "description": "List all export jobs in the background batch export queue (running, queued, done, failed, cancelled) along with queue summary and concurrency settings.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "export_retry_job",
+            "description": "Re-enqueue a failed or cancelled export job by jobId.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "jobId": { "type": "string" }
+                },
+                "required": ["jobId"]
+            }
+        },
+        {
+            "name": "tasks_list",
+            "description": "List all unified background tasks (batch video exports + async local AI/media jobs such as transcription, visual indexing, talking-head analysis, proxy transcoding, and voice synthesis) with live progress and concurrency config.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["all", "export", "transcribe", "visual-index", "talking-head", "video-proxy", "synthesize-voice"], "default": "all" }
+                }
+            }
+        },
+        {
+            "name": "tasks_status",
+            "description": "Query live progress or final structured result of any background task (export or async AI/media job) by jobId.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "jobId": { "type": "string", "description": "Task jobId returned by project_export_video or any async media_* call." }
+                },
+                "required": ["jobId"]
+            }
+        },
+        {
+            "name": "tasks_cancel",
+            "description": "Cancel any queued or running background task (export or async AI/media job) by jobId.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "jobId": { "type": "string" }
+                },
+                "required": ["jobId"]
+            }
+        },
+        {
+            "name": "tasks_retry",
+            "description": "Retry a failed or cancelled background task (export or async AI/media job) by jobId.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "jobId": { "type": "string" }
+                },
+                "required": ["jobId"]
+            }
+        },
+        {
+            "name": "tasks_config",
+            "description": "Read or update background task concurrency limits (maxConcurrentExports: 1..3, maxConcurrentAi: 1..4). Raising concurrency immediately starts queued jobs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "maxConcurrentExports": { "type": "integer", "minimum": 1, "maximum": 3 },
+                    "maxConcurrentAi": { "type": "integer", "minimum": 1, "maximum": 4 }
                 }
             }
         },
@@ -1081,6 +1184,201 @@ pub fn mcp_tools_schema() -> Value {
             }
         }
     ])
+}
+
+/// Handle unified background task / queue management tools & `async: true` AI jobs
+/// directly in Rust without waiting on the Studio UI thread.
+fn try_handle_backend_task_tool(tool_name: &str, args: &Value) -> Option<BridgeReply> {
+    let mgr = crate::tasks::global_task_manager();
+    match tool_name {
+        "tasks_list" => {
+            let payload = mgr.list_payload();
+            let kind_filter = args
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_else(|| "all".to_string());
+            let tasks: Vec<_> = if kind_filter == "all" || kind_filter.is_empty() {
+                payload.tasks
+            } else {
+                payload
+                    .tasks
+                    .into_iter()
+                    .filter(|t| {
+                        let k = serde_json::to_value(t.kind)
+                            .ok()
+                            .and_then(|v| v.as_str().map(|s| s.to_string()))
+                            .unwrap_or_default();
+                        k == kind_filter
+                    })
+                    .collect()
+            };
+            Some(BridgeReply {
+                ok: true,
+                data: json!({
+                    "tasks": tasks,
+                    "summary": payload.summary,
+                }),
+                error: None,
+            })
+        }
+        "export_list_jobs" => {
+            let payload = mgr.list_payload();
+            let jobs: Vec<_> = payload
+                .tasks
+                .into_iter()
+                .filter(|t| t.kind == crate::tasks::TaskKind::Export)
+                .collect();
+            Some(BridgeReply {
+                ok: true,
+                data: json!({
+                    "jobs": jobs,
+                    "summary": payload.summary,
+                    "config": payload.summary.config,
+                }),
+                error: None,
+            })
+        }
+        "tasks_status" => {
+            let job_id = args.get("jobId").and_then(|v| v.as_str());
+            match mgr.get_task(job_id, false) {
+                Some(snap) => {
+                    let summary = mgr.list_payload().summary;
+                    let mut val = serde_json::to_value(snap).unwrap_or_else(|_| json!({}));
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("queueSummary".to_string(), json!(summary));
+                    }
+                    Some(BridgeReply {
+                        ok: true,
+                        data: val,
+                        error: None,
+                    })
+                }
+                None => Some(BridgeReply {
+                    ok: false,
+                    data: Value::Null,
+                    error: Some(format!(
+                        "未找到后台任务: {}",
+                        job_id.unwrap_or("(latest)")
+                    )),
+                }),
+            }
+        }
+        "tasks_cancel" => {
+            let Some(job_id) = args
+                .get("jobId")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return Some(BridgeReply {
+                    ok: false,
+                    data: Value::Null,
+                    error: Some("tasks_cancel 需要必填参数 jobId".to_string()),
+                });
+            };
+            match mgr.cancel_task(job_id) {
+                Ok(snap) => Some(BridgeReply {
+                    ok: true,
+                    data: serde_json::to_value(snap).unwrap_or_else(|_| json!({})),
+                    error: None,
+                }),
+                Err(e) => Some(BridgeReply {
+                    ok: false,
+                    data: Value::Null,
+                    error: Some(e),
+                }),
+            }
+        }
+        "tasks_retry" | "export_retry_job" => {
+            let Some(job_id) = args
+                .get("jobId")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return Some(BridgeReply {
+                    ok: false,
+                    data: Value::Null,
+                    error: Some(format!("{tool_name} 需要必填参数 jobId")),
+                });
+            };
+            match mgr.retry_task(job_id) {
+                Ok(snap) => Some(BridgeReply {
+                    ok: true,
+                    data: serde_json::to_value(snap).unwrap_or_else(|_| json!({})),
+                    error: None,
+                }),
+                Err(e) => Some(BridgeReply {
+                    ok: false,
+                    data: Value::Null,
+                    error: Some(e),
+                }),
+            }
+        }
+        "tasks_config" => {
+            let max_exp = args
+                .get("maxConcurrentExports")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let max_ai = args
+                .get("maxConcurrentAi")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let cfg = if max_exp.is_some() || max_ai.is_some() {
+                mgr.set_config(max_exp, max_ai)
+            } else {
+                mgr.get_config()
+            };
+            Some(BridgeReply {
+                ok: true,
+                data: serde_json::to_value(cfg).unwrap_or_else(|_| json!({})),
+                error: None,
+            })
+        }
+        "media_transcribe"
+        | "media_index_visual"
+        | "media_analyze_talking_head"
+        | "media_ensure_proxy"
+        | "media_synthesize_voice" => {
+            let is_async = args
+                .get("async")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !is_async {
+                return None;
+            }
+            let priority = args
+                .get("priority")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            match crate::tasks::enqueue_ai_task_from_json(crate::tasks::EnqueueAiTaskRequest {
+                kind: tool_name.to_string(),
+                params: args.clone(),
+                title: None,
+                subtitle: None,
+                priority,
+            }) {
+                Ok(snap) => {
+                    let mut val = serde_json::to_value(snap).unwrap_or_else(|_| json!({}));
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("async".to_string(), json!(true));
+                    }
+                    Some(BridgeReply {
+                        ok: true,
+                        data: val,
+                        error: None,
+                    })
+                }
+                Err(e) => Some(BridgeReply {
+                    ok: false,
+                    data: Value::Null,
+                    error: Some(e),
+                }),
+            }
+        }
+        _ => None,
+    }
 }
 
 #[allow(dead_code)]
@@ -1299,7 +1597,8 @@ where
                     }
                 };
             }
-            let reply = dispatch(tool_name, args);
+            let reply = try_handle_backend_task_tool(tool_name, &args)
+                .unwrap_or_else(|| dispatch(tool_name, args));
             if !reply.ok {
                 return json_out(
                     200,
@@ -1395,8 +1694,15 @@ where
     }
 
     if method.eq_ignore_ascii_case("GET") && path == "/api/review/notes" {
-        let status = q.get("status").cloned().unwrap_or_else(|| "open".to_string());
-        return rest_reply(dispatch("review_list_notes", json!({ "status": status })));
+        let mut p = serde_json::Map::new();
+        p.insert(
+            "status".to_string(),
+            json!(q.get("status").cloned().unwrap_or_else(|| "open".to_string())),
+        );
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            p.insert("projectPath".to_string(), json!(pp));
+        }
+        return rest_reply(dispatch("review_list_notes", Value::Object(p)));
     }
 
     if method.eq_ignore_ascii_case("GET") && path == "/api/project/context" {
@@ -1406,6 +1712,9 @@ where
         }
         if let Some(sid) = q.get("sceneId") {
             p.insert("sceneId".to_string(), json!(sid));
+        }
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            p.insert("projectPath".to_string(), json!(pp));
         }
         return rest_reply(dispatch("project_get_context", Value::Object(p)));
     }
@@ -1426,6 +1735,9 @@ where
         }
         if let Some(out_mode) = q.get("output") {
             p.insert("output".to_string(), json!(out_mode));
+        }
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            p.insert("projectPath".to_string(), json!(pp));
         }
         let reply = dispatch("render_frame_at", Value::Object(p));
         let want_png = q.get("format").map(|f| f == "png").unwrap_or(false);
@@ -1457,6 +1769,11 @@ where
         if let Some(out_mode) = q.get("output") {
             if let Some(obj) = p.as_object_mut() {
                 obj.insert("output".to_string(), json!(out_mode));
+            }
+        }
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            if let Some(obj) = p.as_object_mut() {
+                obj.insert("projectPath".to_string(), json!(pp));
             }
         }
         let reply = dispatch("render_strip", p);
@@ -1507,11 +1824,18 @@ where
         if let Some(t) = q.get("t").and_then(|s| s.parse::<f64>().ok()) {
             p.insert("timeSec".to_string(), json!(t));
         }
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            p.insert("projectPath".to_string(), json!(pp));
+        }
         return rest_reply(dispatch("qc_check", Value::Object(p)));
     }
 
     if method.eq_ignore_ascii_case("GET") && path == "/api/project/v2" {
-        return rest_reply(dispatch("project_export_v2", json!({})));
+        let mut p = serde_json::Map::new();
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            p.insert("projectPath".to_string(), json!(pp));
+        }
+        return rest_reply(dispatch("project_export_v2", Value::Object(p)));
     }
 
     if method.eq_ignore_ascii_case("GET") && path == "/api/assets" {
@@ -1689,8 +2013,14 @@ where
                     m.insert("snapToSilence".to_string(), json!(true));
                 }
             }
+            if q.get("async").map(|s| s == "true" || s == "1").unwrap_or(false) {
+                m.insert("async".to_string(), json!(true));
+            }
             Value::Object(m)
         };
+        if let Some(reply) = try_handle_backend_task_tool("media_transcribe", &params) {
+            return rest_reply(reply);
+        }
         return rest_reply(dispatch("media_transcribe", params));
     }
 
@@ -1718,8 +2048,14 @@ where
             if q.get("force").map(|s| s == "true").unwrap_or(false) {
                 m.insert("force".to_string(), json!(true));
             }
+            if q.get("async").map(|s| s == "true" || s == "1").unwrap_or(false) {
+                m.insert("async".to_string(), json!(true));
+            }
             Value::Object(m)
         };
+        if let Some(reply) = try_handle_backend_task_tool("media_index_visual", &params) {
+            return rest_reply(reply);
+        }
         return rest_reply(dispatch("media_index_visual", params));
     }
 
@@ -1756,8 +2092,14 @@ where
             if q.get("force").map(|s| s == "true").unwrap_or(false) {
                 m.insert("force".to_string(), json!(true));
             }
+            if q.get("async").map(|s| s == "true" || s == "1").unwrap_or(false) {
+                m.insert("async".to_string(), json!(true));
+            }
             Value::Object(m)
         };
+        if let Some(reply) = try_handle_backend_task_tool("media_analyze_talking_head", &params) {
+            return rest_reply(reply);
+        }
         return rest_reply(dispatch("media_analyze_talking_head", params));
     }
 
@@ -1774,8 +2116,14 @@ where
             if let Some(p) = q.get("path").filter(|s| !s.is_empty()) {
                 m.insert("path".to_string(), json!(p));
             }
+            if q.get("async").map(|s| s == "true" || s == "1").unwrap_or(false) {
+                m.insert("async".to_string(), json!(true));
+            }
             Value::Object(m)
         };
+        if let Some(reply) = try_handle_backend_task_tool("media_ensure_proxy", &params) {
+            return rest_reply(reply);
+        }
         return rest_reply(dispatch("media_ensure_proxy", params));
     }
 
@@ -1847,8 +2195,14 @@ where
             if let Some(sp) = q.get("sentencePauseMs").and_then(|s| s.parse::<u64>().ok()) {
                 m.insert("sentencePauseMs".to_string(), json!(sp));
             }
+            if q.get("async").map(|s| s == "true" || s == "1").unwrap_or(false) {
+                m.insert("async".to_string(), json!(true));
+            }
             Value::Object(m)
         };
+        if let Some(reply) = try_handle_backend_task_tool("media_synthesize_voice", &params) {
+            return rest_reply(reply);
+        }
         return rest_reply(dispatch("media_synthesize_voice", params));
     }
 
@@ -1862,6 +2216,9 @@ where
         }
         if let Some(w) = q.get("width").and_then(|s| s.parse::<u64>().ok()) {
             p.insert("width".to_string(), json!(w));
+        }
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            p.insert("projectPath".to_string(), json!(pp));
         }
         return rest_reply(dispatch("layout_dump", Value::Object(p)));
     }
@@ -1891,6 +2248,9 @@ where
             }
             if let Some(wa) = q.get("withAudio") {
                 m.insert("withAudio".to_string(), json!(wa != "false" && wa != "0"));
+            }
+            if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+                m.insert("projectPath".to_string(), json!(pp));
             }
             Value::Object(m)
         };
@@ -1928,6 +2288,9 @@ where
             if let Some(sr) = q.get("sampleRate").and_then(|s| s.parse::<u64>().ok()) {
                 m.insert("sampleRate".to_string(), json!(sr));
             }
+            if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+                m.insert("projectPath".to_string(), json!(pp));
+            }
             Value::Object(m)
         };
         let reply = dispatch("render_audio_clip", params);
@@ -1954,6 +2317,9 @@ where
         }
         if let Some(e) = q.get("end").and_then(|s| s.parse::<f64>().ok()) {
             p.insert("endSec".to_string(), json!(e));
+        }
+        if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
+            p.insert("projectPath".to_string(), json!(pp));
         }
         return rest_reply(dispatch("audio_qc_check", Value::Object(p)));
     }
@@ -1996,6 +2362,78 @@ where
             obj.insert("cancel".to_string(), json!(true));
         }
         return rest_reply(dispatch("export_status", params));
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/export/jobs" {
+        if let Some(reply) = try_handle_backend_task_tool("export_list_jobs", &json!({})) {
+            return rest_reply(reply);
+        }
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/export/retry" {
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+        if let Some(reply) = try_handle_backend_task_tool("export_retry_job", &params) {
+            return rest_reply(reply);
+        }
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/tasks" {
+        let mut p = serde_json::Map::new();
+        if let Some(k) = q.get("kind").filter(|s| !s.is_empty()) {
+            p.insert("kind".to_string(), json!(k));
+        }
+        if let Some(reply) = try_handle_backend_task_tool("tasks_list", &Value::Object(p)) {
+            return rest_reply(reply);
+        }
+    }
+
+    if method.eq_ignore_ascii_case("GET") && path == "/api/tasks/status" {
+        let mut p = serde_json::Map::new();
+        if let Some(id) = q.get("jobId").filter(|s| !s.is_empty()) {
+            p.insert("jobId".to_string(), json!(id));
+        }
+        if let Some(reply) = try_handle_backend_task_tool("tasks_status", &Value::Object(p)) {
+            return rest_reply(reply);
+        }
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/tasks/cancel" {
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+        if let Some(reply) = try_handle_backend_task_tool("tasks_cancel", &params) {
+            return rest_reply(reply);
+        }
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path == "/api/tasks/retry" {
+        let params = match parse_json_body(body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+        if let Some(reply) = try_handle_backend_task_tool("tasks_retry", &params) {
+            return rest_reply(reply);
+        }
+    }
+
+    if (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("POST"))
+        && path == "/api/tasks/config"
+    {
+        let params = if method.eq_ignore_ascii_case("POST") {
+            match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            }
+        } else {
+            json!({})
+        };
+        if let Some(reply) = try_handle_backend_task_tool("tasks_config", &params) {
+            return rest_reply(reply);
+        }
     }
 
     if method.eq_ignore_ascii_case("GET") && path == "/api/assets/trust" {
@@ -2214,7 +2652,7 @@ mod tests {
         );
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 33);
+        assert_eq!(tools.len(), 40);
         assert!(tools.iter().any(|t| t["name"] == "media_analyze_beats"));
         assert!(tools.iter().any(|t| t["name"] == "project_create"));
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
@@ -2668,7 +3106,7 @@ mod tests {
         assert_eq!(list_out.status_code, 200);
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 34);
+        assert_eq!(tools.len(), 41);
         assert!(tools.iter().any(|t| t["name"] == "plugin__beat_lab__analyze_beats"));
 
         let call_out = handle_http_request_with_plugins(
@@ -2768,5 +3206,78 @@ mod tests {
             },
         );
         assert_eq!(ok_get.status_code, 200);
+    }
+
+    #[test]
+    fn exposes_task_center_and_export_queue_mcp_and_rest_routes() {
+        let tools = mcp_tools_schema();
+        let arr = tools.as_array().unwrap();
+        for expected in [
+            "export_list_jobs",
+            "export_retry_job",
+            "tasks_list",
+            "tasks_status",
+            "tasks_cancel",
+            "tasks_retry",
+            "tasks_config",
+        ] {
+            assert!(
+                arr.iter().any(|t| t["name"] == expected),
+                "missing MCP tool: {expected}"
+            );
+        }
+
+        let noop = |_: &str, _: Value| BridgeReply {
+            ok: true,
+            data: json!({}),
+            error: None,
+        };
+
+        let jobs_out = handle_http_request("GET", "/api/export/jobs", b"", &noop);
+        assert_eq!(jobs_out.status_code, 200);
+        let jobs_val: Value = serde_json::from_slice(&jobs_out.body).unwrap();
+        assert!(jobs_val["jobs"].is_array());
+        assert!(jobs_val["summary"].is_object());
+
+        let tasks_out = handle_http_request("GET", "/api/tasks", b"", &noop);
+        assert_eq!(tasks_out.status_code, 200);
+        let tasks_val: Value = serde_json::from_slice(&tasks_out.body).unwrap();
+        assert!(tasks_val["tasks"].is_array());
+
+        let cfg_post = handle_http_request(
+            "POST",
+            "/api/tasks/config",
+            br#"{"maxConcurrentExports":2,"maxConcurrentAi":3}"#,
+            &noop,
+        );
+        assert_eq!(cfg_post.status_code, 200);
+        let cfg_val: Value = serde_json::from_slice(&cfg_post.body).unwrap();
+        assert_eq!(cfg_val["maxConcurrentExports"], 2);
+        assert_eq!(cfg_val["maxConcurrentAi"], 3);
+
+        // Reset back to default 1 / 2
+        let _ = handle_http_request(
+            "POST",
+            "/api/tasks/config",
+            br#"{"maxConcurrentExports":1,"maxConcurrentAi":2}"#,
+            &noop,
+        );
+
+        // Verify projectPath query forwarding on GET /api/frame and GET /api/project/context
+        let frame_out = handle_http_request(
+            "GET",
+            "/api/frame?t=3.5&projectPath=%2Ftmp%2Fother.mappie.json",
+            b"",
+            &|cmd, params| {
+                assert_eq!(cmd, "render_frame_at");
+                assert_eq!(params["projectPath"], "/tmp/other.mappie.json");
+                BridgeReply {
+                    ok: true,
+                    data: json!({ "width": 1280 }),
+                    error: None,
+                }
+            },
+        );
+        assert_eq!(frame_out.status_code, 200);
     }
 }
