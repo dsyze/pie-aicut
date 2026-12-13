@@ -223,12 +223,50 @@ interface VideoPoolEntry {
   lastClipId?: string;
   lastSeekedFrameIdx?: number;
   mismatchedTargetSec?: number;
+  /** First/last source frame that exists, measured only once a frame fails to match. */
+  frameBounds?: { first: number; last: number };
   pendingNotify?: () => void;
   previewStill?: { canvas: HTMLCanvasElement; mediaTimeSec: number };
 }
 
 function hasDrawableVideoFrame(video: HTMLVideoElement): boolean {
   return !video.error && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+}
+
+/**
+ * Source frame index the element would paint right now, read from the decoded frame itself.
+ * Unlike `requestVideoFrameCallback` this is synchronous and also works while the window is hidden.
+ * Returns undefined when the runtime cannot expose the frame (no WebCodecs, nothing decoded yet).
+ */
+function readPaintedFrameIdx(video: HTMLVideoElement, srcFps: number): number | undefined {
+  if (typeof VideoFrame !== "function") return undefined;
+  let frame: VideoFrame | undefined;
+  try {
+    frame = new VideoFrame(video);
+    return Math.round((frame.timestamp / 1e6) * srcFps);
+  } catch {
+    return undefined;
+  } finally {
+    frame?.close();
+  }
+}
+
+/** Thrown during export when a source frame stays wrong after every recovery attempt. */
+export class VideoFrameMismatchError extends Error {
+  constructor(
+    readonly sceneId: string,
+    readonly clipId: string,
+    readonly file: string,
+    readonly mediaTimeSec: number,
+    readonly frameIndex: number | undefined,
+    readonly attempts: number,
+  ) {
+    super(
+      `场景 ${sceneId} 的素材 ${file} 在 ${mediaTimeSec.toFixed(3)} 秒` +
+        `${frameIndex !== undefined ? `（第 ${frameIndex} 帧）` : ""}取不到正确画面，重取 ${attempts} 次仍失败`,
+    );
+    this.name = "VideoFrameMismatchError";
+  }
 }
 
 export class VideoLayerManager {
@@ -240,6 +278,7 @@ export class VideoLayerManager {
   private srcFpsCache = new Map<string, number | undefined>();
   private probeFpsFn: ((file: string, url: string) => Promise<number | undefined>) | null = null;
   private frameMismatchCount = 0;
+  private frameRecoveredCount = 0;
   private preloadVersion = 0;
   private onFrameReady: (() => void) | null = null;
 
@@ -255,13 +294,25 @@ export class VideoLayerManager {
 
   resetExportTelemetry(): void {
     this.frameMismatchCount = 0;
+    this.frameRecoveredCount = 0;
     for (const entry of this.mediaPool.values()) {
       entry.mismatchedTargetSec = undefined;
     }
   }
 
-  getExportTelemetry(): { frameMismatch: number } {
-    return { frameMismatch: this.frameMismatchCount };
+  getExportTelemetry(): { frameMismatch: number; frameRecovered: number } {
+    return { frameMismatch: this.frameMismatchCount, frameRecovered: this.frameRecoveredCount };
+  }
+
+  getFailedFiles(project: MappieProject): string[] {
+    const files = new Set<string>();
+    for (const s of project.scenes) {
+      for (const vc of s.videoClips ?? []) {
+        const key = this.clipPoolKey.get(videoClipKey(s.id, vc.id));
+        if (key && this.failedPoolKeys.has(key)) files.add(vc.file);
+      }
+    }
+    return [...files];
   }
 
   private clearPendingNotify(entry: { video: HTMLVideoElement; pendingNotify?: () => void }): void {
@@ -448,14 +499,17 @@ export class VideoLayerManager {
   ): Promise<boolean> {
     const { video } = entry;
     return new Promise((resolve) => {
-      const verifyFrame = srcFps !== undefined && targetFrameIdx !== undefined &&
+      const verifySource = srcFps !== undefined && targetFrameIdx !== undefined;
+      const verifyFrame = verifySource &&
         typeof video.requestVideoFrameCallback === "function";
       let callbackId: number | undefined;
+      let pollId: number | undefined;
       let frameMatched = false;
       let seeked = false;
 
       const finish = (verified: boolean) => {
         window.clearTimeout(timer);
+        if (pollId !== undefined) window.clearTimeout(pollId);
         if (callbackId !== undefined) video.cancelVideoFrameCallback?.(callbackId);
         video.removeEventListener("seeked", onSeeked);
         video.removeEventListener("error", onError);
@@ -466,7 +520,16 @@ export class VideoLayerManager {
       const onSeeked = () => {
         if (video.seeking || video.readyState < 2 || Math.abs(video.currentTime - targetSec) > 0.002) return;
         seeked = true;
-        if (!verifyFrame || frameMatched) finish(true);
+        if (!verifySource) finish(true);
+        else checkPainted();
+      };
+
+      // Trust the decoded frame itself when it is readable; presentation callbacks are only the fallback.
+      const checkPainted = () => {
+        pollId = undefined;
+        const painted = readPaintedFrameIdx(video, srcFps!);
+        if (painted === undefined ? frameMatched || !verifyFrame : painted === targetFrameIdx) finish(true);
+        else if (painted !== undefined) pollId = window.setTimeout(checkPainted, 8);
       };
 
       const timer = window.setTimeout(() => finish(false), timeoutMs);
@@ -477,8 +540,10 @@ export class VideoLayerManager {
           callbackId = undefined;
           // Decoded PTS can be rounded to microseconds on the browser media clock.
           frameMatched = Math.round(metadata.mediaTime * srcFps) === targetFrameIdx;
-          if (seeked && frameMatched) finish(true);
-          else if (!frameMatched) callbackId = video.requestVideoFrameCallback(verify);
+          if (seeked && frameMatched) {
+            if (pollId !== undefined) window.clearTimeout(pollId);
+            checkPainted();
+          } else if (!frameMatched) callbackId = video.requestVideoFrameCallback(verify);
         };
         callbackId = video.requestVideoFrameCallback(verify);
       }
@@ -520,7 +585,52 @@ export class VideoLayerManager {
     video.currentTime = targetSec;
   }
 
-  async seekActiveVideos(clips: readonly ActiveVideoClip[], timeoutMs = 2000): Promise<void> {
+  /**
+   * A container can be longer than its picture (audio running past the last frame, or a late first
+   * frame). Beyond these bounds the decoder rightly holds the nearest frame.
+   */
+  private async readFrameBounds(
+    entry: VideoPoolEntry,
+    srcFps: number,
+    timeoutMs: number,
+  ): Promise<{ first: number; last: number } | undefined> {
+    const settledFrameAt = async (sec: number) => {
+      await this.seekSingleEntry(entry, sec, undefined, undefined, timeoutMs);
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
+      return readPaintedFrameIdx(entry.video, srcFps);
+    };
+    const first = await settledFrameAt(0);
+    const last = await settledFrameAt(clampVideoTargetSec(entry.video, Infinity, srcFps));
+    return first !== undefined && last !== undefined && last >= first ? { first, last } : undefined;
+  }
+
+  /** Reopen the source in place so the next seek starts from a fresh decoder. */
+  private reopenEntry(entry: VideoPoolEntry, timeoutMs: number): Promise<void> {
+    const { video } = entry;
+    return new Promise((resolve) => {
+      const finish = () => {
+        window.clearTimeout(timer);
+        video.removeEventListener("loadeddata", finish);
+        video.removeEventListener("error", finish);
+        resolve();
+      };
+      const timer = window.setTimeout(finish, timeoutMs);
+      video.addEventListener("loadeddata", finish);
+      video.addEventListener("error", finish);
+      video.load();
+    });
+  }
+
+  /**
+   * Seek every active clip to its exact source frame.
+   * With `recover` (export), a wrong frame is re-fetched through increasingly disruptive steps
+   * (seek away and back, then reopen the decoder) and throws `VideoFrameMismatchError` if it never matches.
+   */
+  async seekActiveVideos(
+    clips: readonly ActiveVideoClip[],
+    timeoutMs = 2000,
+    opts: { recover?: boolean } = {},
+  ): Promise<void> {
     if (typeof window === "undefined" || clips.length === 0) return;
     await Promise.all(clips.map(async (active) => {
       const entry = this.getEntryForClip(activeClipKey(active));
@@ -528,7 +638,11 @@ export class VideoLayerManager {
       const { video } = entry;
       this.clearPendingNotify(entry);
       entry.previewStill = undefined;
-      if (video.readyState < 1 || video.error) return;
+      if (video.readyState < 1 || video.error) {
+        if (!opts.recover) return;
+        await this.reopenEntry(entry, timeoutMs * 4);
+        entry.lastSeekedFrameIdx = undefined;
+      }
       if (!video.paused) {
         video.pause();
         entry.lastSeekedFrameIdx = undefined;
@@ -542,17 +656,44 @@ export class VideoLayerManager {
         video.readyState >= 2 && !video.seeking
       ) return;
 
-      let verified = await this.seekSingleEntry(entry, midpoint, frameIndex, srcFps, timeoutMs);
+      // Vary the timestamp within the same frame so Chromium cannot skip the repeated seek.
+      const inFrame = (offset: number) => srcFps && frameIndex !== undefined
+        ? clampVideoTargetSec(video, (frameIndex + offset) / srcFps, srcFps)
+        : midpoint;
+      const expectedIdx = () => {
+        const bounds = entry.frameBounds;
+        return frameIndex !== undefined && bounds
+          ? Math.max(bounds.first, Math.min(bounds.last, frameIndex))
+          : frameIndex;
+      };
+      let attempts = 1;
+      let verified = await this.seekSingleEntry(entry, midpoint, expectedIdx(), srcFps, timeoutMs);
       if (!verified) {
-        // Change the retry timestamp within the same frame to force Chromium to seek again.
-        const retry = srcFps && frameIndex !== undefined
-          ? clampVideoTargetSec(video, (frameIndex + 0.375) / srcFps, srcFps)
-          : midpoint;
-        verified = await this.seekSingleEntry(entry, retry, frameIndex, srcFps, timeoutMs);
+        attempts += 1;
+        verified = await this.seekSingleEntry(entry, inFrame(0.375), expectedIdx(), srcFps, timeoutMs);
       }
+      if (opts.recover && !verified && srcFps && !entry.frameBounds) {
+        entry.frameBounds = await this.readFrameBounds(entry, srcFps, timeoutMs);
+      }
+      for (let round = 0; opts.recover && !verified && round < 3; round++) {
+        attempts += 1;
+        if (round > 0) await this.reopenEntry(entry, timeoutMs * 4);
+        const away = clampedTime > 1 ? clampedTime - 1 : clampedTime + 1;
+        await this.seekSingleEntry(entry, clampVideoTargetSec(video, away, srcFps), undefined, undefined, timeoutMs);
+        verified = await this.seekSingleEntry(entry, inFrame(0.5 + round * 0.1), expectedIdx(), srcFps, timeoutMs * 2);
+      }
+      if (verified && attempts > 1 && expectedIdx() === frameIndex) this.frameRecoveredCount += 1;
       entry.lastSeekedFrameIdx = verified ? frameIndex : undefined;
       entry.mismatchedTargetSec = verified ? undefined : active.mediaTimeSec;
-      if (!verified) this.frameMismatchCount += 1;
+      if (!verified) {
+        this.frameMismatchCount += 1;
+        // Without WebCodecs the painted frame cannot be read, so a mismatch is only counted.
+        if (opts.recover && typeof VideoFrame === "function") {
+          throw new VideoFrameMismatchError(
+            active.sceneId, active.clip.id, active.clip.file, active.mediaTimeSec, frameIndex, attempts,
+          );
+        }
+      }
     }));
   }
 

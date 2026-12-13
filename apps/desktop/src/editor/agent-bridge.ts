@@ -32,6 +32,7 @@ import {
   type Faction,
   type IconSticker,
   type ImageClipOverlay,
+  type TextClip,
   type LabelOffset,
   type MappieProject,
   type MapRiversConfig,
@@ -58,9 +59,11 @@ import {
   addPlaceToScene,
   applyPlaceLabelOffsets,
   deleteRoute,
+  deleteTextClip,
   updateFaction,
   updatePlace,
   updateScene,
+  upsertTextClip,
 } from "./project-ops";
 import {
   findCaptionAtTime,
@@ -152,6 +155,8 @@ export type ProjectPatchOp =
     }
   | { op: "upsert_image_clip"; sceneId: string; clip: ImageClipOverlay }
   | { op: "delete_image_clip"; sceneId: string; clipId: string }
+  | { op: "upsert_text_clip"; sceneId: string; clip: TextClip }
+  | { op: "delete_text_clip"; sceneId: string; clipId: string }
   | {
       op: "assemble_talking_head_cut";
       sourceFile: string;
@@ -697,6 +702,10 @@ export function applyProjectPatchOps(
             : sc,
         ),
       };
+    } else if (op.op === "upsert_text_clip") {
+      cur = upsertTextClip(cur, op.sceneId, op.clip);
+    } else if (op.op === "delete_text_clip") {
+      cur = deleteTextClip(cur, op.sceneId, op.clipId);
     } else if (op.op === "assemble_talking_head_cut") {
       const src = op.sourceFile?.trim();
       if (!src) {

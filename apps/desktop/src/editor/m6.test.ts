@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createChinaStarterProject, SpeedRampSchema, VideoClipOverlaySchema } from "@mappie/schema";
+import { createChinaStarterProject, SpeedRampSchema, VideoClipOverlaySchema, type TextClip } from "@mappie/schema";
 import {
   applyProjectPatchOps,
   executeAgentBridgeCommand,
   executeAgentBridgeCommandAsync,
   type AgentBridgeHost,
+  type ProjectPatchOp,
 } from "./agent-bridge";
 import { addReviewNote, createEmptyReviewDoc, updateReviewNoteStatus } from "./review-notes";
 
@@ -298,6 +299,23 @@ describe("Milestone 6 Agent Bridge command executor", () => {
     if (stripRes.ok) {
       expect((stripRes.data as { base64: string }).base64).toBe("async-strip");
     }
+  });
+
+  it("upserts text clips with defaults filled in, keeps them in place, and deletes them", () => {
+    const project = createChinaStarterProject();
+    const sceneId = project.scenes[0]!.id;
+    const clip = { id: "t1", text: "追影", letterSpacing: 0.3, from: { sec: 0 }, to: { pct: 1 } } as TextClip;
+    const textOf = (ops: ProjectPatchOp[]) => {
+      const res = applyProjectPatchOps(project, ops);
+      if (!res.ok) throw new Error(res.error);
+      return res.project.scenes[0]!.textClips;
+    };
+    const add: ProjectPatchOp = { op: "upsert_text_clip", sceneId, clip };
+    expect(textOf([add])).toMatchObject([{ id: "t1", letterSpacing: 0.3, fontSize: 72, x: 0.5, align: "center" }]);
+    expect(textOf([add, { ...add, clip: { ...clip, text: "改" } }])).toMatchObject([{ id: "t1", text: "改" }]);
+    expect(textOf([add, { op: "delete_text_clip", sceneId, clipId: "t1" }])).toEqual([]);
+    const bad = applyProjectPatchOps(project, [{ ...add, clip: { ...clip, color: "white" } }]);
+    expect(bad.ok).toBe(false);
   });
 
   it("supports upsert_image_clip, delete_image_clip, and preserves motion/keyframes cleanly across split_video_clip", () => {

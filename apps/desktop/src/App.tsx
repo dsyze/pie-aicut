@@ -46,6 +46,8 @@ import {
   type StylePreset,
   type TerritoryChange,
   type TimeAnchor,
+  TextClipSchema,
+  type TextClip,
 } from "@mappie/schema";
 import { AboutModal } from "./components/AboutModal";
 import { AgentBridgeModal, buildAgentConnectPrompt } from "./components/AgentBridgeModal";
@@ -185,7 +187,16 @@ import {
   updateScene,
   updateTerritoryChange,
   upsertCameraKeyframe,
+  deleteTextClip,
+  upsertTextClip,
 } from "./editor/project-ops";
+import {
+  beginRestoreLastSession,
+  endRestoreLastSession,
+  markExporting,
+  saveLastSession,
+  takeInterruptedExport,
+} from "./editor/last-session";
 import {
   PRESET_TEMPLATE_ASSET_IDS,
   QUALITY_CONFIG,
@@ -507,6 +518,7 @@ interface ExportJobRecord {
     uniqueFrames: number;
     repeatedFrames: number;
     frameMismatch?: number;
+    frameRecovered?: number;
   };
   error: string | null;
 }
@@ -654,6 +666,7 @@ type DragInteraction =
   | { kind: "pan"; lastX: number; lastY: number; moved: boolean }
   | { kind: "place"; placeId: string; moved: boolean }
   | { kind: "waypoint"; routeId: string; waypointIndex: number; moved: boolean }
+  | { kind: "text"; sceneId: string; textId: string; grabX: number; grabY: number; moved: boolean }
   | null;
 
 export default function App() {
@@ -914,12 +927,30 @@ export default function App() {
     }
   }, []);
 
+  const lastTextEditRef = useRef({ key: "", at: 0 });
+  /** Typing, dragging and number stepping on one text clip collapse into a single undo step. */
+  const updateTextClip = useCallback(
+    (sceneId: string, textId: string, patch: Partial<TextClip>) => {
+      const cur = historyRef.current.present;
+      const clip = cur.scenes.find((s) => s.id === sceneId)?.textClips?.find((c) => c.id === textId);
+      if (!clip) return;
+      const next = upsertTextClip(cur, sceneId, { ...clip, ...patch });
+      const key = `${textId}:${Object.keys(patch).join()}`;
+      const now = Date.now();
+      const continues = lastTextEditRef.current.key === key && now - lastTextEditRef.current.at < 800;
+      lastTextEditRef.current = { key, at: now };
+      (continues ? previewProjectDuringDrag : commitProject)(next);
+    },
+    [commitProject, previewProjectDuringDrag],
+  );
+
   const syncEngineHints = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
     engine.setEditorHints({
       selectedPlaceId: workspaceMode === "edit" && selection.kind === "place" ? selection.placeId : null,
       selectedRouteId: workspaceMode === "edit" && selection.kind === "route" ? selection.routeId : null,
+      selectedTextId: workspaceMode === "edit" && selection.kind === "text" ? selection.textId : null,
       draftRoutePoints: workspaceMode === "edit" ? draftRoutePoints : [],
       draftRouteCursor: workspaceMode === "edit" ? draftRouteCursor : null,
       draftRouteFaction: activeFactionId,
@@ -974,6 +1005,22 @@ export default function App() {
     },
     [],
   );
+
+  // Remember what is open, so a restart returns to it instead of an empty project
+  useEffect(() => {
+    if (!ready) return;
+    const recent = recentProjects.find((p) => p.id === project.meta.id);
+    saveLastSession(
+      view === "studio"
+        ? {
+            projectId: project.meta.id,
+            filePath: boundProjectFilePathRef.current ?? undefined,
+            sourceSample: recent?.sourceSample,
+            aspect: aspectMode,
+          }
+        : null,
+    );
+  }, [aspectMode, project.meta.id, ready, recentProjects, view]);
 
   // Debounced autosave to localStorage + bound external .mappie.json file on disk
   useEffect(() => {
@@ -1449,6 +1496,12 @@ export default function App() {
     [buildProjectMediaResolver, runMissingAssetsCheck],
   );
 
+  const applyAspect = useCallback((aspect: "16:9" | "9:16") => {
+    aspectRef.current = aspect;
+    setAspectMode(aspect);
+    engineRef.current?.setActiveAspect(aspect);
+  }, []);
+
   const openSampleTemplate = useCallback(
     async (key: SampleKey) => {
       viewRef.current = "studio";
@@ -1473,10 +1526,7 @@ export default function App() {
           locale: uiLocaleRef.current,
         });
         if (preset) {
-          const aspect = preset.meta.aspect === "9:16" ? "9:16" : "16:9";
-          aspectRef.current = aspect;
-          setAspectMode(aspect);
-          engineRef.current?.setActiveAspect(aspect);
+          applyAspect(preset.meta.aspect === "9:16" ? "9:16" : "16:9");
           await applyProjectToEngine(preset, null, undefined, "", {
             recordRecent: true,
             sourceSample: key,
@@ -1526,6 +1576,7 @@ export default function App() {
       });
       viewRef.current = "studio";
       setView("studio");
+      applyAspect(parsed.meta.aspect === "9:16" ? "9:16" : "16:9");
       await applyProjectToEngine(parsed, geoJson, undefined, "", {
         recordRecent: true,
         filePath: trimmed,
@@ -1534,6 +1585,37 @@ export default function App() {
     },
     [applyProjectToEngine],
   );
+
+  /** Reopen what was on screen when the app last closed. Returns whether a project was restored. */
+  const restoreLastSession = useCallback(async (): Promise<boolean> => {
+    const session = beginRestoreLastSession();
+    if (!session) return false;
+    try {
+      if (session.filePath) {
+        await openExternalProjectFile(session.filePath);
+      } else {
+        const raw = localStorage.getItem(AUTOSAVE_KEY);
+        const saved = raw ? MappieProjectSchema.parse(JSON.parse(raw)) : null;
+        if (saved?.meta.id !== session.projectId) return false;
+        // Only the sample loader knows where this one keeps its territories
+        if (session.sourceSample === "xinhai") await openSampleTemplate("xinhai");
+        viewRef.current = "studio";
+        setView("studio");
+        await applyProjectToEngine(saved, geoJsonRef.current, undefined, mediaBaseUrlRef.current, {
+          recordRecent: true,
+          sourceSample: session.sourceSample,
+        });
+      }
+      applyAspect(session.aspect);
+      return true;
+    } catch {
+      viewRef.current = "hub";
+      setView("hub");
+      return false;
+    } finally {
+      endRestoreLastSession();
+    }
+  }, [applyAspect, applyProjectToEngine, openExternalProjectFile, openSampleTemplate]);
 
   const openRecentEntry = useCallback(
     async (entry: RecentProjectEntry) => {
@@ -1784,6 +1866,28 @@ export default function App() {
     publishEngineStatus(engine.renderAt(currentTimeRef.current));
   }, [commitProject]);
 
+  const handleAddText = useCallback(() => {
+    const cur = historyRef.current.present;
+    const ts = findSceneAtTime(computeProjectTimeline(cur), currentTimeRef.current);
+    const from = Math.max(0, Math.min(ts.durationSec - 0.5, currentTimeRef.current - ts.startSec));
+    const clip = TextClipSchema.parse({
+      id: `text_${Date.now().toString(36).slice(-6)}`,
+      text: uiLocaleRef.current === "en" ? "Your text" : "输入文字",
+      fontSize: 96,
+      shadowBlur: 18,
+      from: { sec: Number(from.toFixed(2)) },
+      to: { sec: Number(Math.min(ts.durationSec, from + 3).toFixed(2)) },
+      fadeSec: 0.25,
+    });
+    commitProject(upsertTextClip(cur, ts.scene.id, clip));
+    setSelection({ kind: "text", sceneId: ts.scene.id, textId: clip.id });
+    toolRef.current = "select";
+    setTool("select");
+    // At its first instant the text is still fading in and cannot be seen or grabbed.
+    const visibleAt = ts.startSec + Math.min(ts.durationSec - 0.1, from + 0.3);
+    if (currentTimeRef.current < visibleAt) handleScrub(visibleAt);
+  }, [commitProject, handleScrub]);
+
   const handleAutoAvoid = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -1933,6 +2037,7 @@ export default function App() {
       }
 
       if (curTool === "select") {
+        if (engine.hitTestTextClip(sx, sy)) return; // already selected on mouse down
         const hit = engine.hitTestEntityAtScreen(sx, sy);
         if (hit?.kind === "place") {
           setSelection({ kind: "place", placeId: hit.placeId });
@@ -1980,6 +2085,16 @@ export default function App() {
       if (disposed) {
         engine.dispose();
         return;
+      }
+      // An encoder session left by a reloaded page can never finish; release it (and its sleep block)
+      if (isTauriRuntime()) await cancelExportSession().catch(() => {});
+      const interruptedExport = takeInterruptedExport();
+      const restored = projectLoadSeqRef.current === 0 && (await restoreLastSession());
+      if (disposed) return;
+      if (interruptedExport) {
+        setHotReloadStatus(t(`上次导出中断，成片没有生成，请重新导出：${interruptedExport}`, `The last export was interrupted. Please export again: ${interruptedExport}`));
+      } else if (restored) {
+        setHotReloadStatus(t("已恢复上次打开的工程", "Reopened your last project"));
       }
       if (projectLoadSeqRef.current === 0) {
         const blankStarter = createBlankStudioProject({ locale: uiLocaleRef.current });
@@ -2823,6 +2938,23 @@ export default function App() {
           const curProj = historyRef.current.present;
           const projFilePath = syncPathsRef.current?.projectPath;
           await ensureFreshProjectMedia(curProj, projFilePath, mediaBaseUrlRef.current);
+          // A file that exists but failed to open would export as a placeholder, so retry it and then refuse.
+          const findUnopenedVideos = async (): Promise<string[]> => {
+            const failed = engine.getFailedVideoFiles().map((f) => resolveProjectLocalPath(f, projFilePath));
+            if (failed.length === 0) return [];
+            return (await checkMediaFilesExist(failed)).filter((item) => item.exists).map((item) => item.raw);
+          };
+          if ((await findUnopenedVideos()).length > 0) {
+            await engine.preloadProjectMedia(
+              curProj,
+              buildProjectMediaResolver(projFilePath, mediaBaseUrlRef.current),
+            );
+            const unopened = await findUnopenedVideos();
+            if (unopened.length > 0) {
+              throw new Error(`以下视频素材打不开，无法导出：${unopened.join("、")}`);
+            }
+          }
+          await syncInstalledFontFaces(await listInstalledAssets()).catch(() => []);
           const tl = computeProjectTimeline(curProj);
           const targetAspect: "16:9" | "9:16" =
             opts.aspect ?? (curProj.meta.aspect === "9:16" ? "9:16" : aspectRef.current);
@@ -2907,6 +3039,7 @@ export default function App() {
             promise: Promise.resolve(job),
           };
 
+          markExporting(finalOutPath);
           let lastUiPaintMs = 0;
           const runPipeline = async (): Promise<ExportJobRecord> => {
             try {
@@ -2930,6 +3063,7 @@ export default function App() {
                 width: tw,
                 height: th,
                 aspect: targetAspect,
+                exactVideoFrames: true,
                 shouldCancel: () => control.cancelRequested,
                 onFrame: async (rgba, frameIdx, total) => {
                   await postExportFrame(session, rgba);
@@ -3009,6 +3143,7 @@ export default function App() {
               }, 8000);
               return { ...job };
             } finally {
+              markExporting(null);
               if (activeExportRef.current?.jobId === jobId) {
                 activeExportRef.current = null;
               }
@@ -3297,6 +3432,10 @@ export default function App() {
       else if (k === "p") setTool("place");
       else if (k === "r") setTool("route");
       else if (k === "f") setTool("paint");
+      else if (k === "t" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleAddText();
+      }
       else if (k === "k") {
         e.preventDefault();
         handleAddKeyframe();
@@ -3309,7 +3448,10 @@ export default function App() {
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectionRef.current.kind !== "none") {
         const sel = selectionRef.current;
         const cur = historyRef.current.present;
-        if (sel.kind === "place") {
+        if (sel.kind === "text") {
+          commitProject(deleteTextClip(cur, sel.sceneId, sel.textId));
+          setSelection({ kind: "none" });
+        } else if (sel.kind === "place") {
           commitProject(deletePlace(cur, sel.placeId));
           setSelection({ kind: "none" });
         } else if (sel.kind === "route") {
@@ -3326,7 +3468,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleRedo, handleScrub, handleTogglePlay, handleUndo]);
+  }, [cancelDraftRoute, commitProject, finishDraftRoute, handleAddKeyframe, handleAddText, handleRedo, handleScrub, handleTogglePlay, handleUndo]);
 
   // Subscribe to background audio waveform decode updates & clean up on unmount
   useEffect(() => {
@@ -3594,6 +3736,22 @@ export default function App() {
           ? "cursor-crosshair"
           : "cursor-default";
 
+  const isFontInstalled = useCallback((family: string) => engineRef.current?.hasFont(family) !== false, []);
+  const selectedTextClip =
+    selection.kind === "text"
+      ? project.scenes.find((s) => s.id === selection.sceneId)?.textClips?.find((c) => c.id === selection.textId)
+      : undefined;
+  const selectedTextScene =
+    selection.kind === "text" ? timeline.scenes.find((s) => s.scene.id === selection.sceneId) : undefined;
+  const selectedText =
+    selectedTextClip && selectedTextScene
+      ? {
+          clip: selectedTextClip,
+          range: engineRef.current?.resolveClipRange(selectedTextScene, selectedTextClip) ?? { from: 0, to: 0 },
+          sceneDurationSec: selectedTextScene.durationSec,
+          isFontInstalled,
+        }
+      : undefined;
   const openNoteCount = reviewDoc.notes.filter((n) => n.status === "open").length;
   const resolvedNoteCount = reviewDoc.notes.filter((n) => n.status === "resolved").length;
 
@@ -4086,6 +4244,7 @@ export default function App() {
                 setTool(t);
               }}
               onAddKeyframe={handleAddKeyframe}
+              onAddText={handleAddText}
               canUndo={canUndo(history)}
               canRedo={canRedo(history)}
               onUndo={handleUndo}
@@ -4137,6 +4296,21 @@ export default function App() {
                 if (e.button !== 0) return;
 
                 if (tool === "select") {
+                  const textId = engineRef.current?.hitTestTextClip(sx, sy) ?? null;
+                  const sceneId = activeTimedRef.current.scene.id;
+                  const clip = activeTimedRef.current.scene.textClips?.find((c) => c.id === textId);
+                  if (clip) {
+                    setSelection({ kind: "text", sceneId, textId: clip.id });
+                    dragRef.current = {
+                      kind: "text",
+                      sceneId,
+                      textId: clip.id,
+                      grabX: clip.x - sx / rect.width,
+                      grabY: clip.y - sy / rect.height,
+                      moved: false,
+                    };
+                    return;
+                  }
                   const hit = engineRef.current?.hitTestEntityAtScreen(sx, sy) ?? null;
                   if (hit?.kind === "route-waypoint") {
                     setHistory((prev) => commitHistory(prev, prev.present));
@@ -4181,6 +4355,18 @@ export default function App() {
                     drag.lastY = e.clientY;
                     engine.panByPixels(dx, dy);
                     publishEngineStatus(engine.getStatus());
+                    return;
+                  }
+                  if (drag.kind === "text") {
+                    // Snap to the centre lines within a few screen pixels
+                    const snap = (v: number, size: number) =>
+                      Math.abs(v - 0.5) * size < 6 ? 0.5 : Number(v.toFixed(4));
+                    const limit = (v: number) => Math.max(-1, Math.min(2, v));
+                    drag.moved = true;
+                    updateTextClip(drag.sceneId, drag.textId, {
+                      x: snap(limit(sx / rect.width + drag.grabX), rect.width),
+                      y: snap(limit(sy / rect.height + drag.grabY), rect.height),
+                    });
                     return;
                   }
                   const lonLat = engine.screenToLonLat(sx, sy);
@@ -4629,6 +4815,15 @@ export default function App() {
 
         {workspaceMode === "edit" && (
           <RightInspector
+            selectedText={selectedText}
+            onUpdateText={(patch) => {
+              if (selection.kind === "text") updateTextClip(selection.sceneId, selection.textId, patch);
+            }}
+            onDeleteText={() => {
+              if (selection.kind !== "text") return;
+              commitProject(deleteTextClip(project, selection.sceneId, selection.textId));
+              setSelection({ kind: "none" });
+            }}
             project={project}
             activeScene={activeTimedScene.scene}
             selection={selection}

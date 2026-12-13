@@ -31,6 +31,7 @@ import {
 import type { WaterGeoPack } from "./elevation.js";
 import { renderSingleIconSticker, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
+import { drawTextClip, type ActiveTextClip } from "./text-layer.js";
 import {
   drawMotionBackdropScrim,
   renderSingleMotionCard,
@@ -84,6 +85,7 @@ export interface ActivePipState {
 export interface EditorOverlayHints {
   selectedPlaceId?: string | null;
   selectedRouteId?: string | null;
+  selectedTextId?: string | null;
   draftRoutePoints?: Array<[number, number]>;
   draftRouteCursor?: [number, number] | null;
   draftRouteFaction?: string;
@@ -105,6 +107,7 @@ export interface OverlayRenderState {
   activePips?: ActivePipState[];
   activeVideoClips?: ActiveVideoClip[];
   activeImageClips?: ActiveImageClip[];
+  activeTextClips?: ActiveTextClip[];
   onDrawVideoClip?: (clip: ActiveVideoClip) => RenderedVideoBounds | null;
   onDrawImageClip?: (clip: ActiveImageClip) => RenderedImageBounds | null;
   onDrawVideoClips?: (clips: readonly ActiveVideoClip[]) => RenderedVideoBounds[] | void;
@@ -244,7 +247,7 @@ export function renderOverlayChrome(
 
 export interface LayoutElementBox {
   id: string;
-  kind: "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "pip-image" | "caption" | "place-label" | "map-mark";
+  kind: "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "text-clip" | "pip-image" | "caption" | "place-label" | "map-mark";
   label: string;
   template?: string;
   anchor?: string;
@@ -1466,7 +1469,7 @@ export function renderOverlay2D(
     }
   }
 
-  // 3d. Unified zIndex-ordered overlay stack (videoClips=0, imageClips=10, motionCards=15, iconStickers=30)
+  // 3d. Unified zIndex-ordered overlay stack (videoClips=0, imageClips=10, motionCards=15, textClips=20, iconStickers=30)
   const layoutElements: LayoutElementBox[] = [];
   const toNormBox = (x: number, y: number, w: number, h: number): [number, number, number, number] => [
     Number((x / Math.max(1, width)).toFixed(4)),
@@ -1507,12 +1510,14 @@ export function renderOverlay2D(
   const activeVideos = state.activeVideoClips ?? [];
   const activeImages = state.activeImageClips ?? [];
   const activeCards = state.activeMotionCards ?? [];
+  const activeTexts = state.activeTextClips ?? [];
   const activeStickers = state.activeIconStickers ?? [];
 
   if (
     activeVideos.length > 0 ||
     activeImages.length > 0 ||
     activeCards.length > 0 ||
+    activeTexts.length > 0 ||
     activeStickers.length > 0
   ) {
     const useLegacyVideoBatch =
@@ -1543,7 +1548,8 @@ export function renderOverlay2D(
       | { kind: "video"; kindRank: 0; z: number; order: number; item: ActiveVideoClip }
       | { kind: "image"; kindRank: 1; z: number; order: number; item: ActiveImageClip }
       | { kind: "motion-card"; kindRank: 2; z: number; order: number; item: ActiveMotionCard }
-      | { kind: "icon-sticker"; kindRank: 3; z: number; order: number; item: ActiveIconSticker };
+      | { kind: "text"; kindRank: 3; z: number; order: number; item: ActiveTextClip }
+      | { kind: "icon-sticker"; kindRank: 4; z: number; order: number; item: ActiveIconSticker };
 
     const stack: OverlayDrawEntry[] = [];
     let order = 0;
@@ -1560,8 +1566,11 @@ export function renderOverlay2D(
     for (const mc of activeCards) {
       stack.push({ kind: "motion-card", kindRank: 2, z: mc.card.zIndex ?? 15, order: order++, item: mc });
     }
+    for (const tc of activeTexts) {
+      stack.push({ kind: "text", kindRank: 3, z: tc.clip.zIndex ?? 20, order: order++, item: tc });
+    }
     for (const st of activeStickers) {
-      stack.push({ kind: "icon-sticker", kindRank: 3, z: st.sticker.zIndex ?? 30, order: order++, item: st });
+      stack.push({ kind: "icon-sticker", kindRank: 4, z: st.sticker.zIndex ?? 30, order: order++, item: st });
     }
     stack.sort((a, b) => a.z - b.z || a.kindRank - b.kindRank || a.order - b.order);
 
@@ -1640,6 +1649,24 @@ export function renderOverlay2D(
             ...(cb.diagnostics?.length ? { diagnostics: cb.diagnostics } : {}),
           });
         }
+      } else if (entry.kind === "text") {
+        const tb = drawTextClip(ctx, width, height, entry.item, cardTheme);
+        if (tb) {
+          layoutElements.push({
+            id: tb.id,
+            kind: "text-clip",
+            label: tb.text,
+            x: Math.round(tb.x),
+            y: Math.round(tb.y),
+            width: Math.round(tb.width),
+            height: Math.round(tb.height),
+            normBox: toNormBox(tb.x, tb.y, tb.width, tb.height),
+            opacity: Number(tb.opacity.toFixed(3)),
+            zIndex: entry.z,
+            drawOrder: nextDrawOrder++,
+            ...(tb.warning ? { warning: tb.warning } : {}),
+          });
+        }
       } else if (entry.kind === "icon-sticker") {
         const sb = renderSingleIconSticker(ctx, width, height, entry.item, cardTheme);
         if (sb) {
@@ -1660,6 +1687,18 @@ export function renderOverlay2D(
         }
       }
     }
+  }
+
+  const selectedText = layoutElements.find(
+    (el) => el.kind === "text-clip" && el.id === state.editorHints?.selectedTextId,
+  );
+  if (selectedText) {
+    ctx.save();
+    ctx.strokeStyle = "#a8c7fa";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(selectedText.x - 4, selectedText.y - 4, selectedText.width + 8, selectedText.height + 8);
+    ctx.restore();
   }
 
   // 3b + 4. Letterbox + caption "chrome". Deferred when a frame-level focus effect (magnifier /

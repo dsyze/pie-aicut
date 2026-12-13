@@ -10,6 +10,7 @@ import {
   type RouteEvent,
   type Scene,
   type TerritoryChange,
+  type TextClip,
   type TimeAnchor,
 } from "@mappie/schema";
 
@@ -413,6 +414,31 @@ export function updateFaction(project: MappieProject, id: string, patch: Partial
       ...project.factions,
       [id]: { ...existing, ...patch },
     },
+  };
+}
+
+export function upsertTextClip(project: MappieProject, sceneId: string, clip: TextClip): MappieProject {
+  return {
+    ...project,
+    scenes: project.scenes.map((sc) => {
+      if (sc.id !== sceneId) return sc;
+      const existing = sc.textClips ?? [];
+      return {
+        ...sc,
+        textClips: existing.some((c) => c.id === clip.id)
+          ? existing.map((c) => (c.id === clip.id ? clip : c))
+          : [...existing, clip],
+      };
+    }),
+  };
+}
+
+export function deleteTextClip(project: MappieProject, sceneId: string, clipId: string): MappieProject {
+  return {
+    ...project,
+    scenes: project.scenes.map((sc) =>
+      sc.id === sceneId ? { ...sc, textClips: (sc.textClips ?? []).filter((c) => c.id !== clipId) } : sc,
+    ),
   };
 }
 

@@ -10,6 +10,7 @@ mod downloads;
 mod export;
 mod ffmpeg;
 mod inspect_media;
+mod keep_awake;
 mod local_ai;
 mod media_proxy;
 mod plugins;

@@ -97,8 +97,14 @@ import {
   territoryHatchColor,
 } from "./territory-layer.js";
 import { ImageLayerManager, type ActiveImageClip } from "./image-layer.js";
+import { isFontAvailable, type ActiveTextClip } from "./text-layer.js";
 import { normalizeMediaMotion, normalizeMediaTransition } from "./media-motion.js";
-import { VideoLayerManager, type ActiveVideoClip, type VideoUrlResolver } from "./video-layer.js";
+import {
+  VideoFrameMismatchError,
+  VideoLayerManager,
+  type ActiveVideoClip,
+  type VideoUrlResolver,
+} from "./video-layer.js";
 import { resolveCaptionStyle } from "./caption-styles.js";
 import {
   CustomMotionRegistry,
@@ -269,7 +275,10 @@ export interface ExportStreamPerf {
   effectiveFps: number;
   uniqueFrames: number;
   repeatedFrames: number;
+  /** Frames left wrong after retrying. Always 0 for a finished export, which fails instead. */
   frameMismatch?: number;
+  /** Frames that were wrong at first and came back correct after retrying. */
+  frameRecovered?: number;
 }
 
 export interface CapturedPreviewClipFrames {
@@ -876,6 +885,27 @@ export class MapPieEngine {
     return this.territoryLayer.hitTestLaea(xKm, yKm);
   }
 
+  hasFont(family: string): boolean {
+    return isFontAvailable(this.overlayCtx, family);
+  }
+
+  /** Clip start / end in scene seconds, with beat and keyword anchors resolved. */
+  resolveClipRange(timed: TimedScene, clip: { from: TimeAnchor; to: TimeAnchor }): { from: number; to: number } {
+    return { from: this.anchorSec(timed, clip.from), to: this.anchorSec(timed, clip.to) };
+  }
+
+  /** Topmost text clip under a screen point in the current frame. */
+  hitTestTextClip(sx: number, sy: number): string | null {
+    const pad = 6;
+    const hits = this.lastLayoutElements.filter(
+      (el) =>
+        el.kind === "text-clip" &&
+        sx >= el.x - pad && sx <= el.x + el.width + pad &&
+        sy >= el.y - pad && sy <= el.y + el.height + pad,
+    );
+    return hits.sort((a, b) => (b.drawOrder ?? 0) - (a.drawOrder ?? 0))[0]?.id ?? null;
+  }
+
   hitTestEntityAtScreen(sx: number, sy: number): EntityHitResult | null {
     for (const h of this.lastRouteHandles) {
       if (Math.hypot(sx - h.sx, sy - h.sy) <= 14) {
@@ -1244,7 +1274,8 @@ export class MapPieEngine {
     }
 
     const activeVideoClips = this.computeActiveVideoClips(timed, localSec);
-    const activeImageClips = this.computeActiveImageClips(timed, localSec);
+    const activeImageClips: ActiveImageClip[] = this.computeActiveClips(timed, localSec, timed.scene.imageClips);
+    const activeTextClips: ActiveTextClip[] = this.computeActiveClips(timed, localSec, timed.scene.textClips);
     const activeTheme = this.themeOf(this.project);
 
     const mergedEffects = filterEffectsAtProjectTime(
@@ -1306,6 +1337,7 @@ export class MapPieEngine {
         activePips,
         activeVideoClips,
         activeImageClips,
+        activeTextClips,
         onDrawVideoClip: (clip) =>
           this.videoLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
         onDrawImageClip: (clip) =>
@@ -1501,16 +1533,20 @@ export class MapPieEngine {
     return activeVideoClips;
   }
 
-  private computeActiveImageClips(timed: TimedScene, localSec: number): ActiveImageClip[] {
-    const activeImageClips: ActiveImageClip[] = [];
-    for (const ic of timed.scene.imageClips ?? []) {
-      const tFrom = this.anchorSec(timed, ic.from);
-      const tTo = this.anchorSec(timed, ic.to);
+  private computeActiveClips<T extends { from: TimeAnchor; to: TimeAnchor }>(
+    timed: TimedScene,
+    localSec: number,
+    clips: readonly T[] = [],
+  ) {
+    const active = [];
+    for (const clip of clips) {
+      const tFrom = this.anchorSec(timed, clip.from);
+      const tTo = this.anchorSec(timed, clip.to);
       const atSceneEnd = tTo >= timed.durationSec - 0.001;
       if (localSec < tFrom || (atSceneEnd ? localSec > tTo : localSec >= tTo)) continue;
       const span = Math.max(0.1, tTo - tFrom);
-      activeImageClips.push({
-        clip: ic,
+      active.push({
+        clip,
         elapsedSec: Math.max(0, localSec - tFrom),
         durationSec: span,
         clipStartSec: tFrom,
@@ -1520,7 +1556,7 @@ export class MapPieEngine {
         anchorCtx: this.anchorCtx(timed),
       });
     }
-    return activeImageClips;
+    return active;
   }
 
   syncVideoPlayback(playing: boolean, speedMultiplier = 1, masterVolume = 1): void {
@@ -1534,13 +1570,18 @@ export class MapPieEngine {
     this.videoLayer.syncPlayback(active, true, speedMultiplier, masterVolume);
   }
 
-  async prepareVideosForTime(timeSec: number): Promise<void> {
+  /** Source files whose video element failed to open (their clips draw a placeholder). */
+  getFailedVideoFiles(): string[] {
+    return this.project ? this.videoLayer.getFailedFiles(this.project) : [];
+  }
+
+  async prepareVideosForTime(timeSec: number, opts: { recover?: boolean } = {}): Promise<void> {
     if (!this.project || !this.timeline) return;
     const clamped = Math.max(0, Math.min(this.timeline.totalDurationSec, timeSec));
     const timed = findSceneAtTime(this.timeline, clamped);
     const localSec = Math.max(0, clamped - timed.startSec);
     const active = this.computeActiveVideoClips(timed, localSec);
-    await this.videoLayer.seekActiveVideos(active);
+    await this.videoLayer.seekActiveVideos(active, undefined, opts);
   }
 
   /**
@@ -2216,25 +2257,21 @@ export class MapPieEngine {
       if (capStyle === "karaoke" || capStyle === "word-pop") return null;
     }
 
-    const activeImageIds: string[] = [];
-    for (const ic of timed.scene.imageClips ?? []) {
-      const tFrom = this.anchorSec(timed, ic.from);
-      const tTo = this.anchorSec(timed, ic.to);
-      const atSceneEnd = tTo >= timed.durationSec - 0.001;
-      if (localSec < tFrom || (atSceneEnd ? localSec > tTo : localSec >= tTo)) continue;
-      if (ic.fit === "scroll-y" || (ic.keyframes?.length ?? 0) > 0) return null;
+    const activeImages: ActiveImageClip[] = this.computeActiveClips(timed, localSec, timed.scene.imageClips);
+    if (activeImages.some(({ clip }) => clip.fit === "scroll-y")) return null;
+    const activeTexts: ActiveTextClip[] = this.computeActiveClips(timed, localSec, timed.scene.textClips);
+    for (const { clip: ic, durationSec: span, clipStartSec, elapsedSec: elapsed } of [...activeImages, ...activeTexts]) {
+      if ((ic.keyframes?.length ?? 0) > 0) return null;
       if (normalizeMediaMotion(ic.motion).kind !== "none") return null;
-      const span = Math.max(0.1, tTo - tFrom);
-      const elapsed = localSec - tFrom;
-      const remain = tTo - localSec;
+      const remain = this.anchorSec(timed, ic.to) - clipStartSec - elapsed;
       const defaultFade = ic.fadeSec !== undefined ? ic.fadeSec : Math.min(0.25, span * 0.2);
       const enterNorm = normalizeMediaTransition(ic.enter, span, defaultFade > 0.001 ? "fade" : "none", defaultFade);
       const exitNorm = normalizeMediaTransition(ic.exit, span, defaultFade > 0.001 ? "fade" : "none", defaultFade);
       if (enterNorm.kind !== "none" && elapsed <= enterNorm.durationSec + 0.02) return null;
       if (exitNorm.kind !== "none" && remain <= exitNorm.durationSec + 0.02) return null;
       if (defaultFade > 0.001 && (elapsed <= defaultFade + 0.02 || remain <= defaultFade + 0.02)) return null;
-      activeImageIds.push(ic.id);
     }
+    const activeImageIds = [...activeImages, ...activeTexts].map(({ clip }) => clip.id);
 
     const activeCardIds: string[] = [];
     for (const mc of timed.scene.motionCards ?? []) {
@@ -2310,6 +2347,8 @@ export class MapPieEngine {
       height: number;
       aspect?: "16:9" | "9:16";
       shouldCancel?: () => boolean;
+      /** Re-fetch wrong video frames and reject instead of finishing with one (final exports). */
+      exactVideoFrames?: boolean;
       onFrame: (
         rgba: Uint8Array,
         frameIndex: number,
@@ -2458,7 +2497,12 @@ export class MapPieEngine {
 
         const r0 = performance.now();
         if (hasAnyVideoClips) {
-          await this.prepareVideosForTime(t);
+          try {
+            await this.prepareVideosForTime(t, { recover: opts.exactVideoFrames });
+          } catch (err) {
+            if (!(err instanceof VideoFrameMismatchError)) throw err;
+            throw new Error(`成片第 ${i} 帧（${t.toFixed(2)} 秒）出错：${err.message}。成片未生成，可把素材转成全帧内编码（-g 1）后重试。`);
+          }
         }
         await this.prepareCustomMotionCardsForTime(t, tw, th);
         this.renderAt(t);
@@ -2513,7 +2557,7 @@ export class MapPieEngine {
           effectiveFps: Number((framesRendered / wallSec).toFixed(1)),
           uniqueFrames,
           repeatedFrames,
-          frameMismatch: this.videoLayer.getExportTelemetry().frameMismatch,
+          ...this.videoLayer.getExportTelemetry(),
         },
       };
     } finally {

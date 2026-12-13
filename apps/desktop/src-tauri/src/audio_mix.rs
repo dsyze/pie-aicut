@@ -598,6 +598,7 @@ pub async fn mix_audio_and_mux(config: AudioMixConfig) -> Result<AudioMixResult,
 }
 
 fn mix_audio_and_mux_sync(mut config: AudioMixConfig) -> Result<AudioMixResult, String> {
+    let _awake = crate::keep_awake::KeepAwake::new();
     if !std::path::Path::new(&config.video_path).exists() {
         return Err(format!("Video file not found: {}", config.video_path));
     }

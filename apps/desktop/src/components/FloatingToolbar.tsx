@@ -8,6 +8,7 @@ import {
   Paintbrush,
   Redo2,
   Route as RouteIcon,
+  Type,
   Undo2,
   X,
 } from "lucide-react";
@@ -19,6 +20,7 @@ interface FloatingToolbarProps {
   tool: EditorTool;
   onSelectTool: (tool: EditorTool) => void;
   onAddKeyframe: () => void;
+  onAddText: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -74,7 +76,7 @@ export function FloatingToolbar(props: FloatingToolbarProps) {
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{txt}</span>
               <kbd
-                className={`rounded px-1 font-mono text-[10px] ${
+                className={`hidden rounded px-1 font-mono text-[10px] 2xl:inline ${
                   active ? "bg-[#0b1218]/20 text-[#0b1218]" : "bg-white/10 text-[#94a3b8]"
                 }`}
               >
@@ -83,6 +85,17 @@ export function FloatingToolbar(props: FloatingToolbarProps) {
             </button>
           );
         })}
+
+        <button
+          onClick={props.onAddText}
+          data-testid="toolbar-add-text"
+          title={t("在当前播放头添加一段文字 (T)", "Add text at the playhead (T)")}
+          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium text-[#cbd5e1] transition hover:bg-white/10 hover:text-white"
+        >
+          <Type className="h-3.5 w-3.5 shrink-0" />
+          <span>{t("加文字", "Text")}</span>
+          <kbd className="hidden rounded bg-white/10 px-1 font-mono text-[10px] text-[#94a3b8] 2xl:inline">T</kbd>
+        </button>
 
         <div className="mx-1 h-5 w-px shrink-0 bg-white/15" />
 
@@ -93,7 +106,7 @@ export function FloatingToolbar(props: FloatingToolbarProps) {
         >
           <KeyRound className="h-3.5 w-3.5 shrink-0" />
           <span>{t("打关键帧", "Keyframe")}</span>
-          <kbd className="rounded bg-[#e8c87a]/20 px-1 font-mono text-[10px]">K</kbd>
+          <kbd className="hidden rounded bg-[#e8c87a]/20 px-1 font-mono text-[10px] 2xl:inline">K</kbd>
         </button>
 
         <button

@@ -53,6 +53,13 @@ function fixture(name, firstId) {
 }
 
 const sources = { "/a.mp4": fixture("a.mp4", 1), "/b.mp4": fixture("b.mp4", 513) };
+// Audio running 1s past the last picture frame, as many phone and screen recordings do.
+const longAudioPath = join(directory, "long-audio.mp4");
+execFileSync("ffmpeg", [
+  "-y", "-loglevel", "error", "-i", join(directory, "a.mp4"),
+  "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "copy", "-c:a", "aac", longAudioPath,
+]);
+sources["/long-audio.mp4"] = readFileSync(longAudioPath);
 const media = new Map();
 const comparisons = process.argv.slice(2).map((path) => {
   const project = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
@@ -153,7 +160,7 @@ const script = (await build({
           await engine.loadProject(project);
           await engine.preloadProjectMedia(project);
           const result = await engine.streamRenderFramesAsync(0, expected.length / 60, {
-            fps: 60, width: 1920, height: 1080, onFrame: async (rgba, index) => {
+            fps: 60, width: 1920, height: 1080, exactVideoFrames: true, onFrame: async (rgba, index) => {
               const actual = readFrameId(rgba, 1920, 1080);
               if (actual !== expected[index]) {
                 throw new Error(name + ": output frame " + index + " decoded " + actual + ", expected " + expected[index]);
@@ -168,6 +175,53 @@ const script = (await build({
           }
           await fetch("/result", { method: "POST", body: name + ": " + result.framesRendered + " exact frames" });
         }
+        const setCurrentTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+        const exportFaulty = async (file, trimInSec, durationSec, isFaulty) => {
+          const project = MappieProjectSchema.parse({
+            schemaVersion: 1, meta: { id: "faulty", title: "faulty", fps: 60 }, map: { enabled: false },
+            scenes: [scene("faulty", [video("v", 0, durationSec, 1, trimInSec, file)], durationSec)],
+          });
+          await engine.loadProject(project);
+          await engine.preloadProjectMedia(project);
+          const ids = [];
+          Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+            ...setCurrentTime,
+            set(value) { setCurrentTime.set.call(this, isFaulty(value) ? Math.max(0, value - 3 / 60) : value); },
+          });
+          try {
+            const result = await engine.streamRenderFramesAsync(0, durationSec, {
+              fps: 60, width: 640, height: 360, exactVideoFrames: true,
+              onFrame: async (rgba) => { ids.push(readFrameId(rgba, 640, 360)); },
+            });
+            return { ids, perf: result.perf };
+          } finally {
+            Object.defineProperty(HTMLMediaElement.prototype, "currentTime", setCurrentTime);
+          }
+        };
+        const sequence = (first, count) => Array.from({ length: count }, (_, i) => first + i);
+
+        // A decoder that lands 3 frames early on its first 4 tries must still export the right frame.
+        let failures = 4;
+        const recovered = await exportFaulty("/a.mp4", 1, 0.2, (value) =>
+          Math.floor(value * 60) === 65 && failures-- > 0);
+        if (String(recovered.ids) !== String(sequence(61, 12)) || recovered.perf.frameRecovered !== 1) {
+          throw new Error("recovery: " + JSON.stringify(recovered));
+        }
+        await fetch("/result", { method: "POST", body: "recovery: wrong frame re-fetched, 12 exact frames" });
+
+        const permanent = await exportFaulty("/a.mp4", 1, 0.2, (value) => Math.floor(value * 60) === 65)
+          .then(() => "finished", (error) => error.message);
+        if (!permanent.includes("第 5 帧") || !permanent.includes("第 65 帧")) {
+          throw new Error("a frame that never matches must fail the export: " + permanent);
+        }
+        await fetch("/result", { method: "POST", body: "permanent fault: export refused (" + permanent + ")" });
+
+        const tail = await exportFaulty("/long-audio.mp4", 2.9, 0.2, () => false);
+        if (String(tail.ids) !== String([...sequence(175, 6), ...Array(6).fill(180)]) || tail.perf.frameMismatch) {
+          throw new Error("tail: " + JSON.stringify(tail));
+        }
+        await fetch("/result", { method: "POST", body: "tail: last picture frame held while audio runs on" });
+
         if (compareProjects.length) {
           const reference = [];
           for (const [i, raw] of compareProjects.entries()) {

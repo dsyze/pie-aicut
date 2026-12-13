@@ -8,6 +8,7 @@ export * from "./motion-graphics-layer.js";
 export * from "./media-motion.js";
 export * from "./cursor-track.js";
 export * from "./image-layer.js";
+export * from "./text-layer.js";
 export * from "./video-layer.js";
 export * from "./terrain-shader.js";
 export * from "./territory-layer.js";

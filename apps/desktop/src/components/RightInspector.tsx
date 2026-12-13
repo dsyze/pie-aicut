@@ -6,6 +6,7 @@ import {
   type Scene,
   type StylePreset,
   type TerritoryChange,
+  type TextClip,
   type TimeAnchor,
 } from "@mappie/schema";
 import { AlertTriangle, Layers, Mountain, Sliders, Sparkles, Sun, Trash2 } from "lucide-react";
@@ -18,6 +19,7 @@ import {
 import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import { useI18n } from "../i18n";
 import { EnvironmentNotice } from "./EnvironmentNotice";
+import { TextClipPanel } from "./TextClipPanel";
 
 const STYLE_PRESETS: Array<{ id: StylePreset; name: [string, string]; desc: [string, string]; swatch: string }> = [
   { id: "mappie-classic-dark", name: ["经典历史暗调", "Classic Dark"], desc: ["深海蓝 + 暖棕高程，地图饼主频道质感", "Deep ocean blue + warm brown terrain"], swatch: "from-[#1d3147] via-[#756a54] to-[#d6cfc2]" },
@@ -70,6 +72,14 @@ interface RightInspectorProps {
   onBindTerritoryKeyword: (sceneId: string, index: number, keyword: string) => void;
   onDeleteTerritoryChange: (sceneId: string, index: number) => void;
   onUpdateScene: (sceneId: string, patch: Partial<Scene>) => void;
+  selectedText?: {
+    clip: TextClip;
+    range: { from: number; to: number };
+    sceneDurationSec: number;
+    isFontInstalled: (family: string) => boolean;
+  };
+  onUpdateText: (patch: Partial<TextClip>) => void;
+  onDeleteText: () => void;
   getRegionName: (regionId: string) => string;
   renderMode: "2d" | "2.5d";
   stylePreset: StylePreset;
@@ -275,6 +285,8 @@ export function RightInspector(props: RightInspectorProps) {
           )}
           <div className="text-[10px] text-[#94a3b8]">提示：直接拖拽地图上的黄色编号节点可弯折路线</div>
         </div>
+      ) : props.selectedText ? (
+        <TextClipPanel key={props.selectedText.clip.id} {...props.selectedText} onChange={props.onUpdateText} onDelete={props.onDeleteText} />
       ) : selectedTerritory && props.selection.kind === "territory" ? (
         <div className="mb-4 space-y-2.5 rounded-lg border border-[#3f9a8c]/40 bg-[#151d28] p-3 text-xs">
           <div className="flex items-center justify-between">

@@ -23,7 +23,7 @@ export type TransitionV2 = z.infer<typeof TransitionV2Schema>;
 
 export const ClipV2Schema = z.object({
   id: z.string().min(1),
-  layerKind: z.enum(["map", "video", "image", "motion-card", "audio-voice", "audio-bgm"]),
+  layerKind: z.enum(["map", "video", "image", "text", "motion-card", "audio-voice", "audio-bgm"]),
   start: TimeRefV2Schema,
   end: TimeRefV2Schema.optional(),
   durationSec: z.number().positive().optional(),
@@ -294,6 +294,18 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
           contrast: vc.contrast,
           saturate: vc.saturate,
         },
+      });
+    }
+
+    for (const { id, from, to, ...props } of s.textClips ?? []) {
+      const f = resolveSceneAnchorSec(v1, ts, from);
+      const t = resolveSceneAnchorSec(v1, ts, to);
+      pipClips.push({
+        id: `txt_${s.id}_${id}`,
+        layerKind: "text",
+        start: { absSec: Number((ts.startSec + f).toFixed(3)) },
+        durationSec: Number(Math.max(0.1, t - f).toFixed(3)),
+        props,
       });
     }
 

@@ -34,6 +34,7 @@ export type SelectionState =
   | { kind: "place"; placeId: string }
   | { kind: "route"; routeId: string }
   | { kind: "territory"; sceneId: string; index: number }
+  | { kind: "text"; sceneId: string; textId: string }
   | { kind: "keyframe"; sceneId: string; index: number; aspect: "16:9" | "9:16" };
 
 export interface CoverRenderItem {

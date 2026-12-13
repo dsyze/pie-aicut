@@ -182,7 +182,7 @@ export interface ResolvedSfxCue {
   pitch: number;
   /** Built-in DSP variant index (0..SFX_VARIANT_COUNT-1); repeated presets rotate automatically. */
   variant: number;
-  origin: "event" | "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "transition";
+  origin: "event" | "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "text-clip" | "transition";
 }
 
 /**
@@ -276,21 +276,24 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
         origin: "video-clip",
       });
     }
-    for (const ic of sc.imageClips ?? []) {
-      if (!ic.sfx) continue;
-      const localSec = resolveTimeAnchor(ic.from, ts.durationSec, captions, sc.leadSec, actx).sec;
-      const preset = getSfxById(ic.sfx);
+    for (const { kind, clip } of [
+      ...(sc.imageClips ?? []).map((clip) => ({ kind: "image" as const, clip })),
+      ...(sc.textClips ?? []).map((clip) => ({ kind: "text" as const, clip })),
+    ]) {
+      if (!clip.sfx) continue;
+      const localSec = resolveTimeAnchor(clip.from, ts.durationSec, captions, sc.leadSec, actx).sec;
+      const preset = getSfxById(clip.sfx);
       cues.push({
-        id: `sfx:${sc.id}:image:${ic.id}`,
+        id: `sfx:${sc.id}:${kind}:${clip.id}`,
         sceneId: sc.id,
-        sfx: preset ? preset.id : ic.sfx,
+        sfx: preset ? preset.id : clip.sfx,
         builtin: Boolean(preset),
         timeSec: Math.max(0, ts.startSec + localSec),
         durationSec: preset?.durationSec ?? 0.3,
-        volume: ic.sfxVolume ?? preset?.defaultVolume ?? 0.55,
+        volume: clip.sfxVolume ?? preset?.defaultVolume ?? 0.55,
         pitch: 1.0,
         variant: -1,
-        origin: "image-clip",
+        origin: `${kind}-clip`,
       });
     }
 

@@ -427,6 +427,45 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
             </>
           )}
 
+          {/* Text Lane */}
+          {(scene.textClips?.length ?? 0) > 0 && (
+            <div className="relative flex h-6 items-center rounded bg-[#141c27] px-2">
+              <span className="pointer-events-none z-10 w-20 shrink-0 text-[10px] font-semibold text-[#a8c7fa]">
+                {t("🔤 文字轨", "🔤 Text")}
+              </span>
+              <div className="relative h-full flex-1">
+                {scene.textClips!.map((tc) => {
+                  const tFrom = anchorSec(tc.from);
+                  const tTo = anchorSec(tc.to);
+                  const leftPct = Math.max(0, Math.min(98, (tFrom / sceneDur) * 100));
+                  const widthPct = Math.max(2, Math.min(100 - leftPct, ((tTo - tFrom) / sceneDur) * 100));
+                  const isSel = props.selection.kind === "text" && props.selection.textId === tc.id;
+                  return (
+                    <button
+                      key={tc.id}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        props.onSelectSelection({ kind: "text", sceneId: scene.id, textId: tc.id });
+                        const local = props.currentTime - ts.startSec;
+                        if (local < tFrom || local >= tTo) props.onScrub(ts.startSec + (tFrom + tTo) / 2);
+                      }}
+                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      title={tc.text}
+                      className={`absolute top-1/2 flex h-4 -translate-y-1/2 items-center overflow-hidden rounded border px-1.5 text-[9px] ${
+                        isSel
+                          ? "border-white bg-[#a8c7fa]/60 text-white"
+                          : "border-[#a8c7fa]/70 bg-[#a8c7fa]/25 text-[#e0edff] hover:border-white"
+                      }`}
+                    >
+                      <span className="truncate">{tc.text}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Captions Lane */}
           <div className="relative flex h-6 items-center rounded bg-[#141c27] px-2">
             <span className="pointer-events-none z-10 w-20 shrink-0 text-[10px] font-semibold text-[#cbd5e1]">

@@ -625,6 +625,9 @@ export const ImageClipLayoutSchema = z.enum([
 ]);
 export type ImageClipLayout = z.infer<typeof ImageClipLayoutSchema>;
 
+const HEX_COLOR_ALPHA = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const TextColorSchema = z.union([z.string().regex(HEX_COLOR_ALPHA), z.enum(["theme-text", "theme-accent"])]);
+
 export const ImageClipOverlaySchema = z.object({
   id: z.string().min(1),
   /** Local image path (PNG/JPG/WebP/GIF/SVG/AVIF, relative to project dir or absolute) or URL/data URI. */
@@ -641,6 +644,53 @@ export const ImageClipOverlaySchema = z.object({
   to: TimeAnchorSchema,
 });
 export type ImageClipOverlay = z.infer<typeof ImageClipOverlaySchema>;
+
+/** Free-form text: any font, position and letter spacing, unlike the fixed layouts of `motionCards`. */
+export const TextClipSchema = z.object({
+  id: z.string().min(1),
+  /** `\n` starts a new line. */
+  text: z.string(),
+  /** Anchor point on the canvas (0..1). `align` / `valign` choose which side of the text sits on it. */
+  x: z.number().min(-1).max(2).default(0.5),
+  y: z.number().min(-1).max(2).default(0.5),
+  align: z.enum(["left", "center", "right"]).default("center"),
+  valign: z.enum(["top", "middle", "bottom"]).default("middle"),
+  /** Any installed font family, or "theme-display" / "theme-sans" / "theme-serif" / "theme-mono". */
+  fontFamily: z.string().min(1).default("theme-display"),
+  /** All px values below assume a frame whose short edge is 1080. */
+  fontSize: z.number().min(8).max(1000).default(72),
+  fontWeight: z.number().int().min(100).max(900).default(600),
+  italic: z.boolean().default(false),
+  /** Extra space between characters in em (0.1 = a tenth of the font size). */
+  letterSpacing: z.number().min(-0.3).max(3).default(0),
+  /** Line height as a multiple of the font size. */
+  lineHeight: z.number().min(0.5).max(4).default(1.3),
+  /** Wrap width as a fraction of the canvas width; omit to break only at `\n`. */
+  maxWidth: z.number().min(0.02).max(2).optional(),
+  /** "#rrggbb", "#rrggbbaa", "theme-text" or "theme-accent". */
+  color: TextColorSchema.default("#ffffff"),
+  strokeColor: TextColorSchema.default("#000000"),
+  strokeWidth: z.number().min(0).max(60).default(0),
+  shadowColor: z.string().regex(HEX_COLOR_ALPHA).default("#000000b3"),
+  shadowBlur: z.number().min(0).max(200).default(0),
+  shadowX: z.number().min(-200).max(200).default(0),
+  shadowY: z.number().min(-200).max(200).default(0),
+  rotationDeg: z.number().min(-360).max(360).default(0),
+  opacity: z.number().min(0).max(1).default(1),
+  fadeSec: z.number().min(0).max(2).optional(),
+  /** Layer stacking order (default 20: above images and motion cards, below icon stickers). */
+  zIndex: MEDIA_MOTION_AND_STYLE_FIELDS.zIndex,
+  enter: MEDIA_MOTION_AND_STYLE_FIELDS.enter,
+  exit: MEDIA_MOTION_AND_STYLE_FIELDS.exit,
+  motion: MEDIA_MOTION_AND_STYLE_FIELDS.motion,
+  keyframes: MEDIA_MOTION_AND_STYLE_FIELDS.keyframes,
+  blurPx: MEDIA_MOTION_AND_STYLE_FIELDS.blurPx,
+  sfx: MEDIA_MOTION_AND_STYLE_FIELDS.sfx,
+  sfxVolume: MEDIA_MOTION_AND_STYLE_FIELDS.sfxVolume,
+  from: TimeAnchorSchema,
+  to: TimeAnchorSchema,
+});
+export type TextClip = z.infer<typeof TextClipSchema>;
 
 export const TransformSpecSchema = z.object({
   x: z.number().default(0),
@@ -749,6 +799,7 @@ export const SceneSchema = z.object({
   sfxEvents: z.array(SfxEventSchema).optional(),
   videoClips: z.array(VideoClipOverlaySchema).optional(),
   imageClips: z.array(ImageClipOverlaySchema).optional(),
+  textClips: z.array(TextClipSchema).optional(),
   transform: TransformSpecSchema.optional(),
   transitionOut: SceneTransitionSchema.optional(),
   effects: z.array(EffectItemSchema).optional(),

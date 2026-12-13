@@ -1,13 +1,13 @@
 use crate::ffmpeg::{ffmpeg_command, probe_ffmpeg_sync};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +59,8 @@ struct ActiveExport {
     server_handle: Option<JoinHandle<()>>,
     writer_handle: Option<JoinHandle<()>>,
     stderr_handle: Option<JoinHandle<String>>,
+    /// Held for the whole encode so an unattended export is not cut off by idle sleep.
+    _awake: Option<crate::keep_awake::KeepAwake>,
 }
 
 static EXPORT_STATE: Mutex<Option<ActiveExport>> = Mutex::new(None);
@@ -383,6 +385,7 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
             server_handle: Some(pipe.server_handle),
             writer_handle: Some(pipe.writer_handle),
             stderr_handle,
+            _awake: (!config.fast_preview).then(crate::keep_awake::KeepAwake::new),
         })
     };
     if let Some(stale) = prev {
@@ -408,6 +411,27 @@ fn export_start_sync(config: ExportConfig) -> Result<ExportSessionInfo, String> 
         encoder,
         out_path,
     })
+}
+
+/// Waits until the next request arrives; false once the export is stopped or the page has gone.
+///
+/// The page keeps its connection open between frames, and after an aborted export no next frame
+/// comes, so a plain blocking read would hold the stop forever (on Windows not even shutting the
+/// socket down wakes it). Peeking leaves the data in place, so a timeout cannot lose any.
+fn wait_for_request(stream: &TcpStream, stop: &AtomicBool) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let ready = loop {
+        if stop.load(Ordering::Relaxed) {
+            break false;
+        }
+        match stream.peek(&mut [0u8; 1]) {
+            Ok(n) => break n > 0,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+            Err(_) => break false,
+        }
+    };
+    let _ = stream.set_read_timeout(None);
+    ready
 }
 
 struct ExportPipeHandles {
@@ -497,6 +521,9 @@ fn spawn_export_server_and_writer<W: Write + Send + 'static>(
             let mut reader = BufReader::with_capacity(512 * 1024, stream_clone);
 
             loop {
+                if reader.buffer().is_empty() && !wait_for_request(&stream, &srv_stop) {
+                    break;
+                }
                 if srv_stop.load(Ordering::Relaxed) {
                     break 'accept;
                 }
@@ -712,8 +739,15 @@ pub async fn export_finish() -> Result<ExportResult, String> {
         .map_err(|e| format!("export_finish task failed: {e}"))?
 }
 
+/// Runs off the main thread: it waits for FFmpeg and both pipe threads to end.
 #[tauri::command]
-pub fn export_cancel() -> Result<(), String> {
+pub async fn export_cancel() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(export_cancel_sync)
+        .await
+        .map_err(|e| format!("export_cancel task failed: {e}"))?
+}
+
+fn export_cancel_sync() -> Result<(), String> {
     let active = {
         let mut guard = EXPORT_STATE.lock().map_err(|_| "Export mutex poisoned")?;
         guard.take()
@@ -732,6 +766,8 @@ pub fn export_cancel() -> Result<(), String> {
         if let Some(h) = active.writer_handle {
             let _ = h.join();
         }
+        // FFmpeg was killed before writing the index, so what is on disk cannot be played.
+        let _ = std::fs::remove_file(&active.out_path);
     }
     Ok(())
 }
@@ -808,5 +844,35 @@ mod tests {
             written.as_slice(),
             &[1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4]
         );
+    }
+
+    /// An export that fails midway leaves the page's connection open and idle.
+    #[test]
+    fn stop_ends_the_receiver_while_a_connection_stays_open() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let pipe = spawn_export_server_and_writer(listener, std::io::sink(), 4, "tok-1".to_string());
+
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        sock.write_all(b"POST /frame HTTP/1.1\r\nX-Mappie-Token: tok-1\r\nContent-Length: 4\r\n\r\n\x01\x02\x03\x04")
+            .unwrap();
+        let mut hdr = [0u8; 256];
+        let n = sock.read(&mut hdr).unwrap();
+        assert!(std::str::from_utf8(&hdr[..n]).unwrap().contains("200 OK"));
+        // Let the receiver go back to waiting for the next request
+        thread::sleep(Duration::from_millis(100));
+
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            pipe.accept_stop.store(true, Ordering::Relaxed);
+            poke_loopback_listener(port);
+            pipe.server_handle.join().unwrap();
+            pipe.writer_handle.join().unwrap();
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("receiver must not wait for a next frame");
+        drop(sock);
     }
 }
