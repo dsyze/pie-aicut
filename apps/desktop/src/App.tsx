@@ -842,7 +842,7 @@ export default function App() {
 
   // DeskFamiliar Hub (updates, notices & optional zero-PII telemetry)
   const [hubRuntime, setHubRuntime] = useState<HubRuntimeInfoDto>(() => ({
-    version: "1.0.9",
+    version: "1.0.10",
     os: detectHostPlatform(),
     arch: "x86_64",
     offlineEnv: false,
