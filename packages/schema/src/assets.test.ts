@@ -72,12 +72,23 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
   });
 
   it("validates general downloadable official catalog (SIL OFL fonts & CC-BY BGM) and isolated map-kit catalog", () => {
-    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(13);
+    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(19);
     const fonts = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "font");
     const media = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "media");
     const geopacks = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "geopack");
     expect(fonts).toHaveLength(6);
-    expect(media).toHaveLength(7);
+    expect(media).toHaveLength(13);
+    const lifestyle = media.filter(a => a.tags.includes("lifestyle"));
+    expect(lifestyle).toHaveLength(6);
+    expect(new Set(lifestyle.map(a => a.sha256)).size).toBe(6);
+    for (const track of lifestyle) {
+      expect(track.mood).toBeTruthy();
+      expect(track.bpm).toBeGreaterThan(0);
+      expect(track.attribution).toMatch(/Kevin MacLeod .*isrc=USUAN\d{7}.*creativecommons\.org\/licenses\/by\/4\.0\//);
+      expect(track.entry).toBe(track.id.slice(7) + ".mp3");
+      expect(track.downloadUrl).toBe("https://incompetech.com/music/royalty-free/mp3-royaltyfree/" +
+        encodeURIComponent(track.name.split(" · ")[1]!) + ".mp3");
+    }
     expect(geopacks).toHaveLength(0);
     expect(MAP_KIT_ASSETS.length).toBeGreaterThanOrEqual(5);
     expect(MAP_KIT_ASSETS.some((a) => a.id === "geopack-china-cycles-8k")).toBe(true);
@@ -87,7 +98,9 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
       expect(item.installed).toBe(false);
       expect(item.builtin).toBe(false);
       expect(item.sha256).toMatch(/^[a-f0-9]{64}$/);
-      expect(item.downloadUrl).toMatch(/^https:\/\/github\.com\/dsyze\/pie-aicut-assets\/releases\/download\//);
+      if (!lifestyle.includes(item)) {
+        expect(item.downloadUrl).toMatch(/^https:\/\/github\.com\/dsyze\/pie-aicut-assets\/releases\/download\//);
+      }
       expect(item.sizeBytes).toBeGreaterThan(0);
       if (item.kind === "font") {
         expect(item.license).toBe("SIL OFL 1.1");

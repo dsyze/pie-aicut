@@ -1243,7 +1243,7 @@ function drawMediaPlaceholderPreview(ctx: CanvasRenderingContext2D, w: number, h
     asset.id === "sfxpack-builtin-dsp"
       ? "85 DETERMINISTIC DSP SFX · CC0-1.0"
       : isBgm
-        ? `BGM · ${asset.license}${durStr} · 48kHz MP3`
+        ? `BGM · ${asset.license}${durStr}${asset.bpm ? ` · ${asset.bpm} BPM` : ""}`
         : asset.name,
     w * 0.5,
     h - 18 * s,

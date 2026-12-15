@@ -35,6 +35,14 @@ describe("agent asset search", () => {
     }
   });
 
+  it("returns credited, downloadable music for a warm talking-head cut", () => {
+    const r = executeAgentBridgeCommand("assets_list", { kind: "bgm", q: "温馨" }, host);
+    expect(r).toMatchObject({ ok: true, data: { count: 2, assets: [
+      { id: "bgm-km-light-thought-var-1", mood: "温馨", bpm: 133, license: "CC-BY-4.0" },
+      { id: "bgm-km-laid-back-guitars", mood: "温馨", bpm: 85, license: "CC-BY-4.0" },
+    ] } });
+  });
+
   it.each(["无奈", "汗珠", "点赞"])("finds recolorable SVG reactions for %s", q => {
     const r = executeAgentBridgeCommand("icons_search", { q }, host);
     expect(r.ok && (r.data as { matched: number }).matched).toBeGreaterThan(0);

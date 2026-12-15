@@ -1160,10 +1160,60 @@ function OFFICIAL_PRESETS_WAVE2(): AssetRecord[] {
   ];
 }
 
-/**
- * Curated official downloadable assets hosted on dsyze/pie-aicut-assets GitHub Releases
- * (Cycles-baked geopacks, SIL OFL 1.1 open-source fonts, and CC-BY 4.0 documentary BGM).
- */
+// Use the artist's catalog title and ISRC. Light Thought var 1 has a legacy "var 3" ID3 tag.
+const lifestyleBgm = [
+  {
+    id: "bgm-km-light-thought-var-1", title: "Light Thought var 1", isrc: "USUAN1200006",
+    name: "轻声讲述 · Light Thought var 1", description: "轻柔电钢琴，适合人声较密的讲述和家庭日常。",
+    mood: "温馨", bpm: 133, tags: ["bgm", "audio", "lifestyle", "cc-by", "温馨", "电钢琴", "口播", "日常", "母婴"],
+    entry: "light-thought-var-1.mp3", durationSec: 162.48, sizeBytes: 6501471,
+    sha256: "648957823d64878102177d5af952135da6f0d675e41adca5c1003333c2c9ce97",
+  },
+  {
+    id: "bgm-km-laid-back-guitars", title: "Laid Back Guitars", isrc: "USUAN1100181",
+    name: "午后双吉他 · Laid Back Guitars", description: "两把吉他交织，适合舒缓的生活分享或亲子故事。",
+    mood: "温馨", bpm: 85, tags: ["bgm", "audio", "lifestyle", "cc-by", "温馨", "舒缓", "双吉他", "生活", "母婴"],
+    entry: "laid-back-guitars.mp3", durationSec: 244.07, sizeBytes: 3906145,
+    sha256: "98e25c4618daf6bd6193e4f9dcbc005f6867cf0ba600fac44cca64ddb9a1d450",
+  },
+  {
+    id: "bgm-km-montauk-point", title: "Montauk Point", isrc: "USUAN1400013",
+    name: "海岸日常 · Montauk Point", description: "吉他、贝斯与鼓铺出轻松节奏，适合生活记录和外景过场。",
+    mood: "轻松", bpm: 118, tags: ["bgm", "audio", "lifestyle", "cc-by", "轻松", "吉他", "生活", "日常", "贝斯"],
+    entry: "montauk-point.mp3", durationSec: 219.72, sizeBytes: 8790864,
+    sha256: "bba425149807011f6a9cfd1db38bb06cab3d0e82e8a1d9ecaf280f71e5fc2b1b",
+  },
+  {
+    id: "bgm-km-carefree", title: "Carefree", isrc: "USUAN1400037",
+    name: "无忧时光 · Carefree", description: "尤克里里与马林巴交替，适合亲子片段和轻快的产品演示。",
+    mood: "轻快", bpm: 96, tags: ["bgm", "audio", "lifestyle", "cc-by", "轻快", "尤克里里", "生活", "亲子", "美妆"],
+    entry: "carefree.mp3", durationSec: 205.14, sizeBytes: 6566713,
+    sha256: "8433b770a630d9b1594fd484442c677907ece899a4d149954cd2e74fd733e311",
+  },
+  {
+    id: "bgm-km-life-of-riley", title: "Life of Riley", isrc: "USUAN1400054",
+    name: "闲适生活 · Life of Riley", description: "明亮轻松的流行节奏，适合日常好物和美妆口播。",
+    mood: "轻松", bpm: 102, tags: ["bgm", "audio", "lifestyle", "cc-by", "轻松", "日常", "生活", "美妆", "轻快"],
+    entry: "life-of-riley.mp3", durationSec: 235.36, sizeBytes: 7533831,
+    sha256: "1916f05cd1860949f9241e17966d334c39852b531329e4a05802720bb154c564",
+  },
+  {
+    id: "bgm-km-cheery-monday", title: "Cheery Monday", isrc: "USUAN1700065",
+    name: "明快周一 · Cheery Monday", description: "钢琴与拍手节奏鲜明，适合短开场、步骤和节奏转场。",
+    mood: "欢快", bpm: 102, tags: ["bgm", "audio", "lifestyle", "cc-by", "欢快", "钢琴", "轻快", "美妆", "拍手"],
+    entry: "cheery-monday.mp3", durationSec: 80.22, sizeBytes: 2569352,
+    sha256: "841afe54871ec09fc0655ab4009222027c1679e17f653f82540dca4e98ebec3e",
+  },
+].map<AssetRecord>(({ title, isrc, ...track }) => ({
+  ...track,
+  schemaVersion: 1, kind: "media", version: "1.0.0",
+  author: "Kevin MacLeod (incompetech.com)", license: "CC-BY-4.0",
+  attribution: `"${title}" by Kevin MacLeod (https://incompetech.com/music/royalty-free/index.html?isrc=${isrc}) · CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)`,
+  downloadUrl: `https://incompetech.com/music/royalty-free/mp3-royaltyfree/${encodeURIComponent(title)}.mp3`,
+  trustLevel: "data", source: "official", uri: `asset://official/${track.id}`, installed: false, builtin: false,
+}));
+
+/** Official catalog of downloadable fonts and music, including original files hosted by the composer. */
 export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
   // Open-source SIL OFL 1.1 Fonts (WOFF2)
   {
@@ -1492,6 +1542,7 @@ export const DOWNLOADABLE_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     installed: false,
     builtin: false,
   },
+  ...lifestyleBgm,
 ];
 
 export const ExprOrNumberSchema = z.union([z.number().finite(), z.string().min(1)]);

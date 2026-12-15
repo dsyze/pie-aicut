@@ -489,6 +489,8 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 
 `assets_list(kind="bgm",q="温馨")` 只返回匹配的配乐。音乐和音效按 `media` 的标签、ID 前缀 `bgm-` / `sfx-` 或音效分类筛选。可搜索名称、描述、标签、URI、ID、`mood`，结果中的 `mood`、`bpm`、`durationSec` 取决于清单。内置合成音效用 `sfx_search` 取 `sfx[]`。反应贴纸可用 `icons_search(q="汗珠")`、`"无奈"`、`"点赞"` 查找后传给 `upsert_icon_sticker`。
 
+官方生活类配乐共六首，按 `温馨` 可查到 `asset://official/bgm-km-light-thought-var-1` 和 `asset://official/bgm-km-laid-back-guitars`。使用前确认 `installed`，离线工程需保留本机安装文件。使用时请将相应资产的 `attribution` 复制到片尾或发布说明，并注明剪辑等改动。
+
 - **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-fast-cut-launch`（快切/发布会卡点示例）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：
 
 | 创作场景 | 推荐官方示例模板 | 适用特点与内置范式 |
