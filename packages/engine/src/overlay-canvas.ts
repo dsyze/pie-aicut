@@ -21,7 +21,7 @@ import {
   type SceneBackground,
   type ThemeTokens,
 } from "@mappie/schema";
-import { drawKaraokeCaption, drawWordPopCaption, resolveCaptionStyle } from "./caption-styles.js";
+import { captionTextClip, drawKaraokeCaption, drawWordPopCaption, resolveCaptionStyle } from "./caption-styles.js";
 import {
   computeLetterboxBarHeight,
   filterEffectsAtProjectTime,
@@ -174,6 +174,23 @@ export function renderOverlayChrome(
 
   const style = resolveCaptionStyle(state.scene.captionStyle, state.project.captionStyle);
   if (style === "none") return null;
+  const clip = captionTextClip(style, state.activeCaptionCue ?? { text: state.activeCaption, start: 0, end: 1 });
+  if (clip) {
+    const bounds = drawTextClip(ctx, width, height, {
+      clip, elapsedSec: 0.5, durationSec: 1, clipStartSec: 0, sceneDurationSec: 1, captions: [], leadSec: 0,
+    }, state.theme);
+    if (!bounds) return null;
+    return {
+      id: clip.id, kind: "caption", label: bounds.lines.join("\n"), anchor: "center",
+      x: Math.round(bounds.x), y: Math.round(bounds.y),
+      width: Math.round(bounds.width), height: Math.round(bounds.height),
+      normBox: [
+        Number((bounds.x / width).toFixed(4)), Number((bounds.y / height).toFixed(4)),
+        Number((bounds.width / width).toFixed(4)), Number((bounds.height / height).toFixed(4)),
+      ],
+      opacity: bounds.opacity, zIndex: 100, warning: bounds.warning,
+    };
+  }
   if ((style === "karaoke" || style === "word-pop") && state.activeCaptionCue && state.theme) {
     ctx.save();
     const res =

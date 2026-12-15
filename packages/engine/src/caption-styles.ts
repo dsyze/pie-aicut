@@ -231,5 +231,44 @@ export function drawWordPopCaption(
 }
 
 export function resolveCaptionStyle(sceneStyle: CaptionStyle | undefined, projectStyle: CaptionStyle | undefined): CaptionStyle {
+  if (typeof sceneStyle === "object" && typeof projectStyle === "object") return { ...projectStyle, ...sceneStyle };
   return sceneStyle ?? projectStyle ?? "documentary";
+}
+
+/** Use the text renderer for styled documentary captions. Leave legacy caption modes untouched. */
+export function captionTextClip(style: CaptionStyle, cue: CaptionCue): TextClip | null {
+  if (typeof style === "string" && style !== "documentary") return null;
+  const { text, start, end, words, spans, ...overrides } = cue;
+  if (style === "documentary" && !spans?.length && !Object.keys(overrides).length) return null;
+  const typography = typeof style === "object" ? { ...style, ...overrides } : overrides;
+  const { maxCharsPerLine, ...fields } = typography;
+
+  // Wrap the display copy only. Keep a single count across colour runs, and leave
+  // source cue.text and word offsets unchanged for search and time anchors.
+  let count = 0;
+  const wrap = (input: string) => {
+    if (!maxCharsPerLine) return input;
+    let line = "";
+    for (const glyph of input) {
+      if (glyph === "\n") count = 0;
+      else {
+        if (count >= maxCharsPerLine) {
+          line += "\n";
+          count = 0;
+        }
+        count++;
+      }
+      line += glyph;
+    }
+    return line;
+  };
+  const runs = spans?.length ? spans.map((span) => ({ ...span, text: wrap(span.text) })) : undefined;
+  return TextClipSchema.parse({
+    id: "active-caption", from: { sec: 0 }, to: { sec: 1 }, fadeSec: 0,
+    fontFamily: "theme-sans", fontSize: 48, fontWeight: 700,
+    x: 0.5, y: 0.705, maxWidth: 0.92, shadowBlur: 10, shadowY: 3,
+    ...fields,
+    text: runs ? runs.map((run) => run.text).join("") : wrap(text),
+    spans: runs,
+  });
 }

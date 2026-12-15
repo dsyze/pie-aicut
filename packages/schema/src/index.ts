@@ -152,18 +152,6 @@ export const CaptionWordSchema = z.object({
 });
 export type CaptionWord = z.infer<typeof CaptionWordSchema>;
 
-export const CaptionCueSchema = z.object({
-  text: z.string(),
-  start: z.number().min(0),
-  end: z.number().min(0),
-  /**
-   * Optional word-level timestamps (e.g. from `media_transcribe` / faster-whisper `words`). Enables
-   * exact keyword anchors on the spoken word and karaoke / word-pop caption styles.
-   */
-  words: z.array(CaptionWordSchema).optional(),
-});
-export type CaptionCue = z.infer<typeof CaptionCueSchema>;
-
 export const PipEventSchema = z.object({
   mediaId: z.string().min(1),
   from: TimeAnchorSchema,
@@ -752,7 +740,45 @@ export const EffectItemSchema = z.object({
 });
 export type EffectItem = z.infer<typeof EffectItemSchema>;
 
-export const CaptionStyleSchema = z.enum([
+/** Optional typography for documentary captions. Values in px scale with the 1080 short edge. */
+export const CaptionTypographySchema = z.object({
+  fontFamily: z.string().min(1).optional(),
+  fontSize: z.number().min(8).max(1000).optional(),
+  fontWeight: z.number().int().min(100).max(900).optional(),
+  italic: z.boolean().optional(),
+  letterSpacing: z.number().min(-0.3).max(3).optional(),
+  lineHeight: z.number().min(0.5).max(4).optional(),
+  /** Normalized centre of the entire caption block. */
+  x: z.number().min(0).max(1).optional(),
+  y: z.number().min(0).max(1).optional(),
+  maxWidth: z.number().min(0.02).max(1).optional(),
+  maxCharsPerLine: z.number().int().min(1).max(200).optional(),
+  color: TextColorSchema.optional(),
+  strokeColor: TextColorSchema.optional(),
+  strokeWidth: z.number().min(0).max(60).optional(),
+  shadowColor: z.string().regex(HEX_COLOR_ALPHA).optional(),
+  shadowBlur: z.number().min(0).max(200).optional(),
+  shadowX: z.number().min(-200).max(200).optional(),
+  shadowY: z.number().min(-200).max(200).optional(),
+  box: TextBoxSchema.optional(),
+});
+export type CaptionTypography = z.infer<typeof CaptionTypographySchema>;
+
+export const CaptionCueSchema = CaptionTypographySchema.extend({
+  text: z.string(),
+  start: z.number().min(0),
+  end: z.number().min(0),
+  /** Optional ASR word times drive keyword anchors, karaoke and word-pop. */
+  words: z.array(CaptionWordSchema).optional(),
+  spans: z.array(TextSpanSchema).min(1).optional(),
+}).transform((cue) => {
+  // Keep the plain text used by keyword anchors in sync with the displayed spans.
+  if (cue.spans?.length) cue.text = cue.spans.map((span) => span.text).join("");
+  return cue;
+});
+export type CaptionCue = z.infer<typeof CaptionCueSchema>;
+
+const CaptionModeSchema = z.enum([
   /** Classic single-line documentary subtitle (default). */
   "documentary",
   /** Full line with a word-by-word accent sweep (uses cue `words`, else estimated per glyph). */
@@ -762,6 +788,7 @@ export const CaptionStyleSchema = z.enum([
   /** Hide bottom captions (captions still drive keyword anchors). */
   "none",
 ]);
+export const CaptionStyleSchema = z.union([CaptionModeSchema, CaptionTypographySchema]);
 export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
 
 const HexOrThemeColor = z
