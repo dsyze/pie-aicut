@@ -1774,6 +1774,7 @@ export interface MediaIndexProgressEventDto {
 }
 
 export interface VisualWindowTagDto {
+  orientationHint?: "rotate-90-ccw" | "rotate-90-cw" | "rotate-180";
   index: number;
   startSec: number;
   endSec: number;
@@ -1794,6 +1795,7 @@ export interface VisualIndexOptions {
 }
 
 export interface VisualIndexResultDto {
+  orientationHint?: "rotate-90-ccw" | "rotate-90-cw" | "rotate-180";
   ok: boolean;
   path: string;
   profile: string;

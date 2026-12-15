@@ -539,9 +539,9 @@ const MEDIA_MOTION_AND_STYLE_FIELDS = {
 export const VideoZoomTrackSchema = z.object({
   startSec: z.number().min(0),
   endSec: z.number().positive(),
-  /** Target normalized focal point X in source video coordinates (0..1). */
+  /** Target normalized focal point X after sourceRotate (0..1). */
   x: z.number().min(0).max(1).default(0.5),
-  /** Target normalized focal point Y in source video coordinates (0..1). */
+  /** Target normalized focal point Y after sourceRotate (0..1). */
   y: z.number().min(0).max(1).default(0.5),
   /** Optional end focal X while held (pan during zoom). Defaults to `x`. */
   toX: z.number().min(0).max(1).optional(),
@@ -585,6 +585,9 @@ export const VideoCursorTrackSchema = z.object({
 });
 export type VideoCursorTrack = z.infer<typeof VideoCursorTrackSchema>;
 
+export const VideoSourceRotationSchema = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
+export type VideoSourceRotation = z.infer<typeof VideoSourceRotationSchema>;
+
 export const VideoClipOverlaySchema = z.object({
   id: z.string().min(1),
   file: z.string().min(1),
@@ -594,6 +597,8 @@ export const VideoClipOverlaySchema = z.object({
   layout: z.enum(["fullscreen", "pip-right", "pip-left", "split-right", "split-left"]).default("pip-right"),
   rect: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().positive().max(1), z.number().positive().max(1)]).optional(),
   fit: z.enum(["cover", "contain", "fill"]).default("cover"),
+  /** Clockwise correction of decoded pixels, before zoom and fit. Omit for no extra rotation. */
+  sourceRotate: VideoSourceRotationSchema.optional(),
   trimInSec: z.number().min(0).default(0),
   playbackRate: z.number().min(0.05).max(16).default(1),
   speedRamp: SpeedRampSchema.optional(),

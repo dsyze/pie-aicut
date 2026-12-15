@@ -161,6 +161,7 @@ export type ProjectPatchOp =
       op: "assemble_talking_head_cut";
       sourceFile: string;
       proxyFile?: string;
+      sourceRotate?: VideoClipOverlay["sourceRotate"];
       title?: string;
       aspect?: "16:9" | "9:16";
       fps?: number;
@@ -807,6 +808,7 @@ export function applyProjectPatchOps(
           id: `v_${sceneId}`,
           file: src,
           ...(op.proxyFile?.trim() ? { proxyFile: op.proxyFile.trim() } : {}),
+          ...(op.sourceRotate !== undefined ? { sourceRotate: op.sourceRotate } : {}),
           layout: "fullscreen",
           fit: "cover",
           trimInSec: speedRamp ? inSec : Number(inSec.toFixed(3)),

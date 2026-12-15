@@ -1,4 +1,4 @@
-import type { VideoCursorTrack, VideoZoomTrack } from "@mappie/schema";
+import type { VideoCursorTrack, VideoSourceRotation, VideoZoomTrack } from "@mappie/schema";
 
 export type CursorShapeKind = "arrow" | "pointer" | "ibeam" | "crosshair";
 
@@ -330,7 +330,7 @@ export function computeClipZoomViewport(
 }
 
 /**
- * Project a normalized `(0..1, 0..1)` coordinate in full video space through `srcCrop` into `destRect`.
+ * Project a recorded point through source rotation, corrected dimensions/crop, and destination fit.
  */
 export function projectCursorIntoContentRect(
   normX: number,
@@ -339,7 +339,13 @@ export function projectCursorIntoContentRect(
   srcH: number,
   srcCrop: SourceCropRect | null,
   dest: DestContentRect,
+  sourceRotate: VideoSourceRotation = 0,
 ): { px: number; py: number } {
+  switch (sourceRotate) {
+    case 90: [normX, normY] = [1 - normY, normX]; break;
+    case 180: [normX, normY] = [1 - normX, 1 - normY]; break;
+    case 270: [normX, normY] = [normY, 1 - normX]; break;
+  }
   const sx = srcCrop ? srcCrop.sx : 0;
   const sy = srcCrop ? srcCrop.sy : 0;
   const sw = srcCrop ? srcCrop.sw : srcW;
@@ -365,6 +371,7 @@ export function drawVectorCursor(
   srcCrop: SourceCropRect | null,
   dest: DestContentRect,
   opts: {
+    sourceRotate?: VideoSourceRotation;
     style: "macos" | "windows" | "dot";
     scale: number;
     canvasScale: number;
@@ -375,7 +382,7 @@ export function drawVectorCursor(
 
   // 1. Click ripples (drawn under cursor tip)
   for (const r of state.ripples) {
-    const pt = projectCursorIntoContentRect(r.x, r.y, srcW, srcH, srcCrop, dest);
+    const pt = projectCursorIntoContentRect(r.x, r.y, srcW, srcH, srcCrop, dest, opts.sourceRotate);
     const easeOut = 1 - (1 - r.progress) ** 3;
     const radius = (6 + easeOut * 34) * unit;
     const alpha = (1 - r.progress) * 0.78;
@@ -396,7 +403,7 @@ export function drawVectorCursor(
   }
 
   if (!state.visible) return;
-  const tip = projectCursorIntoContentRect(state.x, state.y, srcW, srcH, srcCrop, dest);
+  const tip = projectCursorIntoContentRect(state.x, state.y, srcW, srcH, srcCrop, dest, opts.sourceRotate);
   const pressScale = state.pressed ? 0.88 : 1.0;
   const s = unit * pressScale;
 

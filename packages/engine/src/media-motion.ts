@@ -12,6 +12,7 @@ import {
   type MediaTransitionKind,
   type MediaTransitionSpec,
   type ThemeTokens,
+  type VideoSourceRotation,
 } from "@mappie/schema";
 import {
   clamp01,
@@ -118,7 +119,9 @@ export interface MediaFrameStyleOptions {
   defaultBorderColor?: string;
   defaultBorderWidth?: number;
   theme?: ThemeTokens;
-  /** Optional clip-local source pixel crop rect (e.g. `videoClip.zoomTracks`) applied inside the mask clip. */
+  /** Clockwise correction inside the frame, independent of animated frame rotation. */
+  sourceRotate?: VideoSourceRotation;
+  /** Optional crop in corrected source pixels (e.g. `videoClip.zoomTracks`). */
   srcCrop?: { sx: number; sy: number; sw: number; sh: number } | null;
   /** Optional hook invoked inside the clipped frame right after drawing the source (e.g. vector cursor overlay). */
   afterDrawSource?: (
@@ -634,6 +637,26 @@ function traceMaskPath(
   ctx.closePath();
 }
 
+export function orientedSourceSize(width: number, height: number, rotation: VideoSourceRotation = 0) {
+  return rotation === 90 || rotation === 270 ? { width: height, height: width } : { width, height };
+}
+
+/** Inverse-map the upright zoom window to the decoded pixels consumed by drawImage. */
+function decodedCrop(
+  crop: NonNullable<MediaFrameStyleOptions["srcCrop"]>,
+  width: number,
+  height: number,
+  rotation: VideoSourceRotation,
+) {
+  const { sx, sy, sw, sh } = crop;
+  switch (rotation) {
+    case 90: return { sx: sy, sy: height - sx - sw, sw: sh, sh: sw };
+    case 180: return { sx: width - sx - sw, sy: height - sy - sh, sw, sh };
+    case 270: return { sx: width - sy - sh, sy: sx, sw: sh, sh: sw };
+    case 0: return crop;
+  }
+}
+
 /**
  * Draw any CanvasImageSource (HTMLVideoElement or HTMLImageElement) using an EvaluatedMediaPose,
  * with unified support for mask, radius, drop shadow, border, wipe clip, local filters, Ken Burns
@@ -732,15 +755,28 @@ export function drawFramedMediaSource(
   let drawnDest: { dx: number; dy: number; dw: number; dh: number } | null = null;
   if (source && srcW > 0 && srcH > 0) {
     const crop = opts.srcCrop && opts.srcCrop.sw > 0 && opts.srcCrop.sh > 0 ? opts.srcCrop : null;
-    const effSrcW = crop ? crop.sw : srcW;
-    const effSrcH = crop ? crop.sh : srcH;
+    const rotation = opts.sourceRotate ?? 0;
+    const oriented = orientedSourceSize(srcW, srcH, rotation);
+    const effSrcW = crop ? crop.sw : oriented.width;
+    const effSrcH = crop ? crop.sh : oriented.height;
     const drawImg = (dx: number, dy: number, dw: number, dh: number) => {
       drawnDest = { dx, dy, dw, dh };
+      if (rotation) {
+        // Rotate only the decoded source, keeping the frame, cursor and caption upright.
+        ctx.save();
+        ctx.translate(dx + dw / 2, dy + dh / 2);
+        ctx.rotate((rotation * Math.PI) / 180);
+        if (rotation !== 180) [dw, dh] = [dh, dw];
+        dx = -dw / 2;
+        dy = -dh / 2;
+      }
       if (crop) {
-        ctx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, dx, dy, dw, dh);
+        const { sx, sy, sw, sh } = decodedCrop(crop, srcW, srcH, rotation);
+        ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
       } else {
         ctx.drawImage(source, dx, dy, dw, dh);
       }
+      if (rotation) ctx.restore();
     };
 
     const fit = opts.fit;

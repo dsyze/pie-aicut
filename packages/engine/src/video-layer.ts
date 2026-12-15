@@ -14,7 +14,7 @@ import {
   parseCursorTrackJsonl,
   type ParsedCursorTrack,
 } from "./cursor-track.js";
-import { drawFramedMediaSource, evaluateMediaMotion, resolveMediaRect } from "./media-motion.js";
+import { drawFramedMediaSource, evaluateMediaMotion, orientedSourceSize, resolveMediaRect } from "./media-motion.js";
 
 export type VideoUrlResolver = string | ((file: string) => string);
 
@@ -865,10 +865,8 @@ export class VideoLayerManager {
     const srcW = liveFrame?.videoWidth ?? still?.canvas.width ?? 0;
     const srcH = liveFrame?.videoHeight ?? still?.canvas.height ?? 0;
     const frameMediaTimeSec = still?.mediaTimeSec ?? mediaTimeSec;
-    const srcCrop =
-      srcW > 0 && srcH > 0
-        ? computeClipZoomViewport(clip.zoomTracks, frameMediaTimeSec, elapsedSec, srcW, srcH)
-        : null;
+    const oriented = orientedSourceSize(srcW, srcH, clip.sourceRotate);
+    const srcCrop = computeClipZoomViewport(clip.zoomTracks, frameMediaTimeSec, elapsedSec, oriented.width, oriented.height);
     const cursorUrl = clip.cursorTrack ? this.clipCursorUrl.get(clipKey) : undefined;
     const parsedCursor = cursorUrl ? this.cursorTracks.get(cursorUrl)?.track : undefined;
 
@@ -882,6 +880,7 @@ export class VideoLayerManager {
       height,
       {
         fit: clip.fit ?? "cover",
+        sourceRotate: clip.sourceRotate,
         isFullscreen,
         opaqueContainMatte: true,
         mask: clip.mask,
@@ -903,7 +902,8 @@ export class VideoLayerManager {
                 const ct = clip.cursorTrack!;
                 const state = evaluateCursorAtTime(parsedCursor, frameMediaTimeSec, ct);
                 if (!state) return;
-                drawVectorCursor(drawCtx, state, srcW, srcH, srcCrop, dest, {
+                drawVectorCursor(drawCtx, state, oriented.width, oriented.height, srcCrop, dest, {
+                  sourceRotate: clip.sourceRotate,
                   style: ct.style ?? "macos",
                   scale: ct.scale ?? 1,
                   canvasScale,

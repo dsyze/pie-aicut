@@ -5,10 +5,33 @@ import {
   evaluateTimelineV2,
   StudioProjectV2Schema,
   upcastV1ToV2,
+  VideoClipOverlaySchema,
   type StudioProjectV2,
 } from "./index.js";
 
 describe("Milestone 7 Schema v2 & DAG timeline evaluator", () => {
+  it("accepts only source quarter turns and carries them through v2 with zoom and cursor tracks", () => {
+    const video = { id: "sideways", file: "a.mp4", from: { sec: 0 }, to: { sec: 2 } };
+    expect(VideoClipOverlaySchema.parse(video).sourceRotate).toBeUndefined();
+    for (const sourceRotate of [0, 90, 180, 270]) {
+      expect(VideoClipOverlaySchema.parse({ ...video, sourceRotate }).sourceRotate).toBe(sourceRotate);
+    }
+    for (const sourceRotate of [-90, 45, 360, "90"]) {
+      expect(VideoClipOverlaySchema.safeParse({ ...video, sourceRotate }).success).toBe(false);
+    }
+    const project = createChinaStarterProject();
+    const clip = VideoClipOverlaySchema.parse({
+      ...video, sourceRotate: 270,
+      zoomTracks: [{ startSec: 0, endSec: 2, x: 0.15 }],
+      cursorTrack: { file: "events.jsonl" },
+    });
+    project.scenes[0]!.videoClips = [clip];
+    const track = upcastV1ToV2(project).tracks.find((t) => t.id === "t_video");
+    expect(track?.clips[0]?.props).toMatchObject({
+      sourceRotate: 270, zoomTracks: clip.zoomTracks, cursorTrack: clip.cursorTrack,
+    });
+  });
+
   it("losslessly upcasts v1 projects and AI science demo to Schema v2", () => {
     const starterV2 = upcastV1ToV2(createChinaStarterProject());
     expect(StudioProjectV2Schema.safeParse(starterV2).success).toBe(true);

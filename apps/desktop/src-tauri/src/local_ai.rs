@@ -289,6 +289,8 @@ pub struct VisualWindowTag {
     pub speaker_state: String,
     pub keep_hint: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation_hint: Option<String>,
     pub ocr_keywords: Vec<String>,
     pub sample_times_sec: Vec<f64>,
 }
@@ -306,6 +308,8 @@ pub struct VisualIndexResult {
     pub window_sec: f64,
     pub window_count: usize,
     pub windows: Vec<VisualWindowTag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation_hint: Option<String>,
     pub compact_visual_script: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_path: Option<String>,
@@ -3039,6 +3043,25 @@ pub struct ParsedVisualTag {
     pub keep_hint: String,
     pub summary: String,
     pub ocr_keywords: Vec<String>,
+    pub orientation_hint: Option<String>,
+}
+
+// Only surface a whole-source suggestion if a strict majority agrees and no window contradicts it.
+fn orientation_consensus<'a>(hints: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
+    let mut direction = None;
+    let mut total = 0;
+    let mut votes = 0;
+    for hint in hints {
+        total += 1;
+        if let Some(value) = hint {
+            if direction.is_some() && direction != Some(value) {
+                return None;
+            }
+            direction = Some(value);
+            votes += 1;
+        }
+    }
+    direction.filter(|_| votes * 2 > total).map(str::to_owned)
 }
 
 fn strip_think_blocks(raw: &str) -> String {
@@ -3125,6 +3148,10 @@ pub fn parse_vlm_window_json(raw: &str) -> ParsedVisualTag {
                 keep_hint: get_str(&["keepHint", "keep_hint"], "keep"),
                 summary: get_str(&["summary", "description"], "画面正常"),
                 ocr_keywords,
+                orientation_hint: match get_str(&["orientationHint", "orientation_hint"], "").as_str() {
+                    value @ ("rotate-90-ccw" | "rotate-90-cw" | "rotate-180") => Some(value.to_owned()),
+                    _ => None,
+                },
             };
         }
     }
@@ -3140,6 +3167,7 @@ pub fn parse_vlm_window_json(raw: &str) -> ParsedVisualTag {
             brief
         },
         ocr_keywords: Vec::new(),
+        orientation_hint: None,
     }
 }
 
@@ -3289,7 +3317,7 @@ pub fn media_index_visual_impl_in(
     let cache_dir = visual_cache_dir_in(base);
     let _ = fs::create_dir_all(&cache_dir);
     let cache_key = format!(
-        "{}|{}|{}|{}|{}|{}",
+        "orientation-v1|{}|{}|{}|{}|{}|{}",
         raw_path,
         mtime_ms,
         profile,
@@ -3396,6 +3424,7 @@ pub fn media_index_visual_impl_in(
             )
         };
 
+        let prompt = format!("{prompt} 若文字、人物与背景共同表明整幅画面方向错误，额外输出 orientationHint，值为纠正画面所需的旋转方向 rotate-90-ccw（逆时针90度）、rotate-90-cw（顺时针90度）或 rotate-180。人物躺卧、歪头、方向不确定或正常时省略。");
         let raw_reply = call_vlm_chat_completion(
             &base_url,
             &model_name,
@@ -3413,6 +3442,7 @@ pub fn media_index_visual_impl_in(
             speaker_state: parsed.speaker_state,
             keep_hint: parsed.keep_hint,
             summary: parsed.summary,
+            orientation_hint: parsed.orientation_hint,
             ocr_keywords: parsed.ocr_keywords,
             sample_times_sec: w.sample_times_sec.clone(),
         });
@@ -3431,6 +3461,7 @@ pub fn media_index_visual_impl_in(
         duration_sec: round2(duration_sec),
         window_sec: round2(effective_window_sec),
         window_count: windows.len(),
+        orientation_hint: orientation_consensus(windows.iter().map(|w| w.orientation_hint.as_deref())),
         windows,
         compact_visual_script,
         cache_path: Some(cache_file.to_string_lossy().to_string()),
@@ -4247,6 +4278,17 @@ mod tests {
     }
 
     #[test]
+    fn only_explicit_agreeing_orientation_hints_apply() {
+        let ccw = parse_vlm_window_json(r#"{"orientationHint":"rotate-90-ccw"}"#);
+        let hint = ccw.orientation_hint.as_deref();
+        assert_eq!(hint, Some("rotate-90-ccw"));
+        assert!(parse_vlm_window_json(r#"{"summary":"人物横躺","orientationHint":"unknown"}"#).orientation_hint.is_none());
+        assert_eq!(orientation_consensus([hint, None, hint].into_iter()).as_deref(), hint);
+        assert_eq!(orientation_consensus([hint, None].into_iter()), None);
+        assert_eq!(orientation_consensus([hint, hint, Some("rotate-180")].into_iter()), None);
+    }
+
+    #[test]
     fn parses_vlm_json_fenced_and_prose_fallback() {
         let fenced = r#"<think>thinking</think>
 ```json
@@ -4304,6 +4346,7 @@ mod tests {
             duration_sec: 30.0,
             window_sec: 15.0,
             window_count: 2,
+            orientation_hint: None,
             windows: vec![
                 VisualWindowTag {
                     index: 1,
@@ -4314,6 +4357,7 @@ mod tests {
                     keep_hint: "silent-demo-keep".to_string(),
                     summary: "双手举起麦克风展示接口".to_string(),
                     ocr_keywords: vec![],
+                    orientation_hint: None,
                     sample_times_sec: vec![2.0, 5.5, 10.0, 13.0],
                 },
                 VisualWindowTag {
@@ -4325,6 +4369,7 @@ mod tests {
                     keep_hint: "likely-ng".to_string(),
                     summary: "卡壳停顿后准备重说".to_string(),
                     ocr_keywords: vec![],
+                    orientation_hint: None,
                     sample_times_sec: vec![17.0, 21.0, 25.0, 28.0],
                 },
             ],
