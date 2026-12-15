@@ -12,6 +12,7 @@
 //! 3. **Real-time Event Broadcast** (`pie-aicut://tasks-updated`) to keep TitleBar pills,
 //!    Task Center popovers, and Agent APIs strictly synchronized.
 
+mod export_qc;
 use crate::assets::pie_home_dir;
 use crate::local_ai::{
     media_analyze_talking_head_impl_in, media_index_visual_impl_in, media_synthesize_voice_impl_in,
@@ -141,6 +142,8 @@ pub struct BackgroundTaskSnapshot {
     pub true_peak_db: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub perf: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qc: Option<export_qc::ExportQc>,
     // AI / media structured output
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -635,6 +638,7 @@ impl TaskManager {
             integrated_lufs: None,
             true_peak_db: None,
             perf: None,
+            qc: None,
             message: None,
             result: None,
             error: None,
@@ -716,6 +720,7 @@ impl TaskManager {
             integrated_lufs: None,
             true_peak_db: None,
             perf: None,
+            qc: None,
             message: Some("等待执行".to_string()),
             result: None,
             error: None,
@@ -1071,6 +1076,9 @@ impl TaskManager {
     }
 
     pub fn complete_export(self: &Arc<Self>, report: ExportCompletionReport) {
+        // Keep the queue lock available while decoding. A QC failure never loses the export.
+        let qc = Path::new(&report.output_path).is_file()
+            .then(|| export_qc::inspect_edges(&report.output_path));
         let waiters: Vec<mpsc::Sender<BackgroundTaskSnapshot>>;
         let final_snap: Option<BackgroundTaskSnapshot>;
         {
@@ -1098,6 +1106,7 @@ impl TaskManager {
                     entry.snapshot.encoder = Some(enc);
                 }
                 entry.snapshot.perf = report.perf;
+                entry.snapshot.qc = qc;
                 entry.snapshot.error = None;
                 entry.snapshot.message = Some("成片导出完成".to_string());
                 entry.snapshot.updated_at_ms = now;
@@ -1255,6 +1264,7 @@ impl TaskManager {
             };
             entry.snapshot.error = None;
             entry.snapshot.result = None;
+            entry.snapshot.qc = None;
             entry.snapshot.bytes = None;
             entry.snapshot.worker_id = None;
             entry.snapshot.started_at_ms = now;
@@ -1417,8 +1427,10 @@ pub fn tasks_report_export_progress(report: ExportProgressReport) {
 }
 
 #[tauri::command]
-pub fn tasks_complete_export(report: ExportCompletionReport) {
-    global_task_manager().complete_export(report);
+pub async fn tasks_complete_export(report: ExportCompletionReport) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || global_task_manager().complete_export(report))
+        .await
+        .map_err(|e| format!("导出完成状态更新失败: {e}"))
 }
 
 #[tauri::command]

@@ -811,6 +811,7 @@ export class VideoLayerManager {
       canvasW: width,
       canvasH: height,
       isFullscreen,
+      rect: clip.rect,
       baseOpacity: hasCustomMotion ? clip.opacity : active.opacity * clip.opacity,
       fadeSec: hasCustomMotion ? clip.fadeSec : 0,
       enter: clip.enter,

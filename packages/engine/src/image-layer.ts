@@ -115,6 +115,7 @@ export class ImageLayerManager {
       canvasW: width,
       canvasH: height,
       isFullscreen,
+      rect: clip.rect,
       baseOpacity: clip.opacity,
       fadeSec: clip.fadeSec,
       enter: clip.enter,

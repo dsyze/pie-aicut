@@ -56,6 +56,8 @@ export interface MediaMotionInput {
   canvasW: number;
   canvasH: number;
   isFullscreen: boolean;
+  /** Authored normalized rect, before rounding to preview or export pixels. */
+  rect?: readonly [number, number, number, number];
   baseOpacity: number;
   fadeSec?: number;
   enter?: MediaTransitionSpec;
@@ -178,6 +180,26 @@ export function normalizeMediaTransition(
       spec.kind === "none" ? 0 : Math.min(spec.durationSec ?? (spec.kind === "pop" ? 0.42 : 0.48), maxDur),
     ease: spec.ease ?? (spec.kind === "pop" ? "easeOutBack" : "easeOutCubic"),
     distance: spec.distance ?? 0.14,
+  };
+}
+
+type FadeInput = Pick<MediaMotionInput, "durationSec" | "fadeSec" | "isFullscreen" | "rect" | "clipStartSec" | "anchorCtx">;
+
+/** Plain video uses linear fades. Animated media and text use the same defaults with easing. */
+export function resolveMediaFades(input: FadeInput) {
+  const { rect, fadeSec, isFullscreen, durationSec, clipStartSec, anchorCtx } = input;
+  const fade = fadeSec ?? (isFullscreen ? 0 : Math.min(0.25, durationSec * 0.2));
+  const startsProject = clipStartSec === 0 && (anchorCtx?.sceneStartSec ?? 0) === 0;
+  const fullRect = rect && rect[0] <= 1e-4 && rect[1] <= 1e-4 && rect[2] >= 1 - 1e-4 && rect[3] >= 1 - 1e-4;
+  // Only change the implicit entrance. Keep authored fades, exits and frame styling intact.
+  return { fadeInSec: fadeSec === undefined && (startsProject || fullRect) ? 0 : fade, fadeOutSec: fade };
+}
+
+export function resolveMediaTransitions(input: FadeInput & Pick<MediaMotionInput, "enter" | "exit">) {
+  const { fadeInSec, fadeOutSec } = resolveMediaFades(input);
+  return {
+    enterSpec: normalizeMediaTransition(input.enter, input.durationSec, fadeInSec > 0.001 ? "fade" : "none", fadeInSec),
+    exitSpec: normalizeMediaTransition(input.exit, input.durationSec, fadeOutSec > 0.001 ? "fade" : "none", fadeOutSec),
   };
 }
 
@@ -433,12 +455,7 @@ export function evaluateMediaMotion(inp: MediaMotionInput): EvaluatedMediaPose {
   const kfBlurPx = sampleChannel(resolvedKfs, "blurPx", elapsed, inp.baseBlurPx ?? 0);
 
   // 2. Enter & exit transitions (compatible with legacy fadeSec when enter/exit are omitted)
-  const defaultFadeDur =
-    inp.fadeSec !== undefined ? inp.fadeSec : inp.isFullscreen ? 0 : Math.min(0.25, span * 0.2);
-  const defaultKind: MediaTransitionKind = defaultFadeDur > 0.001 ? "fade" : "none";
-
-  const enterSpec = normalizeMediaTransition(inp.enter, span, defaultKind, defaultFadeDur);
-  const exitSpec = normalizeMediaTransition(inp.exit, span, defaultKind, defaultFadeDur);
+  const { enterSpec, exitSpec } = resolveMediaTransitions(inp);
 
   const enterT = enterSpec.durationSec > 0.001 ? clamp01(elapsed / enterSpec.durationSec) : 1;
   const exitT = exitSpec.durationSec > 0.001 ? clamp01(remain / exitSpec.durationSec) : 1;

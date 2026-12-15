@@ -98,7 +98,7 @@ import {
 } from "./territory-layer.js";
 import { ImageLayerManager, type ActiveImageClip } from "./image-layer.js";
 import { isFontAvailable, type ActiveTextClip } from "./text-layer.js";
-import { normalizeMediaMotion, normalizeMediaTransition } from "./media-motion.js";
+import { normalizeMediaMotion, resolveMediaFades, resolveMediaTransitions } from "./media-motion.js";
 import {
   VideoFrameMismatchError,
   VideoLayerManager,
@@ -1504,14 +1504,18 @@ export class MapPieEngine {
       const span = Math.max(0.1, tTo - tFrom);
       const elapsed = localSec - tFrom;
       const progress = Math.max(0, Math.min(1, elapsed / span));
-      const defaultFade = vc.layout === "fullscreen" && !vc.rect ? 0 : Math.min(0.25, span * 0.2);
-      const fadeSec = vc.fadeSec !== undefined ? vc.fadeSec : defaultFade;
-      let opacity = 1;
-      if (fadeSec > 0.001) {
-        const fadeIn = Math.min(1, elapsed / fadeSec);
-        const fadeOut = Math.min(1, (tTo - localSec) / fadeSec);
-        opacity = Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut)));
-      }
+      const anchorCtx = this.anchorCtx(timed);
+      const { fadeInSec, fadeOutSec } = resolveMediaFades({
+        durationSec: span,
+        clipStartSec: tFrom,
+        anchorCtx,
+        isFullscreen: vc.layout === "fullscreen" && !vc.rect,
+        rect: vc.rect,
+        fadeSec: vc.fadeSec,
+      });
+      const fadeIn = fadeInSec > 0.001 ? elapsed / fadeInSec : 1;
+      const fadeOut = fadeOutSec > 0.001 ? (tTo - localSec) / fadeOutSec : 1;
+      const opacity = Math.max(0, Math.min(1, fadeIn, fadeOut));
       activeVideoClips.push({
         clip: vc,
         sceneId: timed.scene.id,
@@ -1527,7 +1531,7 @@ export class MapPieEngine {
         sceneDurationSec: timed.durationSec,
         captions: timed.scene.voice.captions,
         leadSec: timed.scene.leadSec,
-        anchorCtx: this.anchorCtx(timed),
+        anchorCtx,
       });
     }
     return activeVideoClips;
@@ -2260,16 +2264,18 @@ export class MapPieEngine {
     const activeImages: ActiveImageClip[] = this.computeActiveClips(timed, localSec, timed.scene.imageClips);
     if (activeImages.some(({ clip }) => clip.fit === "scroll-y")) return null;
     const activeTexts: ActiveTextClip[] = this.computeActiveClips(timed, localSec, timed.scene.textClips);
-    for (const { clip: ic, durationSec: span, clipStartSec, elapsedSec: elapsed } of [...activeImages, ...activeTexts]) {
+    for (const { clip: ic, durationSec, clipStartSec, anchorCtx, elapsedSec: elapsed } of [...activeImages, ...activeTexts]) {
       if ((ic.keyframes?.length ?? 0) > 0) return null;
       if (normalizeMediaMotion(ic.motion).kind !== "none") return null;
       const remain = this.anchorSec(timed, ic.to) - clipStartSec - elapsed;
-      const defaultFade = ic.fadeSec !== undefined ? ic.fadeSec : Math.min(0.25, span * 0.2);
-      const enterNorm = normalizeMediaTransition(ic.enter, span, defaultFade > 0.001 ? "fade" : "none", defaultFade);
-      const exitNorm = normalizeMediaTransition(ic.exit, span, defaultFade > 0.001 ? "fade" : "none", defaultFade);
-      if (enterNorm.kind !== "none" && elapsed <= enterNorm.durationSec + 0.02) return null;
-      if (exitNorm.kind !== "none" && remain <= exitNorm.durationSec + 0.02) return null;
-      if (defaultFade > 0.001 && (elapsed <= defaultFade + 0.02 || remain <= defaultFade + 0.02)) return null;
+      const { enterSpec, exitSpec } = resolveMediaTransitions({
+        durationSec, clipStartSec, anchorCtx,
+        isFullscreen: "layout" in ic && ic.layout === "fullscreen" && !ic.rect,
+        rect: "rect" in ic ? ic.rect : undefined,
+        fadeSec: ic.fadeSec, enter: ic.enter, exit: ic.exit,
+      });
+      if (enterSpec.kind !== "none" && elapsed <= enterSpec.durationSec + 0.02) return null;
+      if (exitSpec.kind !== "none" && remain <= exitSpec.durationSec + 0.02) return null;
     }
     const activeImageIds = [...activeImages, ...activeTexts].map(({ clip }) => clip.id);
 

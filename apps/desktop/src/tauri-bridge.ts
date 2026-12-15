@@ -2009,6 +2009,7 @@ export interface BackgroundTaskDto {
   integratedLufs?: number | null;
   truePeakDb?: number | null;
   perf?: Record<string, unknown> | null;
+  qc?: { checked: boolean; blackFrames: ("first" | "last")[]; warnings: string[] };
   message?: string | null;
   result?: unknown;
   error: string | null;
