@@ -5,7 +5,7 @@ use crate::ffmpeg;
 use crate::inspect_media::probe_media_path;
 use crate::transcribe::{
     list_installed_whisper_cpp_models, resolve_whisper_cpp_path, transcribe_media_impl,
-    TranscribeOptions, TranscribeResult,
+    TranscribeOptions, TranscribeResult, TranscriptSegment,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -355,7 +355,19 @@ pub struct TalkingHeadAnalysisResult {
     pub silence_report: Option<SilenceReport>,
     pub transcript: Option<TranscribeResult>,
     pub visual_index: Option<VisualIndexResult>,
+    #[serde(default)]
+    pub repeat_takes: Vec<RepeatTake>,
     pub fused_compact_timeline: String,
+}
+
+/// Source-time ranges for review only. An intentional repetition may be worth keeping.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatTake {
+    pub phrase: String,
+    pub takes: Vec<[f64; 2]>,
+    pub suggested_keep: [f64; 2],
+    pub estimated: bool,
 }
 
 struct PresetSpec {
@@ -3107,6 +3119,12 @@ fn extract_first_json_object(raw: &str) -> Option<&str> {
     None
 }
 
+fn normalize_keep_hint(hint: &mut String) {
+    if hint.trim().eq_ignore_ascii_case("likely-ng") {
+        *hint = "ng-cut".to_string();
+    }
+}
+
 pub fn parse_vlm_window_json(raw: &str) -> ParsedVisualTag {
     let cleaned = strip_think_blocks(raw);
     let trimmed = cleaned
@@ -3142,10 +3160,12 @@ pub fn parse_vlm_window_json(raw: &str) -> ParsedVisualTag {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+            let mut keep_hint = get_str(&["keepHint", "keep_hint"], "keep");
+            normalize_keep_hint(&mut keep_hint);
             return ParsedVisualTag {
                 shot_type: get_str(&["shotType", "shot_type"], "talking-head"),
                 speaker_state: get_str(&["speakerState", "speaker_state"], "unknown"),
-                keep_hint: get_str(&["keepHint", "keep_hint"], "keep"),
+                keep_hint,
                 summary: get_str(&["summary", "description"], "画面正常"),
                 ocr_keywords,
                 orientation_hint: match get_str(&["orientationHint", "orientation_hint"], "").as_str() {
@@ -3330,6 +3350,10 @@ pub fn media_index_visual_impl_in(
     if !force && cache_file.is_file() {
         if let Ok(raw) = fs::read_to_string(&cache_file) {
             if let Ok(mut cached_res) = serde_json::from_str::<VisualIndexResult>(&raw) {
+                for w in &mut cached_res.windows {
+                    normalize_keep_hint(&mut w.keep_hint);
+                }
+                cached_res.compact_visual_script = format_compact_visual_script(&cached_res.windows);
                 cached_res.cached = true;
                 cached_res.cache_path = Some(cache_file.to_string_lossy().to_string());
                 if let Some(cb) = progress_cb {
@@ -3412,13 +3436,13 @@ pub fn media_index_visual_impl_in(
 
         let prompt = if profile.eq_ignore_ascii_case("general") {
             format!(
-                "这是视频 {}-{} 区间按顺序拼成的2x2四格缩略图（左上是开始、右下是结束）。请严格返回单个 JSON 对象（不要输出多余文字）：{{\"shotType\":\"talking-head|screen-demo|b-roll|slides|product-closeup|mixed\",\"speakerState\":\"on-camera-confident|reading-script|hesitating-ng|silent-demonstration|off-camera|unknown\",\"keepHint\":\"keep|likely-ng|silent-demo-keep|cut-candidate\",\"summary\":\"不超过25字中文画面描述\",\"ocrKeywords\":[\"屏幕关键文字\"]}}",
+                "这是视频 {}-{} 区间按顺序拼成的2x2四格缩略图（左上是开始、右下是结束）。请严格返回单个 JSON 对象（不要输出多余文字）：{{\"shotType\":\"talking-head|screen-demo|b-roll|slides|product-closeup|mixed\",\"speakerState\":\"on-camera-confident|reading-script|hesitating-ng|silent-demonstration|off-camera|unknown\",\"keepHint\":\"keep|ng-cut|silent-demo-keep|cut-candidate|broll-candidate\",\"summary\":\"不超过25字中文画面描述\",\"ocrKeywords\":[\"屏幕关键文字\"]}}",
                 format_mmss(w.start_sec),
                 format_mmss(w.end_sec)
             )
         } else {
             format!(
-                "这是口播视频 {}-{} 区间按时间顺序的2x2四格图。请重点判断人物状态（是否自信看镜头、低头看稿、卡顿重录NG、或正在无声演示产品/切录屏）与屏幕文字。只返回单个 JSON：{{\"shotType\":\"talking-head|screen-demo|product-closeup|slides|b-roll|mixed\",\"speakerState\":\"on-camera-confident|reading-script|hesitating-ng|silent-demonstration|off-camera|unknown\",\"keepHint\":\"keep|likely-ng|silent-demo-keep|cut-candidate\",\"summary\":\"不超过25字中文总结\",\"ocrKeywords\":[\"关键标题\"]}}",
+                "这是口播视频 {}-{} 区间按时间顺序的2x2四格图。请重点判断人物状态（是否自信看镜头、低头看稿、卡顿重录NG、或正在无声演示产品/切录屏）与屏幕文字。只返回单个 JSON：{{\"shotType\":\"talking-head|screen-demo|product-closeup|slides|b-roll|mixed\",\"speakerState\":\"on-camera-confident|reading-script|hesitating-ng|silent-demonstration|off-camera|unknown\",\"keepHint\":\"keep|ng-cut|silent-demo-keep|cut-candidate|broll-candidate\",\"summary\":\"不超过25字中文总结\",\"ocrKeywords\":[\"关键标题\"]}}",
                 format_mmss(w.start_sec),
                 format_mmss(w.end_sec)
             )
@@ -3484,11 +3508,122 @@ pub fn media_index_visual_impl_in(
     Ok(result)
 }
 
+struct SpeechChar {
+    ch: char,
+    start: f64,
+    end: f64,
+    exact_start: bool,
+    exact_end: bool,
+    boundary: bool,
+}
+
+// Prefer word offsets. Interpolate only when a take splits a token or we have
+// segment-only text (e.g. SRT). Never change the transcript or cut list.
+fn repeat_speech_chars(segments: &[TranscriptSegment]) -> Vec<SpeechChar> {
+    let mut chars = Vec::new();
+    for seg in segments {
+        let base = chars.len();
+        let mut prev_ascii = false;
+        for ch in seg.text.chars() {
+            if ch.is_alphanumeric() {
+                chars.push(SpeechChar {
+                    ch, start: 0.0, end: 0.0, exact_start: false, exact_end: false,
+                    boundary: !prev_ascii || !ch.is_ascii_alphanumeric(),
+                });
+            }
+            prev_ascii = ch.is_ascii_alphanumeric();
+        }
+        let span = &mut chars[base..];
+        let mut pos = 0;
+        for word in seg.words.iter().flatten() {
+            let spoken = word.text.chars().filter(|ch| ch.is_alphanumeric());
+            let n = spoken.clone().count();
+            if n == 0 { continue; }
+            if pos + n > span.len() || word.end_sec <= word.start_sec
+                || (pos > 0 && word.start_sec < span[pos - 1].end)
+                || !spoken.eq(span[pos..pos + n].iter().map(|c| c.ch)) {
+                pos = 0;
+                break;
+            }
+            let step = (word.end_sec - word.start_sec) / n as f64;
+            for (i, c) in span[pos..pos + n].iter_mut().enumerate() {
+                c.exact_start = i == 0;
+                c.exact_end = i + 1 == n;
+                c.start = word.start_sec + step * i as f64;
+                c.end = if c.exact_end { word.end_sec } else { c.start + step };
+            }
+            pos += n;
+        }
+        if pos != span.len() {
+            let step = (seg.end_sec - seg.start_sec) / span.len() as f64;
+            for (i, c) in span.iter_mut().enumerate() {
+                c.start = seg.start_sec + step * i as f64;
+                c.end = c.start + step;
+                c.exact_start = false;
+                c.exact_end = false;
+            }
+        }
+    }
+    chars
+}
+
+fn detect_repeat_takes(segments: &[TranscriptSegment]) -> Vec<RepeatTake> {
+    let chars = repeat_speech_chars(segments);
+    let mut candidates = Vec::new();
+    let mut start = 0;
+    // Short, adjacent exact matches only. Bound the search even for very long
+    // untimed captions and avoid matching fragments inside Latin words.
+    while start + 6 <= chars.len() {
+        let mut next = start + 1;
+        if chars[start].boundary {
+            for n in 3..=48.min((chars.len() - start) / 2) {
+                let phrase = &chars[start..start + n];
+                if !chars[start + n].boundary
+                    || phrase.iter().all(|c| c.ch == phrase[0].ch)
+                    || (n % 2 == 0 && phrase.iter().enumerate().all(|(i, c)| c.ch == phrase[i % 2].ch)) {
+                    continue;
+                }
+                let mut takes = Vec::new();
+                let mut estimated = false;
+                let mut at = start;
+                while at + n <= chars.len() {
+                    let block = &chars[at..at + n];
+                    let first = &block[0];
+                    let last = &block[n - 1];
+                    if last.end - chars[start].start > 5.0 + 1e-6
+                        || last.end <= first.start
+                        || (at > start && first.start + 1e-6 < chars[at - 1].end)
+                        || chars.get(at + n).is_some_and(|c| !c.boundary)
+                        || !phrase.iter().zip(block).all(|(a, b)| a.ch.eq_ignore_ascii_case(&b.ch)) {
+                        break;
+                    }
+                    estimated |= !first.exact_start || !last.exact_end;
+                    takes.push([round2(first.start), round2(last.end)]);
+                    at += n;
+                }
+                if takes.len() >= 2 {
+                    candidates.push(RepeatTake {
+                        phrase: phrase.iter().map(|c| c.ch).collect(),
+                        suggested_keep: takes[takes.len() - 1],
+                        takes,
+                        estimated,
+                    });
+                    next = at;
+                    break;
+                }
+            }
+        }
+        start = next;
+    }
+    candidates
+}
+
 pub fn build_fused_talking_head_timeline(
     duration_sec: f64,
     silence_report: Option<&SilenceReport>,
     transcript: Option<&TranscribeResult>,
     visual: Option<&VisualIndexResult>,
+    repeat_takes: &[RepeatTake],
 ) -> String {
     let mut lines = Vec::new();
     lines.push(format!("## 素材融合索引（总时长 {}）", format_mmss(duration_sec)));
@@ -3547,6 +3682,21 @@ pub fn build_fused_talking_head_timeline(
             vi.engine, vi.model_id
         ));
         lines.push(vi.compact_visual_script.clone());
+    }
+
+    if !repeat_takes.is_empty() {
+        lines.push(String::new());
+        lines.push("### 疑似重说，请复听确认是否刻意强调，不要自动删片".to_string());
+        for candidate in repeat_takes {
+            let ranges = candidate.takes.iter()
+                .map(|[s, e]| format!("[{s:.2}, {e:.2}]"))
+                .collect::<Vec<_>>().join("、");
+            let timing = if candidate.estimated { "（估时）" } else { "" };
+            lines.push(format!(
+                "- [repeat-take] 「{}」{} {} 秒，若确认重说，建议保留最后一遍",
+                candidate.phrase, timing, ranges
+            ));
+        }
     }
 
     if let Some(tr) = transcript {
@@ -3640,11 +3790,15 @@ pub fn media_analyze_talking_head_impl_in(
         None
     };
 
+    let repeat_takes = transcript.as_ref()
+        .map(|tr| detect_repeat_takes(&tr.segments))
+        .unwrap_or_default();
     let fused = build_fused_talking_head_timeline(
         duration_sec,
         silence_report.as_ref(),
         transcript.as_ref(),
         visual_index.as_ref(),
+        &repeat_takes,
     );
 
     Ok(TalkingHeadAnalysisResult {
@@ -3660,6 +3814,7 @@ pub fn media_analyze_talking_head_impl_in(
         silence_report,
         transcript,
         visual_index,
+        repeat_takes,
         fused_compact_timeline: fused,
     })
 }
@@ -4309,6 +4464,54 @@ mod tests {
         let plain = parse_vlm_window_json("主讲人正在低头翻看提词器讲稿");
         assert_eq!(plain.shot_type, "unknown");
         assert!(plain.summary.contains("主讲人正在低头翻看提词器讲稿"));
+        assert_eq!(parse_vlm_window_json(r#"{"keepHint":"likely-ng"}"#).keep_hint, "ng-cut");
+        assert_eq!(parse_vlm_window_json(r#"{"keepHint":"cut-candidate"}"#).keep_hint, "cut-candidate");
+    }
+
+    #[test]
+    fn repeat_takes_span_segments_keep_the_last_and_leave_following_words_alone() {
+        let (_, segs) = crate::transcribe::parse_whisper_json(r#"{"segments":[
+            {"start":0,"end":1,"text":"适度水解，","words":[
+                {"start":0,"end":1,"word":"适度水解"}]},
+            {"start":1.2,"end":4,"text":"适度水解，适度水解奶粉","words":[
+                {"start":1.2,"end":2,"word":"适度水解"},
+                {"start":2,"end":2.1,"word":"，"},
+                {"start":2.2,"end":3,"word":"适度"},
+                {"start":3,"end":3.5,"word":"水解"},
+                {"start":3.5,"end":4,"word":"奶粉"}]}
+        ]}"#).unwrap();
+        let repeats = detect_repeat_takes(&segs);
+        assert_eq!(repeats.len(), 1);
+        assert_eq!(repeats[0].phrase, "适度水解");
+        assert_eq!(repeats[0].takes, vec![[0., 1.], [1.2, 2.], [2.2, 3.5]]);
+        assert_eq!(repeats[0].suggested_keep, [2.2, 3.5]);
+        assert!(!repeats[0].estimated);
+        let timeline = build_fused_talking_head_timeline(4., None, None, None, &repeats);
+        assert!(timeline.contains("repeat-take"));
+        assert!(timeline.contains("不要自动删片"));
+        assert!(timeline.contains("保留最后一遍"));
+    }
+
+    #[test]
+    fn repeat_takes_mark_interpolation_and_filter_distant_or_ambiguous_matches() {
+        let (_, segs) = crate::transcribe::parse_whisper_json(r#"{"segments":[
+            {"start":0,"end":2,"text":"看这里看这里","words":[{"start":0,"end":2,"word":"看这里看这里"}]}
+        ]}"#).unwrap();
+        let inside_word = detect_repeat_takes(&segs);
+        assert_eq!(inside_word[0].takes, vec![[0., 1.], [1., 2.]]);
+        assert!(inside_word[0].estimated);
+        let subtitles = crate::transcribe::parse_srt_or_vtt(
+            "1\n00:00:00,000 --> 00:00:01,000\n大家好\n\n2\n00:00:05,000 --> 00:00:06,000\n大家好\n"
+        );
+        assert!(detect_repeat_takes(&subtitles).is_empty());
+        for text in ["哈哈哈哈哈哈", "非常非常非常非常", "大家好欢迎大家好", "abcabc"] {
+            let mut seg = subtitles[0].clone();
+            seg.text = text.to_string();
+            assert!(detect_repeat_takes(&[seg]).is_empty(), "{text}");
+        }
+        let mut seg = subtitles[0].clone();
+        seg.text = "Hello, hello!".to_string();
+        assert!(detect_repeat_takes(&[seg])[0].estimated);
     }
 
     #[test]
@@ -4366,7 +4569,7 @@ mod tests {
                     end_sec: 30.0,
                     shot_type: "talking-head".to_string(),
                     speaker_state: "hesitating-ng".to_string(),
-                    keep_hint: "likely-ng".to_string(),
+                    keep_hint: "ng-cut".to_string(),
                     summary: "卡壳停顿后准备重说".to_string(),
                     ocr_keywords: vec![],
                     orientation_hint: None,
@@ -4377,10 +4580,10 @@ mod tests {
             cache_path: None,
         };
 
-        let timeline = build_fused_talking_head_timeline(30.0, Some(&sr), None, Some(&vi));
+        let timeline = build_fused_talking_head_timeline(30.0, Some(&sr), None, Some(&vi), &[]);
         assert!(timeline.contains("疑似无声演示，请勿直接砍掉"));
         assert!(timeline.contains("product-closeup"));
-        assert!(timeline.contains("likely-ng"));
+        assert!(timeline.contains("ng-cut"));
     }
 
     #[test]

@@ -85,18 +85,21 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
       { keepHint: "keep" },
       { keepHint: "silent-demo-keep" },
       { keepHint: "ng-cut" },
-      { keepHint: "ng-cut" },
+      { keepHint: "likely-ng" },
+      { keepHint: "cut-candidate" },
       { keepHint: "broll-candidate" },
     ]);
     expect(summary).toEqual({
-      total: 5,
+      total: 6,
       keep: 1,
       silentDemoKeep: 1,
-      ngCut: 2,
+      ngCut: 3,
       brollCandidate: 1,
     });
     expect(formatKeepHintLabel("silent-demo-keep", "zh")).toContain("静默");
     expect(formatKeepHintLabel("ng-cut", "en")).toContain("NG");
+    expect(formatKeepHintLabel("likely-ng")).toBe(formatKeepHintLabel("ng-cut"));
+    expect(formatKeepHintLabel("cut-candidate")).toContain("复核");
     expect(formatShotTypeLabel("screen-demo", "zh")).toContain("录屏");
   });
 
@@ -170,6 +173,18 @@ describe("local-ai helpers, download keys, and agent bridge integration", () => 
     unsub();
     notifyLocalAiChanged();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["media_transcribe", "media_analyze_talking_head"])("passes ASR hints through %s", async (command) => {
+    const asr = vi.fn(async () => ({}));
+    const host = makeTestHost({ transcribeMedia: asr, analyzeTalkingHead: asr });
+    const params = { path: "clip.wav", prompt: "行业术语", hotwords: ["敏宝", "自护力"] };
+    const result = await executeAgentBridgeCommandAsync(command, params, host);
+    expect(result.ok).toBe(true);
+    expect(asr).toHaveBeenCalledWith(expect.objectContaining(params));
+    const invalid = await executeAgentBridgeCommandAsync(command, { ...params, hotwords: ["a", 1] }, host);
+    expect(invalid.ok).toBe(false);
+    expect(asr).toHaveBeenCalledTimes(1);
   });
 
   it("dispatches media_index_visual and media_analyze_talking_head via AgentBridgeHost", async () => {

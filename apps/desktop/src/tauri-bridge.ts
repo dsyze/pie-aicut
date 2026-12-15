@@ -1836,6 +1836,13 @@ export interface TalkingHeadAnalysisResultDto {
   silenceReport?: SilenceReport | null;
   transcript?: TranscribeResultDto | null;
   visualIndex?: VisualIndexResultDto | null;
+  /** Review suggestions in source seconds. Never applied as automatic cuts. */
+  repeatTakes?: Array<{
+    phrase: string;
+    takes: [number, number][];
+    suggestedKeep: [number, number];
+    estimated: boolean;
+  }>;
   fusedCompactTimeline: string;
 }
 

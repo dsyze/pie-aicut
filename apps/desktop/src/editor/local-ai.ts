@@ -99,8 +99,11 @@ export function formatKeepHintLabel(keepHint: string, locale: "zh" | "en" = "zh"
   if (norm === "silent-demo-keep") {
     return locale === "en" ? "Keep (Silent Demo)" : "保留（静默实操演示）";
   }
-  if (norm === "ng-cut") {
+  if (norm === "ng-cut" || norm === "likely-ng") {
     return locale === "en" ? "Likely NG / Retake" : "疑似 NG / 重录废片";
+  }
+  if (norm === "cut-candidate") {
+    return locale === "en" ? "Review for Cutting" : "候选剪除片段，需复核";
   }
   if (norm === "broll-candidate") {
     return locale === "en" ? "B-Roll Candidate" : "候选 B-Roll 画面";
@@ -147,7 +150,7 @@ export function summarizeVisualWindows(
   for (const w of windows) {
     const h = w.keepHint.trim().toLowerCase();
     if (h === "silent-demo-keep") silentDemoKeep += 1;
-    else if (h === "ng-cut") ngCut += 1;
+    else if (h === "ng-cut" || h === "likely-ng" || h === "cut-candidate") ngCut += 1;
     else if (h === "broll-candidate") brollCandidate += 1;
     else keep += 1;
   }

@@ -565,7 +565,9 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
   - **严禁**对 10 分钟以上原始口播素材循环调用 `render_audio_clip`（每次最多 30s）或 `render_preview_clip` 盲听废片！
   - **标准 4 步音视融合粗剪流**：
     1. **一站式预处理（或三路并行）**：调用 `media_probe(path)` 确认画幅与帧率；若桌面端已启用内置本地 AI 插件，可直接调用 `media_analyze_talking_head(path)` 一次拿齐静音气口 + `whisper.cpp` 文字稿 + `Qwen2.5-VL` 视觉时间线（`fusedCompactTimeline`）；也可按需分别调用 `media_detect_silences(path)`、`media_transcribe(path)`、`media_index_visual(path)` 与 `media_ensure_proxy(path)`（生成 720p 短 GOP 预览代理 `proxyPath`）。
-    2. **单轮精准去废片 & 保护静默演示**：阅读 `fusedCompactTimeline` 或 `compactScript`（30 分钟口播约 4–8k Token），对重复 NG 段落保留**最后一遍最顺畅的 Take**，剔除 `ng-cut`（低头看稿、拍手重来、跑题口误），同时**完整保留**视觉标记为 `silent-demo-keep` 的重要静音实操/界面演示区间；结合 `speechSegments` 掐齐每段 `[inSec, outSec]` 起止点（前后留 `0.08–0.12s` 自然气口）。
+    2. **复核重说并保护静默演示**。阅读 `fusedCompactTimeline`，保留 `silent-demo-keep` 标记的演示。视觉标签 `ng-cut`（兼容旧的 `likely-ng`）和 `cut-candidate` 仅提示复核。听过原声后再结合 `speechSegments` 确定剪点，前后可留 `0.08–0.12s` 自然气口。
+       - `repeat-take` 标记在 5 秒内连续出现至少两次的相同短语。匹配忽略标点和空白，比较 3–48 个字母、数字或汉字，可跨转写段。短促叠词、非相邻重复或不同识别结果可能不会命中。
+       - `repeatTakes[]` 每项含 `phrase`、各遍原片秒数区间 `takes: [inSec, outSec][]`、建议保留的最后一遍 `suggestedKeep: [inSec, outSec]` 和 `estimated`。缺少可用词时标或切点在词内时按字符插值，标为估时。区间仅覆盖重复短语，须保留后续内容。刻意强调也可能触发，**不要自动删片**。
     3. **1 次原子粗剪成片**：调用 `project_apply_patch` 执行单条 `assemble_talking_head_cut`（传入 `sourceFile`、`proxyFile`、`autoJumpCutZoom: 1.12`、`audioCrossfadeSec: 0.035` 和筛选后的 `cuts[]`）；每段 `cut.captions` 可直接粘贴 `media_transcribe` 的原片绝对时间戳，引擎会自动换算为各段相对字幕时间，同时自动关闭底图并按需挂载 `kinetic-callout` 重点金句花字。
     4. **局部精修与抽检**：粗剪落地后，再按需用 `upsert_motion_card` / `upsert_image_clip` / `upsert_sfx_event` 叠加 B-roll 截图与数据卡，只对关键跳剪点调用 `render_strip` / `render_preview_clip` 抽检确认即可交付人类审片。
 
