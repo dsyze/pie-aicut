@@ -3,10 +3,12 @@ import { SceneMapKitSchema } from "./map-kit.js";
 import { SpeedRampSchema } from "./speed-ramp.js";
 import { ThemeOverridesSchema } from "./themes.js";
 import { TimeAnchorSchema } from "./time-anchor.js";
+import { safeAreaMetaFields } from "./safe-area.js";
 import { expandTextClip, HEX_COLOR_ALPHA, TextBoxSchema, TextColorSchema, TextSpanSchema, TextStyleUriSchema } from "./text-style.js";
 
 export { TimeAnchorSchema, type TimeAnchor } from "./time-anchor.js";
 export * from "./speed-ramp.js";
+export { SafeAreaSchema, type SafeArea } from "./safe-area.js";
 export * from "./text-style.js";
 
 export const ProjectionSchema = z.object({
@@ -950,6 +952,7 @@ const DEFAULT_DISABLED_MAP = {
 export const MappieProjectSchema = z.object({
   schemaVersion: z.literal(1),
   meta: z.object({
+    ...safeAreaMetaFields,
     id: z.string().min(1),
     title: z.string().min(1),
     fps: z.number().int().min(15).max(120).default(30),

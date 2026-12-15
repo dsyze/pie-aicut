@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { MappieProject } from "./index.js";
 import { computeProjectTimeline, resolveSceneAnchorSec } from "./timing.js";
+import { safeAreaMetaFields } from "./safe-area.js";
 
 export const TimeRefV2Schema = z.union([
   z.object({ absSec: z.number().min(0) }),
@@ -46,6 +47,7 @@ export type TrackV2 = z.infer<typeof TrackV2Schema>;
 export const StudioProjectV2Schema = z.object({
   schemaVersion: z.literal(2),
   meta: z.object({
+    ...safeAreaMetaFields,
     id: z.string().min(1),
     title: z.string().min(1),
     fps: z.number().int().min(15).max(120).default(30),
@@ -405,6 +407,8 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
       fps: v1.meta.fps,
       aspect: v1.meta.aspect,
       resolution: v1.meta.resolution,
+      safeArea: v1.meta.safeArea,
+      maxCaptionCharsPerLine: v1.meta.maxCaptionCharsPerLine,
       sourceSchemaVersion: 1,
     },
     tracks,

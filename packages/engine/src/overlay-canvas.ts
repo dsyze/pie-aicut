@@ -32,6 +32,7 @@ import type { WaterGeoPack } from "./elevation.js";
 import { renderSingleIconSticker, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
 import { drawTextClip, type ActiveTextClip } from "./text-layer.js";
+import { safeAreaZones } from "./safe-area.js";
 import {
   drawMotionBackdropScrim,
   renderSingleMotionCard,
@@ -92,6 +93,7 @@ export interface EditorOverlayHints {
   draftRouteKind?: Route["kind"];
   hoveredRegionName?: string | null;
   showCameraPath?: boolean;
+  showSafeZone?: boolean;
   activeAspect?: "16:9" | "9:16";
 }
 
@@ -208,7 +210,9 @@ export function renderOverlayChrome(
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
   const capY = height - Math.round(portraitCap ? height * 0.19 : 50 * scale);
-  const capW = Math.min(width * 0.92, ctx.measureText(state.activeCaption).width + 24 * scale);
+  const measuredWidth = ctx.measureText(state.activeCaption).width + 24 * scale;
+  // Documentary captions are drawn without a maxWidth. Never hide overflow during portrait QC.
+  const capW = portraitCap && state.project.meta.safeArea ? measuredWidth : Math.min(width * 0.92, measuredWidth);
   const capH = capFont * 1.25;
   ctx.lineJoin = "round";
   ctx.lineWidth = 8.5 * scale * capScale;
@@ -1711,28 +1715,29 @@ export function renderOverlay2D(
   }
 
   // 5. Optional 9:16 TikTok/Douyin mobile safe zone guides
-  if (state.showSafeZone && height > width) {
+  if (state.showSafeZone && state.editorHints?.showSafeZone !== false && height > width) {
     ctx.save();
+    const zones = safeAreaZones(project.meta.safeArea ?? "douyin", width, height);
+    const [top, right, bottom] = zones;
+    const left = Math.round(width / 60);
     // Outer safe content rectangle
     ctx.strokeStyle = "rgba(232, 200, 122, 0.65)";
     ctx.setLineDash([8, 6]);
     ctx.lineWidth = 2;
-    ctx.strokeRect(18, height * 0.11, width - 118, height * 0.70);
+    ctx.strokeRect(left, top.height, right.x - left, bottom.y - top.height);
 
     // Translucent danger zones: top status, right interaction buttons, bottom caption box
     ctx.setLineDash([]);
     ctx.fillStyle = "rgba(217, 107, 56, 0.14)";
-    ctx.fillRect(0, 0, width, height * 0.11);
-    ctx.fillRect(width - 100, height * 0.42, 100, height * 0.40);
-    ctx.fillRect(0, height * 0.81, width, height * 0.19);
+    for (const zone of zones) ctx.fillRect(zone.x, zone.y, zone.width, zone.height);
 
     ctx.font = `600 ${Math.max(10, Math.round(12 * scale))}px ${SANS_FONT}`;
     ctx.fillStyle = "rgba(232, 200, 122, 0.88)";
     ctx.textAlign = "left";
-    ctx.fillText("9:16 顶部状态避让区", 22, height * 0.08);
-    ctx.fillText("底部字幕 / 文案避让区", 22, height * 0.85);
+    ctx.fillText(`9:16 ${top.label}`, left, top.height - height * 0.03);
+    ctx.fillText(bottom.label, left, bottom.y + height * 0.04);
     ctx.textAlign = "right";
-    ctx.fillText("点赞/评论", width - 10, height * 0.46);
+    ctx.fillText(right.label, width - 10, right.y + height * 0.04);
     ctx.restore();
   }
 

@@ -106,6 +106,7 @@ import {
   type VideoUrlResolver,
 } from "./video-layer.js";
 import { resolveCaptionStyle } from "./caption-styles.js";
+import { inspectSafeArea, type SafeAreaDiagnostic } from "./safe-area.js";
 import {
   CustomMotionRegistry,
   type CustomMotionBundleLoader,
@@ -265,6 +266,7 @@ export interface FrameLayoutDump {
   labelCollisionCount: number;
   elementOverlaps: FrameElementOverlap[];
   warnings: string[];
+  safeAreaDiagnostics?: SafeAreaDiagnostic[];
   occupancyRatio: number;
 }
 
@@ -2013,6 +2015,12 @@ export class MapPieEngine {
         this.lastCollisions.length,
       );
       for (const w of this.lastMapWarnings) warnings.push(`${w.code} [${w.id}]: ${w.message}`);
+      const { safeArea, maxCaptionCharsPerLine } = this.project.meta;
+      const safeAreaDiagnostics = safeArea && th > tw
+        ? inspectSafeArea(elements, tw, th, safeArea, maxCaptionCharsPerLine,
+            resolveCaptionStyle(timed.scene.captionStyle, this.project.captionStyle))
+        : undefined;
+      for (const d of safeAreaDiagnostics ?? []) warnings.push(`${d.code} [${d.elementId}]: ${d.message}`);
       const activeEffects = [...(this.project.effects ?? []), ...(timed.scene.effects ?? [])]
         .filter((e) => e.enabled !== false)
         .map((e) => e.asset);
@@ -2035,6 +2043,7 @@ export class MapPieEngine {
         elements,
         labelCollisionCount: this.lastCollisions.length,
         elementOverlaps,
+        ...(safeAreaDiagnostics && { safeAreaDiagnostics }),
         warnings,
         occupancyRatio,
       };
@@ -2254,7 +2263,8 @@ export class MapPieEngine {
     let activeCaption = "";
     if (voiceRelSec >= 0 && voiceRelSec <= timed.scene.voice.durationSec) {
       const cue = timed.scene.voice.captions.find((c) => voiceRelSec >= c.start && voiceRelSec <= c.end);
-      activeCaption = cue?.text ?? "";
+      // Adjacent identical lines may have distinct cue-local colours or spans.
+      activeCaption = cue?.text ? `${cue.start}:${cue.text}` : "";
     }
     if (activeCaption) {
       const capStyle = resolveCaptionStyle(timed.scene.captionStyle, this.project.captionStyle);

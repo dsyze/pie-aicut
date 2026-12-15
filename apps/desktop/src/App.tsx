@@ -479,6 +479,7 @@ export default function App() {
   const [hoveredRegionName, setHoveredRegionName] = useState<string | null>(null);
   const [snapToCaptions, setSnapToCaptions] = useState(true);
   const [showCameraPath, setShowCameraPath] = useState(true);
+  const [showSafeZone, setShowSafeZone] = useState(true);
   const [covers, setCovers] = useState<CoverRenderItem[] | null>(null);
   const [bridgeModalOpen, setBridgeModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
@@ -669,10 +670,11 @@ export default function App() {
       draftRouteKind,
       hoveredRegionName: workspaceMode === "edit" ? hoveredRegionName : null,
       showCameraPath: workspaceMode === "edit" && showCameraPath,
+      showSafeZone,
       activeAspect: aspectMode,
     });
     publishEngineStatus(engine.getStatus());
-  }, [workspaceMode, selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, aspectMode]);
+  }, [workspaceMode, selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, showSafeZone, aspectMode]);
 
   useEffect(() => {
     if (!ready) return;
@@ -4214,6 +4216,18 @@ export default function App() {
 
           {/* Top-right Stage Floating Pills (Missing Assets + Reopen Collapsed Review Feed / Exit Immersive) */}
           <div className="absolute top-3.5 right-4 z-30 flex items-center gap-2">
+            {ready && aspectMode === "9:16" && !immersivePreview && (
+              <button
+                type="button"
+                data-testid="btn-toggle-safe-zone"
+                aria-pressed={showSafeZone}
+                onClick={() => setShowSafeZone((v) => !v)}
+                title={t("切换竖屏安全区参考线，不影响导出", "Toggle portrait guides without affecting export")}
+                className="rounded-full border border-white/15 bg-[#1e1f20]/90 px-3 py-1.5 text-xs text-[#e3e3e3] hover:border-[#a8c7fa]/50 aria-pressed:border-[#e8c87a]/60 aria-pressed:text-[#e8c87a]"
+              >
+                {t("安全区", "Safe area")}
+              </button>
+            )}
             {ready && missingAssets.length > 0 && !immersivePreview && (
               <div
                 data-testid="preview-missing-assets-pill"

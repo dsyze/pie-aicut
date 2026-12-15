@@ -6,6 +6,7 @@ export * from "./icon-renderer.js";
 export * from "./sfx-synth.js";
 export * from "./motion-graphics-layer.js";
 export * from "./media-motion.js";
+export * from "./safe-area.js";
 export * from "./cursor-track.js";
 export * from "./image-layer.js";
 export * from "./text-layer.js";

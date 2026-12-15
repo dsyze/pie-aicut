@@ -1013,6 +1013,23 @@ export function applyProjectPatchOps(
   return { ok: true, project: parsed.data, appliedCount: ops.length };
 }
 
+function qcResult(project: MappieProject, collisionCount: number, layout?: unknown) {
+  const frame = layout as { labelCollisionCount?: number; warnings?: string[]; safeAreaDiagnostics?: unknown[] } | undefined;
+  const polyphones = scanProjectPolyphones(project);
+  const count = frame?.labelCollisionCount ?? collisionCount;
+  return {
+    ok: true as const,
+    data: {
+      collisionCount: count,
+      polyphoneCount: polyphones.length,
+      highRiskCount: polyphones.filter((p) => p.severity === "high").length,
+      polyphones: polyphones.slice(0, 30),
+      ...(frame && { warnings: frame.warnings ?? [], safeAreaDiagnostics: frame.safeAreaDiagnostics ?? [] }),
+    },
+    summary: `质检完成 (碰撞 ${count}, 多音字 ${polyphones.length})`,
+  };
+}
+
 export function executeAgentBridgeCommand(
   command: string,
   params: Record<string, unknown>,
@@ -1275,20 +1292,12 @@ export function executeAgentBridgeCommand(
       typeof params.timeSec === "number" && Number.isFinite(params.timeSec)
         ? params.timeSec
         : undefined;
-    const collisionCount =
-      timeSec !== undefined ? host.renderAt(timeSec) : host.getCollisionCount();
-    const polyphones = scanProjectPolyphones(project);
-    const highRiskCount = polyphones.filter((p) => p.severity === "high").length;
-    return {
-      ok: true,
-      data: {
-        collisionCount,
-        polyphoneCount: polyphones.length,
-        highRiskCount,
-        polyphones: polyphones.slice(0, 30),
-      },
-      summary: `质检完成 (碰撞 ${collisionCount}, 多音字 ${polyphones.length})`,
-    };
+    if (project.meta.safeArea && host.getAspectMode() === "9:16") {
+      if (!host.inspectLayout) return { ok: false, error: "引擎尚未就绪，无法检查安全区" };
+      const frame = host.inspectLayout(timeSec ?? host.getCurrentTimeSec(), { aspect: "9:16" });
+      return qcResult(project, host.getCollisionCount(), frame);
+    }
+    return qcResult(project, timeSec !== undefined ? host.renderAt(timeSec) : host.getCollisionCount());
   }
 
   if (command === "project_export_v2") {
@@ -2466,6 +2475,19 @@ export async function executeAgentBridgeCommandAsync(
       };
     } catch (err) {
       return { ok: false, error: `导入录制包失败: ${String(err)}` };
+    }
+  }
+
+  // External hosts render on a worker. Their synchronous renderAt/getCollisionCount are stubs.
+  if (command === "qc_check" && host.getProject().meta.safeArea && host.getAspectMode() === "9:16" && host.inspectLayoutAsync) {
+    const timeSec = typeof params.timeSec === "number" && Number.isFinite(params.timeSec)
+      ? params.timeSec : host.getCurrentTimeSec();
+    try {
+      const project = host.getProject();
+      const frame = await host.inspectLayoutAsync(timeSec, { aspect: "9:16" });
+      return qcResult(project, host.getCollisionCount(), frame);
+    } catch (err) {
+      return { ok: false, error: `安全区检查失败: ${String(err)}` };
     }
   }
 
