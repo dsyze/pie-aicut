@@ -152,6 +152,10 @@ pub fn ensure_render_worker_ready<R: tauri::Runtime>(
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Ok(mut g) = registry().lock() {
                     g.ready_workers.remove(&wid);
+                    g.ready_waiters.remove(&wid);
+                }
+                if wid != RENDER_WORKER_INSPECT_ID {
+                    crate::tasks::global_task_manager().worker_destroyed(&wid);
                 }
             }
         });
@@ -215,6 +219,7 @@ pub fn dispatch_inspect_job<R: tauri::Runtime>(
 }
 
 pub fn close_all_render_workers<R: tauri::Runtime>(app: &AppHandle<R>) {
+    crate::tasks::global_task_manager().shutdown_exports();
     for label in [
         "render-worker-1",
         "render-worker-2",

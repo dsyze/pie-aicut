@@ -2786,7 +2786,7 @@ export default function App() {
               queueSummary: list?.summary ?? null,
             };
           }
-          const finalSnap = cancel ? await tauriCancelTask(target.jobId) : target;
+          const finalSnap = cancel ? await tauriCancelTask(target.jobId, "agent") : target;
           const list = await tauriListTasks().catch(() => null);
           return {
             ...finalSnap,

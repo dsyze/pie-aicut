@@ -61,6 +61,24 @@ pub enum TaskStatus {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CancelledBy {
+    User,
+    Agent,
+    System,
+}
+
+impl CancelledBy {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::User => "用户在 Studio 中取消任务",
+            Self::Agent => "Agent 通过接口取消任务",
+            Self::System => "系统中止任务",
+        }
+    }
+}
+
 impl TaskStatus {
     pub fn is_active(self) -> bool {
         matches!(self, Self::Queued | Self::Running | Self::Muxing)
@@ -91,6 +109,12 @@ impl Default for TasksConfig {
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundTaskSnapshot {
     pub job_id: String,
+    #[serde(default)]
+    pub attempt: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancelled_by: Option<CancelledBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_reason: Option<String>,
     pub kind: TaskKind,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,6 +247,7 @@ fn default_true() -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct ExportWorkerDispatchPayload {
     pub job_id: String,
+    pub attempt: u32,
     pub worker_id: String,
     pub request: ExportJobEnqueueRequest,
 }
@@ -231,6 +256,10 @@ pub struct ExportWorkerDispatchPayload {
 #[serde(rename_all = "camelCase")]
 pub struct ExportProgressReport {
     pub job_id: String,
+    #[serde(default)]
+    pub attempt: u32,
+    #[serde(default)]
+    pub session_id: Option<String>,
     #[serde(default)]
     pub status: Option<TaskStatus>,
     #[serde(default)]
@@ -253,6 +282,8 @@ pub struct ExportProgressReport {
 #[serde(rename_all = "camelCase")]
 pub struct ExportCompletionReport {
     pub job_id: String,
+    #[serde(default)]
+    pub attempt: u32,
     pub output_path: String,
     #[serde(default)]
     pub out_no_bgm_path: Option<String>,
@@ -327,6 +358,7 @@ enum TaskSpec {
 
 struct TaskEntry {
     snapshot: BackgroundTaskSnapshot,
+    encoder_session: Option<String>,
     spec: TaskSpec,
     cancel_flag: Arc<AtomicBool>,
     worker_slot: Option<usize>,
@@ -606,6 +638,9 @@ impl TaskManager {
         ));
 
         let snap = BackgroundTaskSnapshot {
+            attempt: 0,
+            cancelled_by: None,
+            cancel_reason: None,
             job_id: job_id.clone(),
             kind: TaskKind::Export,
             title: if req.project_title.trim().is_empty() {
@@ -655,6 +690,7 @@ impl TaskManager {
             let mut guard = self.state.lock().unwrap();
             guard.tasks.push(TaskEntry {
                 snapshot: snap,
+                encoder_session: None,
                 spec: TaskSpec::Export(Box::new(req)),
                 cancel_flag: Arc::new(AtomicBool::new(false)),
                 worker_slot: None,
@@ -690,6 +726,9 @@ impl TaskManager {
         };
 
         let snap = BackgroundTaskSnapshot {
+            attempt: 0,
+            cancelled_by: None,
+            cancel_reason: None,
             job_id: job_id.clone(),
             kind: spec.kind(),
             title: title
@@ -737,6 +776,7 @@ impl TaskManager {
             let mut guard = self.state.lock().unwrap();
             guard.tasks.push(TaskEntry {
                 snapshot: snap,
+                encoder_session: None,
                 spec: TaskSpec::Ai(spec),
                 cancel_flag: Arc::new(AtomicBool::new(false)),
                 worker_slot: None,
@@ -772,7 +812,7 @@ impl TaskManager {
     pub fn pump_queues(self: &Arc<Self>) {
         // 1. Pump export queue
         loop {
-            let dispatch_item: Option<(String, usize, ExportJobEnqueueRequest)> = {
+            let dispatch_item: Option<(String, usize, u32, ExportJobEnqueueRequest)> = {
                 let mut guard = self.state.lock().unwrap();
                 if guard.export_queue.is_empty() {
                     None
@@ -799,8 +839,9 @@ impl TaskManager {
                                 entry.snapshot.error = None;
                                 entry.snapshot.message = Some("正在唤醒后台渲染器…".to_string());
                                 let req_clone = (**req).clone();
+                                let attempt = entry.snapshot.attempt;
                                 self.emit_locked(&mut guard, Some(next_id.clone()), true);
-                                chosen = Some((next_id, slot, req_clone));
+                                chosen = Some((next_id, slot, attempt, req_clone));
                                 break;
                             }
                         }
@@ -814,7 +855,7 @@ impl TaskManager {
                 }
             };
 
-            let Some((job_id, slot, req)) = dispatch_item else {
+            let Some((job_id, slot, attempt, req)) = dispatch_item else {
                 break;
             };
             let worker_id = export_worker_id_for_slot(slot);
@@ -823,11 +864,12 @@ impl TaskManager {
             thread::spawn(move || {
                 let payload = ExportWorkerDispatchPayload {
                     job_id: job_id.clone(),
+                    attempt,
                     worker_id,
                     request: req,
                 };
                 if let Err(err) = dispatcher(payload) {
-                    mgr.fail_export(&job_id, err, false);
+                    mgr.fail_export(&job_id, attempt, err, false);
                 }
             });
         }
@@ -988,7 +1030,7 @@ impl TaskManager {
                 entry.snapshot.elapsed_sec =
                     round1(now.saturating_sub(entry.snapshot.started_at_ms) as f64 / 1000.0);
                 entry.snapshot.eta_sec = Some(0.0);
-                if cancelled {
+                if cancelled || entry.snapshot.cancelled_by.is_some() {
                     entry.snapshot.status = TaskStatus::Cancelled;
                     entry.snapshot.stage = "cancelled".to_string();
                     entry.snapshot.error = None;
@@ -1036,7 +1078,13 @@ impl TaskManager {
         else {
             return;
         };
-        if entry.snapshot.status.is_terminal() {
+        if entry.worker_slot.is_none() || report.attempt != entry.snapshot.attempt {
+            return;
+        }
+        if let Some(id) = report.session_id.filter(|s| !s.is_empty()) {
+            entry.encoder_session = Some(id);
+        }
+        if entry.snapshot.cancelled_by.is_some() {
             return;
         }
         let now = now_ms();
@@ -1044,7 +1092,7 @@ impl TaskManager {
             .status
             .map(|s| s != entry.snapshot.status)
             .unwrap_or(false);
-        if let Some(st) = report.status {
+        if let Some(st @ (TaskStatus::Running | TaskStatus::Muxing)) = report.status {
             entry.snapshot.status = st;
         }
         if let Some(stage) = report.stage {
@@ -1089,6 +1137,15 @@ impl TaskManager {
                 .iter_mut()
                 .find(|t| t.snapshot.job_id == report.job_id)
             {
+                // Retries reuse jobId. A late callback must not release another attempt's slot.
+                if entry.worker_slot.is_none() || report.attempt != entry.snapshot.attempt {
+                    return;
+                }
+                if entry.snapshot.cancelled_by.is_some() {
+                    drop(guard);
+                    return self.fail_export(&report.job_id, report.attempt, "cancelled".into(), true);
+                }
+                entry.encoder_session = None;
                 released_slot = entry.worker_slot.take();
                 let now = now_ms();
                 entry.snapshot.status = TaskStatus::Done;
@@ -1135,13 +1192,30 @@ impl TaskManager {
         self.pump_queues();
     }
 
-    pub fn fail_export(self: &Arc<Self>, job_id: &str, error: String, cancelled: bool) {
+    pub fn fail_export(self: &Arc<Self>, job_id: &str, attempt: u32, error: String, cancelled: bool) {
         let waiters: Vec<mpsc::Sender<BackgroundTaskSnapshot>>;
         let final_snap: Option<BackgroundTaskSnapshot>;
         {
             let mut guard = self.state.lock().unwrap();
             let mut released_slot = None;
             if let Some(entry) = guard.tasks.iter_mut().find(|t| t.snapshot.job_id == job_id) {
+                if entry.worker_slot.is_none() || attempt != entry.snapshot.attempt {
+                    return;
+                }
+                entry.encoder_session = None;
+                if cancelled {
+                    entry.snapshot.cancelled_by.get_or_insert(CancelledBy::System);
+                    entry.snapshot.cancel_reason.get_or_insert_with(|| {
+                        if error.trim().is_empty() || error == "cancelled" {
+                            CancelledBy::System.reason().to_owned()
+                        } else {
+                            error.clone()
+                        }
+                    });
+                } else {
+                    entry.snapshot.cancelled_by = None;
+                    entry.snapshot.cancel_reason = None;
+                }
                 released_slot = entry.worker_slot.take();
                 let now = now_ms();
                 entry.snapshot.status = if cancelled {
@@ -1186,7 +1260,35 @@ impl TaskManager {
         self.pump_queues();
     }
 
-    pub fn cancel_task(self: &Arc<Self>, job_id: &str) -> Result<BackgroundTaskSnapshot, String> {
+    pub fn worker_destroyed(self: &Arc<Self>, worker_id: &str) {
+        let lost = {
+            let guard = self.state.lock().unwrap();
+            guard.tasks.iter().find(|t| t.worker_slot.is_some()
+                && t.snapshot.worker_id.as_deref() == Some(worker_id))
+                .map(|t| (t.snapshot.job_id.clone(), t.snapshot.attempt, t.encoder_session.clone()))
+        };
+        if let Some((id, attempt, session)) = lost {
+            if let Some(sid) = session {
+                tauri::async_runtime::spawn(async move {
+                    let _ = crate::export::export_cancel(Some(sid)).await;
+                });
+            }
+            self.fail_export(&id, attempt, format!("后台渲染窗口 {worker_id} 意外关闭"), false);
+        }
+    }
+
+    pub fn shutdown_exports(self: &Arc<Self>) {
+        let tasks = self.list_payload().tasks;
+        // Remove queued jobs first so releasing the active slots cannot launch more workers.
+        for task in tasks.iter().filter(|t| t.kind == TaskKind::Export && t.status == TaskStatus::Queued) {
+            let _ = self.cancel_task(&task.job_id, CancelledBy::System);
+        }
+        for task in tasks.iter().filter(|t| t.kind == TaskKind::Export && t.status.is_active()) {
+            self.fail_export(&task.job_id, task.attempt, "Studio 正在退出".into(), true);
+        }
+    }
+
+    pub fn cancel_task(self: &Arc<Self>, job_id: &str, by: CancelledBy) -> Result<BackgroundTaskSnapshot, String> {
         let mut notify_worker: Option<(String, String)> = None;
         let mut waiters_to_notify: Vec<mpsc::Sender<BackgroundTaskSnapshot>> = Vec::new();
         let snap = {
@@ -1198,6 +1300,12 @@ impl TaskManager {
                 .ok_or_else(|| format!("未找到后台任务: {job_id}"))?;
 
             let entry = &mut guard.tasks[idx];
+            if entry.snapshot.status.is_terminal() || entry.snapshot.cancelled_by.is_some() {
+                return Ok(entry.snapshot.clone());
+            }
+            entry.snapshot.cancelled_by = Some(by);
+            entry.snapshot.cancel_reason = Some(by.reason().into());
+            entry.snapshot.updated_at_ms = now_ms();
             entry.cancel_flag.store(true, Ordering::Relaxed);
 
             if entry.snapshot.status == TaskStatus::Queued {
@@ -1253,6 +1361,9 @@ impl TaskManager {
             }
             let now = now_ms();
             entry.cancel_flag.store(false, Ordering::Relaxed);
+            entry.snapshot.attempt += 1;
+            entry.snapshot.cancelled_by = None;
+            entry.snapshot.cancel_reason = None;
             entry.worker_slot = None;
             entry.snapshot.status = TaskStatus::Queued;
             entry.snapshot.stage = "queued".to_string();
@@ -1434,13 +1545,13 @@ pub async fn tasks_complete_export(report: ExportCompletionReport) -> Result<(),
 }
 
 #[tauri::command]
-pub fn tasks_fail_export(job_id: String, error: String, cancelled: Option<bool>) {
-    global_task_manager().fail_export(&job_id, error, cancelled.unwrap_or(false));
+pub fn tasks_fail_export(job_id: String, attempt: Option<u32>, error: String, cancelled: Option<bool>) {
+    global_task_manager().fail_export(&job_id, attempt.unwrap_or_default(), error, cancelled.unwrap_or(false));
 }
 
 #[tauri::command]
-pub fn tasks_cancel(job_id: String) -> Result<BackgroundTaskSnapshot, String> {
-    global_task_manager().cancel_task(&job_id)
+pub fn tasks_cancel(job_id: String, cancelled_by: Option<CancelledBy>) -> Result<BackgroundTaskSnapshot, String> {
+    global_task_manager().cancel_task(&job_id, cancelled_by.unwrap_or(CancelledBy::User))
 }
 
 #[tauri::command]
@@ -1582,6 +1693,7 @@ mod tests {
         // Complete j1 -> j3 (high priority) should immediately start!
         mgr.complete_export(ExportCompletionReport {
             job_id: j1.job_id.clone(),
+            attempt: j1.attempt,
             output_path: "/tmp/ep1.mp4".to_string(),
             out_no_bgm_path: None,
             bytes: Some(123456),
@@ -1609,9 +1721,11 @@ mod tests {
         assert_eq!(cur_j2.worker_id.as_deref(), Some("render-worker-2"));
 
         // Cancel running j3 notifies worker
-        let _ = mgr.cancel_task(&j3.job_id).unwrap();
+        let _ = mgr.cancel_task(&j3.job_id, CancelledBy::User).unwrap();
+        let twice = mgr.cancel_task(&j3.job_id, CancelledBy::Agent).unwrap();
+        assert_eq!(twice.cancelled_by, Some(CancelledBy::User));
         assert_eq!(cancelled.lock().unwrap().len(), 1);
-        mgr.fail_export(&j3.job_id, "cancelled".into(), true);
+        mgr.fail_export(&j3.job_id, j3.attempt, "cancelled".into(), true);
         assert_eq!(
             mgr.get_task(Some(&j3.job_id), true).unwrap().status,
             TaskStatus::Cancelled
@@ -1620,6 +1734,58 @@ mod tests {
         // Retry cancelled j3 re-enqueues and runs immediately (slot 1 is free!)
         let retried = mgr.retry_task(&j3.job_id).unwrap();
         assert_eq!(retried.status, TaskStatus::Running);
+        assert_eq!(retried.cancelled_by, None);
+        assert_eq!(retried.cancel_reason, None);
+        mgr.fail_export(&j3.job_id, j3.attempt, "late callback".into(), true);
+        assert_eq!(mgr.get_task(Some(&j3.job_id), true).unwrap().status, TaskStatus::Running);
+    }
+
+    #[test]
+    fn destroyed_worker_fails_only_its_current_job_and_releases_slot() {
+        let mgr = TaskManager::new(Arc::new(|_| {}), Arc::new(|_| Ok(())), Arc::new(|_, _| {}), None);
+        let first = mgr.enqueue_export(sample_export_req("lost", None));
+        let next = mgr.enqueue_export(sample_export_req("next", None));
+        let rx = mgr.subscribe_completion(&first.job_id).unwrap();
+        mgr.worker_destroyed("render-worker-2");
+        assert_eq!(mgr.get_task(Some(&first.job_id), true).unwrap().status, TaskStatus::Running);
+        mgr.worker_destroyed("render-worker-1");
+        let failed = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(failed.status, TaskStatus::Failed);
+        assert_eq!(failed.cancelled_by, None);
+        assert!(failed.error.unwrap().contains("render-worker-1"));
+        assert_eq!(mgr.get_task(Some(&next.job_id), true).unwrap().status, TaskStatus::Running);
+    }
+
+    #[test]
+    fn shutdown_marks_both_running_and_queued_as_system_cancellations() {
+        let mgr = TaskManager::new(Arc::new(|_| {}), Arc::new(|_| Ok(())), Arc::new(|_, _| {}), None);
+        let first = mgr.enqueue_export(sample_export_req("running", None));
+        let next = mgr.enqueue_export(sample_export_req("queued", None));
+        mgr.shutdown_exports();
+        for id in [first.job_id, next.job_id] {
+            let task = mgr.get_task(Some(&id), true).unwrap();
+            assert_eq!(task.status, TaskStatus::Cancelled);
+            assert_eq!(serde_json::to_value(&task).unwrap()["cancelledBy"], "system");
+            assert!(task.cancel_reason.is_some());
+            assert_eq!(task.error, None);
+        }
+    }
+
+    #[test]
+    fn cancellation_during_mux_survives_late_completion() {
+        let mgr = TaskManager::new(Arc::new(|_| {}), Arc::new(|_| Ok(())), Arc::new(|_, _| {}), None);
+        let job = mgr.enqueue_export(sample_export_req("mux", None));
+        mgr.report_export_progress(serde_json::from_value(json!({
+            "jobId": job.job_id, "status": "muxing", "percent": 94
+        })).unwrap());
+        mgr.cancel_task(&job.job_id, CancelledBy::Agent).unwrap();
+        mgr.complete_export(serde_json::from_value(json!({
+            "jobId": job.job_id, "outputPath": ""
+        })).unwrap());
+        let task = mgr.get_task(Some(&job.job_id), true).unwrap();
+        assert_eq!(task.status, TaskStatus::Cancelled);
+        assert_eq!(task.cancelled_by, Some(CancelledBy::Agent));
+        assert_eq!(task.percent, 94.0);
     }
 
     #[test]
@@ -1635,7 +1801,9 @@ mod tests {
         assert_eq!(j2.status, TaskStatus::Queued);
 
         let rx = mgr.subscribe_completion(&j2.job_id).unwrap();
-        let after = mgr.cancel_task(&j2.job_id).unwrap();
+        let after = mgr.cancel_task(&j2.job_id, CancelledBy::Agent).unwrap();
+        assert_eq!(after.cancelled_by, Some(CancelledBy::Agent));
+        assert!(after.cancel_reason.is_some());
         assert_eq!(after.status, TaskStatus::Cancelled);
 
         let notified = rx.recv_timeout(Duration::from_secs(2)).unwrap();

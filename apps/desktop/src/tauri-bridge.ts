@@ -2037,6 +2037,9 @@ export interface TasksConfigDto {
 
 export interface BackgroundTaskDto {
   jobId: string;
+  attempt?: number;
+  cancelledBy?: "user" | "agent" | "system";
+  cancelReason?: string;
   kind: BackgroundTaskKind;
   title: string;
   subtitle?: string | null;
@@ -2119,6 +2122,7 @@ export interface ExportJobEnqueueRequestDto {
 
 export interface ExportWorkerDispatchPayloadDto {
   jobId: string;
+  attempt: number;
   workerId: string;
   request: ExportJobEnqueueRequestDto;
 }
@@ -2200,6 +2204,8 @@ export async function tauriWaitForTask(
 
 export async function tauriReportExportProgress(report: {
   jobId: string;
+  attempt: number;
+  sessionId?: string;
   status?: BackgroundTaskStatus;
   stage?: string;
   renderedFrames?: number;
@@ -2215,6 +2221,7 @@ export async function tauriReportExportProgress(report: {
 
 export async function tauriCompleteExport(report: {
   jobId: string;
+  attempt: number;
   outputPath: string;
   outNoBgmPath?: string | null;
   bytes?: number | null;
@@ -2232,13 +2239,14 @@ export async function tauriFailExport(
   jobId: string,
   error: string,
   cancelled = false,
+  attempt = 0,
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke<void>("tasks_fail_export", { jobId, error, cancelled });
+  await invoke<void>("tasks_fail_export", { jobId, error, cancelled, attempt });
 }
 
-export async function tauriCancelTask(jobId: string): Promise<BackgroundTaskDto> {
-  return invoke<BackgroundTaskDto>("tasks_cancel", { jobId });
+export async function tauriCancelTask(jobId: string, cancelledBy: "user" | "agent" = "user"): Promise<BackgroundTaskDto> {
+  return invoke<BackgroundTaskDto>("tasks_cancel", { jobId, cancelledBy });
 }
 
 export async function tauriRetryTask(jobId: string): Promise<BackgroundTaskDto> {

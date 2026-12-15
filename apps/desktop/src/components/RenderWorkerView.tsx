@@ -29,6 +29,7 @@ import {
   startExportSession,
   tauriCompleteExport,
   tauriFailExport,
+  tauriGetTask,
   tauriListenRenderWorkerCancel,
   tauriListenRenderWorkerExport,
   tauriListenRenderWorkerInspect,
@@ -124,18 +125,27 @@ export function RenderWorkerView() {
 
     const handleExportJob = async (dispatch: ExportWorkerDispatchPayloadDto) => {
       if (dispatch.workerId !== workerId) return;
-      const { jobId, request } = dispatch;
-      cancelFlags.set(jobId, false);
+      const { jobId, request, attempt } = dispatch;
+      const key = `${jobId}/${attempt}`;
+      cancelFlags.set(key, false);
       const startedAtMs = Date.now();
       let sessionId: string | undefined;
 
       try {
+        // A cancellation can predate registration of this window's listeners.
+        const current = await tauriGetTask(jobId, true);
+        if (current?.attempt !== attempt || current.status !== "running") return;
+        if (current.cancelledBy || cancelFlags.get(key)) {
+          await tauriFailExport(jobId, "cancelled", true, attempt);
+          return;
+        }
         const curProj = MappieProjectSchema.parse(request.projectSnapshot);
         const projFilePath = request.projectFilePath ?? undefined;
         const territories = (request.territoriesGeojson ?? null) as GeoJsonFeatureCollection | null;
 
         await tauriReportExportProgress({
           jobId,
+          attempt,
           status: "running",
           stage: "preparing",
           percent: 0,
@@ -168,8 +178,8 @@ export function RenderWorkerView() {
           }
         }
 
-        if (cancelFlags.get(jobId)) {
-          await tauriFailExport(jobId, "cancelled", true);
+        if (cancelFlags.get(key)) {
+          await tauriFailExport(jobId, "cancelled", true, attempt);
           return;
         }
 
@@ -197,11 +207,13 @@ export function RenderWorkerView() {
         });
         sessionId = session.sessionId;
         if (sessionId) {
-          activeSessionByJob.set(jobId, sessionId);
+          activeSessionByJob.set(key, sessionId);
         }
 
         await tauriReportExportProgress({
           jobId,
+          attempt,
+          sessionId,
           status: "running",
           stage: "rendering",
           percent: 0,
@@ -227,6 +239,7 @@ export function RenderWorkerView() {
           const etaSec = rate > 0.1 ? Math.ceil(remaining / rate) : null;
           void tauriReportExportProgress({
             jobId,
+            attempt,
             status: "running",
             stage: "rendering",
             renderedFrames: doneFrames,
@@ -243,7 +256,7 @@ export function RenderWorkerView() {
           height: th,
           aspect: targetAspect,
           exactVideoFrames: true,
-          shouldCancel: () => Boolean(cancelFlags.get(jobId)),
+          shouldCancel: () => Boolean(cancelFlags.get(key)),
           onFrame: async (rgba, frameIdx, total) => {
             await postExportFrame(session, rgba);
             reportRenderProgress(frameIdx + 1, total);
@@ -254,20 +267,21 @@ export function RenderWorkerView() {
           },
         });
 
-        if (streamRes.cancelled || cancelFlags.get(jobId)) {
+        if (streamRes.cancelled || cancelFlags.get(key)) {
           await cancelExportSession(sessionId).catch(() => {});
-          await tauriFailExport(jobId, "cancelled", true);
+          await tauriFailExport(jobId, "cancelled", true, attempt);
           return;
         }
 
         await signalExportFinish(session);
         const finished = await finishExportSession(sessionId);
-        activeSessionByJob.delete(jobId);
+        activeSessionByJob.delete(key);
         sessionId = undefined;
 
         if (withAudio) {
           await tauriReportExportProgress({
             jobId,
+            attempt,
             status: "muxing",
             stage: "muxing-audio",
             percent: 94,
@@ -283,9 +297,14 @@ export function RenderWorkerView() {
             s1,
             Boolean(request.alsoExportNoBgm),
           );
+          if (cancelFlags.get(key)) {
+            await tauriFailExport(jobId, "cancelled", true, attempt);
+            return;
+          }
           const mixRes = await mixAudioAndMux(mixCfg);
           await tauriCompleteExport({
             jobId,
+            attempt,
             outputPath: mixRes.outPath,
             outNoBgmPath: mixRes.outNoBgmPath ?? null,
             bytes: mixRes.bytes,
@@ -298,6 +317,7 @@ export function RenderWorkerView() {
         } else {
           await tauriCompleteExport({
             jobId,
+            attempt,
             outputPath: finished.outPath,
             outNoBgmPath: null,
             bytes: finished.bytes,
@@ -310,11 +330,11 @@ export function RenderWorkerView() {
         if (sessionId) {
           await cancelExportSession(sessionId).catch(() => {});
         }
-        const wasCancelled = Boolean(cancelFlags.get(jobId));
-        await tauriFailExport(jobId, wasCancelled ? "cancelled" : String(err), wasCancelled);
+        const wasCancelled = Boolean(cancelFlags.get(key));
+        await tauriFailExport(jobId, wasCancelled ? "cancelled" : String(err), wasCancelled, attempt);
       } finally {
-        activeSessionByJob.delete(jobId);
-        cancelFlags.delete(jobId);
+        activeSessionByJob.delete(key);
+        cancelFlags.delete(key);
       }
     };
 
@@ -506,10 +526,14 @@ export function RenderWorkerView() {
         }),
       );
       unlisteners.push(
-        await tauriListenRenderWorkerCancel(({ jobId, workerId: targetWid }) => {
+        await tauriListenRenderWorkerCancel(async ({ jobId, workerId: targetWid }) => {
           if (targetWid !== workerId) return;
-          cancelFlags.set(jobId, true);
-          const sessId = activeSessionByJob.get(jobId);
+          const current = await tauriGetTask(jobId, true).catch(() => null);
+          if (!current?.cancelledBy) return;
+          const key = `${jobId}/${current.attempt}`;
+          if (!cancelFlags.has(key)) return;
+          cancelFlags.set(key, true);
+          const sessId = activeSessionByJob.get(key);
           if (sessId) {
             void cancelExportSession(sessId).catch(() => {});
           }

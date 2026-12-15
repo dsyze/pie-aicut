@@ -1283,7 +1283,7 @@ fn try_handle_backend_task_tool(tool_name: &str, args: &Value) -> Option<BridgeR
                     error: Some("tasks_cancel 需要必填参数 jobId".to_string()),
                 });
             };
-            match mgr.cancel_task(job_id) {
+            match mgr.cancel_task(job_id, crate::tasks::CancelledBy::Agent) {
                 Ok(snap) => Some(BridgeReply {
                     ok: true,
                     data: serde_json::to_value(snap).unwrap_or_else(|_| json!({})),
