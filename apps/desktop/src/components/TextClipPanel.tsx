@@ -1,4 +1,4 @@
-import type { TextClip } from "@mappie/schema";
+import { updateSpanText, type TextClip } from "@mappie/schema";
 import { useEffect, useMemo, useState } from "react";
 import { AlignCenter, AlignLeft, AlignRight, Trash2, Type } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -65,13 +65,24 @@ export function TextClipPanel({ clip, range, sceneDurationSec, isFontInstalled, 
         </button>
       </div>
 
-      <textarea
+      {clip.spans ? clip.spans.map((span, index) => (
+        <label key={index} className="block space-y-1">
+          <span className="text-[11px] text-[#94a3b8]">{t(`文字段 ${index + 1}`, `Span ${index + 1}`)}</span>
+          <textarea
+            data-testid={`text-clip-span-${index}`}
+            value={span.text}
+            rows={1}
+            onChange={(e) => onChange(updateSpanText(clip.spans!, index, e.target.value))}
+            className={`${INPUT} resize-y`}
+          />
+        </label>
+      )) : <textarea
         data-testid="text-clip-content"
         value={clip.text}
         rows={2}
         onChange={(e) => onChange({ text: e.target.value })}
         className={`${INPUT} resize-y`}
-      />
+      />}
 
       <FontField key={clip.fontFamily} family={clip.fontFamily} isInstalled={isFontInstalled} onChange={(fontFamily) => onChange({ fontFamily })} />
       {!isFontInstalled(clip.fontFamily) && (

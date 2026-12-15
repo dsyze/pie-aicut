@@ -196,6 +196,7 @@ export function wrapText(
   text: string,
   maxWidth: number,
   maxLines = Infinity,
+  measure: (line: string, start: number) => number = (line) => ctx.measureText(line).width,
 ): WrappedLine[] {
   const out: WrappedLine[] = [];
   let paraStart = 0;
@@ -208,10 +209,10 @@ export function wrapText(
     while ((m = TOKEN_RE.exec(para))) {
       const tok = m[0];
       const candidate = lineText + tok;
-      const w = ctx.measureText(candidate.trimEnd()).width;
+      const w = maxWidth === Infinity ? 0 : measure(candidate.trimEnd(), lineStart);
       if (w > maxWidth && lineText.trim().length > 0 && !NO_LINE_START.test(tok)) {
         const trimmed = lineText.trimEnd();
-        out.push({ text: trimmed, start: lineStart, end: lineStart + trimmed.length, width: ctx.measureText(trimmed).width });
+        out.push({ text: trimmed, start: lineStart, end: lineStart + trimmed.length, width: measure(trimmed, lineStart) });
         lineStart = paraStart + m.index;
         lineText = tok.trimStart() === tok ? tok : tok.trimStart();
         if (lineText !== tok) lineStart += tok.length - lineText.length;
@@ -221,7 +222,7 @@ export function wrapText(
     }
     const trimmed = lineText.trimEnd();
     if (trimmed.length > 0 || para.length === 0) {
-      out.push({ text: trimmed, start: lineStart, end: lineStart + trimmed.length, width: ctx.measureText(trimmed).width });
+      out.push({ text: trimmed, start: lineStart, end: lineStart + trimmed.length, width: measure(trimmed, lineStart) });
     }
     paraStart += para.length + 1;
   }
@@ -230,8 +231,8 @@ export function wrapText(
     const kept = out.slice(0, maxLines);
     const last = kept[kept.length - 1]!;
     let t = last.text;
-    while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) t = t.slice(0, -1);
-    kept[kept.length - 1] = { ...last, text: `${t}…`, end: last.start + t.length, width: ctx.measureText(`${t}…`).width };
+    while (t.length > 1 && measure(`${t}…`, last.start) > maxWidth) t = t.slice(0, -1);
+    kept[kept.length - 1] = { ...last, text: `${t}…`, end: last.start + t.length, width: measure(`${t}…`, last.start) };
     return kept;
   }
   return out;

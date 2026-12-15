@@ -15,6 +15,11 @@ function fakeCtx(nativeSpacing = true) {
     rotate: vi.fn(),
     scale: vi.fn(),
     strokeText: vi.fn(),
+    stroke: vi.fn(),
+    fill: vi.fn(),
+    moveTo: vi.fn(),
+    arcTo: vi.fn(),
+    closePath: vi.fn(),
     beginPath: vi.fn(),
     rect: vi.fn(),
     clip: vi.fn(),
@@ -41,6 +46,32 @@ function active(patch: Partial<TextClip>): ActiveTextClip {
 }
 
 describe("text clips", () => {
+  it("centres mixed sizes as one line and includes padding and the border in layout bounds", () => {
+    const { ctx, fills } = fakeCtx();
+    const box = drawTextClip(ctx, 1080, 1920, active({
+      fontSize: 100, lineHeight: 1, letterSpacing: 0.1,
+      spans: [{ text: "甲" }, { text: "乙", fontSize: 60, strokeWidth: 3, color: "#ffdd44" }],
+      box: { color: "#000000", paddingX: 20, paddingY: 10, radius: 9, borderWidth: 4, borderColor: "#ffffff" },
+    }))!;
+    expect(box).toMatchObject({ text: "甲乙", width: 214, height: 124, x: 433, y: 898 });
+    expect(fills.map((fill) => fill.x)).toEqual([-85, 25]);
+    expect(ctx.strokeText).toHaveBeenCalledExactlyOnceWith("乙", 25, 0);
+    expect(ctx.fillStyle).toBe("#ffdd44");
+    expect(ctx.fill).toHaveBeenCalledOnce();
+    expect(ctx.stroke).toHaveBeenCalledOnce();
+  });
+
+  it("wraps by measured span width across inline style changes and explicit line breaks", () => {
+    const { ctx } = fakeCtx();
+    const layout = drawTextClip(ctx, 1080, 1920, active({
+      fontSize: 100, lineHeight: 1, maxWidth: 0.15,
+      spans: [{ text: "一" }, { text: "二三\n四", fontSize: 60 }],
+    }))!;
+    expect(layout.lines).toEqual(["一二", "三", "四"]);
+    expect(layout.width).toBe(160);
+    expect(layout.height).toBe(220);
+  });
+
   it("sizes text by the short edge, so 16:9 and 9:16 match", () => {
     const wide = drawTextClip(fakeCtx().ctx, 1920, 1080, active({ fontSize: 100 }))!;
     const tall = drawTextClip(fakeCtx().ctx, 1080, 1920, active({ fontSize: 100 }))!;

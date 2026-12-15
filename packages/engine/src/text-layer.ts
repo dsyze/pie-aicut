@@ -1,7 +1,7 @@
 import type { AnchorContext, CaptionCue, TextClip, ThemeTokens } from "@mappie/schema";
 import { DEFAULT_THEME_TOKENS } from "@mappie/schema";
 import { evaluateMediaMotion, type RectBox } from "./media-motion.js";
-import { wrapText } from "./motion-kit.js";
+import { roundedRect, wrapText } from "./motion-kit.js";
 
 export interface ActiveTextClip {
   clip: TextClip;
@@ -17,6 +17,7 @@ export interface ActiveTextClip {
 export interface RenderedTextBounds extends RectBox {
   id: string;
   text: string;
+  lines: string[];
   opacity: number;
   warning?: { code: string; message: string };
 }
@@ -84,12 +85,13 @@ export function drawTextClip(
   const unit = Math.min(width, height) / 1080;
   const fontPx = clip.fontSize * unit;
   const spacing = clip.letterSpacing * fontPx;
-  const linePx = clip.lineHeight * fontPx;
   // Missing in older WebKit, where glyphs are placed one by one instead.
   const nativeSpacing: boolean = typeof ctx.letterSpacing === "string";
 
   ctx.save();
-  ctx.font = `${clip.italic ? "italic " : ""}${clip.fontWeight} ${fontPx}px ${resolveFontStack(clip.fontFamily, theme)}`;
+  const family = resolveFontStack(clip.fontFamily, theme);
+  const font = (weight: number, size: number) => `${clip.italic ? "italic " : ""}${weight} ${size}px ${family}`;
+  ctx.font = font(clip.fontWeight, fontPx);
   if (nativeSpacing) ctx.letterSpacing = `${spacing}px`;
   // Sub-pixel glyph placement: without it slow scaling and drifting visibly jitters.
   if ("textRendering" in ctx) ctx.textRendering = "geometricPrecision";
@@ -103,10 +105,47 @@ export function drawTextClip(
     if (glyphs === 0) return 0;
     return ctx.measureText(line).width + (nativeSpacing ? -spacing : spacing * (glyphs - 1));
   };
-  const wrapLimit = clip.maxWidth ? clip.maxWidth * width + (nativeSpacing ? spacing : 0) : Infinity;
-  const lines = wrapText(ctx, clip.text, wrapLimit).map((l) => ({ text: l.text, width: widthOf(l.text) }));
+  // Wrap the whole sentence so line breaks never follow a color change alone.
+  // wrapText returns UTF-16 offsets, matching the offsets used by String.slice.
+  let offset = 0;
+  const spans = (clip.spans ?? [clip]).map((span) => {
+    const start = offset;
+    offset += span.text.length;
+    const size = (span.fontSize ?? clip.fontSize) * unit;
+    return {
+      start, end: offset, size,
+      font: font(span.fontWeight ?? clip.fontWeight, size),
+      fill: resolveColor(span.color ?? clip.color, theme),
+      stroke: resolveColor(span.strokeColor ?? clip.strokeColor, theme),
+      strokePx: (span.strokeWidth ?? clip.strokeWidth) * unit,
+    };
+  });
+  const layoutLine = (text: string, start: number) => {
+    const end = start + text.length;
+    let advance = 0;
+    let maxSize = 0;
+    const runs = [];
+    for (const span of spans) {
+      if (span.start >= end) break;
+      if (span.end <= start || span.start === span.end) continue;
+      const part = text.slice(Math.max(0, span.start - start), span.end - start);
+      ctx.font = span.font;
+      runs.push({ span, text: part, x: advance });
+      advance += widthOf(part) + spacing;
+      maxSize = Math.max(maxSize, span.size);
+    }
+    return { text, runs, width: runs.length ? advance - spacing : 0, height: (maxSize || fontPx) * clip.lineHeight };
+  };
+  const wrapLimit = clip.maxWidth ? clip.maxWidth * width + (!clip.spans && nativeSpacing ? spacing : 0) : Infinity;
+  const lines = wrapText(ctx, clip.text, wrapLimit, Infinity,
+    clip.spans ? (text, start) => layoutLine(text, start).width : undefined,
+  ).map((l) => layoutLine(l.text, l.start));
   const blockW = Math.max(1, ...lines.map((l) => l.width));
-  const blockH = lines.length * linePx;
+  const blockH = lines.reduce((sum, l) => sum + l.height, 0);
+  const box = clip.box;
+  const border = box?.borderColor ? (box.borderWidth ?? 1) * unit : 0;
+  const paintedW = blockW + (box ? 2 * (box.paddingX ?? 16) * unit + border : 0);
+  const paintedH = blockH + (box ? 2 * (box.paddingY ?? 8) * unit + border : 0);
 
   const alignFrac = clip.align === "left" ? 0 : clip.align === "right" ? 1 : 0.5;
   const valignFrac = clip.valign === "top" ? 0 : clip.valign === "bottom" ? 1 : 0.5;
@@ -151,12 +190,12 @@ export function drawTextClip(
   ctx.rotate(rotRad);
   ctx.scale(scale, scale);
 
-  const strokePx = clip.strokeWidth * unit;
   if (pose.wipe && pose.wipe.frac < 0.999) {
     // Room for stroke, shadow and glyphs that overhang their line box.
-    const pad = strokePx + fontPx * 0.4 + (clip.shadowBlur + Math.max(Math.abs(clip.shadowX), Math.abs(clip.shadowY))) * unit;
-    const w = blockW + pad * 2;
-    const h = blockH + pad * 2;
+    const pad = Math.max(...spans.map((s) => s.strokePx + s.size * 0.4))
+      + (clip.shadowBlur + Math.max(Math.abs(clip.shadowX), Math.abs(clip.shadowY))) * unit;
+    const w = paintedW + pad * 2;
+    const h = paintedH + pad * 2;
     const f = pose.wipe.frac;
     ctx.beginPath();
     if (pose.wipe.side === "left") ctx.rect(-w / 2, -h / 2, w * f, h);
@@ -166,20 +205,18 @@ export function drawTextClip(
   }
   if (pose.blurPx > 0.05 && "filter" in ctx) ctx.filter = `blur(${(pose.blurPx * unit).toFixed(2)}px)`;
 
-  const eachLine = (draw: (text: string, x: number, y: number) => void) => {
-    lines.forEach((line, i) => {
-      let x = -blockW / 2 + (blockW - line.width) * alignFrac;
-      const y = -blockH / 2 + linePx * (i + 0.5);
-      if (nativeSpacing || spacing === 0) {
-        draw(line.text, x, y);
-        return;
-      }
-      for (const glyph of line.text) {
-        draw(glyph, x, y);
-        x += ctx.measureText(glyph).width + spacing;
-      }
-    });
-  };
+  if (box) {
+    const w = paintedW - border;
+    const h = paintedH - border;
+    roundedRect(ctx, -w / 2, -h / 2, w, h, (box.radius ?? 0) * unit);
+    ctx.fillStyle = resolveColor(box.color, theme);
+    ctx.fill();
+    if (box.borderColor && border > 0) {
+      ctx.lineWidth = border;
+      ctx.strokeStyle = resolveColor(box.borderColor, theme);
+      ctx.stroke();
+    }
+  }
   const castShadow = clip.shadowBlur > 0 || clip.shadowX !== 0 || clip.shadowY !== 0;
   if (castShadow) {
     // Canvas shadows ignore the transform, so apply its scale by hand.
@@ -188,26 +225,47 @@ export function drawTextClip(
     ctx.shadowOffsetX = clip.shadowX * unit * scale;
     ctx.shadowOffsetY = clip.shadowY * unit * scale;
   }
-  if (strokePx > 0) {
-    ctx.strokeStyle = resolveColor(clip.strokeColor, theme);
-    // Half of a stroke is hidden under the fill.
-    ctx.lineWidth = strokePx * 2;
-    eachLine((text, x, y) => ctx.strokeText(text, x, y));
-    ctx.shadowColor = "transparent";
-  }
-  ctx.fillStyle = resolveColor(clip.color, theme);
-  eachLine((text, x, y) => ctx.fillText(text, x, y));
+  // Stroke every run first so thick outlines never cover neighboring letters.
+  const paint = (stroke: boolean) => {
+    let top = -blockH / 2;
+    for (const line of lines) {
+      const left = -blockW / 2 + (blockW - line.width) * alignFrac;
+      const y = top + line.height / 2;
+      top += line.height;
+      for (const { span, text, x } of line.runs) {
+        if (stroke && !span.strokePx) continue;
+        ctx.font = span.font;
+        if (castShadow) ctx.shadowColor = !stroke && span.strokePx ? "transparent" : clip.shadowColor;
+        if (stroke) {
+          ctx.strokeStyle = span.stroke;
+          ctx.lineWidth = span.strokePx * 2;
+        } else {
+          ctx.fillStyle = span.fill;
+        }
+        const method = stroke ? "strokeText" : "fillText";
+        let pen = left + x;
+        if (nativeSpacing || !spacing) ctx[method](text, pen, y);
+        else for (const glyph of text) {
+          ctx[method](glyph, pen, y);
+          pen += ctx.measureText(glyph).width + spacing;
+        }
+      }
+    }
+  };
+  if (spans.some((span) => span.strokePx > 0)) paint(true);
+  paint(false);
   ctx.restore();
 
   const cos = Math.abs(Math.cos(rotRad));
   const sin = Math.abs(Math.sin(rotRad));
-  const w = blockW * scale;
-  const h = blockH * scale;
+  const w = paintedW * scale;
+  const h = paintedH * scale;
   const boundsW = w * cos + h * sin;
   const boundsH = w * sin + h * cos;
   return {
     id: clip.id,
     text: clip.text,
+    lines: lines.map((line) => line.text),
     x: cx - boundsW / 2,
     y: cy - boundsH / 2,
     width: boundsW,

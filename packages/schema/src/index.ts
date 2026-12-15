@@ -3,9 +3,11 @@ import { SceneMapKitSchema } from "./map-kit.js";
 import { SpeedRampSchema } from "./speed-ramp.js";
 import { ThemeOverridesSchema } from "./themes.js";
 import { TimeAnchorSchema } from "./time-anchor.js";
+import { expandTextClip, HEX_COLOR_ALPHA, TextBoxSchema, TextColorSchema, TextSpanSchema, TextStyleUriSchema } from "./text-style.js";
 
 export { TimeAnchorSchema, type TimeAnchor } from "./time-anchor.js";
 export * from "./speed-ramp.js";
+export * from "./text-style.js";
 
 export const ProjectionSchema = z.object({
   type: z.literal("laea").default("laea"),
@@ -630,9 +632,6 @@ export const ImageClipLayoutSchema = z.enum([
 ]);
 export type ImageClipLayout = z.infer<typeof ImageClipLayoutSchema>;
 
-const HEX_COLOR_ALPHA = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const TextColorSchema = z.union([z.string().regex(HEX_COLOR_ALPHA), z.enum(["theme-text", "theme-accent"])]);
-
 export const ImageClipOverlaySchema = z.object({
   id: z.string().min(1),
   /** Local image path (PNG/JPG/WebP/GIF/SVG/AVIF, relative to project dir or absolute) or URL/data URI. */
@@ -651,8 +650,11 @@ export const ImageClipOverlaySchema = z.object({
 export type ImageClipOverlay = z.infer<typeof ImageClipOverlaySchema>;
 
 /** Free-form text: any font, position and letter spacing, unlike the fixed layouts of `motionCards`. */
-export const TextClipSchema = z.object({
+export const TextClipSchema = z.preprocess(expandTextClip, z.object({
   id: z.string().min(1),
+  style: TextStyleUriSchema.optional(),
+  spans: z.array(TextSpanSchema).min(1).optional(),
+  box: TextBoxSchema.optional(),
   /** `\n` starts a new line. */
   text: z.string(),
   /** Anchor point on the canvas (0..1). `align` / `valign` choose which side of the text sits on it. */
@@ -694,7 +696,7 @@ export const TextClipSchema = z.object({
   sfxVolume: MEDIA_MOTION_AND_STYLE_FIELDS.sfxVolume,
   from: TimeAnchorSchema,
   to: TimeAnchorSchema,
-});
+}));
 export type TextClip = z.infer<typeof TextClipSchema>;
 
 export const TransformSpecSchema = z.object({
