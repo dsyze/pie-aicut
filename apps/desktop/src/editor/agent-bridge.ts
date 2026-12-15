@@ -1405,8 +1405,9 @@ export async function executeAgentBridgeCommandAsync(
     if (!filePath) return { ok: false, error: "缺少 path 参数" };
     try {
       const opened = await host.openProjectFile(filePath);
-      const prevNote = opened.previousProject
-        ? `（已自动保存原工程「${opened.previousProject.title}」）`
+      const prev = opened.previousProject;
+      const prevNote = prev
+        ? `（原工程「${prev.title}」${prev.autoSaved ? (prev.filePath ? "已自动保存" : "已保存本地快照") : "未能自动保存"}）`
         : "";
       return {
         ok: true,

@@ -87,6 +87,7 @@ import {
   resolveProjectLocalPath,
 } from "./editor/export-pipeline";
 import { runProjectAudioQc } from "./editor/audio-qc";
+import { saveBeforeProjectSwitch } from "./editor/project-switch";
 import { runWithExternalProjectHost } from "./editor/external-project-host";
 import {
   cancelBackgroundTask,
@@ -589,6 +590,7 @@ export default function App() {
   const lastPersistedProjectRef = useRef<MappieProject | null>(null);
   const engineInitPromiseRef = useRef<Promise<void> | null>(null);
   const projectLoadSeqRef = useRef(0);
+  const hasLoadedProjectRef = useRef(false);
   const toolRef = useRef(tool);
   toolRef.current = tool;
   const selectionRef = useRef(selection);
@@ -1032,6 +1034,8 @@ export default function App() {
       if (loadSeq !== projectLoadSeqRef.current) return;
       setPendingCodeApprovals(engine.getPendingCodeMotionApprovals());
       engine.renderAt(0);
+      // The blank canvas used to initialize the Hub is not a user project.
+      if (opts?.recordRecent || opts?.filePath) hasLoadedProjectRef.current = true;
       const freshHist = createHistory(nextProject);
       historyRef.current = freshHist;
       setHistory(freshHist);
@@ -2570,46 +2574,29 @@ export default function App() {
         openProjectFile: async (filePath) => {
           const prevProj = historyRef.current.present;
           const prevPath = boundProjectFilePathRef.current;
-          const wasInStudio = viewRef.current === "studio";
-          const isWin =
-            typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || "");
-          const normPath = (p: string) => {
-            const s = p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-            return isWin ? s.toLowerCase() : s;
-          };
-          const switchingAway =
-            wasInStudio && (!prevPath || normPath(prevPath) !== normPath(filePath));
-
-          let previousProject:
-            | { id: string; title: string; filePath: string | null; autoSaved: boolean }
-            | undefined;
-
-          if (switchingAway) {
-            let autoSaved = false;
-            try {
+          const previousProject = await saveBeforeProjectSwitch({
+            loaded: hasLoadedProjectRef.current || viewRef.current === "studio",
+            project: prevProj,
+            currentPath: prevPath ?? null,
+            targetPath: filePath,
+            windows: typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || ""),
+            snapshot: () => {
               localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(prevProj));
               upsertRecentProject(prevProj, { filePath: prevPath ?? undefined });
-            } catch {
-              // Ignore localStorage quota failures
-            }
-            if (prevPath) {
-              const saveRes = await persistProjectToDisk(prevProj, prevPath);
-              autoSaved = saveRes.savedToDisk;
-            } else {
-              autoSaved = true;
-            }
-            previousProject = {
-              id: prevProj.meta.id,
-              title: prevProj.meta.title,
-              filePath: prevPath ?? null,
-              autoSaved,
-            };
-          }
+            },
+            saveFile: async (path) => {
+              // Hub pauses external-file watching. Never overwrite newer disk content with an idle snapshot.
+              if (viewRef.current === "hub" && lastPersistedProjectRef.current === prevProj) {
+                return !isTauriRuntime() || (await getFileMtime(path)) === lastMtimeRef.current.proj;
+              }
+              return (await persistProjectToDisk(prevProj, path)).savedToDisk;
+            },
+          });
 
           const opened = await openExternalProjectFile(filePath);
           const tl = computeProjectTimeline(opened);
 
-          if (switchingAway && previousProject) {
+          if (previousProject) {
             setProjectSwitchToast({
               fromId: prevProj.meta.id,
               fromTitle: prevProj.meta.title,
@@ -4167,7 +4154,7 @@ export default function App() {
                     projectSwitchToastTimerRef.current = null;
                   }
                   setProjectSwitchToast(null);
-                  if (snap.fromFilePath) {
+                  if (snap.fromFilePath && snap.autoSaved) {
                     void openExternalProjectFile(snap.fromFilePath);
                   } else {
                     void applyProjectToEngine(snap.fromSnapshot, geoJsonRef.current, undefined, "", {
