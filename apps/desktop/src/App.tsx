@@ -13,10 +13,8 @@ import {
   X,
 } from "lucide-react";
 import {
-  encodePcmToWavBase64,
   MapPieEngine,
   sharedSfxPlayer,
-  synthesizeSfxPcm,
   type EngineStatus,
   type GeoJsonFeatureCollection,
   type PendingCodeMotionApproval,
@@ -24,7 +22,6 @@ import {
   type WaterGeoPack,
 } from "@mappie/engine";
 import {
-  buildSpeedAudioSegments,
   collectProjectSfxCues,
   computeProjectTimeline,
   createAiScienceDemoProject,
@@ -33,10 +30,8 @@ import {
   createProjectFromTemplate,
   DOWNLOADABLE_OFFICIAL_ASSETS,
   findSceneAtTime,
-  getClipMediaTimeSec,
   MAP_KIT_ASSETS,
   MappieProjectSchema,
-  resolveSceneAnchorSec,
   resolveTimeAnchor,
   type Faction,
   type MappieProject,
@@ -72,7 +67,6 @@ import { ReviewRegionOverlay, type RegionDisplayOverlay } from "./components/Rev
 import { RightInspector } from "./components/RightInspector";
 import { TitleBar } from "./components/TitleBar";
 import {
-  buildFallbackTimelineAudioQc,
   executeAgentBridgeCommandAsync,
   type AgentBridgeHost,
   type BridgeActivityEntry,
@@ -82,14 +76,17 @@ import {
   filterAssets,
   installAssetFromSource,
   listInstalledAssets,
-  listLocalSfxRecords,
 } from "./editor/asset-manager";
 import { AudioTrackPreviewPlayer, toggleSoloAudioTrack, type AudioTrackMutes } from "./editor/audio-preview";
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
 import {
   loadExternalProjectBundle,
   normalizeProjectPathKey,
+  hasProjectMediaClips,
+  resolveProjectAudioTracksWithSfx,
+  resolveProjectLocalPath,
 } from "./editor/export-pipeline";
+import { runProjectAudioQc } from "./editor/audio-qc";
 import { runWithExternalProjectHost } from "./editor/external-project-host";
 import {
   cancelBackgroundTask,
@@ -236,12 +233,10 @@ import {
   getDefaultExportOutputPath,
   getFileMtime,
   getHubRuntimeInfo,
-  inspectAudioTracksQc,
   inspectEncodePreviewClip,
   inspectProbeMedia,
   inspectRenderAudioClip,
   inspectWriteScratchBase64,
-  materializeSfxWav,
   isMacOS,
   isTauriRuntime,
   listenBridgeRequests,
@@ -256,7 +251,6 @@ import {
   mediaAnalyzeTalkingHead,
   mediaIndexVisual,
   mediaSynthesizeVoice,
-  mixAudioAndMux,
   pickMediaFile,
   pluginsListInstalled,
   pluginsRuntimeStatus,
@@ -279,15 +273,9 @@ import {
   transcribeMedia,
   writeTextFile,
   type AsrCapabilities,
-  type AudioMixConfig,
-  type AudioSliceTrackDto,
-  type BgmSpec,
   type BridgeInfo,
   type FfmpegCapabilities,
   type HubRuntimeInfoDto,
-  type SfxClipSpec,
-  type VideoAudioClipSpec,
-  type VoiceClipSpec,
   type WorkspaceSyncPaths,
 } from "./tauri-bridge";
 
@@ -354,299 +342,6 @@ function collectOfficialAssetIdsFromProject(project: MappieProject): string[] {
     ids.add("media-xinhai-audio-pack");
   }
   return Array.from(ids);
-}
-
-function resolveProjectLocalPath(file: string, projectFilePath?: string): string {
-  const trimmed = file.trim();
-  if (!trimmed) return "";
-  if (/^([a-zA-Z]:[\\/]|\/|https?:\/\/|blob:|data:|asset:\/\/)/i.test(trimmed)) return trimmed;
-  const normProj = projectFilePath ? projectFilePath.replace(/\\/g, "/") : "";
-  const baseDir = normProj.includes("/") ? normProj.slice(0, normProj.lastIndexOf("/")) : "";
-  if (!baseDir) return trimmed;
-  return `${baseDir}/${trimmed.replace(/^\.\//, "")}`;
-}
-
-function hasProjectMediaClips(project: MappieProject): boolean {
-  return project.scenes.some(
-    (s) => (s.videoClips?.length ?? 0) > 0 || (s.imageClips?.length ?? 0) > 0,
-  );
-}
-
-function resolveProjectAudioTracks(
-  project: MappieProject,
-  projectFilePath?: string,
-): AudioSliceTrackDto[] {
-  const tl = computeProjectTimeline(project);
-  const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
-
-  const tracks: AudioSliceTrackDto[] = [];
-  for (const ts of tl.scenes) {
-    if (ts.scene.voice.file) {
-      tracks.push({
-        id: `voice:${ts.scene.id}`,
-        kind: "voice",
-        file: resolveFile(ts.scene.voice.file),
-        startSec: ts.voiceStartSec,
-        durationSec: ts.scene.voice.durationSec,
-        gain: 1.0,
-      });
-    }
-    for (const vc of ts.scene.videoClips ?? []) {
-      if (vc.muted || (vc.volume ?? 1) <= 0.001) continue;
-      const tFrom = resolveSceneAnchorSec(project, ts, vc.from);
-      const tTo = resolveSceneAnchorSec(project, ts, vc.to);
-      const clipDur = Math.max(0.05, tTo - tFrom);
-      const resolvedVideo = resolveFile(vc.file);
-      if (!resolvedVideo) continue;
-      const speedContext = { clipGlobalStartSec: ts.startSec + tFrom, beats: project.audio?.beatGrid?.beats };
-      tracks.push({
-        id: `video:${ts.scene.id}:${vc.id}`,
-        kind: "video",
-        file: resolvedVideo,
-        startSec: ts.startSec + tFrom,
-        durationSec: clipDur,
-        sourceOffsetSec: vc.trimInSec ?? 0,
-        playbackRate: vc.playbackRate ?? 1,
-        speedSegments: buildSpeedAudioSegments(vc, 0, tTo - tFrom, tTo - tFrom, speedContext),
-        gain: vc.volume ?? 1,
-        audioFadeSec: vc.audioFadeSec,
-      });
-    }
-  }
-  if (project.audio?.bgm?.file) {
-    tracks.push({
-      id: "bgm:main",
-      kind: "bgm",
-      file: resolveFile(project.audio.bgm.file),
-      startSec: 0,
-      durationSec: tl.totalDurationSec,
-      gain: project.audio.bgm.duckGain ?? project.audio.bgm.openGain ?? 0.25,
-    });
-  }
-  return tracks;
-}
-
-const materializedSfxWavCache = new Map<string, string>();
-
-async function materializeBuiltinSfxWav(cue: {
-  sfx: string;
-  pitch: number;
-  durationSec: number;
-  variant: number;
-}): Promise<string> {
-  const cacheKey = `${cue.sfx}|${cue.pitch.toFixed(3)}|${cue.durationSec.toFixed(3)}|v${cue.variant}`;
-  const pcm = synthesizeSfxPcm(cue.sfx, {
-    sampleRate: 48000,
-    pitch: cue.pitch,
-    durationSec: cue.durationSec,
-    variant: cue.variant,
-  });
-  if (!pcm) return "";
-  try {
-    // Always call backend materializeSfxWav (idempotent on disk in dedicated pie-aicut-sfx-cache/)
-    // so even if OS cleans %TEMP%, the WAV is guaranteed to exist before FFmpeg runs.
-    const b64 = encodePcmToWavBase64(pcm);
-    const written = await materializeSfxWav(cacheKey, b64);
-    materializedSfxWavCache.set(cacheKey, written.filePath);
-    return written.filePath;
-  } catch (err) {
-    console.warn(`[sfx] Failed to materialize builtin SFX "${cue.sfx}":`, err);
-    return materializedSfxWavCache.get(cacheKey) ?? "";
-  }
-}
-
-async function resolveProjectAudioTracksWithSfx(
-  project: MappieProject,
-  projectFilePath?: string,
-  range?: { startSec: number; endSec: number },
-): Promise<AudioSliceTrackDto[]> {
-  const tracks = resolveProjectAudioTracks(project, projectFilePath);
-  const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
-
-  const cues = collectProjectSfxCues(project);
-  const filteredCues = range
-    ? cues.filter((c) => c.timeSec + Math.max(0.05, c.durationSec) > range.startSec && c.timeSec < range.endSec)
-    : cues;
-  const hasLocalSfxCue = filteredCues.some((c) => !c.builtin && /^asset:\/\/(local|official|community)\//i.test(c.sfx));
-  const localDurationMap = hasLocalSfxCue
-    ? new Map((await listLocalSfxRecords()).map((s) => [s.id.toLowerCase(), s.durationSec]))
-    : null;
-  for (const cue of filteredCues) {
-    if (cue.builtin) {
-      const wavPath = await materializeBuiltinSfxWav(cue);
-      if (wavPath) {
-        tracks.push({
-          id: cue.id,
-          kind: "sfx",
-          file: wavPath,
-          startSec: cue.timeSec,
-          durationSec: cue.durationSec,
-          gain: cue.volume,
-        });
-      }
-    } else {
-      const resolved = resolveFile(cue.sfx);
-      if (resolved) {
-        const localDur = localDurationMap?.get(cue.sfx.trim().toLowerCase());
-        const durationSec = localDur ? Math.max(cue.durationSec, localDur) : Math.max(cue.durationSec, 2.0);
-        tracks.push({
-          id: cue.id,
-          kind: "sfx",
-          file: resolved,
-          startSec: cue.timeSec,
-          durationSec,
-          playbackRate: cue.pitch,
-          gain: cue.volume,
-        });
-      }
-    }
-  }
-  return tracks;
-}
-
-interface ExportJobRecord {
-  jobId: string;
-  status: "running" | "muxing" | "done" | "failed" | "cancelled";
-  stage: string;
-  projectId: string;
-  projectTitle: string;
-  outputPath: string;
-  outNoBgmPath: string | null;
-  width: number;
-  height: number;
-  fps: number;
-  aspect: "16:9" | "9:16";
-  startSec: number;
-  endSec: number;
-  durationSec: number;
-  totalFrames: number;
-  renderedFrames: number;
-  percent: number;
-  startedAtMs: number;
-  elapsedSec: number;
-  etaSec: number | null;
-  encoder: string;
-  bytes: number | null;
-  integratedLufs: number | null;
-  truePeakDb: number | null;
-  perf?: {
-    renderMsAvg: number;
-    readbackMsAvg: number;
-    uploadMsAvg: number;
-    effectiveFps: number;
-    uniqueFrames: number;
-    repeatedFrames: number;
-    frameMismatch?: number;
-    frameRecovered?: number;
-  };
-  error: string | null;
-}
-
-async function buildExportAudioMixConfig(
-  project: MappieProject,
-  projectFilePath: string | undefined,
-  videoPath: string,
-  outPath: string,
-  rangeStartSec: number,
-  rangeEndSec: number,
-  alsoExportNoBgm: boolean,
-): Promise<AudioMixConfig> {
-  const tl = computeProjectTimeline(project);
-  const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
-  const s0 = Math.max(0, rangeStartSec);
-  const s1 = Math.max(s0 + 0.1, rangeEndSec);
-  const dur = Number((s1 - s0).toFixed(3));
-
-  const voiceClips: VoiceClipSpec[] = [];
-  const videoAudioClips: VideoAudioClipSpec[] = [];
-
-  for (const ts of tl.scenes) {
-    if (ts.scene.voice.file && ts.scene.voice.durationSec > 0) {
-      const cStart = ts.voiceStartSec;
-      const cEnd = cStart + ts.scene.voice.durationSec;
-      if (cEnd > s0 && cStart < s1) {
-        const oStart = Math.max(cStart, s0);
-        const oEnd = Math.min(cEnd, s1);
-        voiceClips.push({
-          file: resolveFile(ts.scene.voice.file),
-          startSec: Number((oStart - s0).toFixed(3)),
-          durationSec: Number((oEnd - oStart).toFixed(3)),
-          sourceOffsetSec: Number((oStart - cStart).toFixed(3)),
-        });
-      }
-    }
-    for (const vc of ts.scene.videoClips ?? []) {
-      if (vc.muted || (vc.volume ?? 1) <= 0.001) continue;
-      const tFrom = resolveSceneAnchorSec(project, ts, vc.from);
-      const tTo = resolveSceneAnchorSec(project, ts, vc.to);
-      if (tTo <= tFrom) continue;
-      const cStart = ts.startSec + tFrom;
-      const cEnd = cStart + (vc.speedRamp ? tTo - tFrom : Math.max(0.05, tTo - tFrom));
-      if (cEnd <= s0 || cStart >= s1) continue;
-      const oStart = Math.max(cStart, s0);
-      const oEnd = Math.min(cEnd, s1);
-      const resolvedVideo = resolveFile(vc.file);
-      if (!resolvedVideo) continue;
-      const speedContext = { clipGlobalStartSec: cStart, beats: project.audio?.beatGrid?.beats };
-      const sourceOffset = getClipMediaTimeSec(vc, oStart - cStart, tTo - tFrom, speedContext);
-      videoAudioClips.push({
-        file: resolvedVideo,
-        startSec: oStart - s0,
-        durationSec: oEnd - oStart,
-        sourceOffsetSec: sourceOffset,
-        playbackRate: vc.playbackRate ?? 1,
-        speedSegments: buildSpeedAudioSegments(vc, oStart - cStart, oEnd - cStart, tTo - tFrom, speedContext),
-        gain: vc.volume ?? 1,
-        audioFadeSec: vc.audioFadeSec,
-      });
-    }
-  }
-
-  const sfxClips: SfxClipSpec[] = [];
-  const cues = collectProjectSfxCues(project);
-  for (const cue of cues) {
-    if (cue.timeSec < s0 - 0.01 || cue.timeSec >= s1) continue;
-    const file = cue.builtin ? await materializeBuiltinSfxWav(cue) : resolveFile(cue.sfx);
-    if (file) {
-      sfxClips.push({
-        file,
-        startSec: Number(Math.max(0, cue.timeSec - s0).toFixed(3)),
-        gain: cue.volume,
-        pitch: cue.builtin ? 1.0 : cue.pitch,
-      });
-    }
-  }
-
-  let bgm: BgmSpec | undefined;
-  if (project.audio?.bgm?.file) {
-    bgm = {
-      file: resolveFile(project.audio.bgm.file),
-      loopBgm: project.audio.bgm.loop ?? true,
-      duckGain: project.audio.bgm.duckGain ?? 0.18,
-      openGain: project.audio.bgm.openGain ?? 0.55,
-      fadeSec: project.audio.bgm.fadeSec ?? 0.35,
-      sourceOffsetSec: Number(s0.toFixed(3)),
-    };
-  }
-
-  const outNoBgmPath =
-    alsoExportNoBgm && bgm
-      ? outPath.replace(/\.mp4$/i, "-nobgm.mp4")
-      : undefined;
-
-  return {
-    videoPath,
-    outPath,
-    outNoBgmPath,
-    totalDurationSec: dur,
-    voiceClips,
-    bgm,
-    sfxClips,
-    videoAudioClips,
-    targetLufs: project.audio?.targetLufs ?? -14.0,
-    truePeakDb: project.audio?.truePeakDb ?? -1.5,
-    deleteSourceVideo: true,
-  };
 }
 
 function loadReviewDocFromStorage(project: MappieProject): ReviewNotesDocument {
@@ -3111,25 +2806,9 @@ export default function App() {
             queueSummary: list?.summary ?? null,
           };
         },
-        runAudioQc: async ({ startSec, endSec }) => {
-          const curProj = historyRef.current.present;
-          const base = buildFallbackTimelineAudioQc(curProj, startSec, endSec);
-          const allTracks = await resolveProjectAudioTracksWithSfx(
-            curProj,
-            syncPathsRef.current?.projectPath,
-          );
-          const w0 = base.window.startSec;
-          const w1 = base.window.endSec;
-          const scopedTracks = allTracks.filter(
-            (t) => t.startSec + Math.max(0.1, t.durationSec) >= w0 && t.startSec <= w1,
-          );
-          const trackMetrics =
-            scopedTracks.length > 0 ? await inspectAudioTracksQc(scopedTracks) : [];
-          return {
-            ...base,
-            trackMetrics,
-          };
-        },
+        runAudioQc: (opts) => runProjectAudioQc(
+          historyRef.current.present, syncPathsRef.current?.projectPath, opts,
+        ),
         getEnvironmentStatus: async (opts) => {
           const force = Boolean(opts?.refresh);
           if (force || !ffmpegCapsRef.current) {

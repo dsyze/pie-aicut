@@ -34,6 +34,8 @@ pub struct AudioSliceTrack {
     pub speed_segments: Vec<SpeedAudioSegment>,
     #[serde(default)]
     pub audio_fade_sec: Option<f64>,
+    #[serde(default)]
+    pub bgm: Option<crate::audio_mix::BgmSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -729,7 +731,7 @@ pub async fn inspect_render_audio_clip(
     .map_err(|e| format!("inspect_render_audio_clip task failed: {e}"))?
 }
 
-fn inspect_render_audio_clip_sync(
+pub(crate) fn inspect_render_audio_clip_sync(
     mut tracks: Vec<AudioSliceTrack>,
     start_sec: f64,
     end_sec: f64,
@@ -746,12 +748,27 @@ fn inspect_render_audio_clip_sync(
     let dir = inspect_scratch_dir()?;
     let out_path = dir.join(format!("audio-{}.wav", unique_stamp()));
 
+    // A voice starting just beyond the preview range can already affect
+    // the music during its fade. Keep the full timeline for this envelope.
+    let fade = tracks.iter().filter_map(|t| t.bgm.as_ref())
+        .map(|b| b.fade_sec.max(0.01)).fold(0.0, f64::max);
+    let duck_windows: Vec<_> = tracks.iter()
+        .filter(|t| fade > 0.0 && (t.kind == "voice" || (t.kind == "video" && t.gain >= 0.35))
+            && t.start_sec < s1 + fade && t.start_sec + t.duration_sec > s0 - fade
+            && t.gain > 0.0001 && file_has_audio_stream(&t.file))
+        .map(|t| crate::audio_mix::VoiceClipSpec {
+            file: t.file.clone(),
+            start_sec: t.start_sec,
+            duration_sec: t.duration_sec,
+            source_offset_sec: 0.0,
+        }).collect();
+
     let overlapping: Vec<AudioSliceTrack> = tracks
         .into_iter()
         .filter(|t| {
             let te = t.start_sec + if t.speed_segments.is_empty() { t.duration_sec.max(0.05) } else { t.duration_sec };
             !t.file.trim().is_empty()
-                && t.gain > 0.0001
+                && t.bgm.as_ref().map_or(t.gain, |b| b.open_gain) > 0.0001
                 && Path::new(&t.file).is_file()
                 && te > s0
                 && t.start_sec < s1
@@ -797,13 +814,16 @@ fn inspect_render_audio_clip_sync(
         } else {
             1.0
         };
-        let src_start = tr.source_offset_sec.max(0.0)
+        let src_start = tr.bgm.as_ref().map_or(tr.source_offset_sec, |b| b.source_offset_sec).max(0.0)
             + if retimed { 0.0 } else { (win_start - tr.start_sec).max(0.0) * rate };
         let src_len = (out_len * rate).max(0.05);
         let delay_ms = ((win_start - s0).max(0.0) * 1000.0).round() as u64;
         let gain = tr.gain.clamp(0.0, 2.0);
         let label = format!("t{input_idx}");
 
+        if tr.bgm.as_ref().is_some_and(|b| b.loop_bgm) {
+            args.extend(["-stream_loop".into(), "-1".into()]);
+        }
         if src_start > 0.0 {
             args.push("-ss".into());
             args.push(format!("{src_start:.8}"));
@@ -833,7 +853,13 @@ fn inspect_render_audio_clip_sync(
                 chain.push(format!("afade=t=out:st={out_st:.3}:d={fade:.3}"));
             }
         }
-        chain.push(format!("volume={gain:.3}"));
+        if let Some(bgm) = &tr.bgm {
+            let expr = crate::audio_mix::build_bgm_ducking_expr(
+                &duck_windows, bgm.duck_gain, bgm.open_gain, bgm.fade_sec);
+            chain.push(format!("asetpts=PTS+{win_start:.3}/TB,volume='{expr}':eval=frame,asetpts=PTS-STARTPTS"));
+        } else {
+            chain.push(format!("volume={gain:.3}"));
+        }
         chain.push(format!("adelay={delay_ms}|{delay_ms}"));
         filter_parts.push(format!("{}[{label}]", chain.join(",")));
 
@@ -1033,12 +1059,25 @@ pub async fn inspect_audio_tracks_qc(tracks: Vec<AudioSliceTrack>) -> Result<Vec
         .map_err(|e| format!("inspect_audio_tracks_qc task failed: {e}"))?
 }
 
-fn inspect_audio_tracks_qc_sync(mut tracks: Vec<AudioSliceTrack>) -> Result<Vec<TrackAudioQcResult>, String> {
+pub(crate) fn inspect_audio_tracks_qc_sync(mut tracks: Vec<AudioSliceTrack>) -> Result<Vec<TrackAudioQcResult>, String> {
     for tr in &mut tracks {
         tr.file = resolve_inspect_file_ref(&tr.file);
     }
-    let mut results = Vec::with_capacity(tracks.len());
+    let mut results: Vec<TrackAudioQcResult> = Vec::with_capacity(tracks.len());
+    // A talking-head cut can reuse one long recording dozens of times.
+    // Only raw inspections are shared; effective levels are per clip.
+    let mut inspected = HashMap::<(String, bool), usize>::new();
     for tr in tracks {
+        let key = (tr.file.clone(), tr.kind == "video");
+        if let Some(&previous) = inspected.get(&key) {
+            results.push(TrackAudioQcResult {
+                id: tr.id,
+                kind: tr.kind,
+                ..results[previous].clone()
+            });
+            continue;
+        }
+        inspected.insert(key, results.len());
         let p = Path::new(&tr.file);
         if tr.file.trim().is_empty() || !p.is_file() {
             results.push(TrackAudioQcResult {
@@ -1255,6 +1294,7 @@ mod tests {
                     playback_rate: 1.0,
                     speed_segments: vec![],
                     audio_fade_sec: None,
+                    bgm: None,
                 },
                 AudioSliceTrack {
                     id: "video:S01:vc_av".into(),
@@ -1267,6 +1307,7 @@ mod tests {
                     playback_rate: 1.5,
                     speed_segments: vec![],
                     audio_fade_sec: Some(0.03),
+                    bgm: None,
                 },
             ],
             0.0,
@@ -1293,6 +1334,7 @@ mod tests {
                     SpeedAudioSegment { start_sec: 0.3, duration_sec: 0.3, source_offset_sec: 0.15, playback_rate: 2.0 },
                 ],
                 audio_fade_sec: Some(0.0),
+                bgm: None,
             }],
             0.1,
             0.5,

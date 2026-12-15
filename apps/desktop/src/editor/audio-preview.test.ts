@@ -1,4 +1,4 @@
-import { computeProjectTimeline, createBlankStudioProject } from "@mappie/schema";
+import { computeProjectTimeline, createBlankStudioProject, VideoClipOverlaySchema } from "@mappie/schema";
 import { describe, expect, it } from "vitest";
 import {
   computeBgmGainAtTime,
@@ -39,6 +39,25 @@ describe("audio preview & waveform helpers", () => {
     expect(computeBgmGainAtTime(proj, tl, 3.5)).toBeCloseTo(0.25, 3);
     // At t=6.8 -> during tailSec [6.0, 8.0], before fade-out -> openGain (0.7)
     expect(computeBgmGainAtTime(proj, tl, 6.8)).toBeCloseTo(0.7, 3);
+  });
+
+  it("ducks under video audio but never raises a quiet track", () => {
+    const p = createBlankStudioProject();
+    const sc = p.scenes[0]!;
+    const bgm = p.audio.bgm = { file: "bgm.wav", duckGain: 0.32, openGain: 0.07, loop: true, fadeSec: 0.5 };
+    sc.voice = { durationSec: 6, narration: "", captions: [] };
+    const clip = VideoClipOverlaySchema.parse({ id: "take", file: "take.mp4", from: { sec: 2 }, to: { sec: 4 } });
+    sc.videoClips = [clip];
+    const gainAt = (t: number) => computeBgmGainAtTime(p, computeProjectTimeline(p), t);
+    expect(gainAt(3)).toBeCloseTo(0.07);
+    bgm.openGain = 1;
+    expect(gainAt(3)).toBeCloseTo(0.32);
+    expect(gainAt(1.75)).toBeCloseTo(0.66);
+    clip.muted = true;
+    expect(gainAt(3)).toBe(1);
+    clip.muted = false;
+    clip.volume = 0.34;
+    expect(gainAt(3)).toBe(1);
   });
 
   it("extracts normalized peak waveform bars from PCM buffers cleanly", () => {

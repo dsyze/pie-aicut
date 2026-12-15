@@ -3,6 +3,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub mod qc;
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceClipSpec {
@@ -179,7 +181,30 @@ pub fn build_mix_filter_complex(
     audio_input_offset: usize,
     loudnorm_stage: &str,
 ) -> String {
+    build_mix_graph(voice_clips, bgm, sfx_clips, video_audio_clips, total_duration_sec,
+        audio_input_offset, Some(loudnorm_stage))
+}
+
+// A missing master stage selects the QC outputs. Measure the same 48 kHz stereo
+// streams used by export before timeline padding, bus mixing and loudnorm.
+fn build_mix_graph(
+    voice_clips: &[VoiceClipSpec],
+    bgm: Option<&BgmSpec>,
+    sfx_clips: &[SfxClipSpec],
+    video_audio_clips: &[VideoAudioClipSpec],
+    total_duration_sec: f64,
+    audio_input_offset: usize,
+    master: Option<&str>,
+) -> String {
     let dur = total_duration_sec.max(0.1);
+    let meter = |kind: &str, idx: usize, start: f64| {
+        if master.is_some() {
+            String::new()
+        } else {
+            format!(",atrim=duration={:.3},{}", (dur - start).max(0.001),
+                qc::meter(&format!("{kind}_{idx}")))
+        }
+    };
     let mut lines: Vec<String> = Vec::new();
 
     if voice_clips.is_empty() {
@@ -195,8 +220,9 @@ pub fn build_mix_filter_complex(
             } else {
                 String::new()
             };
+            let tap = meter("voice", idx, clip.start_sec);
             lines.push(format!(
-                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo{trim_part},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[v{idx}]"
+                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo{trim_part}{tap},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[v{idx}]"
             ));
         }
         if voice_clips.len() == 1 {
@@ -233,8 +259,9 @@ pub fn build_mix_filter_complex(
             bgm_spec.open_gain,
             bgm_spec.fade_sec,
         );
+        let tap = meter("bgm", 0, 0.0);
         lines.push(format!(
-            "[{bgm_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=duration={dur:.3},asetpts=PTS-STARTPTS,volume='{duck_expr}':eval=frame[bgm]"
+            "[{bgm_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=duration={dur:.3},asetpts=PTS-STARTPTS,volume='{duck_expr}':eval=frame{tap}[bgm]"
         ));
         mix_buses.push("[bgm]");
     }
@@ -254,8 +281,9 @@ pub fn build_mix_filter_complex(
             } else {
                 String::new()
             };
+            let tap = meter("sfx", idx, sfx.start_sec);
             lines.push(format!(
-                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo{pitch_stage},volume={gain:.4},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[sfx{idx}]"
+                "[{in_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo{pitch_stage},volume={gain:.4}{tap},adelay={delay_ms}|{delay_ms},apad=whole_dur={dur:.3}[sfx{idx}]"
             ));
         }
         next_input_idx += sfx_clips.len();
@@ -304,7 +332,7 @@ pub fn build_mix_filter_complex(
                 chain.push(format!("afade=t=in:st=0:d={edge_fade:.3}"));
                 chain.push(format!("afade=t=out:st={out_st:.3}:d={edge_fade:.3}"));
             }
-            chain.push(format!("volume={gain:.4}"));
+            chain.push(format!("volume={gain:.4}{}", meter("video", idx, vc.start_sec)));
             chain.push(format!("adelay={delay_ms}|{delay_ms}"));
             chain.push(format!("apad=whole_dur={dur:.3}"));
             lines.push(format!("{}[va{idx}]", chain.join(",")));
@@ -321,6 +349,11 @@ pub fn build_mix_filter_complex(
         mix_buses.push("[vid_audio]");
     }
 
+    let Some(loudnorm_stage) = master else {
+        qc::measure_buses(&mut lines, voice_clips, video_audio_clips, bgm.is_some(),
+            !sfx_clips.is_empty(), dur);
+        return lines.join(";\n");
+    };
     if mix_buses.len() == 1 {
         lines.push(format!(
             "[voice]atrim=duration={dur:.3},{loudnorm_stage}[aout]"

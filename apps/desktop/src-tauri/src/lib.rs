@@ -361,6 +361,7 @@ pub fn run() {
             inspect_media::inspect_render_audio_clip,
             inspect_media::inspect_encode_preview_clip,
             inspect_media::inspect_audio_tracks_qc,
+            audio_mix::qc::inspect_audio_mix_qc,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pie AICut")

@@ -967,6 +967,7 @@ export interface AudioSliceTrackDto {
   playbackRate?: number;
   speedSegments?: import("@mappie/schema").SpeedAudioSegment[];
   audioFadeSec?: number;
+  bgm?: BgmSpec;
 }
 
 export interface MediaProbeResultDto {
@@ -1020,6 +1021,7 @@ export interface InspectVideoClipResultDto {
 }
 
 export interface TrackAudioQcResultDto {
+  effective?: { durationSec: number; sampleRate: number; rmsDb: number; peakDb: number } | null;
   id: string;
   kind: string;
   file: string;
@@ -1145,6 +1147,44 @@ export async function inspectEncodePreviewClip(
     body: merged,
   });
   if (!resp.ok) throw new Error(`encode-clip failed: ${await resp.text()}`);
+  return resp.json();
+}
+
+export interface AudioBalanceRule {
+  minBgmUnderVoiceDb: number;
+  maxSfxOverVoiceDb: number;
+}
+
+export interface AudioMixReport {
+  trackMetrics: TrackAudioQcResultDto[];
+  balance: {
+    voiceRmsDb: number | null;
+    voicePeakDb: number | null;
+    bgmRmsDb: number | null;
+    sfxPeakDb: number | null;
+    bgmUnderVoiceDb: number | null;
+    pass: boolean | null;
+    rule: AudioBalanceRule;
+  };
+  measurementError?: string;
+}
+
+export async function inspectAudioMixQc(
+  config: AudioMixConfig, tracks: AudioSliceTrackDto[], thresholds: Partial<AudioBalanceRule>,
+): Promise<AudioMixReport> {
+  const rule = {
+    minBgmUnderVoiceDb: thresholds.minBgmUnderVoiceDb ?? 12,
+    maxSfxOverVoiceDb: thresholds.maxSfxOverVoiceDb ?? 0,
+  };
+  if (isTauriRuntime()) {
+    return invoke<AudioMixReport>("inspect_audio_mix_qc", { config, tracks, ...rule });
+  }
+  const resp = await fetch("/__bridge/audio-qc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tracks, config, rule }),
+  });
+  if (!resp.ok) throw new Error(`audio-qc failed: ${await resp.text()}`);
   return resp.json();
 }
 

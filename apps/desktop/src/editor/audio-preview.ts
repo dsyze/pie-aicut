@@ -1,5 +1,6 @@
 import {
   findSceneAtTime,
+  resolveSceneAnchorSec,
   type MappieProject,
   type ProjectTimeline,
 } from "@mappie/schema";
@@ -81,28 +82,32 @@ export function computeBgmGainAtTime(
 
   const totalDur = Math.max(0.1, timeline.totalDurationSec);
   const fadeSec = Math.max(0, bgm.fadeSec ?? 0.6);
-  const duckGain = Math.max(0, Math.min(1, bgm.duckGain ?? 0.32));
   const openGain = Math.max(0, Math.min(1, bgm.openGain ?? 0.65));
-
-  // Check if any scene's voiceover is active at timeSec (with a gentle 0.15s duck ramp)
-  const ts = findSceneAtTime(timeline, timeSec);
-  const hasVoiceFile = Boolean(ts.scene.voice.file);
-  const voiceStart = ts.voiceStartSec;
-  const voiceEnd = voiceStart + ts.scene.voice.durationSec;
-  const ramp = 0.18;
-
+  const duckGain = Math.min(openGain, Math.max(0, bgm.duckGain ?? 0.32));
+  const ramp = Math.max(0.01, fadeSec);
+  // Match build_bgm_ducking_expr, including overlapping original audio and narration.
   let duckFactor = 0;
-  if (hasVoiceFile && ts.scene.voice.durationSec > 0.05) {
-    if (timeSec >= voiceStart && timeSec <= voiceEnd) {
-      duckFactor = 1;
-    } else if (timeSec >= voiceStart - ramp && timeSec < voiceStart) {
-      duckFactor = (timeSec - (voiceStart - ramp)) / ramp;
-    } else if (timeSec > voiceEnd && timeSec <= voiceEnd + ramp) {
-      duckFactor = 1 - (timeSec - voiceEnd) / ramp;
+  function addWindow(start: number, end: number) {
+    if (end <= start) return;
+    const s = Math.max(0, start - ramp);
+    const e = end + ramp;
+    if (timeSec >= s && timeSec < e) {
+      duckFactor += Math.min(1, (timeSec - s) / ramp, (e - timeSec) / ramp);
     }
   }
+  for (const ts of timeline.scenes) {
+    if (timeSec < ts.startSec - ramp) break;
+    if (timeSec > ts.endSec + ramp) continue;
+    if (ts.scene.voice.file) addWindow(ts.voiceStartSec, ts.voiceStartSec + ts.scene.voice.durationSec);
+    for (const vc of ts.scene.videoClips ?? []) {
+      if (vc.muted || vc.volume < 0.35) continue;
+      addWindow(ts.startSec + resolveSceneAnchorSec(project, ts, vc.from),
+        ts.startSec + resolveSceneAnchorSec(project, ts, vc.to));
+    }
+    if (duckFactor >= 1) break;
+  }
 
-  let gain = openGain + (duckGain - openGain) * Math.max(0, Math.min(1, duckFactor));
+  let gain = openGain + (duckGain - openGain) * Math.min(1, duckFactor);
   if (fadeSec > 0.01) {
     const fadeIn = Math.min(1, Math.max(0, timeSec) / fadeSec);
     const fadeOut = Math.min(1, Math.max(0, totalDur - timeSec) / fadeSec);

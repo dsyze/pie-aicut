@@ -364,7 +364,7 @@ export interface AgentBridgeHost {
     endSec: number;
     sampleRate?: number;
   }) => Promise<unknown>;
-  runAudioQc?: (opts: { startSec?: number; endSec?: number }) => Promise<unknown>;
+  runAudioQc?: (opts: import("./audio-qc").AudioQcOptions) => Promise<unknown>;
   exportVideo?: (opts: {
     projectPath?: string;
     outputPath?: string;
@@ -2196,9 +2196,16 @@ export async function executeAgentBridgeCommandAsync(
       typeof params.endSec === "number" && Number.isFinite(params.endSec)
         ? params.endSec
         : undefined;
+    const { minBgmUnderVoiceDb, maxSfxOverVoiceDb } = params;
+    if ((minBgmUnderVoiceDb !== undefined && (typeof minBgmUnderVoiceDb !== "number" ||
+        !Number.isFinite(minBgmUnderVoiceDb) || minBgmUnderVoiceDb < 0)) ||
+        (maxSfxOverVoiceDb !== undefined && (typeof maxSfxOverVoiceDb !== "number" ||
+        !Number.isFinite(maxSfxOverVoiceDb)))) {
+      return { ok: false, error: "请使用有效的 dB 阈值，minBgmUnderVoiceDb 不能为负" };
+    }
     try {
       const data = host.runAudioQc
-        ? await host.runAudioQc({ startSec, endSec })
+        ? await host.runAudioQc({ startSec, endSec, minBgmUnderVoiceDb, maxSfxOverVoiceDb })
         : buildFallbackTimelineAudioQc(host.getProject(), startSec, endSec);
       return {
         ok: true,
@@ -2466,8 +2473,8 @@ export function buildFallbackTimelineAudioQc(
   endSec?: number,
 ) {
   const tl = computeProjectTimeline(project);
-  const w0 = startSec ?? 0;
-  const w1 = endSec ?? tl.totalDurationSec;
+  const w0 = Math.max(0, startSec ?? 0);
+  const w1 = Math.min(tl.totalDurationSec, endSec ?? tl.totalDurationSec);
   const issues: TimelineAudioIssue[] = [];
   const voiceSummary: Array<{
     sceneId: string;
@@ -2479,7 +2486,7 @@ export function buildFallbackTimelineAudioQc(
   }> = [];
 
   for (const ts of tl.scenes) {
-    if (ts.endSec < w0 || ts.startSec > w1) continue;
+    if (ts.endSec <= w0 || ts.startSec >= w1) continue;
     const maxCapEnd = ts.scene.voice.captions.reduce((m, c) => Math.max(m, c.end), 0);
     voiceSummary.push({
       sceneId: ts.scene.id,

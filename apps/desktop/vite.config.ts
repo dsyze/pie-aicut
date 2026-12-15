@@ -17,6 +17,8 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import type { SpeedAudioSegment } from "@mappie/schema";
+import { bgmFilter, measureWebMix } from "./src/editor/web-audio-qc";
+import type { AudioBalanceRule, AudioMixConfig, AudioSliceTrackDto, TrackAudioQcResultDto } from "./src/tauri-bridge";
 
 function serveExamplesPlugin(): Plugin {
   const examplesDir = resolve(import.meta.dirname, "../../examples");
@@ -928,6 +930,8 @@ const MCP_TOOLS_SCHEMA = [
     inputSchema: {
       type: "object",
       properties: {
+        minBgmUnderVoiceDb: { type: "number", minimum: 0, default: 12 },
+        maxSfxOverVoiceDb: { type: "number", default: 0 },
         startSec: { type: "number" },
         endSec: { type: "number" },
       },
@@ -2104,18 +2108,7 @@ function agentBridgePreviewPlugin(): Plugin {
     if (req.method === "POST" && path === "/__bridge/render-audio") {
       try {
         const body = JSON.parse(await readBodyText(req)) as {
-          tracks?: Array<{
-            id: string;
-            kind: string;
-            file: string;
-            startSec: number;
-            durationSec: number;
-            gain?: number;
-            sourceOffsetSec?: number;
-            playbackRate?: number;
-            speedSegments?: SpeedAudioSegment[];
-            audioFadeSec?: number;
-          }>;
+          tracks?: AudioSliceTrackDto[];
           startSec?: number;
           endSec?: number;
           sampleRate?: number;
@@ -2126,20 +2119,25 @@ function agentBridgePreviewPlugin(): Plugin {
         const sr = Math.max(8000, Math.min(48000, Math.round(Number(body.sampleRate ?? 24000))));
         const dir = getInspectScratchDir();
         const outPath = join(dir, `audio-${Date.now()}-${Math.floor(Math.random() * 1000)}.wav`);
+        const fade = Math.max(0, ...(body.tracks ?? []).map(t => t.bgm ? Math.max(0.01, t.bgm.fadeSec ?? 0.35) : 0));
         const candidateTracks = (body.tracks ?? [])
           .map((t) => ({ ...t, file: resolveInputFileRef(t.file) }))
           .filter(
             (t) =>
               t.file &&
-              Number(t.gain ?? 1) > 0.0001 &&
+              Number(t.bgm?.openGain ?? t.gain ?? 1) > 0.0001 &&
               existsSync(t.file) &&
-              t.startSec + (t.speedSegments?.length ? t.durationSec : Math.max(0.05, t.durationSec)) > s0 &&
-              t.startSec < s1,
+              t.startSec + (t.speedSegments?.length ? t.durationSec : Math.max(0.05, t.durationSec)) > s0 - fade &&
+              t.startSec < s1 + fade,
           );
         const overlapping: typeof candidateTracks = [];
+        const envelope: typeof candidateTracks = [];
         for (const tr of candidateTracks) {
           if (await hasAudioStream(tr.file)) {
-            overlapping.push(tr);
+            envelope.push(tr);
+            if (tr.startSec + (tr.speedSegments?.length ? tr.durationSec : Math.max(0.05, tr.durationSec)) > s0 && tr.startSec < s1) {
+              overlapping.push(tr);
+            }
           }
         }
 
@@ -2172,11 +2170,12 @@ function agentBridgePreviewPlugin(): Plugin {
           const outLen = speedSegments ? winEnd - winStart : Math.max(0.05, winEnd - winStart);
           const rawRate = Number(tr.playbackRate ?? 1);
           const rate = Number.isFinite(rawRate) ? Math.max(0.05, Math.min(16, rawRate)) : 1;
-          const srcStart = Math.max(0, Number(tr.sourceOffsetSec ?? 0)) +
+          const srcStart = Math.max(0, Number(tr.bgm?.sourceOffsetSec ?? tr.sourceOffsetSec ?? 0)) +
             (speedSegments ? 0 : Math.max(0, winStart - tr.startSec) * rate);
           const srcLen = Math.max(0.05, outLen * rate);
           const delayMs = Math.round(Math.max(0, winStart - s0) * 1000);
           const gain = Math.max(0, Math.min(2, Number(tr.gain ?? 1)));
+          if (tr.bgm && tr.bgm.loopBgm !== false) ffArgs.push("-stream_loop", "-1");
           if (srcStart > 0) {
             ffArgs.push("-ss", srcStart.toFixed(8));
           }
@@ -2203,7 +2202,7 @@ function agentBridgePreviewPlugin(): Plugin {
               chain.push(`afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeSec.toFixed(3)}`);
             }
           }
-          chain.push(`volume=${gain.toFixed(3)}`, `adelay=${delayMs}|${delayMs}`);
+          chain.push(tr.bgm ? bgmFilter(tr.bgm, envelope, winStart) : `volume=${gain.toFixed(3)}`, `adelay=${delayMs}|${delayMs}`);
           filters.push(`${chain.join(",")}[t${inIdx}]`);
           mixInputs.push(`[t${inIdx}]`);
           activeTracks.push(tr.id);
@@ -2310,11 +2309,21 @@ function agentBridgePreviewPlugin(): Plugin {
     if (req.method === "POST" && path === "/__bridge/audio-qc") {
       try {
         const body = JSON.parse(await readBodyText(req)) as {
-          tracks?: Array<{ id: string; kind: string; file: string; startSec: number; durationSec: number }>;
+          tracks?: AudioSliceTrackDto[];
+          config?: AudioMixConfig;
+          rule?: Partial<AudioBalanceRule>;
         };
-        const out = [];
+        const out: TrackAudioQcResultDto[] = [];
+        const inspected = new Map<string, number>();
         for (const rawTr of body.tracks ?? []) {
           const tr = { ...rawTr, file: resolveInputFileRef(rawTr.file) };
+          const key = `${tr.kind === "video"}:${tr.file}`;
+          const previous = inspected.get(key);
+          if (previous !== undefined) {
+            out.push({ ...out[previous]!, id: tr.id, kind: tr.kind });
+            continue;
+          }
+          inspected.set(key, out.length);
           if (!tr.file || !existsSync(tr.file)) {
             out.push({
               id: tr.id,
@@ -2349,7 +2358,12 @@ function agentBridgePreviewPlugin(): Plugin {
             "-f",
             "null",
             "-",
-          ]);
+          ]).catch((error) => ({ code: 1, stderr: String(error) }));
+          if (run.code !== 0) {
+            out.push({ id: tr.id, kind: tr.kind, file: tr.file, exists: true, metrics: null,
+              whistles: [], silences: [], warnings: [`音频解码失败: ${run.stderr.slice(-300)}`] });
+            continue;
+          }
           const meanMatch = run.stderr.match(/mean_volume:\s*([-0-9.]+)\s*dB/);
           const maxMatch = run.stderr.match(/max_volume:\s*([-0-9.]+)\s*dB/);
           const rmsDb = meanMatch ? Number(meanMatch[1]) : -120;
@@ -2388,7 +2402,18 @@ function agentBridgePreviewPlugin(): Plugin {
             warnings,
           });
         }
-        return sendJson(res, 200, out);
+        if (!body.config) return sendJson(res, 200, out);
+        const measured = await measureWebMix(out, body.config, body.rule, {
+          tempo: buildAtempoFilters,
+          speed: buildSpeedAudioFilters,
+          run: async (args, graph, outputs) => {
+            const script = join(getInspectScratchDir(), `mix-qc-${Date.now()}-${Math.random()}.filters`);
+            writeFileSync(script, graph, "utf8");
+            return runFfmpeg([...args, "-filter_complex_script", script, ...outputs.flatMap(o => ["-map", o]), "-f", "null", "-"])
+              .finally(() => rmSync(script, { force: true }));
+          },
+        });
+        return sendJson(res, 200, measured);
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: String(err) });
       }
@@ -3203,6 +3228,9 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       const p: Record<string, unknown> = {};
       if (u.searchParams.has("start")) p.startSec = Number(u.searchParams.get("start"));
       if (u.searchParams.has("end")) p.endSec = Number(u.searchParams.get("end"));
+      for (const key of ["minBgmUnderVoiceDb", "maxSfxOverVoiceDb"]) {
+        if (u.searchParams.has(key)) p[key] = Number(u.searchParams.get(key));
+      }
       const reply = await dispatchToBrowser("audio_qc_check", p);
       return sendJson(res, reply.ok ? 200 : 400, reply.ok ? reply.data : reply);
     }

@@ -158,7 +158,8 @@ export function resolveProjectAudioTracks(
       file: resolveFile(project.audio.bgm.file),
       startSec: 0,
       durationSec: tl.totalDurationSec,
-      gain: project.audio.bgm.duckGain ?? project.audio.bgm.openGain ?? 0.25,
+      gain: project.audio.bgm.openGain,
+      bgm: { ...project.audio.bgm, loopBgm: project.audio.bgm.loop },
     });
   }
   return tracks;
@@ -229,6 +230,8 @@ export async function buildExportAudioMixConfig(
   rangeStartSec: number,
   rangeEndSec: number,
   alsoExportNoBgm: boolean,
+  // Optional QC sidecar in input order. Keep source ids even when cuts reuse the same file.
+  qcTracks?: AudioSliceTrackDto[],
 ): Promise<AudioMixConfig> {
   const tl = computeProjectTimeline(project);
   const resolveFile = (f: string) => resolveProjectLocalPath(f, projectFilePath);
@@ -246,6 +249,10 @@ export async function buildExportAudioMixConfig(
       if (cEnd > s0 && cStart < s1) {
         const oStart = Math.max(cStart, s0);
         const oEnd = Math.min(cEnd, s1);
+        qcTracks?.push({
+          id: `voice:${ts.scene.id}`, kind: "voice", file: resolveFile(ts.scene.voice.file),
+          startSec: oStart - s0, durationSec: oEnd - oStart,
+        });
         voiceClips.push({
           file: resolveFile(ts.scene.voice.file),
           startSec: Number((oStart - s0).toFixed(3)),
@@ -271,6 +278,10 @@ export async function buildExportAudioMixConfig(
         beats: project.audio?.beatGrid?.beats,
       };
       const sourceOffset = getClipMediaTimeSec(vc, oStart - cStart, tTo - tFrom, speedContext);
+      qcTracks?.push({
+        id: `video:${ts.scene.id}:${vc.id}`, kind: "video", file: resolvedVideo,
+        startSec: oStart - s0, durationSec: oEnd - oStart,
+      });
       videoAudioClips.push({
         file: resolvedVideo,
         startSec: oStart - s0,
@@ -296,6 +307,9 @@ export async function buildExportAudioMixConfig(
     if (cue.timeSec < s0 - 0.01 || cue.timeSec >= s1) continue;
     const file = cue.builtin ? await materializeBuiltinSfxWav(cue) : resolveFile(cue.sfx);
     if (file) {
+      qcTracks?.push({
+        id: cue.id, kind: "sfx", file, startSec: Math.max(0, cue.timeSec - s0), durationSec: cue.durationSec,
+      });
       sfxClips.push({
         file,
         startSec: Number(Math.max(0, cue.timeSec - s0).toFixed(3)),
@@ -307,6 +321,10 @@ export async function buildExportAudioMixConfig(
 
   let bgm: BgmSpec | undefined;
   if (project.audio?.bgm?.file) {
+    qcTracks?.push({
+      id: "bgm:main", kind: "bgm", file: resolveFile(project.audio.bgm.file),
+      startSec: 0, durationSec: dur,
+    });
     bgm = {
       file: resolveFile(project.audio.bgm.file),
       loopBgm: project.audio.bgm.loop ?? true,

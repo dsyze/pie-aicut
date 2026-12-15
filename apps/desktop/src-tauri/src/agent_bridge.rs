@@ -1055,10 +1055,12 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "audio_qc_check",
-            "description": "Non-audio LLM structured audio inspection: analyzes voice/BGM tracks for RMS/peak dBFS, clipping, 1800Hz whistles, long silence gaps, caption-vs-voice sync drift, missing disk audio files, and polyphones. Supports optional projectPath.",
+            "description": "Source diagnostics and effective export mix balance before loudness normalization: analyzes voice/BGM tracks for RMS/peak dBFS, clipping, 1800Hz whistles, long silence gaps, caption-vs-voice sync drift, missing disk audio files, and polyphones. Supports optional projectPath.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "minBgmUnderVoiceDb": { "type": "number", "minimum": 0, "default": 12 },
+                    "maxSfxOverVoiceDb": { "type": "number", "default": 0 },
                     "startSec": { "type": "number" },
                     "endSec": { "type": "number" },
                     "projectPath": { "type": "string", "description": "Optional external .mappie.json path." }
@@ -2330,6 +2332,14 @@ where
         }
         if let Some(pp) = q.get("projectPath").filter(|s| !s.is_empty()) {
             p.insert("projectPath".to_string(), json!(pp));
+        }
+        for key in ["minBgmUnderVoiceDb", "maxSfxOverVoiceDb"] {
+            if let Some(value) = q.get(key) {
+                let Ok(db) = value.parse::<f64>() else {
+                    return json_out(400, "Bad Request", json!({ "error": format!("Invalid {key}") }));
+                };
+                p.insert(key.into(), json!(db));
+            }
         }
         return rest_reply(dispatch("audio_qc_check", Value::Object(p)));
     }

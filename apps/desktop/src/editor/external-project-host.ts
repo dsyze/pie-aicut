@@ -1,9 +1,7 @@
 import type { MappieProject } from "@mappie/schema";
 import { computeProjectTimeline } from "@mappie/schema";
-import {
-  buildFallbackTimelineAudioQc,
-  type AgentBridgeHost,
-} from "./agent-bridge";
+import type { AgentBridgeHost } from "./agent-bridge";
+import { runProjectAudioQc } from "./audio-qc";
 import {
   loadExternalProjectBundle,
   normalizeProjectPathKey,
@@ -16,7 +14,6 @@ import {
   type ReviewNotesDocument,
 } from "./review-notes";
 import {
-  inspectAudioTracksQc,
   inspectRenderAudioClip,
   inspectWriteScratchBase64,
   isTauriRuntime,
@@ -203,25 +200,7 @@ export async function runWithExternalProjectHost<T>(
         const res = await inspectRenderAudioClip(tracks, s0, s1, sampleRate ?? 24000);
         return { ...res, startSec: Number(s0.toFixed(3)), endSec: Number(s1.toFixed(3)) };
       },
-      runAudioQc: async ({ startSec, endSec }) => {
-        const base = buildFallbackTimelineAudioQc(currentProject, startSec, endSec);
-        try {
-          const allTracks = await resolveProjectAudioTracksWithSfx(currentProject, projectPath);
-          const w0 = base.window.startSec;
-          const w1 = base.window.endSec;
-          const scopedTracks = allTracks.filter(
-            (t) => t.startSec + Math.max(0.1, t.durationSec) >= w0 && t.startSec <= w1,
-          );
-          const trackMetrics =
-            scopedTracks.length > 0 ? await inspectAudioTracksQc(scopedTracks) : [];
-          return {
-            ...base,
-            trackMetrics,
-          };
-        } catch {
-          return base;
-        }
-      },
+      runAudioQc: (opts) => runProjectAudioQc(currentProject, projectPath, opts),
       writeScratchBase64:
         baseHost.writeScratchBase64 ??
         ((prefix, ext, b64) => inspectWriteScratchBase64(prefix, ext, b64)),
