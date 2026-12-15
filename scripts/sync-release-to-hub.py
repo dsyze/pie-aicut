@@ -269,7 +269,14 @@ def resolve_exact_github_asset_url(
     exact_url = best.get("browser_download_url")
     exact_name = best.get("name")
     if isinstance(exact_url, str) and exact_url.startswith("https://"):
-        primary_url = exact_url
+        # Draft GitHub Releases expose an ephemeral `untagged-<hash>` download URL that 404s
+        # publicly even after publishing; preserve the canonical tag prefix from primary_url.
+        if "/releases/download/untagged-" in exact_url:
+            if isinstance(exact_name, str) and exact_name and "/" in primary_url:
+                primary_prefix = primary_url.rsplit("/", 1)[0]
+                primary_url = f"{primary_prefix}/{urllib.parse.quote(exact_name)}"
+        else:
+            primary_url = exact_url
         if isinstance(mirror_url, str) and "/" in mirror_url and isinstance(exact_name, str) and exact_name:
             mirror_prefix = mirror_url.rsplit("/", 1)[0]
             mirror_url = f"{mirror_prefix}/{urllib.parse.quote(exact_name)}"
@@ -469,6 +476,25 @@ def run_self_test() -> int:
             )
             assert resolved_url.endswith("/Pie.AICut_aarch64.app.tar.gz"), resolved_url
             assert resolved_mirror and resolved_mirror.endswith("/Pie.AICut_aarch64.app.tar.gz"), resolved_mirror
+
+            draft_url, draft_mirror = resolve_exact_github_asset_url(
+                "windows-x86_64",
+                {
+                    "filename": "Pie AICut_0.2.0_x64-setup.exe",
+                    "primary_url": "https://github.com/dsyze/pie-aicut/releases/download/v0.2.0/Pie.AICut_0.2.0_x64-setup.exe",
+                    "mirror_url": "https://api.deskfamiliar.com/downloads/apps/pie-aicut/0.2.0/Pie.AICut_0.2.0_x64-setup.exe",
+                    "file_size": len(b"fake-win-installer-bytes"),
+                },
+                [
+                    {
+                        "name": "Pie.AICut_0.2.0_x64-setup.exe",
+                        "size": len(b"fake-win-installer-bytes"),
+                        "browser_download_url": "https://github.com/dsyze/pie-aicut/releases/download/untagged-724e6a73274074733119/Pie.AICut_0.2.0_x64-setup.exe",
+                    }
+                ],
+            )
+            assert draft_url == "https://github.com/dsyze/pie-aicut/releases/download/v0.2.0/Pie.AICut_0.2.0_x64-setup.exe", draft_url
+            assert draft_mirror == "https://api.deskfamiliar.com/downloads/apps/pie-aicut/0.2.0/Pie.AICut_0.2.0_x64-setup.exe", draft_mirror
             print("OK: mappie-studio sync-release-to-hub.py self-test passed (2 targets + .sig priority verified).")
             return 0
     finally:
