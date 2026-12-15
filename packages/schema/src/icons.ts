@@ -158,6 +158,8 @@ const ZH_TO_EN_TERMS: ReadonlyArray<[string, string[]]> = [
   ["合作", ["handshake", "users", "link"]],
   ["爱心", ["heart"]],
   ["点赞", ["thumbs-up"]],
+  ["汗珠", ["droplet", "droplets"]],
+  ["无奈", ["annoyed", "meh"]],
   ["眼睛", ["eye"]],
   ["对话", ["message", "speech", "chat", "quote"]],
   ["引号", ["quote"]],

@@ -74,6 +74,7 @@ import {
   type ReviewNoteStatus,
 } from "./review-notes";
 
+import { assetQuery } from "./asset-query";
 import { mapCutCaptions, type CutCaption } from "./cut-captions";
 
 export interface TalkingHeadCutSpec {
@@ -1311,17 +1312,7 @@ export function executeAgentBridgeCommand(
   }
 
   if (command === "assets_list") {
-    const kind = typeof params.kind === "string" ? (params.kind as AssetKind) : undefined;
-    const source = typeof params.source === "string" ? (params.source as AssetSource) : undefined;
-    const query = typeof params.query === "string" ? params.query.trim().toLowerCase() : "";
-    const filtered = [...BUILTIN_OFFICIAL_ASSETS, ...DOWNLOADABLE_OFFICIAL_ASSETS].filter((a) => {
-      if (kind && a.kind !== kind) return false;
-      if (source && a.source !== source) return false;
-      if (query && !`${a.id} ${a.name} ${a.description} ${a.tags.join(" ")}`.toLowerCase().includes(query)) {
-        return false;
-      }
-      return true;
-    });
+    const filtered = assetQuery(params).filter([...BUILTIN_OFFICIAL_ASSETS, ...DOWNLOADABLE_OFFICIAL_ASSETS]);
     return {
       ok: true,
       data: { count: filtered.length, assets: filtered },
@@ -2304,10 +2295,8 @@ export async function executeAgentBridgeCommandAsync(
 
   if (command === "assets_list" && host.listAssets) {
     try {
-      const kind = typeof params.kind === "string" ? (params.kind as AssetKind) : undefined;
-      const source = typeof params.source === "string" ? (params.source as AssetSource) : undefined;
-      const query = typeof params.query === "string" ? params.query : undefined;
-      const assets = await host.listAssets({ kind, source, query });
+      const { kind, source, filter } = assetQuery(params);
+      const assets = filter(await host.listAssets({ kind, source }));
       return {
         ok: true,
         data: { count: assets.length, assets },

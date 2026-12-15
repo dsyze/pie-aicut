@@ -761,9 +761,10 @@ pub fn mcp_tools_schema() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["template", "geopack", "motion", "transition", "effect", "media", "theme", "font"] },
+                    "kind": { "type": "string", "enum": ["template", "geopack", "motion", "transition", "effect", "media", "theme", "font", "textStyle", "bgm", "sfx"] },
                     "source": { "type": "string", "enum": ["official", "local", "community"] },
-                    "query": { "type": "string" }
+                    "query": { "type": "string" },
+                    "q": { "type": "string", "description": "Alias of query" }
                 }
             }
         },

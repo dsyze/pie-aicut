@@ -54,6 +54,8 @@ export const AssetManifestSchema = z.object({
   fontFamily: z.string().optional(),
   weightRange: z.string().optional(),
   durationSec: z.number().positive().optional(),
+  mood: z.string().optional(),
+  bpm: z.number().positive().optional(),
   sizeBytes: z.number().int().nonnegative().optional(),
   sfxCategory: z.string().optional(),
   defaultVolume: z.number().min(0).max(2).optional(),
