@@ -48,7 +48,8 @@ describe("official presets wave 1 — catalog integrity", () => {
     expect(count("template")).toBe(9);
     expect(count("motion")).toBe(26);
     expect(count("media")).toBe(2);
-    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(78);
+    expect(count("textStyle")).toBe(6);
+    expect(BUILTIN_OFFICIAL_ASSETS.length).toBe(84);
   });
 
   it("maps every single motion template (science + wave 1 + wave 2 + course) to an individual documented motion asset", () => {

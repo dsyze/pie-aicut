@@ -54,6 +54,7 @@ const KIND_TABS: Array<{ id: "all" | "icons" | "sfx" | "map-kit" | AssetKind; la
   { id: "effect", label: ["特效与调色", "Effects"] },
   { id: "motion", label: ["动效组件", "Motion"] },
   { id: "font", label: ["字体", "Fonts"] },
+  { id: "textStyle", label: ["文字样式", "Text styles"] },
   { id: "template", label: ["模板", "Templates"] },
   { id: "media", label: ["公共素材", "Media"] },
   { id: "theme", label: ["主题", "Themes"] },
@@ -76,6 +77,7 @@ const KIND_LABELS: Record<AssetKind, [string, string]> = {
   media: ["公共素材", "Media"],
   theme: ["主题", "Theme"],
   font: ["字体", "Font"],
+  textStyle: ["文字样式", "Text style"],
 };
 
 function formatAssetSize(bytes?: number): string | null {

@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { DEFAULT_THEME_TOKENS, OFFICIAL_THEME_TOKENS } from "./themes.js";
+import { OFFICIAL_TEXT_STYLES } from "./text-style.js";
 
 export const AssetKindSchema = z.enum([
   "template",
   "geopack",
   "motion",
+  "textStyle",
   "transition",
   "effect",
   "media",
@@ -349,6 +351,10 @@ export const BUILTIN_OFFICIAL_ASSETS: readonly AssetRecord[] = [
     installed: true,
     builtin: true,
   },
+
+  ...OFFICIAL_TEXT_STYLES.map(({ id, name, description }) =>
+    official("textStyle", id, name, description, ["text", "talking-head", "口播", "花字", "字幕"]),
+  ),
 
   // Motion Graphics Pack (legacy bundle summary + 5 individual self-documented card templates)
   {
