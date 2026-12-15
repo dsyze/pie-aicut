@@ -758,6 +758,8 @@ const MCP_TOOLS_SCHEMA = [
         subtitlePath: { type: "string", description: "Optional explicit .srt/.vtt/.json transcript path" },
         language: { type: "string", description: "Language code e.g. 'zh', 'en', or 'auto'" },
         model: { type: "string", description: "Local Whisper model size e.g. 'base', 'small', 'medium', 'large-v3'", default: "base" },
+        prompt: { type: "string", description: "Initial ASR context. Does not modify sidecar subtitles." },
+        hotwords: { type: "array", items: { type: "string" }, description: "Domain terms appended to the ASR prompt in order." },
         forceTranscribe: { type: "boolean", default: false },
         snapToSilence: {
           type: "boolean",
@@ -799,6 +801,8 @@ const MCP_TOOLS_SCHEMA = [
         subtitlePath: { type: "string", description: "Optional explicit .srt/.vtt/.json transcript path" },
         language: { type: "string", description: "Language code e.g. 'zh', 'en', or 'auto'" },
         asrModel: { type: "string", description: "Optional whisper.cpp preset id or model size" },
+        prompt: { type: "string", description: "Initial ASR context. Does not modify sidecar subtitles." },
+        hotwords: { type: "array", items: { type: "string" }, description: "Domain terms appended to the ASR prompt in order." },
         includeVisual: { type: "boolean", default: true },
         windowSec: { type: "number", default: 24 },
         maxWindows: { type: "integer", default: 90 },
@@ -2607,6 +2611,8 @@ function agentBridgePreviewPlugin(): Plugin {
           subtitlePath?: string;
           language?: string;
           model?: string;
+          prompt?: string;
+          hotwords?: string[];
           forceTranscribe?: boolean;
         };
         const fp = resolveInputFileRef(String(body.path ?? ""));
@@ -2679,8 +2685,11 @@ function agentBridgePreviewPlugin(): Plugin {
 
         // 2. Deterministic disk cache
         const st = statSync(fp);
+        const terms = (body.hotwords ?? []).map((term) => term.trim()).filter(Boolean).join(", ");
+        const initialPrompt = [body.prompt?.trim(), terms].filter(Boolean).join(" ");
         const cacheKey = createHash("sha1")
           .update(`${fp}|${st.size}|${Math.floor(st.mtimeMs)}|${modelName}|${languageHint}`)
+          .update(initialPrompt ? `|prompt=${initialPrompt}` : "")
           .digest("hex")
           .slice(0, 16);
         const cacheDir = join(tmpdir(), "pie-aicut-transcripts");
@@ -2699,19 +2708,19 @@ import json, sys
 media_path, model_name, lang = sys.argv[1], sys.argv[2], sys.argv[3]
 from faster_whisper import WhisperModel
 model = WhisperModel(model_name, device="auto", compute_type="int8")
-segs_iter, info = model.transcribe(media_path, language=(lang or None), word_timestamps=True, vad_filter=True)
+segs_iter, info = model.transcribe(media_path, language=(lang if lang and lang != "auto" else None), initial_prompt=sys.argv[4] or None, word_timestamps=True, vad_filter=True)
 out = []
 for idx, s in enumerate(segs_iter, 1):
     words = [{"startSec": round(w.start, 3), "endSec": round(w.end, 3), "text": (w.word or "").strip()} for w in (s.words or []) if (w.word or "").strip()]
     out.append({"id": idx, "startSec": round(s.start, 3), "endSec": round(s.end, 3), "text": (s.text or "").strip(), "words": words})
-print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segments": out}, ensure_ascii=False))
+print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segments": out}, ensure_ascii=True))
 `.trim();
         for (const [bin, prefixArgs] of [
           ["python", []],
           ["python3", []],
           ["py", ["-3"]],
         ] as Array<[string, string[]]>) {
-          const pyRun = await runProcess(bin, [...prefixArgs, "-c", pyScript, fp, modelName, languageHint], 280000);
+          const pyRun = await runProcess(bin, [...prefixArgs, "-c", pyScript, fp, modelName, languageHint, initialPrompt], 280000);
           if (pyRun.code === 0 && pyRun.stdout.trim()) {
             const parsed = parseWhisperJson(pyRun.stdout.trim());
             if (parsed && parsed.segments.length > 0) {
@@ -2727,6 +2736,7 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
         mkdirSync(cliDir, { recursive: true });
         const cliArgs = [fp, "--model", modelName, "--output_format", "json", "--output_dir", cliDir];
         if (languageHint && languageHint !== "auto") cliArgs.push("--language", languageHint);
+        if (initialPrompt) cliArgs.push(`--initial_prompt=${initialPrompt}`);
         const cliRun = await runProcess("whisper", cliArgs, 280000);
         if (cliRun.code === 0) {
           const jsonFile = join(cliDir, `${basename(fp, extname(fp))}.json`);
@@ -3061,6 +3071,8 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
               ...(u.searchParams.get("subtitlePath") ? { subtitlePath: u.searchParams.get("subtitlePath") } : {}),
               ...(u.searchParams.get("language") ? { language: u.searchParams.get("language") } : {}),
               ...(u.searchParams.get("model") ? { model: u.searchParams.get("model") } : {}),
+              ...(u.searchParams.get("prompt") ? { prompt: u.searchParams.get("prompt") } : {}),
+              ...(u.searchParams.has("hotwords") ? { hotwords: u.searchParams.get("hotwords")!.split(",") } : {}),
               ...(u.searchParams.get("forceTranscribe") === "true" ? { forceTranscribe: true } : {}),
             };
       if (!p) return;
@@ -3100,6 +3112,8 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
                 : {}),
               ...(u.searchParams.get("language") ? { language: u.searchParams.get("language") } : {}),
               ...(u.searchParams.get("asrModel") ? { asrModel: u.searchParams.get("asrModel") } : {}),
+              ...(u.searchParams.get("prompt") ? { prompt: u.searchParams.get("prompt") } : {}),
+              ...(u.searchParams.has("hotwords") ? { hotwords: u.searchParams.get("hotwords")!.split(",") } : {}),
               ...(u.searchParams.get("includeVisual") === "false"
                 ? { includeVisual: false }
                 : u.searchParams.get("includeVisual") === "true"

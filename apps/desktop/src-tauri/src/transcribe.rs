@@ -65,8 +65,36 @@ pub struct TranscribeOptions {
     pub subtitle_path: Option<String>,
     pub language: Option<String>,
     pub model: Option<String>,
+    pub prompt: Option<String>,
+    pub hotwords: Option<Vec<String>>,
     pub force_transcribe: Option<bool>,
     pub snap_to_silence: Option<bool>,
+}
+
+impl TranscribeOptions {
+    fn initial_prompt(&self, native: bool) -> Option<String> {
+        // Only whisper.cpp used an implicit prompt for explicitly selected Chinese.
+        let zh = self.language.as_deref().is_some_and(|s| s.trim().eq_ignore_ascii_case("zh"));
+        let base = self.prompt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            .or_else(|| (native && zh).then_some("以下是简体中文口播内容。"));
+        let words = self.hotwords.iter().flatten()
+            .map(|word| word.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        match (base, words.is_empty()) {
+            (Some(text), false) => Some(format!("{text} {words}")),
+            (None, false) => Some(words),
+            (prompt, true) => prompt.map(str::to_owned),
+        }
+    }
+}
+
+fn transcript_cache_id(
+    media_key: &str,
+    native_model_id: Option<&str>,
+    native_prompt: Option<&str>,
+    fallback_prompt: Option<&str>,
+) -> String {
+    let key = serde_json::json!([media_key, native_model_id, native_prompt, fallback_prompt]);
+    fnv1a_hex(&key.to_string())
 }
 
 fn round3(v: f64) -> f64 {
@@ -744,13 +772,14 @@ pub fn resolve_whisper_cpp_model(preferred: Option<&str>) -> Option<(String, Pat
 
 fn try_run_whisper_cpp(
     media_path: &str,
-    model_hint: Option<&str>,
+    model_path: Option<&Path>,
     language: Option<&str>,
+    prompt: Option<&str>,
 ) -> Result<(String, Vec<TranscriptSegment>), String> {
     let Some(bin) = resolve_whisper_cpp_path() else {
         return Err("whisper-cli binary not found".to_string());
     };
-    let Some((_model_id, model_path)) = resolve_whisper_cpp_model(model_hint) else {
+    let Some(model_path) = model_path else {
         return Err("no whisper.cpp .bin model installed".to_string());
     };
 
@@ -795,7 +824,7 @@ fn try_run_whisper_cpp(
     }
 
     cmd.arg("-m")
-        .arg(&model_path)
+        .arg(model_path)
         .arg("-f")
         .arg(&wav_path)
         .arg("-ojf")
@@ -805,11 +834,11 @@ fn try_run_whisper_cpp(
     let clean_lang = language.filter(|l| !l.is_empty() && *l != "auto");
     if let Some(lang) = clean_lang {
         cmd.args(["-l", lang]);
-        if lang.eq_ignore_ascii_case("zh") {
-            cmd.args(["--prompt", "以下是简体中文口播内容。"]);
-        }
     } else {
         cmd.args(["-l", "auto"]);
+    }
+    if let Some(prompt) = prompt {
+        cmd.args(["--prompt", prompt]);
     }
 
     let out = cmd.output();
@@ -840,6 +869,7 @@ fn try_run_faster_whisper_python(
     media_path: &str,
     model: &str,
     language: Option<&str>,
+    prompt: Option<&str>,
 ) -> Result<(String, Vec<TranscriptSegment>), String> {
     let py_script = r#"
 import json, sys
@@ -855,6 +885,8 @@ model = WhisperModel(model_name, device=device, compute_type=compute)
 kwargs = {"beam_size": 5, "vad_filter": True, "word_timestamps": True}
 if lang and lang != "auto":
     kwargs["language"] = lang
+if sys.argv[4]:
+    kwargs["initial_prompt"] = sys.argv[4]
 segs, info = model.transcribe(path, **kwargs)
 out_segs = []
 for s in segs:
@@ -863,7 +895,7 @@ for s in segs:
         for w in s.words:
             words.append({"start": float(w.start), "end": float(w.end), "word": str(w.word)})
     out_segs.append({"start": float(s.start), "end": float(s.end), "text": str(s.text), "words": words})
-print(json.dumps({"language": getattr(info, "language", lang or "zh"), "segments": out_segs}, ensure_ascii=False))
+print(json.dumps({"language": getattr(info, "language", lang or "zh"), "segments": out_segs}, ensure_ascii=True))
 "#;
 
     let candidates = python_candidates();
@@ -873,7 +905,7 @@ print(json.dumps({"language": getattr(info, "language", lang or "zh"), "segments
     for (bin, prefix) in candidates {
         let mut cmd = silent_cmd(&bin);
         cmd.args(prefix);
-        cmd.args(["-c", py_script, media_path, model, lang_arg]);
+        cmd.args(["-c", py_script, media_path, model, lang_arg, prompt.unwrap_or_default()]);
         match cmd.output() {
             Ok(out) if out.status.success() => {
                 let stdout = String::from_utf8_lossy(&out.stdout);
@@ -898,8 +930,11 @@ fn try_run_openai_whisper_cli(
     media_path: &str,
     model: &str,
     language: Option<&str>,
+    prompt: Option<&str>,
 ) -> Result<(String, Vec<TranscriptSegment>), String> {
-    let out_dir = transcript_cache_dir().join(format!("whisper-run-{}", std::process::id()));
+    // Parallel jobs can transcribe the same input with different prompts.
+    let nonce = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let out_dir = transcript_cache_dir().join(format!("whisper-run-{}-{nonce}", std::process::id()));
     let _ = fs::create_dir_all(&out_dir);
     let mut last_err = String::from("whisper CLI not found");
     let mut ran = false;
@@ -911,6 +946,9 @@ fn try_run_openai_whisper_cli(
             .arg(&out_dir);
         if let Some(lang) = language.filter(|l| !l.is_empty() && *l != "auto") {
             cmd.args(["--language", lang]);
+        }
+        if let Some(prompt) = prompt {
+            cmd.arg(format!("--initial_prompt={prompt}"));
         }
         match cmd.output() {
             Ok(out) if out.status.success() => {
@@ -1225,7 +1263,16 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
         lang_opt.unwrap_or("auto"),
         snap_to_silence
     );
-    let cache_file = cache_dir.join(format!("{}.json", fnv1a_hex(&cache_key)));
+    let native_model = resolve_whisper_cpp_model(opts.model.as_deref());
+    let native_prompt = opts.initial_prompt(true);
+    let fallback_prompt = opts.initial_prompt(false);
+    let cache_id = transcript_cache_id(
+        &cache_key,
+        native_model.as_ref().map(|(id, _)| id.as_str()),
+        native_prompt.as_deref(),
+        fallback_prompt.as_deref(),
+    );
+    let cache_file = cache_dir.join(format!("{cache_id}.json"));
 
     if !force && cache_file.is_file() {
         if let Ok(raw) = fs::read_to_string(&cache_file) {
@@ -1238,12 +1285,12 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
     }
 
     // 3. Try local ASR backends: native whisper.cpp -> faster-whisper (Python) -> openai-whisper CLI
-    let requested_model = opts.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let (engine, language, mut segments) = match try_run_whisper_cpp(raw_path, requested_model, lang_opt) {
+    let model_path = native_model.as_ref().map(|(_, path)| path.as_path());
+    let (engine, language, mut segments) = match try_run_whisper_cpp(raw_path, model_path, lang_opt, native_prompt.as_deref()) {
         Ok((lang, segs)) => ("whisper.cpp".to_string(), lang, segs),
-        Err(cpp_err) => match try_run_faster_whisper_python(raw_path, model, lang_opt) {
+        Err(cpp_err) => match try_run_faster_whisper_python(raw_path, model, lang_opt, fallback_prompt.as_deref()) {
             Ok((lang, segs)) => ("faster-whisper".to_string(), lang, segs),
-            Err(fw_err) => match try_run_openai_whisper_cli(raw_path, model, lang_opt) {
+            Err(fw_err) => match try_run_openai_whisper_cli(raw_path, model, lang_opt, fallback_prompt.as_deref()) {
                 Ok((lang, segs)) => ("openai-whisper".to_string(), lang, segs),
                 Err(ow_err) => {
                     return Err(format!(
@@ -1376,6 +1423,8 @@ pub async fn transcribe_media(
     subtitle_path: Option<String>,
     language: Option<String>,
     model: Option<String>,
+    prompt: Option<String>,
+    hotwords: Option<Vec<String>>,
     force_transcribe: Option<bool>,
     snap_to_silence: Option<bool>,
 ) -> Result<TranscribeResult, String> {
@@ -1385,6 +1434,8 @@ pub async fn transcribe_media(
             subtitle_path,
             language,
             model,
+            prompt,
+            hotwords,
             force_transcribe,
             snap_to_silence,
         })
@@ -1396,6 +1447,33 @@ pub async fn transcribe_media(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asr_prompts_preserve_defaults_and_invalidate_cache_only_on_changes() {
+        let mut opts = TranscribeOptions::default();
+        assert_eq!(opts.initial_prompt(true), None);
+        opts.language = Some("zh".into());
+        let id = |args: &TranscribeOptions, model: &str| {
+            transcript_cache_id("file", Some(model), args.initial_prompt(true).as_deref(), args.initial_prompt(false).as_deref())
+        };
+        let plain = id(&opts, "small");
+        assert_eq!(opts.initial_prompt(true).as_deref(), Some("以下是简体中文口播内容。"));
+        assert_eq!(opts.initial_prompt(false), None);
+        opts.prompt = Some("  ".into());
+        opts.hotwords = Some(vec![" ".into()]);
+        assert_eq!(plain, id(&opts, "small"));
+        opts.hotwords = Some(vec![" 敏宝 ".into(), "".into(), "自护力".into()]);
+        assert_eq!(opts.initial_prompt(true).as_deref(), Some("以下是简体中文口播内容。 敏宝, 自护力"));
+        assert_eq!(opts.initial_prompt(false).as_deref(), Some("敏宝, 自护力"));
+        let terms = id(&opts, "small");
+        assert_ne!(plain, terms);
+        opts.prompt = Some(" 术语表 ".into());
+        for native in [true, false] {
+            assert_eq!(opts.initial_prompt(native).as_deref(), Some("术语表 敏宝, 自护力"));
+        }
+        assert_ne!(id(&opts, "small"), terms);
+        assert_ne!(id(&opts, "small"), id(&opts, "large"));
+    }
 
     #[test]
     fn parses_srt_and_vtt_and_formats_compact_script() {

@@ -732,6 +732,8 @@ export async function transcribeMedia(opts: {
   subtitlePath?: string;
   language?: string;
   model?: string;
+  prompt?: string;
+  hotwords?: string[];
   forceTranscribe?: boolean;
   snapToSilence?: boolean;
 }): Promise<TranscribeResultDto> {
@@ -741,6 +743,8 @@ export async function transcribeMedia(opts: {
       subtitlePath: opts.subtitlePath ?? null,
       language: opts.language ?? null,
       model: opts.model ?? null,
+      prompt: opts.prompt ?? null,
+      hotwords: opts.hotwords ?? null,
       forceTranscribe: opts.forceTranscribe ?? null,
       snapToSilence: opts.snapToSilence ?? null,
     });
@@ -1815,6 +1819,8 @@ export interface TalkingHeadAnalysisOptions {
   subtitlePath?: string;
   language?: string;
   asrModel?: string;
+  prompt?: string;
+  hotwords?: string[];
   includeVisual?: boolean;
   windowSec?: number;
   maxWindows?: number;

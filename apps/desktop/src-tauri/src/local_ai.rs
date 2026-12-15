@@ -332,12 +332,29 @@ pub struct TalkingHeadAnalysisOptions {
     pub subtitle_path: Option<String>,
     pub language: Option<String>,
     pub asr_model: Option<String>,
+    pub prompt: Option<String>,
+    pub hotwords: Option<Vec<String>>,
     pub include_visual: Option<bool>,
     pub window_sec: Option<f64>,
     pub max_windows: Option<usize>,
     pub threshold_db: Option<f64>,
     pub min_silence_sec: Option<f64>,
     pub force: Option<bool>,
+}
+
+impl TalkingHeadAnalysisOptions {
+    fn transcribe_options(&self) -> TranscribeOptions {
+        TranscribeOptions {
+            path: self.path.trim().to_string(),
+            subtitle_path: self.subtitle_path.clone(),
+            language: self.language.clone(),
+            model: self.asr_model.clone(),
+            prompt: self.prompt.clone(),
+            hotwords: self.hotwords.clone(),
+            force_transcribe: self.force,
+            snap_to_silence: Some(true),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3740,14 +3757,7 @@ pub fn media_analyze_talking_head_impl_in(
 
     let mut asr_error = None;
     let transcript = if probe.has_audio {
-        match transcribe_media_impl(TranscribeOptions {
-            path: raw_path.to_string(),
-            subtitle_path: opts.subtitle_path.clone(),
-            language: opts.language.clone(),
-            model: opts.asr_model.clone(),
-            force_transcribe: opts.force,
-            snap_to_silence: Some(true),
-        }) {
+        match transcribe_media_impl(opts.transcribe_options()) {
             Ok(tr) => Some(tr),
             Err(err) => {
                 asr_error = Some(err);
@@ -4466,6 +4476,24 @@ mod tests {
         assert!(plain.summary.contains("主讲人正在低头翻看提词器讲稿"));
         assert_eq!(parse_vlm_window_json(r#"{"keepHint":"likely-ng"}"#).keep_hint, "ng-cut");
         assert_eq!(parse_vlm_window_json(r#"{"keepHint":"cut-candidate"}"#).keep_hint, "cut-candidate");
+    }
+
+    #[test]
+    fn asr_task_options_keep_prompt_and_hotwords_during_fusion() {
+        let args = serde_json::json!({
+            "path": "test.wav", "async": true, "prompt": "简体中文", "hotwords": ["口播", "剪辑"],
+            "asrModel": "small", "force": true, "subtitlePath": "test.srt"
+        });
+        let direct: TranscribeOptions = serde_json::from_value(args.clone()).unwrap();
+        let fused: TalkingHeadAnalysisOptions = serde_json::from_value(args).unwrap();
+        let opts = fused.transcribe_options();
+        assert_eq!(opts.prompt.as_deref(), Some("简体中文"));
+        assert_eq!(opts.hotwords, Some(vec!["口播".into(), "剪辑".into()]));
+        assert_eq!(direct.prompt, opts.prompt);
+        assert_eq!(direct.hotwords, opts.hotwords);
+        assert_eq!(opts.force_transcribe, Some(true));
+        assert_eq!(opts.model.as_deref(), Some("small"));
+        assert_eq!(opts.subtitle_path.as_deref(), Some("test.srt"));
     }
 
     #[test]

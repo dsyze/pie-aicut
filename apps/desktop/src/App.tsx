@@ -2810,6 +2810,8 @@ export default function App() {
               : undefined,
             language: opts.language,
             model: opts.model,
+            prompt: opts.prompt,
+            hotwords: opts.hotwords,
             forceTranscribe: opts.forceTranscribe,
             snapToSilence: opts.snapToSilence,
           }),

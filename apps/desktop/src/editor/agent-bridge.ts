@@ -252,6 +252,8 @@ export interface AgentBridgeHost {
     subtitlePath?: string;
     language?: string;
     model?: string;
+    prompt?: string;
+    hotwords?: string[];
     forceTranscribe?: boolean;
     snapToSilence?: boolean;
   }) => Promise<unknown>;
@@ -267,6 +269,8 @@ export interface AgentBridgeHost {
     subtitlePath?: string;
     language?: string;
     asrModel?: string;
+    prompt?: string;
+    hotwords?: string[];
     includeVisual?: boolean;
     windowSec?: number;
     maxWindows?: number;
@@ -1308,6 +1312,14 @@ function normalizeBridgePath(p: string | null | undefined): string {
   return (p ?? "").trim().replace(/\\/g, "/");
 }
 
+function asrHints({ prompt, hotwords }: Record<string, unknown>): { prompt?: string; hotwords?: string[] } {
+  if (prompt != null && typeof prompt !== "string") throw new Error("prompt 应为字符串");
+  if (hotwords != null && (!Array.isArray(hotwords) || hotwords.some((w) => typeof w !== "string"))) {
+    throw new Error("hotwords 应为字符串数组");
+  }
+  return { prompt: prompt ?? undefined, hotwords: hotwords ?? undefined };
+}
+
 export async function executeAgentBridgeCommandAsync(
   command: string,
   params: Record<string, unknown>,
@@ -1582,6 +1594,7 @@ export async function executeAgentBridgeCommandAsync(
             : undefined;
       const result = (await host.transcribeMedia({
         path: filePath,
+        ...asrHints(params),
         subtitlePath,
         language: typeof params.language === "string" ? params.language.trim() : undefined,
         model: typeof params.model === "string" ? params.model.trim() : undefined,
@@ -1631,6 +1644,7 @@ export async function executeAgentBridgeCommandAsync(
     try {
       const result = (await host.analyzeTalkingHead({
         path: filePath,
+        ...asrHints(params),
         subtitlePath: typeof params.subtitlePath === "string" ? params.subtitlePath : undefined,
         language: typeof params.language === "string" ? params.language : undefined,
         asrModel: typeof params.asrModel === "string" ? params.asrModel : undefined,

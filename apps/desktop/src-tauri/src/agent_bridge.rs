@@ -870,6 +870,8 @@ pub fn mcp_tools_schema() -> Value {
                     "subtitlePath": { "type": "string", "description": "Optional explicit .srt/.vtt/.json transcript path" },
                     "language": { "type": "string", "description": "Language code e.g. 'zh', 'en', or 'auto'" },
                     "model": { "type": "string", "description": "Local Whisper model size e.g. 'base', 'small', 'medium', 'large-v3'", "default": "base" },
+                    "prompt": { "type": "string", "description": "Initial ASR context. Overrides the default whisper.cpp Chinese prompt. Does not modify sidecar subtitles." },
+                    "hotwords": { "type": "array", "items": { "type": "string" }, "description": "Domain terms appended to the ASR prompt in order." },
                     "forceTranscribe": { "type": "boolean", "default": false },
                     "snapToSilence": { "type": "boolean", "default": true, "description": "Snap drifted segment boundaries onto nearby true acoustic silence valleys using the audio RMS energy curve." },
                     "async": { "type": "boolean", "default": false, "description": "If true, enqueue into the background task queue and return { jobId, status } immediately; poll result via tasks_status." }
@@ -907,6 +909,8 @@ pub fn mcp_tools_schema() -> Value {
                     "subtitlePath": { "type": "string", "description": "Optional explicit .srt/.vtt/.json transcript path" },
                     "language": { "type": "string", "description": "Language code e.g. 'zh', 'en', or 'auto'" },
                     "asrModel": { "type": "string", "description": "Optional whisper.cpp preset id or model size" },
+                    "prompt": { "type": "string", "description": "Initial ASR context. Overrides the default whisper.cpp Chinese prompt. Does not modify sidecar subtitles." },
+                    "hotwords": { "type": "array", "items": { "type": "string" }, "description": "Domain terms appended to the ASR prompt in order." },
                     "includeVisual": { "type": "boolean", "default": true },
                     "windowSec": { "type": "number", "default": 24 },
                     "maxWindows": { "type": "integer", "default": 90 },
@@ -1998,10 +2002,13 @@ where
             }
         } else {
             let mut m = serde_json::Map::new();
-            for key in ["path", "subtitlePath", "language", "model"] {
+            for key in ["path", "subtitlePath", "language", "model", "prompt"] {
                 if let Some(v) = q.get(key).filter(|s| !s.is_empty()) {
                     m.insert(key.to_string(), json!(v));
                 }
+            }
+            if let Some(terms) = q.get("hotwords") {
+                m.insert("hotwords".to_string(), json!(terms.split(',').collect::<Vec<_>>()));
             }
             if q.get("forceTranscribe").map(|s| s == "true").unwrap_or(false) {
                 m.insert("forceTranscribe".to_string(), json!(true));
@@ -2069,10 +2076,13 @@ where
             }
         } else {
             let mut m = serde_json::Map::new();
-            for key in ["path", "subtitlePath", "language", "asrModel"] {
+            for key in ["path", "subtitlePath", "language", "asrModel", "prompt"] {
                 if let Some(v) = q.get(key).filter(|s| !s.is_empty()) {
                     m.insert(key.to_string(), json!(v));
                 }
+            }
+            if let Some(terms) = q.get("hotwords") {
+                m.insert("hotwords".to_string(), json!(terms.split(',').collect::<Vec<_>>()));
             }
             if let Some(v) = q.get("includeVisual") {
                 if v == "false" {
@@ -2752,6 +2762,30 @@ mod tests {
             },
         );
         assert_eq!(create_proj.status_code, 200);
+    }
+
+    #[test]
+    fn asr_tools_expose_and_forward_prompt_and_hotwords() {
+        let tools = mcp_tools_schema();
+        for (name, path) in [
+            ("media_transcribe", "/api/media/transcribe"),
+            ("media_analyze_talking_head", "/api/media/analyze-talking-head"),
+        ] {
+            let tool = tools.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap();
+            let props = &tool["inputSchema"]["properties"];
+            assert_eq!(props["prompt"]["type"], "string");
+            assert_eq!(props["hotwords"]["items"]["type"], "string");
+            let check = |cmd: &str, params: Value| {
+                assert_eq!(cmd, name);
+                assert_eq!(params["prompt"], "短片 ASR");
+                assert_eq!(params["hotwords"], json!(["敏宝", "自护力"]));
+                BridgeReply { ok: true, data: json!({}), error: None }
+            };
+            let url = format!("{path}?path=test.wav&prompt=短片+ASR&hotwords=敏宝%2C自护力");
+            assert_eq!(handle_http_request("GET", &url, &[], &check).status_code, 200);
+            let body = r#"{"path":"test.wav","prompt":"短片 ASR","hotwords":["敏宝","自护力"]}"#;
+            assert_eq!(handle_http_request("POST", path, body.as_bytes(), &check).status_code, 200);
+        }
     }
 
     #[test]
