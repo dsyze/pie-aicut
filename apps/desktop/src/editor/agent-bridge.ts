@@ -2,6 +2,7 @@ import {
   normalizeTemplateLocale,
   type TemplateLocale,
   anchorContextFor,
+  AudioConfigSchema,
   BUILTIN_OFFICIAL_ASSETS,
   buildBeatSpeedRampKeys,
   computeProjectTimeline,
@@ -104,7 +105,11 @@ export type ProjectPatchOp =
   | { op: "auto_avoid_labels" }
   | { op: "update_place"; placeId: string; patch: Partial<Place> }
   | { op: "add_place"; sceneId: string; place: Place }
-  | { op: "update_scene"; sceneId: string; patch: Partial<Scene> }
+  | { op: "update_scene"; sceneId: string; patch: Omit<Partial<Scene>, "voice"> & {
+      voice?: Omit<Partial<Scene["voice"]>, "file"> & { file?: string | null };
+    } }
+  | { op: "set_audio_bgm"; patch: Partial<NonNullable<MappieProject["audio"]["bgm"]>> | null }
+  | { op: "update_project_meta"; patch: Partial<Omit<MappieProject["meta"], "id">> }
   | {
       op: "update_camera_keyframe";
       sceneId: string;
@@ -408,6 +413,9 @@ export interface AgentBridgeHost {
   }) => void;
 }
 
+const bgmPatchSchema = AudioConfigSchema.shape.bgm.unwrap().partial().strict();
+const metaPatchSchema = MappieProjectSchema.shape.meta.omit({ id: true }).partial().strict();
+
 export function applyProjectPatchOps(
   project: MappieProject,
   ops: ProjectPatchOp[],
@@ -415,7 +423,14 @@ export function applyProjectPatchOps(
   defaultTemplateLocale: TemplateLocale = "zh",
 ): { ok: true; project: MappieProject; appliedCount: number } | { ok: false; error: string } {
   let cur = project;
-  for (const op of ops) {
+  for (const [index, op] of ops.entries()) {
+    if (!op || typeof op !== "object" || typeof op.op !== "string") {
+      return { ok: false, error: `ops[${index}] 缺少操作名 op` };
+    }
+    const label = `ops[${index}] ${op.op}`;
+    if ("sceneId" in op && !cur.scenes.some((scene) => scene.id === op.sceneId)) {
+      return { ok: false, error: `${label} 未找到场景: ${op.sceneId}` };
+    }
     if (op.op === "auto_avoid_labels") {
       if (getAutoAvoidOffsets) {
         cur = applyPlaceLabelOffsets(cur, getAutoAvoidOffsets());
@@ -425,7 +440,42 @@ export function applyProjectPatchOps(
     } else if (op.op === "add_place") {
       cur = addPlaceToScene(cur, op.sceneId, op.place);
     } else if (op.op === "update_scene") {
-      cur = updateScene(cur, op.sceneId, op.patch);
+      const scene = cur.scenes.find((s) => s.id === op.sceneId);
+      if (!scene || !op.patch || typeof op.patch !== "object") {
+        return { ok: false, error: `${label} 需要有效的 sceneId 和 patch` };
+      }
+      const { voice, ...patch } = op.patch;
+      if (voice !== undefined) {
+        if (!voice || typeof voice !== "object" || Array.isArray(voice)) {
+          return { ok: false, error: `${label} voice 必须是对象` };
+        }
+        const nextVoice = { ...scene.voice, ...voice, file: voice.file === null ? undefined : voice.file ?? scene.voice.file };
+        cur = updateScene(cur, op.sceneId, { ...patch, voice: nextVoice });
+      } else {
+        cur = updateScene(cur, op.sceneId, patch);
+      }
+    } else if (op.op === "set_audio_bgm") {
+      const audio = { ...cur.audio };
+      if (op.patch === null) {
+        delete audio.bgm;
+      } else {
+        const fields = bgmPatchSchema.safeParse(op.patch);
+        if (!fields.success || !Object.keys(fields.data).length) {
+          return { ok: false, error: `${label} patch 无效: ${fields.error?.message ?? "空对象"}` };
+        }
+        const next = AudioConfigSchema.shape.bgm.unwrap().safeParse({ ...audio.bgm, ...fields.data });
+        if (!next.success || !next.data.file.trim()) {
+          return { ok: false, error: `${label} 首次设置 BGM 需要 file` };
+        }
+        audio.bgm = next.data;
+      }
+      cur = { ...cur, audio };
+    } else if (op.op === "update_project_meta") {
+      const fields = metaPatchSchema.safeParse(op.patch);
+      if (!fields.success || !Object.keys(fields.data).length) {
+        return { ok: false, error: `${label} patch 无效: ${fields.error?.message ?? "空对象"}` };
+      }
+      cur = { ...cur, meta: { ...cur.meta, ...fields.data } };
     } else if (op.op === "update_camera_keyframe") {
       const targetAspect = op.aspect ?? "16:9";
       cur = {
@@ -947,6 +997,8 @@ export function applyProjectPatchOps(
       cur = tpl;
     } else if (op.op === "replace_project") {
       cur = op.project;
+    } else {
+      return { ok: false, error: `${label} 未知补丁操作` };
     }
   }
 

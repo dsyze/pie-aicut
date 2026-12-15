@@ -100,7 +100,11 @@
 
 ## 4. `project_apply_patch` 支持的原子操作 (`ops`)
 
-`ops` 为非空数组，按顺序执行并在末尾进行完整 `MappieProjectSchema` 校验：
+`ops` 为非空数组，按顺序执行并在末尾进行完整 `MappieProjectSchema` 校验。未知操作返回带 `ops[i]` 的错误，整批不提交。建议先用 `dryRun: true` 检验。
+
+`set_audio_bgm.patch` 合并部分字段，首次设置需提供 `file`。清空用 `patch: null`。例如同批执行 `{"op":"set_audio_bgm","patch":{"openGain":0.07}}` 与 `{"op":"set_project_effects","effects":[]}` 可降低配乐并移除全局特效。`update_scene.patch.background` 整体替换，`voice` 按字段合并，`captions` 整组替换，`file: null` 解除旁白文件绑定。
+
+普通 Studio 编辑时同批补丁提交为一次撤销记录。`replace_project` 整体替换工程内容，审片备注另存于 `review.notes.json`，请保留对应工程和场景 ID。首页加载或切换地图模式可能重建历史。使用 `projectPath` 直接写外部文件，不进入当前窗口的撤销栈。
 
 ```ts
 type TimeAnchor =
@@ -114,7 +118,9 @@ type ProjectPatchOp =
   | { op: "auto_avoid_labels" }
   | { op: "update_place"; placeId: string; patch: { name?: string; lon?: number; lat?: number; tier?: string; labelOffset?: "right" | "left" | "top" | "bottom" } }
   | { op: "add_place"; sceneId: string; place: { id: string; name: string; lon: number; lat: number; tier?: string; labelOffset?: "right" | "left" | "top" | "bottom" } }
-  | { op: "update_scene"; sceneId: string; patch: { title?: string; leadSec?: number; tailSec?: number; background?: SceneBackground; captionStyle?: CaptionStyle; [k: string]: unknown } }
+  | { op: "set_audio_bgm"; patch: { file?: string; loop?: boolean; duckGain?: number; openGain?: number; fadeSec?: number } | null }
+  | { op: "update_project_meta"; patch: Partial<Omit<MappieProject["meta"], "id">> }
+  | { op: "update_scene"; sceneId: string; patch: { title?: string; leadSec?: number; tailSec?: number; background?: SceneBackground; voice?: { file?: string | null; narration?: string; durationSec?: number; captions?: CaptionCue[] }; captionStyle?: CaptionStyle; [k: string]: unknown } }
   | { op: "update_camera_keyframe"; sceneId: string; index: number; aspect?: "16:9" | "9:16"; patch: { at?: TimeAnchor; center?: [number, number]; widthKm?: number; pitchDeg?: number; bearingDeg?: number; ease?: "linear" | "easeInOutCubic" } }
   | { op: "update_faction"; factionId: string; patch: { name?: string; fill?: string; stroke?: string; legend?: boolean } }
   | { op: "update_rivers"; patch: { enabled?: boolean; minScaleRank?: number; color?: string; opacity?: number; widthScale?: number; custom?: CustomRiver[] } }
