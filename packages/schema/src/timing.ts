@@ -1,4 +1,4 @@
-import type { CaptionCue, MappieProject, Scene, TimeAnchor } from "./index.js";
+import type { CaptionCue, CaptionWord, MappieProject, Scene, TimeAnchor } from "./index.js";
 import { getSfxById, SFX_VARIANT_COUNT } from "./sfx.js";
 
 export interface AnchorResolution {
@@ -15,6 +15,36 @@ export interface AnchorContext {
 }
 
 /**
+ * Align ASR word times to the displayed string. Providers may attach punctuation,
+ * emit it separately, or omit it. Consume only spoken characters on both sides,
+ * retaining punctuation in the display slices and UTF-16 offsets for indexOf.
+ */
+export function alignCaptionWords(cue: CaptionCue): Array<CaptionWord & { from: number; to: number }> {
+  if (!cue.words?.length) return [];
+  const spoken = /[^\s\p{P}]/gu;
+  const glyphs = Array.from(cue.text.matchAll(spoken));
+  const spans = [];
+  let cursor = 0;
+  let from = 0;
+  for (const word of cue.words) {
+    const count = word.text.match(spoken)?.length ?? 0;
+    if (!count) continue;
+    cursor += count;
+    if (cursor > glyphs.length) return [];
+    // Attach separators to the preceding word, leaving opening quotes/brackets
+    // with the next one. Always display cue.text, including manual corrections.
+    let to = glyphs[cursor]?.index ?? cue.text.length;
+    if (cursor < glyphs.length) {
+      while (to > from && /[\p{Ps}\p{Pi}]/u.test(cue.text[to - 1]!)) to--;
+    }
+    spans.push({ text: cue.text.slice(from, to), from, to, start: word.start, end: Math.max(word.start, word.end) });
+    from = to;
+  }
+  // A partial or stale transcript cannot supply reliable character offsets.
+  return cursor === glyphs.length ? spans : [];
+}
+
+/**
  * Locate the n-th (1-based) occurrence of `keyword` in scene captions. With word-level timestamps the
  * exact spoken word start is returned; otherwise the start of the cue containing it.
  */
@@ -23,6 +53,7 @@ export function findKeywordTime(
   keyword: string,
   occurrence = 1,
 ): number | null {
+  if (!keyword) return null;
   let seen = 0;
   for (const cue of captions) {
     let from = 0;
@@ -31,20 +62,7 @@ export function findKeywordTime(
       if (idx < 0) break;
       seen++;
       if (seen === occurrence) {
-        const words = cue.words;
-        if (words && words.length > 0) {
-          // Map the character index onto the word list by walking the concatenated word texts.
-          const compact = (t: string) => t.replace(/\s+/g, "");
-          const target = compact(cue.text.slice(0, idx)).length;
-          let acc = 0;
-          for (const w of words) {
-            const len = compact(w.text).length;
-            if (acc + len > target) return w.start;
-            acc += len;
-          }
-          return words[words.length - 1]!.start;
-        }
-        return cue.start;
+        return alignCaptionWords(cue).find((span) => idx < span.to)?.start ?? cue.start;
       }
       from = idx + Math.max(1, keyword.length);
     }

@@ -189,6 +189,85 @@ pub fn parse_srt_or_vtt(content: &str) -> Vec<TranscriptSegment> {
 /// Parse Whisper JSON output (compatible with OpenAI whisper, faster-whisper, whisper.cpp JSON).
 pub fn parse_whisper_json(raw: &str) -> Result<(String, Vec<TranscriptSegment>), String> {
     let val: Value = serde_json::from_str(raw).map_err(|e| format!("Invalid transcript JSON: {e}"))?;
+    parse_whisper_value(val)
+}
+
+/// Some -ojf producers put raw fragments of a UTF-8 character in separate
+/// token strings. Only relax UTF-8 for those strings, never the segment text.
+fn parse_whisper_bytes(raw: &[u8]) -> Result<(String, Vec<TranscriptSegment>), String> {
+    if let Ok(text) = std::str::from_utf8(raw) {
+        return parse_whisper_json(text);
+    }
+    #[derive(Deserialize)]
+    struct Token<'a> {
+        #[serde(borrow)]
+        text: std::borrow::Cow<'a, [u8]>,
+        #[serde(default)]
+        offsets: Value,
+    }
+    #[derive(Deserialize)]
+    struct Segment<'a> {
+        text: String,
+        offsets: Value,
+        #[serde(borrow, default)]
+        tokens: Vec<Token<'a>>,
+    }
+    #[derive(Deserialize)]
+    struct Output<'a> {
+        result: Option<Value>,
+        language: Option<String>,
+        #[serde(borrow)]
+        transcription: Vec<Segment<'a>>,
+    }
+    let output: Output<'_> = serde_json::from_slice(raw)
+        .map_err(|e| format!("Invalid whisper.cpp JSON: {e}"))?;
+    let mut joined = false;
+    let mut segments = Vec::new();
+    for seg in output.transcription {
+        let mut pending = Vec::new();
+        let mut offsets = Value::Null;
+        let mut tokens = Vec::new();
+        for token in seg.tokens {
+            if pending.is_empty() {
+                offsets = token.offsets;
+            } else {
+                joined = true;
+                if !offsets["from"].is_number() || !token.offsets["to"].is_number() {
+                    return Err("Missing time range on split whisper.cpp token".into());
+                }
+                offsets["to"] = token.offsets["to"].clone();
+            }
+            pending.extend_from_slice(&token.text);
+            match std::str::from_utf8(&pending) {
+                Ok(text) => {
+                    tokens.push(serde_json::json!({"text": text, "offsets": offsets}));
+                    pending.clear();
+                }
+                Err(e) if e.error_len().is_none() => continue, // incomplete trailing character
+                Err(_) => return Err("Invalid UTF-8 in whisper.cpp token".into()),
+            }
+        }
+        if !pending.is_empty() {
+            return Err("Incomplete UTF-8 at end of whisper.cpp segment".into());
+        }
+        segments.push(serde_json::json!({"text":seg.text, "offsets":seg.offsets, "tokens":tokens}));
+    }
+    if !joined {
+        return Err("Invalid UTF-8 outside whisper.cpp token boundaries".into());
+    }
+    let (language, transcript) = parse_whisper_value(serde_json::json!({
+        "language": output.language, "result": output.result, "transcription": segments
+    }))?;
+    for seg in &transcript {
+        let words = seg.words.iter().flatten().flat_map(|w| w.text.chars()).filter(|c| !c.is_whitespace());
+        if !words.eq(seg.text.chars().filter(|c| !c.is_whitespace())) {
+            return Err("Recovered whisper.cpp tokens differ from segment text".into());
+        }
+    }
+    Ok((language, transcript))
+}
+
+fn parse_whisper_value(val: Value) -> Result<(String, Vec<TranscriptSegment>), String> {
     let lang = val
         .get("language")
         .and_then(|v| v.as_str())
@@ -736,11 +815,9 @@ fn try_run_whisper_cpp(
     let out = cmd.output();
     let json_path = work_dir.join("result.json");
     let res = match out {
-        Ok(o) if o.status.success() && json_path.is_file() => {
-            let raw = fs::read_to_string(&json_path)
-                .map_err(|e| format!("Failed to read whisper.cpp JSON: {e}"))?;
-            parse_whisper_json(&raw)
-        }
+        Ok(o) if o.status.success() && json_path.is_file() => fs::read(&json_path)
+            .map_err(|e| format!("Failed to read whisper.cpp JSON: {e}"))
+            .and_then(|raw| parse_whisper_bytes(&raw)),
         Ok(o) => {
             let stderr = String::from_utf8_lossy(&o.stderr);
             let stdout = String::from_utf8_lossy(&o.stdout);
@@ -945,7 +1022,7 @@ pub fn detect_energy_silence_gaps(envelope_db: &[f32], hop_sec: f64) -> Vec<(f64
 }
 
 /// Snap drifted ASR segment boundaries onto nearby true silence valleys (within ±1.5s,
-/// never crossing neighbor midpoints or collapsing segments below 0.12s).
+/// never crossing timed words or collapsing segments below 0.12s).
 pub fn snap_segments_to_silence(
     segments: &mut [TranscriptSegment],
     gaps: &[(f64, f64)],
@@ -979,8 +1056,13 @@ pub fn snap_segments_to_silence(
             audio_dur_sec.max(raw_e)
         };
 
+        // Snapping adjusts the proposed cut, not the ASR word times. Only accept
+        // silence boundaries that keep all timed words inside the segment.
+        let words = segments[i].words.as_deref().unwrap_or_default();
+        let first_word = words.iter().map(|w| w.start_sec).fold(f64::INFINITY, f64::min);
+        let last_word = words.iter().map(|w| w.end_sec).fold(f64::NEG_INFINITY, f64::max);
         let start_lo = (raw_s - max_search_sec).max(prev_limit);
-        let start_hi = (raw_s + max_search_sec).min(raw_e - min_seg_sec);
+        let start_hi = (raw_s + max_search_sec).min(raw_e - min_seg_sec).min(first_word);
 
         let mut best_start: Option<(f64, f64)> = None;
         for &(gs, ge) in gaps {
@@ -1007,7 +1089,7 @@ pub fn snap_segments_to_silence(
         }
 
         let cur_start = segments[i].start_sec;
-        let end_lo = (raw_e - max_search_sec).max(cur_start + min_seg_sec);
+        let end_lo = (raw_e - max_search_sec).max(cur_start + min_seg_sec).max(last_word);
         let end_hi = (raw_e + max_search_sec).min(next_limit);
 
         let mut best_end: Option<(f64, f64)> = None;
@@ -1085,7 +1167,7 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
         if !sub_path.is_file() {
             return Err(format!("Subtitle file not found: {}", sub_path.display()));
         }
-        let raw = fs::read_to_string(&sub_path)
+        let raw = fs::read(&sub_path)
             .map_err(|e| format!("Failed to read subtitle file {}: {e}", sub_path.display()))?;
         let ext = sub_path
             .extension()
@@ -1093,10 +1175,11 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
             .unwrap_or("")
             .to_ascii_lowercase();
         let (language, mut segments, engine) = if ext == "json" {
-            let (l, s) = parse_whisper_json(&raw)?;
+            let (l, s) = parse_whisper_bytes(&raw)?;
             (l, s, "whisper-json".to_string())
         } else {
-            let s = parse_srt_or_vtt(&raw);
+            let text = std::str::from_utf8(&raw).map_err(|e| format!("Invalid subtitle UTF-8: {e}"))?;
+            let s = parse_srt_or_vtt(text);
             (lang_opt.unwrap_or("zh").to_string(), s, "srt-sidecar".to_string())
         };
         let (energy_snapped, silence_gaps) = if snap_to_silence {
@@ -1134,7 +1217,7 @@ pub fn transcribe_media_impl(opts: TranscribeOptions) -> Result<TranscribeResult
     let cache_dir = transcript_cache_dir();
     let _ = fs::create_dir_all(&cache_dir);
     let cache_key = format!(
-        "v2-energy-snap|{}|{}|{}|{}|{}|snap={}",
+        "v3-word-safe-snap|{}|{}|{}|{}|{}|snap={}",
         raw_path,
         mtime_ms,
         file_size,
@@ -1391,6 +1474,73 @@ mod tests {
         assert_eq!(words.len(), 3);
         assert_eq!(words[0].text, "大家好");
         assert_eq!(words[2].text, "聊聊剪辑");
+    }
+
+    #[test]
+    fn recovers_split_utf8_in_ojf_only_when_complete_and_confirmed_by_the_segment() {
+        // Raw bytes, not Unicode replacement characters. 说 = e8 af b4, 庭 = e5 ba ad.
+        let raw = br#"{"result":{"language":"zh"},"transcription":[{
+            "offsets":{"from":0,"to":600},"text":"\u8bf4\u5ead",
+            "tokens":[
+                {"text":"[_TT_0]"},
+                {"text":"A","offsets":{"from":20,"to":110}},
+                {"text":"B","offsets":{"from":110,"to":220}},
+                {"text":"C","offsets":{"from":230,"to":340}},
+                {"text":"D","offsets":{"from":340,"to":430}},
+                {"text":"E","offsets":{"from":430,"to":560}}
+            ]}]}"#;
+        let mut bytes = Vec::new();
+        for &b in raw {
+            match b {
+                b'A' => bytes.extend_from_slice(&[0xe8, 0xaf]),
+                b'B' => bytes.push(0xb4),
+                b'C' => bytes.push(0xe5),
+                b'D' => bytes.push(0xba),
+                b'E' => bytes.push(0xad),
+                _ => bytes.push(b),
+            }
+        }
+        assert!(std::str::from_utf8(&bytes).is_err());
+        let (lang, segs) = parse_whisper_bytes(&bytes).unwrap();
+        assert_eq!(lang, "zh");
+        let words = segs[0].words.as_ref().unwrap();
+        assert_eq!(words.len(), 2);
+        assert_eq!((&*words[0].text, words[0].start_sec, words[0].end_sec), ("说", 0.02, 0.22));
+        assert_eq!((&*words[1].text, words[1].start_sec, words[1].end_sec), ("庭", 0.23, 0.56));
+        assert!(words[0].end_sec <= words[1].start_sec);
+        let last = bytes.iter().position(|&b| b == 0xad).unwrap();
+        bytes[last] = 0xae; // valid code point, wrong text
+        assert!(parse_whisper_bytes(&bytes).is_err());
+        bytes.remove(last); // truncated character
+        assert!(parse_whisper_bytes(&bytes).is_err());
+    }
+
+    #[test]
+    fn silence_snap_protects_words_and_preserves_raw_boundaries() {
+        let raw = r#"{
+            "transcription": [{
+                "offsets": {"from": 1000, "to": 3000}, "text": "甲乙",
+                "tokens": [
+                    {"text": "甲", "offsets": {"from": 1100, "to": 1600}},
+                    {"text": "乙", "offsets": {"from": 2400, "to": 2800}}
+                ]
+            }]
+        }"#;
+        let (_, mut segs) = parse_whisper_json(raw).unwrap();
+        let original = segs[0].words.clone();
+        // Both candidate cuts land inside timed words.
+        let gaps = [(0.8, 1.25), (2.6, 3.1)];
+        assert!(!snap_segments_to_silence(&mut segs, &gaps, 4.0));
+        assert_eq!((segs[0].start_sec, segs[0].end_sec), (1.0, 3.0));
+        assert_eq!(segs[0].in_silence_start, Some(false));
+        assert_eq!(segs[0].in_silence_end, Some(false));
+
+        // Safe cuts still move inward without retiming any word.
+        assert!(snap_segments_to_silence(&mut segs, &[(0.8, 1.1), (2.8, 3.1)], 4.0));
+        assert_eq!((segs[0].start_sec, segs[0].end_sec), (1.065, 2.85));
+        assert_eq!(segs[0].raw_start_sec, Some(1.0));
+        assert_eq!(segs[0].raw_end_sec, Some(3.0));
+        assert_eq!(segs[0].words, original);
     }
 
     #[test]

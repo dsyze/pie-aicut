@@ -1,4 +1,7 @@
-import type { CaptionCue, CaptionStyle, ThemeTokens } from "@mappie/schema";
+import {
+  alignCaptionWords, TextClipSchema,
+  type CaptionCue, type CaptionStyle, type TextClip, type ThemeTokens,
+} from "@mappie/schema";
 
 /**
  * Pie AICut · Caption styles for fast-cut / short-video edits.
@@ -33,28 +36,9 @@ function compactLen(t: string): number {
 export function buildCaptionWordTimeline(cue: CaptionCue): CaptionWordSpan[] {
   const text = cue.text;
   if (!text) return [];
-  const words = (cue.words ?? []).filter((w) => compactLen(w.text) > 0);
+  const aligned = alignCaptionWords(cue);
+  if (aligned.length) return aligned;
   const out: CaptionWordSpan[] = [];
-  if (words.length > 0) {
-    // Walk cue.text consuming each word's non-space glyph count.
-    let pos = 0;
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i]!;
-      while (pos < text.length && /\s/.test(text[pos]!)) pos++;
-      const startPos = pos;
-      let need = compactLen(w.text);
-      while (pos < text.length && need > 0) {
-        if (!/\s/.test(text[pos]!)) need--;
-        pos++;
-      }
-      // Absorb trailing punctuation, then whitespace, so the next word starts cleanly.
-      while (pos < text.length && /[，。、；：！？,.;:!?…”’）》]/.test(text[pos]!)) pos++;
-      while (pos < text.length && /\s/.test(text[pos]!)) pos++;
-      if (i === words.length - 1) pos = text.length;
-      out.push({ text: text.slice(startPos, pos), from: startPos, to: pos, start: w.start, end: Math.max(w.start, w.end) });
-    }
-    return out.filter((s) => s.to > s.from);
-  }
   // Estimate: tokens weighted by glyph count across [cue.start, cue.end].
   const tokens: Array<{ text: string; from: number }> = [];
   TOKEN_RE.lastIndex = 0;

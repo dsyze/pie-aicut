@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { findKeywordTime } from "@mappie/schema";
 import {
   activeSegmentIndex,
   buildCaptionWordTimeline,
@@ -104,6 +105,46 @@ describe("card enter/exit transitions", () => {
 });
 
 describe("caption word timeline", () => {
+  it.each([
+    ["甲", "，", "乙"],
+    ["甲，", "乙"],
+    ["甲", "乙"],
+    ["甲", "，乙"],
+  ])("aligns Chinese punctuation once for both display and anchors (%s, %s)", (...tokens) => {
+    const cue = {
+      text: "甲，乙",
+      start: 0,
+      end: 1,
+      words: tokens.map((text) => ({
+        text, start: text.includes("乙") ? 0.5 : text === "甲" || text === "甲，" ? 0 : 0.2,
+        end: text.includes("乙") ? 1 : text === "，" ? 0.5 : 0.2,
+      })),
+    };
+    const spans = buildCaptionWordTimeline(cue);
+    expect(spans.map(({ text, start }) => [text, start])).toEqual([["甲，", 0], ["乙", 0.5]]);
+    expect(findKeywordTime([cue], "乙")).toBe(0.5);
+  });
+
+  it("preserves English contractions, spaces, quotes and Unicode offsets across occurrences", () => {
+    const cue = {
+      text: "Don't stop, “𠮷” — don't stop!",
+      start: 0,
+      end: 5,
+      words: ["Don't", "stop", "𠮷", "don't", "stop"].map((text, i) => ({ text, start: i, end: i + 1 })),
+    };
+    const spans = buildCaptionWordTimeline(cue);
+    expect(spans.map((s) => s.text)).toEqual(["Don't ", "stop, ", "“𠮷” — ", "don't ", "stop!"]);
+    expect(spans.map((s) => cue.text.slice(s.from, s.to)).join("")).toBe(cue.text);
+    expect(findKeywordTime([cue], "𠮷")).toBe(2);
+    expect(findKeywordTime([cue], "stop", 2)).toBe(4);
+  });
+
+  it("falls back to estimates and the cue start for incomplete ASR words", () => {
+    const cue = { text: "甲乙", start: 1, end: 3, words: [{ text: "乙", start: 2, end: 3 }] };
+    expect(buildCaptionWordTimeline(cue).map((s) => s.start)).toEqual([1, 2]);
+    expect(findKeywordTime([cue], "乙")).toBe(1);
+  });
+
   it("uses word timestamps when present", () => {
     const spans = buildCaptionWordTimeline({
       text: "一键 导出",

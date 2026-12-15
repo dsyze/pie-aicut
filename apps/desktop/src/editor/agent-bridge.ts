@@ -73,6 +73,8 @@ import {
   type ReviewNoteStatus,
 } from "./review-notes";
 
+import { mapCutCaptions, type CutCaption } from "./cut-captions";
+
 export interface TalkingHeadCutSpec {
   id?: string;
   inSec: number;
@@ -83,13 +85,8 @@ export interface TalkingHeadCutSpec {
   zoom?: number;
   zoomScale?: number;
   narration?: string;
-  captions?: Array<{
-    text: string;
-    start: number;
-    end: number;
-    /** Optional word timestamps (same time base as start/end, e.g. straight from media_transcribe). */
-    words?: Array<{ text: string; start: number; end: number }>;
-  }>;
+  captions?: CutCaption[];
+  captionTimeBase?: "source" | "clip";
   callout?:
     | string
     | {
@@ -757,35 +754,12 @@ export function applyProjectPatchOps(
         const dur = speedRamp
           ? solveTimelineDurationForSourceSpan(speedSpec, outSec - inSec, speedContext)
           : Number(((outSec - inSec) / rate).toFixed(3));
-        const captionTime = (t: number) => looksSourceAbs
-          ? sourceOffsetToClipSec(speedSpec, t - inSec, dur, speedContext)
-          : t;
         startSec += dur;
         const sceneId = cut.id?.trim() || `C${String(i + 1).padStart(2, "0")}`;
-
-        // Auto-convert source-absolute caption timestamps into cut-relative [0..dur]
-        const rawCaps = Array.isArray(cut.captions) ? cut.captions : [];
-        const looksSourceAbs =
-          inSec > 0.5 && rawCaps.length > 0 && rawCaps.every((c) => c.start >= inSec - 0.5);
-        let captions = rawCaps
-          .map((c) => {
-            const s = captionTime(c.start);
-            const e = captionTime(c.end);
-            const cs = Math.max(0, Math.min(dur - 0.04, Number(s.toFixed(3))));
-            const ce = Math.max(cs + 0.04, Math.min(dur, Number(e.toFixed(3))));
-            const words = Array.isArray(c.words)
-              ? c.words
-                  .filter((w) => w && typeof w.text === "string" && w.text.trim())
-                  .map((w) => {
-                    const ws = captionTime(w.start);
-                    const we = captionTime(w.end);
-                    const a = Math.max(0, Math.min(dur, Number(ws.toFixed(3))));
-                    return { text: w.text.trim(), start: a, end: Math.max(a, Math.min(dur, Number(we.toFixed(3)))) };
-                  })
-              : [];
-            return { text: c.text.trim(), start: cs, end: ce, ...(words.length > 0 ? { words } : {}) };
-          })
-          .filter((c) => c.text.length > 0);
+        const mapped = mapCutCaptions(cut, inSec, outSec, dur, (offset) =>
+          sourceOffsetToClipSec(speedSpec, offset, dur, speedContext));
+        if (typeof mapped === "string") return { ok: false, error: `cuts[${i}].${mapped}` };
+        let captions = mapped;
         if (captions.length === 0 && cut.narration?.trim()) {
           captions = [{ text: cut.narration.trim(), start: 0, end: dur }];
         }
