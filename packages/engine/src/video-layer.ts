@@ -15,6 +15,7 @@ import {
   type ParsedCursorTrack,
 } from "./cursor-track.js";
 import { drawFramedMediaSource, evaluateMediaMotion, orientedSourceSize, resolveMediaRect } from "./media-motion.js";
+import { VideoBackdropRenderer } from "./video-backdrop.js";
 
 export type VideoUrlResolver = string | ((file: string) => string);
 
@@ -270,6 +271,7 @@ export class VideoFrameMismatchError extends Error {
 }
 
 export class VideoLayerManager {
+  private readonly backdrop = new VideoBackdropRenderer();
   private mediaPool = new Map<string, VideoPoolEntry>();
   private clipPoolKey = new Map<string, string>();
   private failedPoolKeys = new Set<string>();
@@ -870,6 +872,12 @@ export class VideoLayerManager {
     const cursorUrl = clip.cursorTrack ? this.clipCursorUrl.get(clipKey) : undefined;
     const parsedCursor = cursorUrl ? this.cursorTracks.get(cursorUrl)?.track : undefined;
 
+    // Keep the exact same live or held frame, crop and orientation. The background
+    // is decorative and therefore has no separate decoder, audio or layout bounds.
+    const hasBackdrop = clip.backdrop && source && this.backdrop.draw(
+      ctx, width, height, source, srcW, srcH, clip.backdrop, clip.sourceRotate, srcCrop, pose.opacity,
+    );
+
     drawFramedMediaSource(
       ctx,
       source,
@@ -882,7 +890,7 @@ export class VideoLayerManager {
         fit: clip.fit ?? "cover",
         sourceRotate: clip.sourceRotate,
         isFullscreen,
-        opaqueContainMatte: true,
+        opaqueContainMatte: !hasBackdrop,
         mask: clip.mask,
         radius: clip.radius,
         shadow: clip.shadow,
@@ -998,6 +1006,7 @@ export class VideoLayerManager {
   }
 
   dispose(): void {
+    this.backdrop.dispose();
     this.preloadVersion++;
     for (const entry of this.mediaPool.values()) {
       teardownVideoElement(entry.video);

@@ -276,6 +276,7 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
           rect: vc.rect,
           fit: vc.fit,
           sourceRotate: vc.sourceRotate,
+          backdrop: vc.backdrop,
           zoomTracks: vc.zoomTracks,
           cursorTrack: vc.cursorTrack,
           trimInSec: vc.trimInSec,

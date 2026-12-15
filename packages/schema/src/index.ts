@@ -580,6 +580,17 @@ export type VideoCursorTrack = z.infer<typeof VideoCursorTrackSchema>;
 export const VideoSourceRotationSchema = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
 export type VideoSourceRotation = z.infer<typeof VideoSourceRotationSchema>;
 
+/** Full-canvas cover from the same decoded frame, behind a video clip. */
+export const VideoBackdropSchema = z.object({
+  kind: z.literal("blur"),
+  /** Gaussian radius at a 1080px short edge, before downsampling. */
+  blurPx: z.number().min(0).max(120).default(48),
+  brightness: z.number().min(0).max(2.5).default(0.55),
+  /** Centered magnification on top of cover sizing. */
+  scale: z.number().min(1).max(3).default(1),
+});
+export type VideoBackdrop = z.infer<typeof VideoBackdropSchema>;
+
 export const VideoClipOverlaySchema = z.object({
   id: z.string().min(1),
   file: z.string().min(1),
@@ -591,6 +602,7 @@ export const VideoClipOverlaySchema = z.object({
   fit: z.enum(["cover", "contain", "fill"]).default("cover"),
   /** Clockwise correction of decoded pixels, before zoom and fit. Omit for no extra rotation. */
   sourceRotate: VideoSourceRotationSchema.optional(),
+  backdrop: VideoBackdropSchema.optional(),
   trimInSec: z.number().min(0).default(0),
   playbackRate: z.number().min(0.05).max(16).default(1),
   speedRamp: SpeedRampSchema.optional(),
