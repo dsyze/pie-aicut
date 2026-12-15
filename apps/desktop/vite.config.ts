@@ -18,6 +18,8 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import type { SpeedAudioSegment } from "@mappie/schema";
 import { bgmFilter, measureWebMix } from "./src/editor/web-audio-qc";
+import { mcpResult, negotiateMcpVersion, withMcpOutputSchema, supportsStructuredMcp } from "./src/editor/mcp-output";
+import { contractSection } from "./src/editor/contract-section";
 import type { AudioBalanceRule, AudioMixConfig, AudioSliceTrackDto, TrackAudioQcResultDto } from "./src/tauri-bridge";
 
 function serveExamplesPlugin(): Plugin {
@@ -1512,7 +1514,7 @@ function sendJson(res: any, statusCode: number, data: unknown) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, MCP-Protocol-Version");
   res.end(JSON.stringify(data));
 }
 
@@ -1579,7 +1581,7 @@ function agentBridgePreviewPlugin(): Plugin {
       res.statusCode = 204;
       res.setHeader("Access-Control-Allow-Origin", "*");
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, MCP-Protocol-Version");
       res.end();
       return;
     }
@@ -2807,6 +2809,7 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       const id = rpc.id ?? null;
       const method = rpc.method ?? "";
       const params = rpc.params ?? {};
+      const structuredMcp = supportsStructuredMcp(req.headers?.["mcp-protocol-version"]);
 
       if (method === "notifications/initialized") {
         res.statusCode = 202;
@@ -2818,7 +2821,7 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
           jsonrpc: "2.0",
           id,
           result: {
-            protocolVersion: "2024-11-05",
+            protocolVersion: negotiateMcpVersion(params.protocolVersion),
             capabilities: { tools: {} },
             serverInfo: { name: "pie-aicut", version: "1.0.0" },
           },
@@ -2828,7 +2831,7 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
         return sendJson(res, 200, {
           jsonrpc: "2.0",
           id,
-          result: { tools: MCP_TOOLS_SCHEMA },
+          result: { tools: structuredMcp ? MCP_TOOLS_SCHEMA.map(withMcpOutputSchema) : MCP_TOOLS_SCHEMA },
         });
       }
       if (method === "tools/call") {
@@ -2845,28 +2848,10 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
             },
           });
         }
-        if (
-          (toolName === "render_frame_at" || toolName === "render_strip") &&
-          typeof reply.data?.base64 === "string"
-        ) {
-          const { base64, ...meta } = reply.data;
-          return sendJson(res, 200, {
-            jsonrpc: "2.0",
-            id,
-            result: {
-              content: [
-                { type: "image", data: base64, mimeType: "image/png" },
-                { type: "text", text: JSON.stringify(meta, null, 2) },
-              ],
-            },
-          });
-        }
         return sendJson(res, 200, {
           jsonrpc: "2.0",
           id,
-          result: {
-            content: [{ type: "text", text: JSON.stringify(reply.data, null, 2) }],
-          },
+          result: mcpResult(toolName, reply.data, structuredMcp),
         });
       }
       return sendJson(res, 200, {
@@ -2881,10 +2866,15 @@ print(json.dumps({"language": getattr(info, "language", lang or "auto"), "segmen
       const md = existsSync(contractFilePath)
         ? readFileSync(contractFilePath, "utf-8")
         : "# Pie AICut Agent API Contract\nContract file not found.\n";
+      const section = u.searchParams.get("section");
+      const part = section === "ranges"
+        ? readFileSync(resolve(import.meta.dirname, "../../docs/AGENT_NUMERIC_RANGES.md"), "utf-8")
+        : contractSection(md, section);
+      if (part === undefined) return sendJson(res, 400, { error: "Unknown contract section" });
       res.statusCode = 200;
       res.setHeader("Content-Type", "text/markdown; charset=utf-8");
       res.setHeader("Access-Control-Allow-Origin", "*");
-      res.end(md);
+      res.end(part);
       return;
     }
     if (req.method === "GET" && path === "/api/health") {

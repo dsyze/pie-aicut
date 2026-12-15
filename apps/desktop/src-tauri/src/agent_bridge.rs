@@ -11,7 +11,26 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
+mod mcp_output;
+
 pub const API_CONTRACT_MD: &str = include_str!("../../../../docs/AGENT_API_CONTRACT.md");
+const AGENT_RANGES_MD: &str = include_str!("../../../../docs/AGENT_NUMERIC_RANGES.md");
+
+fn contract_section(name: &str) -> Option<String> {
+    match name {
+        "" => Some(API_CONTRACT_MD.to_owned()),
+        "ranges" => Some(AGENT_RANGES_MD.to_owned()),
+        _ => {
+            let blocks: Vec<_> = API_CONTRACT_MD
+                .split("<!-- section:")
+                .skip(1)
+                .filter_map(|block| block.split_once(" -->"))
+                .filter_map(|(key, text)| (key == name).then_some(text.trim()))
+                .collect();
+            (!blocks.is_empty()).then(|| blocks.join("\n\n") + "\n")
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -319,6 +338,7 @@ pub fn serve_connection_with_plugins<F, L, I>(
 
     let mut content_len: usize = 0;
     let mut range_header: Option<String> = None;
+    let mut structured_mcp = true;
     let mut line = String::new();
     while reader.read_line(&mut line).unwrap_or(0) > 0 {
         let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
@@ -330,6 +350,8 @@ pub fn serve_connection_with_plugins<F, L, I>(
                 content_len = v.trim().parse().unwrap_or(0);
             } else if k.trim().eq_ignore_ascii_case("range") {
                 range_header = Some(v.trim().to_string());
+            } else if k.trim().eq_ignore_ascii_case("mcp-protocol-version") {
+                structured_mcp = !matches!(v.trim(), "2024-11-05" | "2025-03-26");
             }
         }
         line.clear();
@@ -363,6 +385,7 @@ pub fn serve_connection_with_plugins<F, L, I>(
         &dispatch,
         &list_plugin_tools,
         &invoke_plugin_tool,
+        structured_mcp,
     );
     let _ = write_http_response(&mut stream, out);
     let _ = stream.shutdown(std::net::Shutdown::Write);
@@ -370,7 +393,7 @@ pub fn serve_connection_with_plugins<F, L, I>(
 
 fn write_http_response(stream: &mut TcpStream, out: HttpOut) -> std::io::Result<()> {
     let header = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, MCP-Protocol-Version\r\nConnection: close\r\n\r\n",
         out.status_code,
         out.status_text,
         out.content_type,
@@ -635,7 +658,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
 }
 
 pub fn mcp_tools_schema() -> Value {
-    json!([
+    let mut tools = json!([
         {
             "name": "studio_health",
             "description": "Inspect Pie AICut live state, active project, aspect ratio, open review note count, label collision count, and runtime environment diagnostics (FFmpeg/FFprobe paths, encoders, render backend, and built-in localAi readiness for Qwen2.5-VL visual indexing, whisper.cpp ASR, and Kokoro TTS with recommended MCP tools). Pass refresh=true after installing FFmpeg to re-probe without restarting Pie AICut.",
@@ -1190,7 +1213,12 @@ pub fn mcp_tools_schema() -> Value {
                 "required": ["bundlePath"]
             }
         }
-    ])
+    ]);
+    for tool in tools.as_array_mut().unwrap() {
+        let schema = mcp_output::schema(tool["name"].as_str().unwrap());
+        tool["outputSchema"] = schema;
+    }
+    tools
 }
 
 /// Handle unified background task / queue management tools & `async: true` AI jobs
@@ -1405,6 +1433,7 @@ where
         dispatch,
         &Vec::new,
         &|_, _, _| Err("Plugin dynamic tools unavailable".into()),
+        true,
     )
 }
 
@@ -1415,6 +1444,7 @@ pub fn handle_http_request_with_plugins<F, L, I>(
     dispatch: &F,
     list_plugin_tools: &L,
     invoke_plugin_tool: &I,
+    structured_mcp: bool,
 ) -> HttpOut
 where
     F: Fn(&str, Value) -> BridgeReply,
@@ -1437,11 +1467,15 @@ where
     if method.eq_ignore_ascii_case("GET")
         && (path == "/" || path == "/api/contract" || path == "/llms.txt")
     {
+        let section = q.get("section").map(String::as_str).unwrap_or_default();
+        let Some(markdown) = contract_section(section) else {
+            return json_out(400, "Bad Request", json!({ "error": "Unknown contract section" }));
+        };
         return HttpOut {
             status_code: 200,
             status_text: "OK",
             content_type: "text/markdown; charset=utf-8",
-            body: API_CONTRACT_MD.as_bytes().to_vec(),
+            body: markdown.into_bytes(),
         };
     }
 
@@ -1505,7 +1539,7 @@ where
                     "jsonrpc": "2.0",
                     "id": rpc_id,
                     "result": {
-                        "protocolVersion": "2024-11-05",
+                        "protocolVersion": mcp_output::negotiate(rpc_params["protocolVersion"].as_str()),
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": "pie-aicut", "version": "1.0.0" }
                     }
@@ -1522,7 +1556,13 @@ where
                     "name": pt.mcp_name,
                     "description": format!("[Plugin: {}] {}", pt.plugin_id, pt.description),
                     "inputSchema": pt.input_schema,
+                    "outputSchema": mcp_output::schema(&pt.mcp_name),
                 }));
+            }
+            if !structured_mcp {
+                for tool in &mut tools {
+                    tool.as_object_mut().unwrap().remove("outputSchema");
+                }
             }
             return json_out(
                 200,
@@ -1540,121 +1580,28 @@ where
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            if tool_name.starts_with("plugin__") {
-                return match invoke_plugin_tool(tool_name, None, args) {
-                    Err(err_msg) => json_out(
-                        200,
-                        "OK",
-                        json!({
-                            "jsonrpc": "2.0",
-                            "id": rpc_id,
-                            "result": {
-                                "isError": true,
-                                "content": [{ "type": "text", "text": err_msg }]
-                            }
-                        }),
-                    ),
-                    Ok(val) => {
-                        if val.get("content").and_then(|v| v.as_array()).is_some() {
-                            return json_out(
-                                200,
-                                "OK",
-                                json!({
-                                    "jsonrpc": "2.0",
-                                    "id": rpc_id,
-                                    "result": { "content": val["content"] }
-                                }),
-                            );
-                        }
-                        if let Some(img_b64) = val.get("imageBase64").and_then(|v| v.as_str()) {
-                            let mime = val
-                                .get("mimeType")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("image/png");
-                            let mut meta = val.clone();
-                            if let Some(obj) = meta.as_object_mut() {
-                                obj.remove("imageBase64");
-                            }
-                            return json_out(
-                                200,
-                                "OK",
-                                json!({
-                                    "jsonrpc": "2.0",
-                                    "id": rpc_id,
-                                    "result": {
-                                        "content": [
-                                            { "type": "image", "data": img_b64, "mimeType": mime },
-                                            { "type": "text", "text": serde_json::to_string_pretty(&meta).unwrap_or_default() }
-                                        ]
-                                    }
-                                }),
-                            );
-                        }
-                        json_out(
-                            200,
-                            "OK",
-                            json!({
-                                "jsonrpc": "2.0",
-                                "id": rpc_id,
-                                "result": {
-                                    "content": [{ "type": "text", "text": serde_json::to_string_pretty(&val).unwrap_or_default() }]
-                                }
-                            }),
-                        )
-                    }
-                };
-            }
-            let reply = try_handle_backend_task_tool(tool_name, &args)
-                .unwrap_or_else(|| dispatch(tool_name, args));
-            if !reply.ok {
-                return json_out(
-                    200,
-                    "OK",
-                    json!({
-                        "jsonrpc": "2.0",
-                        "id": rpc_id,
-                        "result": {
-                            "isError": true,
-                            "content": [{ "type": "text", "text": reply.error.unwrap_or_else(|| "Bridge error".into()) }]
-                        }
-                    }),
-                );
-            }
-
-            if (tool_name == "render_frame_at" || tool_name == "render_strip")
-                && reply.data.get("base64").and_then(|v| v.as_str()).is_some()
-            {
-                let b64 = reply.data.get("base64").and_then(|v| v.as_str()).unwrap_or("");
-                let mut meta = reply.data.clone();
-                if let Some(obj) = meta.as_object_mut() {
-                    obj.remove("base64");
+            let response = if tool_name.starts_with("plugin__") {
+                invoke_plugin_tool(tool_name, None, args)
+            } else {
+                let reply = try_handle_backend_task_tool(tool_name, &args)
+                    .unwrap_or_else(|| dispatch(tool_name, args));
+                if reply.ok {
+                    Ok(reply.data)
+                } else {
+                    Err(reply.error.unwrap_or_else(|| "Bridge error".into()))
                 }
-                return json_out(
-                    200,
-                    "OK",
-                    json!({
-                        "jsonrpc": "2.0",
-                        "id": rpc_id,
-                        "result": {
-                            "content": [
-                                { "type": "image", "data": b64, "mimeType": "image/png" },
-                                { "type": "text", "text": serde_json::to_string_pretty(&meta).unwrap_or_default() }
-                            ]
-                        }
-                    }),
-                );
-            }
-
+            };
+            let result = match response {
+                Ok(data) => mcp_output::result(tool_name, data, structured_mcp),
+                Err(message) => json!({
+                    "isError": true,
+                    "content": [{ "type": "text", "text": message }]
+                }),
+            };
             return json_out(
                 200,
                 "OK",
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": rpc_id,
-                    "result": {
-                        "content": [{ "type": "text", "text": serde_json::to_string_pretty(&reply.data).unwrap_or_default() }]
-                    }
-                }),
+                json!({ "jsonrpc": "2.0", "id": rpc_id, "result": result }),
             );
         }
 
@@ -2638,6 +2585,22 @@ mod tests {
             data: json!({ "ok": true }),
             error: None,
         };
+        for section in ["core", "map", "motion", "assets", "export", "patch", "ranges", "talking-head"] {
+            let path = format!("/api/contract?section={section}");
+            let out = handle_http_request("GET", &path, b"", &noop);
+            assert_eq!(out.status_code, 200);
+            let text = std::str::from_utf8(&out.body).unwrap();
+            assert!(text.len() > 100);
+            if section == "talking-head" {
+                assert!(text.contains("captionTimeBase"));
+                assert!(!text.contains("project.factions"));
+            }
+            if section == "ranges" {
+                assert!(text.contains("blurPx"));
+            }
+        }
+        let bad = handle_http_request("GET", "/llms.txt?section=bad", b"", &noop);
+        assert_eq!(bad.status_code, 400);
         for route in ["/", "/api/contract", "/llms.txt"] {
             let out = handle_http_request("GET", route, b"", &noop);
             assert_eq!(out.status_code, 200);
@@ -2649,7 +2612,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_initialize_and_tools_list_return_nine_tools() {
+    fn mcp_initialize_and_tools_list_cover_all_core_tools() {
         let noop = |_cmd: &str, _p: Value| BridgeReply {
             ok: true,
             data: json!({ "ok": true }),
@@ -2674,6 +2637,11 @@ mod tests {
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
         let tools = list_val["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 40);
+        for tool in tools {
+            let schema = &tool["outputSchema"];
+            assert_eq!(schema["type"], "object");
+            assert!(!schema["properties"].as_object().unwrap().is_empty(), "{}", tool["name"]);
+        }
         assert!(tools.iter().any(|t| t["name"] == "media_analyze_beats"));
         assert!(tools.iter().any(|t| t["name"] == "project_create"));
         assert!(tools.iter().any(|t| t["name"] == "sfx_search"));
@@ -3147,6 +3115,7 @@ mod tests {
             &noop,
             &list_plugins,
             &invoke_plugin,
+            true,
         );
         assert_eq!(list_out.status_code, 200);
         let list_val: Value = serde_json::from_slice(&list_out.body).unwrap();
@@ -3161,9 +3130,11 @@ mod tests {
             &noop,
             &list_plugins,
             &invoke_plugin,
+            true,
         );
         assert_eq!(call_out.status_code, 200);
         let call_val: Value = serde_json::from_slice(&call_out.body).unwrap();
+        assert_eq!(call_val["result"]["structuredContent"]["bpm"], 124);
         let text = call_val["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("\"bpm\": 124"));
         assert!(text.contains("bgm.wav"));
@@ -3175,6 +3146,7 @@ mod tests {
             &noop,
             &list_plugins,
             &invoke_plugin,
+            false,
         );
         assert_eq!(rest_list.status_code, 200);
         let rest_list_val: Value = serde_json::from_slice(&rest_list.body).unwrap();
@@ -3187,6 +3159,7 @@ mod tests {
             &noop,
             &list_plugins,
             &invoke_plugin,
+            false,
         );
         assert_eq!(rest_call.status_code, 200);
         let rest_call_val: Value = serde_json::from_slice(&rest_call.body).unwrap();

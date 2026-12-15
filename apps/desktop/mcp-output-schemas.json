@@ -1,0 +1,562 @@
+{
+  "taskTools": [
+    "media_transcribe",
+    "media_index_visual",
+    "media_analyze_talking_head",
+    "media_synthesize_voice",
+    "media_ensure_proxy",
+    "project_export_video",
+    "export_status",
+    "export_retry_job",
+    "tasks_status",
+    "tasks_cancel",
+    "tasks_retry"
+  ],
+  "taskProperties": {
+    "jobId": { "type": ["string", "null"] },
+    "attempt": { "type": "integer" },
+    "kind": { "type": "string" },
+    "title": { "type": "string" },
+    "subtitle": { "type": ["string", "null"] },
+    "status": { "type": "string" },
+    "stage": { "type": "string" },
+    "percent": { "type": "number" },
+    "queuePosition": { "type": ["integer", "null"] },
+    "workerId": { "type": ["string", "null"] },
+    "projectId": { "type": ["string", "null"] },
+    "projectTitle": { "type": ["string", "null"] },
+    "projectPath": { "type": ["string", "null"] },
+    "outputPath": { "type": ["string", "null"] },
+    "outNoBgmPath": { "type": ["string", "null"] },
+    "width": { "type": ["integer", "null"] },
+    "height": { "type": ["integer", "null"] },
+    "fps": { "type": ["number", "null"] },
+    "aspect": { "type": ["string", "null"] },
+    "startSec": { "type": ["number", "null"] },
+    "endSec": { "type": ["number", "null"] },
+    "durationSec": { "type": ["number", "null"] },
+    "totalFrames": { "type": ["integer", "null"] },
+    "renderedFrames": { "type": ["integer", "null"] },
+    "encoder": { "type": ["string", "null"] },
+    "bytes": { "type": ["integer", "null"] },
+    "integratedLufs": { "type": ["number", "null"] },
+    "truePeakDb": { "type": ["number", "null"] },
+    "perf": { "type": ["object", "null"] },
+    "qc": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "checked": { "type": "boolean" },
+        "blackFrames": { "type": "array" },
+        "warnings": { "type": "array" }
+      }
+    },
+    "message": { "type": ["string", "null"] },
+    "result": {},
+    "error": { "type": ["string", "null"] },
+    "createdAtMs": { "type": "number" },
+    "startedAtMs": { "type": "number" },
+    "updatedAtMs": { "type": "number" },
+    "completedAtMs": { "type": ["number", "null"] },
+    "elapsedSec": { "type": "number" },
+    "etaSec": { "type": ["number", "null"] },
+    "priority": { "type": "string" },
+    "cancelledBy": {
+      "type": "string",
+      "enum": [
+        "user",
+        "agent",
+        "system"
+      ]
+    },
+    "cancelReason": { "type": "string" }
+  },
+  "tools": {
+    "studio_health": {
+      "ok": { "type": "boolean" },
+      "bridgeReady": { "type": "boolean" },
+      "frontendReady": { "type": "boolean" },
+      "projectId": { "type": "string" },
+      "projectTitle": { "type": "string" },
+      "projectFilePath": { "type": ["string", "null"] },
+      "sceneCount": { "type": "integer" },
+      "totalDurationSec": { "type": "number" },
+      "currentTimeSec": { "type": "number" },
+      "aspect": { "type": "string" },
+      "workspaceMode": { "type": "string" },
+      "openReviewNotes": { "type": "integer" },
+      "resolvedReviewNotes": { "type": "integer" },
+      "collisionCount": { "type": "integer" },
+      "environment": { "type": "object" },
+      "environmentError": { "type": "string" }
+    },
+    "review_list_notes": {
+      "projectId": { "type": "string" },
+      "projectTitle": { "type": "string" },
+      "filter": { "type": "string" },
+      "count": { "type": "integer" },
+      "notes": { "type": "array" }
+    },
+    "project_get_context": {
+      "projectId": { "type": "string" },
+      "projectTitle": { "type": "string" },
+      "renderMode": { "type": "string" },
+      "stylePreset": { "type": "string" },
+      "theme": { "type": ["string", "null"] },
+      "themeOverrides": { "type": ["object", "null"] },
+      "effects": { "type": "array" },
+      "totalDurationSec": { "type": "number" },
+      "window": { "type": "object" },
+      "scene": { "type": "object" },
+      "visiblePlaces": { "type": "array" },
+      "activeRoutes": { "type": "array" },
+      "factions": { "type": "array" },
+      "collisionCount": { "type": "integer" }
+    },
+    "render_frame_at": {
+      "mimeType": { "type": "string" },
+      "width": { "type": "integer" },
+      "height": { "type": "integer" },
+      "timeSec": { "type": "number" },
+      "sceneId": { "type": ["string", "null"] },
+      "sceneTitle": { "type": ["string", "null"] },
+      "captionExcerpt": { "type": ["string", "null"] },
+      "noteId": { "type": ["string", "null"] },
+      "collisionCount": { "type": "integer" },
+      "output": { "type": "string" },
+      "filePath": { "type": "string" },
+      "bytes": { "type": "integer" }
+    },
+    "render_strip": {
+      "mimeType": { "type": "string" },
+      "width": { "type": "integer" },
+      "height": { "type": "integer" },
+      "timestamps": { "type": "array" },
+      "output": { "type": "string" },
+      "filePath": { "type": "string" },
+      "bytes": { "type": "integer" }
+    },
+    "project_apply_patch": {
+      "ok": { "type": "boolean" },
+      "dryRun": { "type": "boolean" },
+      "appliedCount": { "type": "integer" },
+      "sceneCount": { "type": "integer" },
+      "collisionCount": { "type": "integer" },
+      "summary": { "type": "string" },
+      "savedToDisk": { "type": "boolean" },
+      "filePath": { "type": ["string", "null"] },
+      "diskWriteError": { "type": "string" }
+    },
+    "review_mark_resolved": {
+      "id": { "type": "string" },
+      "timeSec": { "type": "number" },
+      "endSec": { "type": "number" },
+      "sceneId": { "type": "string" },
+      "sceneTitle": { "type": "string" },
+      "aspect": { "type": "string" },
+      "regionBox": { "type": "array" },
+      "captionExcerpt": { "type": "string" },
+      "comment": { "type": "string" },
+      "status": { "type": "string" },
+      "agentReply": { "type": "string" },
+      "createdAt": { "type": "string" }
+    },
+    "qc_check": {
+      "collisionCount": { "type": "integer" },
+      "polyphoneCount": { "type": "integer" },
+      "highRiskCount": { "type": "integer" },
+      "polyphones": { "type": "array" },
+      "warnings": { "type": "array" },
+      "safeAreaDiagnostics": { "type": "array" }
+    },
+    "project_export_v2": {
+      "v2": { "type": "object" },
+      "resolvedTimeline": { "type": "object" }
+    },
+    "assets_list": {
+      "count": { "type": "integer" },
+      "assets": { "type": "array" }
+    },
+    "assets_install": {
+      "schemaVersion": { "type": "integer" },
+      "id": { "type": "string" },
+      "kind": { "type": "string" },
+      "name": { "type": "string" },
+      "version": { "type": "string" },
+      "description": { "type": "string" },
+      "author": { "type": "string" },
+      "license": { "type": "string" },
+      "attribution": { "type": "string" },
+      "entry": { "type": "string" },
+      "tags": { "type": "array" },
+      "trustLevel": { "type": "string" },
+      "paramsSchema": { "type": "object" },
+      "previewUrl": { "type": "string" },
+      "sha256": { "type": "string" },
+      "downloadUrl": { "type": "string" },
+      "fallbackUrls": { "type": "array" },
+      "fontFamily": { "type": "string" },
+      "weightRange": { "type": "string" },
+      "durationSec": { "type": "number" },
+      "mood": { "type": "string" },
+      "bpm": { "type": "number" },
+      "sizeBytes": { "type": "integer" },
+      "sfxCategory": { "type": "string" },
+      "defaultVolume": { "type": "number" },
+      "source": { "type": "string" },
+      "uri": { "type": "string" },
+      "installed": { "type": "boolean" },
+      "builtin": { "type": "boolean" },
+      "registryId": { "type": "string" },
+      "localPath": { "type": "string" }
+    },
+    "assets_create_local": {
+      "schemaVersion": { "type": "integer" },
+      "id": { "type": "string" },
+      "kind": { "type": "string" },
+      "name": { "type": "string" },
+      "version": { "type": "string" },
+      "description": { "type": "string" },
+      "author": { "type": "string" },
+      "license": { "type": "string" },
+      "attribution": { "type": "string" },
+      "entry": { "type": "string" },
+      "tags": { "type": "array" },
+      "trustLevel": { "type": "string" },
+      "paramsSchema": { "type": "object" },
+      "previewUrl": { "type": "string" },
+      "sha256": { "type": "string" },
+      "downloadUrl": { "type": "string" },
+      "fallbackUrls": { "type": "array" },
+      "fontFamily": { "type": "string" },
+      "weightRange": { "type": "string" },
+      "durationSec": { "type": "number" },
+      "mood": { "type": "string" },
+      "bpm": { "type": "number" },
+      "sizeBytes": { "type": "integer" },
+      "sfxCategory": { "type": "string" },
+      "defaultVolume": { "type": "number" },
+      "source": { "type": "string" },
+      "uri": { "type": "string" },
+      "installed": { "type": "boolean" },
+      "builtin": { "type": "boolean" },
+      "registryId": { "type": "string" },
+      "localPath": { "type": "string" }
+    },
+    "icons_search": {
+      "totalCatalog": { "type": "integer" },
+      "matched": { "type": "integer" },
+      "categories": { "type": "array" },
+      "icons": { "type": "array" }
+    },
+    "sfx_search": {
+      "totalCatalog": { "type": "integer" },
+      "matched": { "type": "integer" },
+      "categories": { "type": "array" },
+      "sfx": { "type": "array" }
+    },
+    "media_probe": {
+      "path": { "type": "string" },
+      "exists": { "type": "boolean" },
+      "bytes": { "type": "integer" },
+      "formatName": { "type": ["string", "null"] },
+      "durationSec": { "type": ["number", "null"] },
+      "bitrateKbps": { "type": ["number", "null"] },
+      "hasVideo": { "type": "boolean" },
+      "width": { "type": ["integer", "null"] },
+      "height": { "type": ["integer", "null"] },
+      "fps": { "type": ["number", "null"] },
+      "nominalFps": { "type": ["number", "null"] },
+      "videoCodec": { "type": ["string", "null"] },
+      "pixelFormat": { "type": ["string", "null"] },
+      "rotationDeg": { "type": "number" },
+      "hasAudio": { "type": "boolean" },
+      "audioCodec": { "type": ["string", "null"] },
+      "audioSampleRate": { "type": ["number", "null"] },
+      "audioChannels": { "type": ["integer", "null"] }
+    },
+    "media_detect_silences": {
+      "durationSec": { "type": "number" },
+      "sampleRate": { "type": "integer" },
+      "silences": { "type": "array" },
+      "speechSegments": { "type": "array" },
+      "keptSpeechSec": { "type": "number" },
+      "trimRatio": { "type": "number" }
+    },
+    "media_analyze_beats": {
+      "durationSec": { "type": "number" },
+      "bpm": { "type": "number" },
+      "beats": { "type": "array" },
+      "downbeats": { "type": "array" },
+      "beatStrengths": { "type": "array" },
+      "confidence": { "type": "number" },
+      "beatsPerBar": { "type": "integer" },
+      "applied": { "type": "boolean" },
+      "appliedBeatCount": { "type": "integer" }
+    },
+    "media_transcribe": {
+      "ok": { "type": "boolean" },
+      "path": { "type": "string" },
+      "engine": { "type": "string" },
+      "cached": { "type": "boolean" },
+      "language": { "type": "string" },
+      "durationSec": { "type": "number" },
+      "segmentCount": { "type": "integer" },
+      "segments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "integer" },
+            "startSec": { "type": "number" },
+            "endSec": { "type": "number" },
+            "text": { "type": "string" },
+            "words": { "type": ["array", "null"] },
+            "rawStartSec": { "type": ["number", "null"] },
+            "rawEndSec": { "type": ["number", "null"] },
+            "inSilenceStart": { "type": ["boolean", "null"] },
+            "inSilenceEnd": { "type": ["boolean", "null"] }
+          }
+        }
+      },
+      "compactScript": { "type": "string" },
+      "energySnapped": { "type": "boolean" },
+      "silenceGaps": { "type": ["array", "null"] },
+      "cachePath": { "type": ["string", "null"] },
+      "async": { "type": "boolean" }
+    },
+    "media_index_visual": {
+      "ok": { "type": "boolean" },
+      "path": { "type": "string" },
+      "profile": { "type": "string" },
+      "engine": { "type": "string" },
+      "modelId": { "type": "string" },
+      "cached": { "type": "boolean" },
+      "durationSec": { "type": "number" },
+      "windowSec": { "type": "number" },
+      "windowCount": { "type": "integer" },
+      "windows": { "type": "array" },
+      "compactVisualScript": { "type": "string" },
+      "cachePath": { "type": ["string", "null"] },
+      "async": { "type": "boolean" },
+      "orientationHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "rotate-90-ccw",
+          "rotate-90-cw",
+          "rotate-180",
+          null
+        ]
+      }
+    },
+    "media_analyze_talking_head": {
+      "ok": { "type": "boolean" },
+      "path": { "type": "string" },
+      "durationSec": { "type": "number" },
+      "asrAvailable": { "type": "boolean" },
+      "asrEngine": { "type": ["string", "null"] },
+      "asrError": { "type": ["string", "null"] },
+      "visualAvailable": { "type": "boolean" },
+      "visualEngine": { "type": ["string", "null"] },
+      "visualError": { "type": ["string", "null"] },
+      "silenceReport": { "type": ["object", "null"] },
+      "transcript": { "type": ["object", "null"] },
+      "visualIndex": { "type": ["object", "null"] },
+      "repeatTakes": { "type": "array" },
+      "fusedCompactTimeline": { "type": "string" },
+      "async": { "type": "boolean" }
+    },
+    "tts_list_voices": {
+      "ok": { "type": "boolean" },
+      "ttsBackendMode": { "type": "string" },
+      "ttsRuntimeAvailable": { "type": "boolean" },
+      "ttsReady": { "type": "boolean" },
+      "activeTtsModelId": { "type": ["string", "null"] },
+      "activeTtsVoiceId": { "type": ["string", "null"] },
+      "ttsSpeed": { "type": "number" },
+      "models": { "type": "array" },
+      "voices": { "type": "array" }
+    },
+    "media_synthesize_voice": {
+      "ok": { "type": "boolean" },
+      "path": { "type": "string" },
+      "durationSec": { "type": "number" },
+      "sampleRate": { "type": "integer" },
+      "engine": { "type": "string" },
+      "modelId": { "type": "string" },
+      "voiceId": { "type": "string" },
+      "speed": { "type": "number" },
+      "chunkCount": { "type": "integer" },
+      "captions": { "type": ["array", "null"] },
+      "captionAlignment": { "type": ["string", "null"] },
+      "audioBase64": { "type": ["string", "null"] },
+      "async": { "type": "boolean" }
+    },
+    "tts_pronunciations": {
+      "ok": { "type": "boolean" },
+      "scope": { "type": "string" },
+      "entries": { "type": "object" },
+      "globalCount": { "type": "integer" },
+      "projectCount": { "type": "integer" },
+      "mergedCount": { "type": "integer" },
+      "global": { "type": "object" },
+      "project": { "type": "object" }
+    },
+    "media_ensure_proxy": {
+      "sourcePath": { "type": "string" },
+      "proxyPath": { "type": "string" },
+      "cached": { "type": "boolean" },
+      "async": { "type": "boolean" }
+    },
+    "project_open_file": {
+      "id": { "type": "string" },
+      "title": { "type": "string" },
+      "scenes": { "type": "integer" },
+      "totalDurationSec": { "type": "number" },
+      "filePath": { "type": "string" },
+      "previousProject": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "filePath": { "type": ["string", "null"] },
+          "autoSaved": { "type": "boolean" }
+        }
+      }
+    },
+    "project_create": {
+      "filePath": { "type": "string" },
+      "id": { "type": "string" },
+      "title": { "type": "string" },
+      "template": { "type": ["string", "null"] },
+      "aspect": { "type": "string" },
+      "resolution": { "type": "array" },
+      "fps": { "type": "number" },
+      "theme": { "type": ["string", "null"] },
+      "scenes": { "type": "integer" },
+      "openedInStudio": { "type": "boolean" },
+      "project": { "type": "object" }
+    },
+    "layout_dump": {
+      "timeSec": { "type": "number" },
+      "aspect": { "type": "string" },
+      "canvas": { "type": "object" },
+      "mapEnabled": { "type": "boolean" },
+      "scene": { "type": "object" },
+      "activeEffects": { "type": "array" },
+      "activeTransition": { "type": ["object", "null"] },
+      "elements": { "type": "array" },
+      "labelCollisionCount": { "type": "integer" },
+      "elementOverlaps": { "type": "array" },
+      "warnings": { "type": "array" },
+      "safeAreaDiagnostics": { "type": "array" },
+      "occupancyRatio": { "type": "number" },
+      "pendingCodeApprovals": { "type": "array" }
+    },
+    "render_preview_clip": {
+      "filePath": { "type": "string" },
+      "mimeType": { "type": "string" },
+      "width": { "type": "integer" },
+      "height": { "type": "integer" },
+      "fps": { "type": "number" },
+      "frameCount": { "type": "integer" },
+      "durationSec": { "type": "number" },
+      "hasAudio": { "type": "boolean" },
+      "bytes": { "type": "integer" },
+      "startSec": { "type": "number" },
+      "endSec": { "type": "number" },
+      "hasSourceAudio": { "type": "boolean" }
+    },
+    "render_audio_clip": {
+      "filePath": { "type": "string" },
+      "mimeType": { "type": "string" },
+      "startSec": { "type": "number" },
+      "endSec": { "type": "number" },
+      "durationSec": { "type": "number" },
+      "sampleRate": { "type": "integer" },
+      "hasSourceAudio": { "type": "boolean" },
+      "activeTracks": { "type": "array" },
+      "bytes": { "type": "integer" }
+    },
+    "audio_qc_check": {
+      "window": { "type": "object" },
+      "totalDurationSec": { "type": "number" },
+      "hasBgm": { "type": "boolean" },
+      "bgmFile": { "type": ["string", "null"] },
+      "targetLufs": { "type": "number" },
+      "voiceSummary": { "type": "array" },
+      "trackMetrics": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "kind": { "type": "string" },
+            "file": { "type": "string" },
+            "exists": { "type": "boolean" },
+            "metrics": { "type": ["object", "null"] },
+            "effective": { "type": ["object", "null"] },
+            "warnings": { "type": "array" },
+            "whistles": { "type": "array" },
+            "silences": { "type": "array" }
+          }
+        }
+      },
+      "timelineIssues": { "type": "array" },
+      "polyphoneCount": { "type": "integer" },
+      "polyphones": { "type": "array" },
+      "balance": {
+        "type": "object",
+        "properties": {
+          "voiceRmsDb": { "type": ["number", "null"] },
+          "voicePeakDb": { "type": ["number", "null"] },
+          "bgmRmsDb": { "type": ["number", "null"] },
+          "sfxPeakDb": { "type": ["number", "null"] },
+          "bgmUnderVoiceDb": { "type": ["number", "null"] },
+          "pass": { "type": ["boolean", "null"] },
+          "rule": { "type": "object" }
+        }
+      },
+      "measurementError": { "type": "string" }
+    },
+    "project_export_video": {
+      "queueSummary": { "type": ["object", "null"] }
+    },
+    "export_status": {
+      "queueSummary": { "type": ["object", "null"] }
+    },
+    "export_list_jobs": {
+      "jobs": { "type": "array" },
+      "summary": { "type": "object" },
+      "config": { "type": "object" }
+    },
+    "export_retry_job": {},
+    "tasks_list": {
+      "tasks": { "type": "array" },
+      "summary": { "type": "object" }
+    },
+    "tasks_status": {
+      "queueSummary": { "type": ["object", "null"] }
+    },
+    "tasks_cancel": {},
+    "tasks_retry": {},
+    "tasks_config": {
+      "maxConcurrentExports": { "type": "integer" },
+      "maxConcurrentAi": { "type": "integer" }
+    },
+    "recording_import_bundle": {
+      "projectId": { "type": "string" },
+      "title": { "type": "string" },
+      "bundleId": { "type": "string" },
+      "filePath": { "type": ["string", "null"] },
+      "durationSec": { "type": "number" },
+      "summary": { "type": "object" },
+      "reviewNotesCreated": { "type": "integer" }
+    }
+  }
+}

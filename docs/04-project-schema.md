@@ -210,7 +210,11 @@ export type TimeAnchor =
 | 位置 | 字段 | 说明 |
 |---|---|---|
 | `audio.beatGrid` | `{ bpm: 20..400, beats: number[]（绝对秒，≤20000）, downbeats?: number[], source?: string }` | 音乐节拍网格，驱动 `{ beat: n }` 锚点 |
-| `captionStyle` / `scene.captionStyle` | `"documentary" \| "karaoke" \| "word-pop" \| "none"` | 字幕样式，场景级覆盖工程级；karaoke 逐词扫色、word-pop 一次 1–3 词弹出 |
+| `captionStyle` / `scene.captionStyle` | `"documentary" \| "karaoke" \| "word-pop" \| "none" \| CaptionTypography` | 为常规字幕传入排版对象，可按工程、场景、单句逐级覆盖字体、颜色、阴影、底框与坐标。原四种模式仍可用 |
+| `scene.voice.captions[].spans` / `scene.textClips[].spans` | `TextSpan[]` | 混排多段颜色、字号、字重及描边。按段拼接纯文本，字幕仍需传 text。底框用 `box`，文字层预设用 `style` |
+| `scene.videoClips[].sourceRotate` | `0 \| 90 \| 180 \| 270` | 解码后顺时针校正角度，随后计算适配、裁切、推拉与光标 |
+| `scene.videoClips[].backdrop` | `{ kind: "blur", blurPx?, brightness?, scale? }` | 使用同帧铺满模糊背景，前景保持独立布局 |
+| `meta.safeArea` / `meta.maxCaptionCharsPerLine` | `douyin`、`xhs`、`wechat-channels`、`generic` / 1–200 | 竖屏参考遮挡区与字幕单行字数检查，详见[实拍口播](AGENT_API_CONTRACT.md#实拍口播字幕与版面)及[数值范围](AGENT_NUMERIC_RANGES.md) |
 | `scene.voice.captions[].words` | `Array<{ text, start, end }>` | 逐词时间戳（与 cue 同一时间基准） |
 | `scene.background` | `"#rrggbb"` / `"theme-canvas" \| "theme-accent" \| "theme-accent2" \| "theme-text" \| "theme-surface"` / `{ colors: 1–3 色, kind: "linear" \| "radial", angleDeg }` | 无地图画布的逐场景底色 / 渐变 |
 | `motionCards[].enter` / `.exit` | `MediaTransitionSpec`（含 `"cut"`） | 卡片入出场；`"cut"` 为硬切，`exit: "cut"` 时卡片在 `to` 精确消失；省略保持 0.3s 淡入淡出 |

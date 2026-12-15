@@ -1,5 +1,9 @@
 # Pie AICut — Local AI Agent API Contract
 
+<!-- section:core -->
+
+按需读取 `GET /api/contract?section=talking-head`。支持 `core` 工作流与工具表、`patch` 操作类型与工程示例、`talking-head` 实拍口播、`motion` 动效、`map` 地图、`assets` 资产、`export` 导出与音频质检、`ranges` [数值范围](AGENT_NUMERIC_RANGES.md)。省略参数返回全文，数值表独立提供。`/llms.txt` 也可按节读取。
+
 > **实时自描述契约**：本接口文档由运行中的 Pie AICut 通过 `GET /api/contract`（或 `GET /llms.txt`）直接下发，严格对应当前版本。
 >
 > **核心理念**：
@@ -39,7 +43,7 @@
 
 ---
 
-## 3. 接口总览（33 项核心 MCP 工具 ↔ REST 路由 + 动态插件扩展）
+## 3. 接口总览（桌面端 40 项核心 MCP 工具 ↔ REST 路由 + 动态插件扩展）
 
 | MCP Tool (`POST /mcp`) | 等价 REST 接口 | 参数说明 | 返回内容 |
 |---|---|---|---|
@@ -87,6 +91,8 @@
 | `plugin__<plugin_id>__<tool>`<br>（动态扩展） | `GET /api/plugins/tools`<br>`POST /api/plugins/:pluginId/tools/:toolName` | 见对应插件的 `inputSchema`（通过 `tools/list` 或 `GET /api/plugins/tools` 获取） | **插件能力动态暴露**：读取已安装伴生插件清单 `agentTools` 与启动后 `/api/tools` 实时清单；调用时若插件未运行将按需自动拉起并用随机 Bearer Token 转发执行（详见 [14-community-plugin-sdk.md](14-community-plugin-sdk.md)） |
 
 ### MCP JSON-RPC 2.0 与 POST 请求体编码约定 (`POST /mcp` & `POST /api/*`)
+
+桌面端提供 40 项核心工具，Web 开发预览仅列出已支持的子集。以当前 `tools/list` 为准。默认响应含 `outputSchema`，`tools/call` 成功时保留原 `content` 并提供 `structuredContent`，图片二进制仍从 `content` 读取。显式传旧版 `MCP-Protocol-Version: 2024-11-05` 或 `2025-03-26` 时使用旧响应。
 - `initialize` → 返回 `protocolVersion: "2024-11-05"` 与 `serverInfo`
 - `tools/list` → 返回以上全部 40 个核心工具及所有已安装插件动态暴露的 JSON Schema
 - **多工程并行 `projectPath`**：`project_apply_patch`、`project_export_video`、`project_get_context`、`project_export_v2`、`render_frame_at`、`render_strip`、`render_preview_clip`、`render_audio_clip`、`layout_dump`、`audio_qc_check`、`review_list_notes`、`review_mark_resolved`、`qc_check` 均支持可选参数 `projectPath`，可直接对任意外部 `.mappie.json` 执行原子改片、后台离屏审片（`render-worker-inspect`）与入队导出，**不切换 Studio 主界面、不中断用户播放或正在进行的成片导出**（同路径写操作自动按路径加锁，不同路径 100% 并行）。
@@ -97,6 +103,8 @@
 - **编码与 JSON 明确报错**：所有 `POST /mcp` 与 `POST /api/*` 必须发送合法 UTF-8 JSON；若收到非 UTF-8 字节（常见于 Windows Git Bash `curl` 传 GBK 中文路径）或非法 JSON 反斜杠转义，统一返回 `HTTP 400` 诊断错误码 `INVALID_UTF8_BODY` / `INVALID_JSON_BODY`（含问题提示，不再静默回退 `{}`）。
 
 ---
+
+<!-- section:patch -->
 
 ## 4. `project_apply_patch` 支持的原子操作 (`ops`)
 
@@ -304,6 +312,8 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 
 ---
 
+<!-- section:motion -->
+
 ## 4.2 全部 21 个动效卡片模板字段速查 (`card.template`)
 
 所有模板共用可选字段：`id`、`template`、`anchor`（`"center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "lower-third"`；当启用 `effect-letterbox` 如 `2.35:1` 遮幅时，角落/边缘锚点、地图左上角 HUD 与 PiP 会自动缩进到可见安全区内）、`scale`（`0.6..1.6`）、`accentColor`（`#rrggbb`）、`backdropDim`（`0..1`）、`icon`、`sfx`、`sfxVolume`、`from`、`to`，以及快切节奏字段：`enter` / `exit`（`MediaTransitionSpec`；`"cut"` = 硬切无淡入淡出、`exit: "cut"` 时卡片在 `to` 精确消失便于背靠背硬切；省略则保持旧版 0.3s 淡入淡出）、`tempo`（`0.25..4`，内部入场/计数/逐行动画整体加速倍率，快切推荐 `1.5–2`）。
@@ -334,6 +344,8 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 
 ---
 
+<!-- section:assets -->
+
 ## 4.3 主题可调令牌表 (`project.themeOverrides`)
 
 在选定 `project.theme` 后，可通过 `themeOverrides`（或 `set_project_theme`）按需覆写以下任意令牌（也可调用 `assets_list(kind="theme")` 读取每个主题 `paramsSchema` 中的当前默认值）：
@@ -359,6 +371,8 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 | **底部字幕** | `captionFill` / `captionStroke` | `#rrggbb` / `rgba(...)` | 字幕填充色 / 字幕描边色 |
 
 ---
+
+<!-- section:map -->
 
 ## 4.4 历史地图工程 Schema 速查 (`map` / `factions` / `places` / `routes`)
 
@@ -467,6 +481,14 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
   - `GET /api/layout?t=<秒>` / `layout_dump` 会返回 `kind: "map-mark"` 元素，并对标记压地名、标记互压，以及无法解析的锚点 / 路线 / `until` 给出 `warnings`。
 
 ---
+<!-- section:assets -->
+
+### 资产与模板
+
+`assets_list(kind="textStyle")` 返回可直接写入文字层 `style` 的 URI。内置 `asset://official/textstyle-` 加 `white-shadow`、`gold`、`cream`、`show`、`ink`、`mint`。显式字段优先，`box` 同名子字段覆盖预设。
+
+`assets_list(kind="bgm",q="温馨")` 只返回匹配的配乐。音乐和音效按 `media` 的标签、ID 前缀 `bgm-` / `sfx-` 或音效分类筛选。可搜索名称、描述、标签、URI、ID、`mood`，结果中的 `mood`、`bpm`、`durationSec` 取决于清单。内置合成音效用 `sfx_search` 取 `sfx[]`。反应贴纸可用 `icons_search(q="汗珠")`、`"无奈"`、`"点赞"` 查找后传给 `upsert_icon_sticker`。
+
 - **工程模板 (`load_template`)**：`template-talking-head`（实拍/口播去 NG 推荐流程）、`template-fast-cut-launch`（快切/发布会卡点示例）、`template-history-documentary`、`template-data-explainer`、`template-paper-breakdown`、`template-vertical-knowledge`（9:16）、`template-ai-science`、`template-course-tutorial`（课程录屏/代码讲解）、`template-blank-studio`。**不确定怎么编排时，优先参考或克隆官方示例模板**，再用 `upsert_motion_card` / `upsert_video_clip` / `update_scene` 替换文案、数据与实拍素材：
 
 | 创作场景 | 推荐官方示例模板 | 适用特点与内置范式 |
@@ -480,6 +502,8 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 | **AI 科普 / 图文动效混剪** | `template-ai-science` | 概念引入、流程拆解、指标对比与 SVG 矢量贴纸编排 |
 | **历史纪录片 / 地图推演** | `template-history-documentary` | 历史地理底图、多阶段语义运镜与 `pie-map-kit` 专属历史地图组件 |
 | **完全自定义自由起步** | `template-blank-studio` | 空白画布起步，适合已有明确自研编排规范时使用 |
+<!-- section:motion -->
+
 - **自定义动效卡片（Custom Motion Cards，轨 A 数据免授权 + 轨 B 代码沙箱授权）**：
   `scene.motionCards[].template` 除了 21 个内置模板名，也接受 `asset://local/<id>` 与 `asset://community/<namespace>/<id>`（通过 `assets_create_local` 写入，通过 `card.params` / `card.items` 传参）：
 
@@ -569,6 +593,38 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 - **卡片编排约定**：同一时刻一张主卡；`chapter-card` 居中为全屏章节页；`lower-third` 自动落在左下并避让字幕；实拍 MP4 叠字/标注优先用 `callout-spotlight`（指定 `target=[x,y]` 聚光挖空+折线卡）和 `kinetic-callout`（无底框高对比大字，不遮主体）；数据分布与多维横评用 `donut-chart`、`data-table`（`columns` + `items[].cells`）和 `bullet-list`（`listStyle`）；课程教学与演示叠加用 `keystroke-badge`（屏幕空间快捷键帽，不随推镜变形）、`cursor-click`（`points` 路径鼠标移动+点击波纹）和 `pen-annotate`（`penShape` 6 种手绘批注）；竖屏工程的所有编辑包组件均自动切换为纵向安全布局。
 - **SVG 图标使用约定**：需要图标时**先调 `icons_search`**（支持中英文如 `q="芯片"`、`q="上涨"`、`style="fill"`），再将返回的 `id` 填入动效卡片 `card.icon` / `items[].icon`，或用 `upsert_icon_sticker` 自由摆放到画布任意坐标 `(x, y)`，避免手写复杂 SVG 路径。
 - **SFX 音效使用约定**：需要配音效时**先调 `sfx_search`**（如 `q="转场"`、`q="弹出"`、`q="盖章"`），优先将 `sfx` 直接挂在卡片 `card.sfx`、贴纸 `sticker.sfx` 或转场 `scene.transitionOut.sfx` 上（改时间轴自动跟随）；独立打点用 `upsert_sfx_event` 并支持 `{ keyword: "关键词" }` 字幕自动对齐。内置音效已统一响度（-12 LUFS 短时响度，-1 dBFS 峰值上限），默认音量即可直接使用；同一内置音效在时间轴上重复出现时自动在 3 个变体间轮换避免机械重复，如需固定用 `variant`。SFX 独立成轨，不触发 BGM 闪避，并自动混入 `render_preview_clip` / `render_audio_clip` 与离线导出。
+<!-- section:talking-head -->
+
+### 实拍口播、字幕与版面
+
+- `media_transcribe` 和 `media_analyze_talking_head` 支持 `prompt` 与 `hotwords: string[]`，如 `{"path":"clip.mp4","language":"zh","hotwords":["适度水解"]}`。参数变化更新转写缓存。外挂字幕不走语音识别。读取 JSON 请按 UTF-8 解码。
+- `assemble_talking_head_cut.cuts[]` 的 `captions` 与 `words` 可直接传转写的 `startSec/endSec`，也兼容 `start/end`。每段建议明确 `captionTimeBase: "source"`（原片秒，裁至入出点，按倍速或变速曲线映射）或 `"clip"`（已经换算的剪后秒）。省略时，段级 `startSec` 视为原片时间，只有 `start/end` 时保留旧推断。写入工程的 `voice.captions` 使用旁白起点相对秒 `start/end`。
+- `media_index_visual` 的 `windows[].orientationHint` 是视觉模型建议的校正方向。超过半数窗口同向且无反向意见时，顶层也返回建议。`rotate-90-ccw`、`rotate-90-cw`、`rotate-180` 分别对应 `sourceRotate` 270、90、180。抽帧确认后在视频层或粗剪操作设置，不会自动旋转。默认 0，在解码后按顺时针方向额外校正，再执行适配、裁切和缩放。
+- 视频层 `backdrop: { "kind":"blur" }` 复用同帧生成全画布背景。其 `blurPx` 为 0–120（默认 48），`brightness` 为 0–2.5（默认 0.55），`scale` 为 1–3（默认 1）。前景和关键帧的 `blurPx` 仍为 0–40。
+- 画中画扩至全屏可用 `rect: [0.6,0.1,0.3,0.3]`、`fadeSec: 0`、`borderColor: "none"`。第一帧 `{"at":{"sec":0},"x":0,"y":0,"scale":1}`，一秒后 `{"at":{"sec":1},"x":-0.25,"y":0.25,"scale":3.333333}`。`keyframes[].x/y` 为相对原框中心的画布宽高偏移（−1–1，向右、向下为正）。`scale` 为 0.05–6，`rotationDeg` 为 −360–360，`opacity` 为 0–1。
+- `meta.safeArea` 选 `douyin`、`xhs`、`wechat-channels` 或 `generic` 后，竖屏的 `layout_dump` 与 `qc_check(timeSec)` 可返回 `warnings` 和 `safeAreaDiagnostics[]`，含 `code,elementId,severity,message`。遮挡项 `SAFE_AREA_VIOLATION` 还含 `zone`、`overlapRatio`。字幕检查包含 `CAPTION_TOO_LONG`（`meta.maxCaptionCharsPerLine` 默认 12，可设 1–200）、`CAPTION_MULTILINE`、`CAPTION_POSITION`（常规字幕中心 y 超出 0.65–0.75 时提示）。参考区是经验估计，需在目标设备复核。未指定时间时当前窗口检查播放位置，外部工程从 0 秒检查。
+
+`captionStyle` 保留 `documentary`、`karaoke`、`word-pop`、`none`。常规字幕可传对象，单句字段覆盖场景，场景覆盖工程。`voice.durationSec` 必填，有原声时可省略 `file`。以下为场景片段。
+
+```json
+{
+  "captionStyle": {
+    "fontFamily": "思源宋体", "fontSize": 58, "color": "#ffffff",
+    "strokeWidth": 0, "shadowColor": "#000000cc", "shadowBlur": 10,
+    "shadowY": 3, "y": 0.705, "maxWidth": 0.92, "maxCharsPerLine": 12
+  },
+  "voice": {
+    "durationSec": 4,
+    "captions": [
+      {"start":0,"end":2,"text":"先看配料表"},
+      {"start":2,"end":4,"text":"注意这一行","color":"#ffda65"}
+    ]
+  }
+}
+```
+
+字号与描边等长度按画面短边 1080 缩放。字幕对象还支持 `fontWeight,italic,letterSpacing,lineHeight,x,strokeColor,shadowX,box` 等。单句和文字层可用 `spans: [{"text":"注意"},{"text":"这里","color":"#ffda65"}]` 混排，单段可设 `fontSize,fontWeight,strokeColor,strokeWidth`。单句仍须传 `text`，最终纯文本按各段拼接。底框示例 `box: {"color":"#101010cc","paddingX":16,"paddingY":8,"radius":18,"borderColor":"#ffffff","borderWidth":1}`。边界框含底框。
+
 - **实拍 MP4 剪辑与素材动态约定**：挂载或裁剪本地实拍 MP4 前，先调 `media_probe(path)` 探测总时长、显示宽高（已含旋转校正）、帧率及是否包含音轨；再用 `upsert_video_clip` 设定 `trimInSec`、`from`/`to`、`layout`（全屏硬切推荐 `layout="fullscreen"` 与 `fadeSec=0`）、`fit`、`playbackRate`、`volume`/`muted`，需要切分时调用 `split_video_clip`（按恒定速度或曲线积分换算后半段 `trimInSec`，并保留两半的速度曲线）或 `delete_video_clip` 删除废片。**视频 (`videoClips`) 与独立图片/PNG 抠图/截图 (`imageClips`, `upsert_image_clip`) 共用统一动态内核**：可用 `enter` / `exit`（如 `"pop"`、`"slide-up"`、`"wipe-left"`）、`motion`（如 `"ken-burns-in"`、`"float"`、`"handheld"`、`"pan-left"`）与 `keyframes`（支持 `{ keyword: "重点词" }` 在口播关键词处 0.25s 急推 `scale: 1.18` 缩放，或将截图平滑缩放到角落），并支持 `fit="scroll-y"` 长图滚屏、`mask`/`radius`/`shadow`/`blurPx`/`brightness` 局部画框滤镜、`zIndex` 混排与入场 `sfx`。完成后可用 `render_frame_at`、`render_strip`、`render_preview_clip`（含实拍原声与 SFX 混音）与 `render_audio_clip` 核验。
 - **长口播素材极速粗剪 SOP（10–60 分钟废片 → 3 分钟精剪，必读！）**：
   - **示例模板参考**：若对实拍/口播去 NG 的画面包装、跳剪节奏、B-roll 叠层或验收流程没有更明确方案，请先调用 `load_template("template-talking-head")` 参照官方完整示例模板。
@@ -580,6 +636,8 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
        - `repeatTakes[]` 每项含 `phrase`、各遍原片秒数区间 `takes: [inSec, outSec][]`、建议保留的最后一遍 `suggestedKeep: [inSec, outSec]` 和 `estimated`。缺少可用词时标或切点在词内时按字符插值，标为估时。区间仅覆盖重复短语，须保留后续内容。刻意强调也可能触发，**不要自动删片**。
     3. **1 次原子粗剪成片**：调用 `project_apply_patch` 执行单条 `assemble_talking_head_cut`（传入 `sourceFile`、`proxyFile`、`autoJumpCutZoom: 1.12`、`audioCrossfadeSec: 0.035` 和筛选后的 `cuts[]`）；每段 `cut.captions` 可直接粘贴 `media_transcribe` 的原片绝对时间戳，引擎会自动换算为各段相对字幕时间，同时自动关闭底图并按需挂载 `kinetic-callout` 重点金句花字。
     4. **局部精修与抽检**：粗剪落地后，再按需用 `upsert_motion_card` / `upsert_image_clip` / `upsert_sfx_event` 叠加 B-roll 截图与数据卡，只对关键跳剪点调用 `render_strip` / `render_preview_clip` 抽检确认即可交付人类审片。
+
+<!-- section:motion -->
 
 - **快切 / 发布会节奏 SOP**：
   1. 选好 BGM 后调用 `media_analyze_beats(apply=true)` 写入 `project.audio.beatGrid`（或用 `set_beat_grid` 按 BPM 生成）；场景时长尽量取整小节（相邻 `downbeats` 之差），转场即落在重拍上。
@@ -593,6 +651,18 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 - **特效 (`project.effects` / `scene.effects`，支持可选 `from` / `to` 时间窗)**：`asset://official/effect-vignette`、`effect-tech-grid`、`effect-film-grain`、`effect-warm-vintage`、`effect-rgb-glitch`、`effect-paper-texture`、`effect-aurora-gradient`、`effect-letterbox`、`effect-magnifier`（圆形/圆角放大镜与气泡牵引放大，对地图/视频/卡片均生效，不放大字幕）、`effect-focus-zoom`（Screen-Studio 风格平滑推镜聚焦，支持背景暗化与平滑进出）；**卡点特效（配 `from: { beat: n }` 短时间窗使用）**：`effect-flash`（闪白，`intensity`、`decaySec`、`color`）、`effect-shake`（震屏，`amplitude`、`frequency`、`rotationDeg`）、`effect-zoom-punch`（急推，`amount`、`attackSec`、`releaseSec`）、`effect-strobe`（频闪，`mode: "invert"|"flash"|"black"`、`rateHz`、`duty`）
 
 ---
+
+<!-- section:export -->
+
+### 导出与音频质检
+
+通过 `project_export_video` 排队，使用 `export_status(jobId)` 查询。`attempt` 从 0 开始，每次重试递增。取消后查看 `cancelledBy`（`user`、`agent` 或 `system`）与 `cancelReason`。渲染窗口异常退出为 `failed`，详见 `error`。完成时可查 `qc.checked`、`qc.blackFrames` 和 `qc.warnings`，用于复核首尾疑似黑帧。保留淡入时首帧也可能触发。
+
+`audio_qc_check` 支持 `startSec/endSec`（REST 用 `start/end`）。`trackMetrics[].metrics` 保留原文件检测，`effective` 报告应用剪裁、变速、增益和闪避后的 `rmsDb,peakDb,sampleRate,durationSec`。测量点在最终响度归一化之前。原声视频也参与人声判断，无法区分纯音乐或环境声。缺失测量请查 `measurementError`。
+
+`balance` 比较人声区间内混音后的电平。`bgmUnderVoiceDb = voiceRmsDb - bgmRmsDb`，应至少达到 `minBgmUnderVoiceDb`（默认 12 dB）。`sfxPeakDb - voicePeakDb` 不应超过 `maxSfxOverVoiceDb`（默认 0 dB）。无对应轨道不作该项比较。缺少有效人声或测量不完整时 `pass` 可为 `null`，请勿按通过处理。建议结合 `render_audio_clip` 复听。
+
+<!-- section:core -->
 
 ## 5. 审片备注结构 (`ReviewNote`)
 
