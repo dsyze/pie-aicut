@@ -7,8 +7,8 @@
 //! 2. External `projectPath` visual inspections (`render_frame_at`, `render_strip`,
 //!    `render_preview_clip`, `layout_dump`) execute in `render-worker-inspect` without
 //!    switching the active Studio project or colliding with ongoing exports.
-//! 3. Keeping the tiny transparent window technically visible (2x2–8x8 px, click-through)
-//!    prevents OS/WebView background throttling from stalling `<video>` frame presentation.
+//! 3. Keeping the tiny transparent window visible helps the compositor present video frames.
+//!    On macOS, the worker also opts out of WKWebView's inactive scheduling policy.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -140,6 +140,13 @@ pub fn ensure_render_worker_ready<R: tauri::Runtime>(
             .shadow(false)
             .focused(false)
             .visible(true);
+        let builder = if cfg!(target_os = "macos") {
+            // An unobtrusive worker can still be scheduled as inactive by WebKit.
+            builder
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        } else {
+            builder
+        };
 
         let win = builder
             .build()

@@ -272,6 +272,8 @@ export interface FrameLayoutDump {
 
 export interface ExportStreamPerf {
   renderMsAvg: number;
+  /** Video preparation time per uniquely rendered frame, included in renderMsAvg. */
+  videoSeekMsAvg: number;
   readbackMsAvg: number;
   uploadMsAvg: number;
   effectiveFps: number;
@@ -2424,6 +2426,7 @@ export class MapPieEngine {
     let uniqueFrames = 0;
     let repeatedFrames = 0;
     let renderMsTotal = 0;
+    let videoSeekMsTotal = 0;
     let readbackMsTotal = 0;
     let uploadWaitMsTotal = 0;
     const streamStartedAt = performance.now();
@@ -2519,6 +2522,7 @@ export class MapPieEngine {
             if (!(err instanceof VideoFrameMismatchError)) throw err;
             throw new Error(`成片第 ${i} 帧（${t.toFixed(2)} 秒）出错：${err.message}。成片未生成，可把素材转成全帧内编码（-g 1）后重试。`);
           }
+          videoSeekMsTotal += performance.now() - r0;
         }
         await this.prepareCustomMotionCardsForTime(t, tw, th);
         this.renderAt(t);
@@ -2568,6 +2572,7 @@ export class MapPieEngine {
         cancelled,
         perf: {
           renderMsAvg: Number((renderMsTotal / denom).toFixed(2)),
+          videoSeekMsAvg: Number((videoSeekMsTotal / denom).toFixed(2)),
           readbackMsAvg: Number((readbackMsTotal / denom).toFixed(2)),
           uploadMsAvg: Number((uploadWaitMsTotal / Math.max(1, framesRendered)).toFixed(2)),
           effectiveFps: Number((framesRendered / wallSec).toFixed(1)),
