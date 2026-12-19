@@ -28,11 +28,13 @@ describe("agent asset search", () => {
     });
   });
 
-  it("lists official BGM and style assets without a running Studio", () => {
-    for (const kind of ["bgm", "textStyle"]) {
+  it("lists official BGM, sticker, and style assets without a running Studio", () => {
+    for (const kind of ["bgm", "sticker", "textStyle"]) {
       const r = executeAgentBridgeCommand("assets_list", { kind }, host);
       expect(r.ok && (r.data as { count: number }).count).toBeGreaterThan(0);
     }
+    const sweat = executeAgentBridgeCommand("assets_list", { kind: "sticker", q: "汗珠" }, host);
+    expect(sweat).toMatchObject({ ok: true, data: { count: 2 } });
   });
 
   it("returns credited, downloadable music for a warm talking-head cut", () => {

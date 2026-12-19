@@ -1,8 +1,8 @@
 import type { AssetKind, AssetRecord, AssetSource } from "@mappie/schema";
 
-/** BGM and SFX are media roles, not manifest kinds. Keep untagged videos out of audio queries. */
+/** BGM, SFX, and Sticker are media roles, not manifest kinds. Keep untagged videos out of role queries. */
 export function assetQuery(params: Record<string, unknown>) {
-  const role = params.kind === "bgm" || params.kind === "sfx" ? params.kind : undefined;
+  const role = params.kind === "bgm" || params.kind === "sfx" || params.kind === "sticker" ? params.kind : undefined;
   const kind: AssetKind | undefined = role ? "media" :
     typeof params.kind === "string" ? params.kind as AssetKind : undefined;
   const source = typeof params.source === "string" ? params.source as AssetSource : undefined;

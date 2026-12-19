@@ -72,12 +72,14 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
   });
 
   it("validates general downloadable official catalog (SIL OFL fonts & CC-BY BGM) and isolated map-kit catalog", () => {
-    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(19);
+    expect(DOWNLOADABLE_OFFICIAL_ASSETS).toHaveLength(31);
     const fonts = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "font");
     const media = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "media");
+    const stickers = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.tags.includes("sticker"));
     const geopacks = DOWNLOADABLE_OFFICIAL_ASSETS.filter((a) => a.kind === "geopack");
     expect(fonts).toHaveLength(6);
-    expect(media).toHaveLength(13);
+    expect(media).toHaveLength(25);
+    expect(stickers).toHaveLength(12);
     const lifestyle = media.filter(a => a.tags.includes("lifestyle"));
     expect(lifestyle).toHaveLength(6);
     expect(new Set(lifestyle.map(a => a.sha256)).size).toBe(6);
@@ -106,7 +108,10 @@ describe("Asset Management Schema & Optional Map Defaults", () => {
         expect(item.license).toBe("SIL OFL 1.1");
         expect(item.fontFamily).toBeTruthy();
       }
-      if (item.kind === "media") {
+      if (item.kind === "media" && item.tags.includes("sticker")) {
+        expect(item.license).toBe("CC0-1.0");
+        expect(item.entry).toMatch(/\.png$/);
+      } else if (item.kind === "media") {
         expect(item.license).toBe("CC-BY-4.0");
         expect(item.durationSec).toBeGreaterThan(0);
       }
