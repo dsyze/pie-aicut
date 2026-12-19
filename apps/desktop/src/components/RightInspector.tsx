@@ -4,11 +4,13 @@ import {
   type Place,
   type Route,
   type Scene,
+  type Scene3DClip,
   type StylePreset,
   type TerritoryChange,
   type TextClip,
   type TimeAnchor,
 } from "@mappie/schema";
+import type { Scene3DClipInspection } from "@mappie/engine";
 import { AlertTriangle, Layers, Mountain, Sliders, Sparkles, Sun, Trash2 } from "lucide-react";
 import {
   QUALITY_CONFIG,
@@ -19,6 +21,7 @@ import {
 import type { EnvironmentIssue, EnvironmentIssueId } from "../editor/environment-issues";
 import { useI18n } from "../i18n";
 import { EnvironmentNotice } from "./EnvironmentNotice";
+import { Scene3DClipPanel } from "./Scene3DClipPanel";
 import { TextClipPanel } from "./TextClipPanel";
 
 const STYLE_PRESETS: Array<{ id: StylePreset; name: [string, string]; desc: [string, string]; swatch: string }> = [
@@ -80,6 +83,16 @@ interface RightInspectorProps {
   };
   onUpdateText: (patch: Partial<TextClip>) => void;
   onDeleteText: () => void;
+  selectedScene3D?: {
+    clip: Scene3DClip;
+    range: { from: number; to: number };
+    sceneDurationSec: number;
+    inspection?: Scene3DClipInspection;
+    projectDir?: string | null;
+  };
+  onUpdateScene3D?: (patch: Partial<Scene3DClip>) => void;
+  onReloadScene3D?: () => void;
+  onDeleteScene3D?: () => void;
   getRegionName: (regionId: string) => string;
   renderMode: "2d" | "2.5d";
   stylePreset: StylePreset;
@@ -287,6 +300,14 @@ export function RightInspector(props: RightInspectorProps) {
         </div>
       ) : props.selectedText ? (
         <TextClipPanel key={props.selectedText.clip.id} {...props.selectedText} onChange={props.onUpdateText} onDelete={props.onDeleteText} />
+      ) : props.selectedScene3D && props.onUpdateScene3D && props.onReloadScene3D && props.onDeleteScene3D ? (
+        <Scene3DClipPanel
+          key={props.selectedScene3D.clip.id}
+          {...props.selectedScene3D}
+          onChange={props.onUpdateScene3D}
+          onReload={props.onReloadScene3D}
+          onDelete={props.onDeleteScene3D}
+        />
       ) : selectedTerritory && props.selection.kind === "territory" ? (
         <div className="mb-4 space-y-2.5 rounded-lg border border-[#3f9a8c]/40 bg-[#151d28] p-3 text-xs">
           <div className="flex items-center justify-between">

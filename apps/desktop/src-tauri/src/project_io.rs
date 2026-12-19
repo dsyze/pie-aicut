@@ -143,6 +143,12 @@ fn pick_media_file_blocking(
             Some("image") => {
                 "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif|所有文件 (*.*)|*.*"
             }
+            Some("model3d") => {
+                "3D 模型 (*.glb;*.gltf)|*.glb;*.gltf|所有文件 (*.*)|*.*"
+            }
+            Some("script3d") => {
+                "3D 场景脚本 (*.mjs;*.js)|*.mjs;*.js|所有文件 (*.*)|*.*"
+            }
             Some("archive") => {
                 "插件压缩包 (*.zip;*.tar.gz;*.tgz)|*.zip;*.tar.gz;*.tgz|所有文件 (*.*)|*.*"
             }

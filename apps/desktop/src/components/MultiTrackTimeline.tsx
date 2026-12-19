@@ -427,6 +427,46 @@ export function MultiTrackTimeline(props: MultiTrackTimelineProps) {
             </>
           )}
 
+          {/* 3D Scene Lane */}
+          {(scene.scene3dClips?.length ?? 0) > 0 && (
+            <div className="relative flex h-6 items-center rounded bg-[#141626] px-2">
+              <span className="pointer-events-none z-10 w-20 shrink-0 text-[10px] font-semibold text-violet-300">
+                {t("🧊 3D 轨", "🧊 3D")}
+              </span>
+              <div className="relative h-full flex-1">
+                {scene.scene3dClips!.map((s3) => {
+                  const tFrom = anchorSec(s3.from);
+                  const tTo = anchorSec(s3.to);
+                  const leftPct = Math.max(0, Math.min(98, (tFrom / sceneDur) * 100));
+                  const widthPct = Math.max(2, Math.min(100 - leftPct, ((tTo - tFrom) / sceneDur) * 100));
+                  const isSel = props.selection.kind === "scene3d" && props.selection.clipId === s3.id;
+                  const label = s3.title || s3.modelFile?.split(/[\\/]/).pop() || s3.script?.replace(/^builtin:\/\//, "") || s3.id;
+                  return (
+                    <button
+                      key={s3.id}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        props.onSelectSelection({ kind: "scene3d", sceneId: scene.id, clipId: s3.id });
+                        const local = props.currentTime - ts.startSec;
+                        if (local < tFrom || local >= tTo) props.onScrub(ts.startSec + (tFrom + tTo) / 2);
+                      }}
+                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      title={`${s3.id} · ${label} (${s3.studio})`}
+                      className={`absolute top-1/2 flex h-4 -translate-y-1/2 items-center overflow-hidden rounded border px-1.5 font-mono text-[9px] ${
+                        isSel
+                          ? "border-white bg-violet-400/55 text-white"
+                          : "border-violet-400/70 bg-violet-500/25 text-violet-100 hover:border-white"
+                      }`}
+                    >
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Text Lane */}
           {(scene.textClips?.length ?? 0) > 0 && (
             <div className="relative flex h-6 items-center rounded bg-[#141c27] px-2">

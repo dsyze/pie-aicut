@@ -20,7 +20,8 @@
 13. **[13-plugin-marketplace-and-recorder.md](13-plugin-marketplace-and-recorder.md)** — **插件市场、伴生进程运行时与录制导入闭环**：顶部 `项目 | 资产库 | 插件` 三段导航、Hub 目录与 SHA-256 校验安全解压、Rust 随机 Bearer Token 进程管控与 `recording_import_bundle` 导入链路。
 14. **[14-community-plugin-sdk.md](14-community-plugin-sdk.md)** — **社区插件开发 SDK 与动态 Agent 工具协议**：`plugin.json` `agentTools` 与运行态 `/api/tools` 动态暴露给 MCP/REST、按需自动拉起及 `pie-plugin-cli`（`init` / `verify` / `pack`）。
 15. **[15-desktop-release.md](15-desktop-release.md)** — **桌面端发版流程**：Windows 由 GitHub Actions 构建，macOS Apple Silicon 在本机 `pnpm release:mac` 构建签名后挂到同一草稿 Release 与 Hub 草稿；不发 Intel、无国内镜像。
-15. **[AGENT_API_CONTRACT.md](AGENT_API_CONTRACT.md)** — **运行时接口契约**（直接由运行中的 Pie AICut 通过 `GET /api/contract` 与 `GET /llms.txt` 实时下发，覆盖全部核心 MCP / REST 接口与动态插件扩展路由）。
+16. **[16-scene3d-and-blender-roadmap.md](16-scene3d-and-blender-roadmap.md)** — **`scene3d` 确定性 3D 场景层与 Blender 伴生插件路线图**：Step 1/2（Three.js ESM 脚本热重载、`.glb` 模型、4 套摄影棚光影预设、自动滑块）已落地；Step 3（`pie-blender-bridge` Cycles 伴生插件）为规划。
+17. **[AGENT_API_CONTRACT.md](AGENT_API_CONTRACT.md)** — **运行时接口契约**（直接由运行中的 Pie AICut 通过 `GET /api/contract` 与 `GET /llms.txt` 实时下发，覆盖全部核心 MCP / REST 接口与动态插件扩展路由）。
 
 ## 核心设计红线
 

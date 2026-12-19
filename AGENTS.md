@@ -33,3 +33,4 @@ Pie AICut（原 MapPie Studio）是一个极简的本地 WebGPU 视频审片与�
    - 长耗时媒体与本地 AI 预处理（`media_transcribe`、`media_index_visual`、`media_analyze_talking_head`、`media_ensure_proxy`、`media_synthesize_voice`）均支持传 `async: true` 进入后台任务队列立即返回 `jobId`，通过 `tasks_status(jobId)` 取回结果。
    - 片段变速用 `upsert_video_clip.clip.speedRamp` 编排速度关键帧，或先设置 `audio.beatGrid` 再用 `speed_ramp_beats` 生成。导出会自动重取错帧，取不对则任务 `failed`，原因看 `export_status.error`。
    - 自由排版的文字用 `upsert_text_clip`（任意已安装字体、位置、字距、描边、阴影、关键帧），用户可在编辑模式里直接改字和拖动；不要再把文字做成图片贴上去。
+   - 需要 3D 主视觉、产品转台（`.glb/.gltf`）或立体数据雕塑时，用 `upsert_scene3d_clip` 挂载确定性 Three.js ESM 脚本（`script` 支持本地 `.mjs` 热重载或 `builtin://hero-showcase` / `builtin://product-turntable` / `builtin://data-sculpture`），配合摄影棚预设（`studio-softbox` / `golden-rim` / `cyber-dark` / `minimal-daylight`）与 `background: "transparent"` 叠层合成；改完脚本后直接调 `render_frame_at` / `render_strip` 看图迭代（详契约见 [docs/16-scene3d-and-blender-roadmap.md](docs/16-scene3d-and-blender-roadmap.md)）。

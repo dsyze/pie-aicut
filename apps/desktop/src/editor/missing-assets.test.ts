@@ -160,4 +160,39 @@ describe("missing-assets detector and path relinker", () => {
     const relinkedSfx = replaceProjectAssetPath(relinkedVoice, "./sfx/custom-chime.wav", "E:/sfx/chime.wav");
     expect(relinkedSfx.scenes[0]!.sfxEvents![2]!.sfx).toBe("E:/sfx/chime.wav");
   });
+
+  it("collects and relinks local scene3d script and model files while skipping builtin:// scripts", () => {
+    const base = createBlankStudioProject();
+    const proj = MappieProjectSchema.parse({
+      ...base,
+      scenes: [
+        {
+          ...base.scenes[0]!,
+          id: "s3d-scene",
+          scene3dClips: [
+            {
+              id: "builtin-clip",
+              script: "builtin://hero-showcase",
+              from: { sec: 0 },
+              to: { sec: 2 },
+            },
+            {
+              id: "custom-clip",
+              script: "./scenes/hero.mjs",
+              modelFile: "./models/gadget.glb",
+              from: { sec: 0 },
+              to: { sec: 3 },
+            },
+          ],
+        },
+      ],
+    });
+    const refs = collectProjectAssetRefs(proj, { projectFilePath: "D:/proj/p.mappie.json", isTauri: true });
+    expect(refs.some((r) => r.rawPath === "builtin://hero-showcase")).toBe(false);
+    expect(refs.some((r) => r.kind === "scene3d" && r.rawPath === "./scenes/hero.mjs")).toBe(true);
+    expect(refs.some((r) => r.kind === "scene3d" && r.rawPath === "./models/gadget.glb")).toBe(true);
+
+    const relinked = replaceProjectAssetPath(proj, "./models/gadget.glb", "E:/assets/gadget-v2.glb");
+    expect(relinked.scenes[0]!.scene3dClips![1]!.modelFile).toBe("E:/assets/gadget-v2.glb");
+  });
 });

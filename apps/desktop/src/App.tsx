@@ -41,6 +41,8 @@ import {
   type StylePreset,
   type TerritoryChange,
   type TimeAnchor,
+  Scene3DClipSchema,
+  type Scene3DClip,
   TextClipSchema,
   type TextClip,
 } from "@mappie/schema";
@@ -199,7 +201,9 @@ import {
   updateScene,
   updateTerritoryChange,
   upsertCameraKeyframe,
+  deleteScene3DClip,
   deleteTextClip,
+  upsertScene3DClip,
   upsertTextClip,
 } from "./editor/project-ops";
 import {
@@ -779,6 +783,11 @@ export default function App() {
         }
         for (const ic of sc.imageClips ?? []) {
           add(ic.file);
+        }
+        for (const s3 of sc.scene3dClips ?? []) {
+          if (s3.script && !s3.script.trim().startsWith("builtin://")) add(s3.script);
+          add(s3.modelFile);
+          for (const assetPath of Object.values(s3.assets ?? {})) add(assetPath);
         }
       }
       for (const cue of collectProjectSfxCues(targetProject)) {
@@ -1582,6 +1591,63 @@ export default function App() {
     publishEngineStatus(engine.renderAt(currentTimeRef.current));
   }, [commitProject]);
 
+  const [scene3dMetaRev, setScene3dMetaRev] = useState(0);
+  const lastScene3DEditRef = useRef({ key: "", at: 0 });
+
+  const updateScene3DClip = useCallback(
+    (sceneId: string, clipId: string, patch: Partial<Scene3DClip>) => {
+      const cur = historyRef.current.present;
+      const clip = cur.scenes.find((s) => s.id === sceneId)?.scene3dClips?.find((c) => c.id === clipId);
+      if (!clip) return;
+      const nextClip = { ...clip, ...patch };
+      const next = upsertScene3DClip(cur, sceneId, nextClip);
+      const isLiveParamEdit = Object.keys(patch).every(
+        (k) => k === "params" || k === "post" || k === "fov" || k === "opacity" || k === "background" || k === "studio",
+      );
+      if (isLiveParamEdit) {
+        const key = `${clipId}:${Object.keys(patch).join()}`;
+        const now = Date.now();
+        const continues = lastScene3DEditRef.current.key === key && now - lastScene3DEditRef.current.at < 800;
+        lastScene3DEditRef.current = { key, at: now };
+        (continues ? previewProjectDuringDrag : commitProject)(next);
+      } else {
+        lastScene3DEditRef.current = { key: "", at: 0 };
+        commitProject(next);
+      }
+      if (engineRef.current && (patch.script !== undefined || patch.code !== undefined || patch.modelFile !== undefined || patch.studio !== undefined || patch.background !== undefined)) {
+        const resolver = buildProjectMediaResolver(syncPathsRef.current?.projectPath, mediaBaseUrlRef.current);
+        void engineRef.current.preloadProjectMedia(next, resolver);
+      }
+    },
+    [buildProjectMediaResolver, commitProject, previewProjectDuringDrag],
+  );
+
+  const handleAddScene3D = useCallback(() => {
+    const cur = historyRef.current.present;
+    const ts = findSceneAtTime(computeProjectTimeline(cur), currentTimeRef.current);
+    const from = Math.max(0, Math.min(ts.durationSec - 0.5, currentTimeRef.current - ts.startSec));
+    const to = Math.min(ts.durationSec, from + Math.max(4, Math.min(8, ts.durationSec - from)));
+    const clip = Scene3DClipSchema.parse({
+      id: `s3d_${Date.now().toString(36).slice(-6)}`,
+      title: uiLocaleRef.current === "en" ? "Hero 3D Scene" : "3D 主视觉",
+      script: "builtin://hero-showcase",
+      studio: "studio-softbox",
+      layout: "fullscreen",
+      from: { sec: Number(from.toFixed(2)) },
+      to: { sec: Number(to.toFixed(2)) },
+      fadeSec: 0.35,
+    });
+    const next = upsertScene3DClip(cur, ts.scene.id, clip);
+    commitProject(next);
+    setSelection({ kind: "scene3d", sceneId: ts.scene.id, clipId: clip.id });
+    if (engineRef.current) {
+      const resolver = buildProjectMediaResolver(syncPathsRef.current?.projectPath, mediaBaseUrlRef.current);
+      void engineRef.current.preloadProjectMedia(next, resolver);
+    }
+    const visibleAt = ts.startSec + Math.min(ts.durationSec - 0.1, from + 0.5);
+    handleScrub(visibleAt);
+  }, [buildProjectMediaResolver, commitProject, handleScrub]);
+
   const handleAddText = useCallback(() => {
     const cur = historyRef.current.present;
     const ts = findSceneAtTime(computeProjectTimeline(cur), currentTimeRef.current);
@@ -1787,6 +1853,9 @@ export default function App() {
       }
     });
     engine.setCustomMotionLoader(assetsReadMotionBundle);
+    engine.setOnScene3DMetadataChange(() => {
+      setScene3dMetaRev((r) => r + 1);
+    });
     engineRef.current = engine;
 
     (async () => {
@@ -2089,6 +2158,14 @@ export default function App() {
           persistReviewDoc(doc, false);
           setHotReloadStatus("已同步 AI 审片状态更新");
         }
+        const curProj = historyRef.current.present;
+        if (curProj.scenes.some((s) => (s.scene3dClips?.length ?? 0) > 0)) {
+          const mediaChanged = await ensureFreshProjectMedia(curProj, paths.projectPath, mediaBaseUrlRef.current);
+          if (!disposed && mediaChanged) {
+            setScene3dMetaRev((r) => r + 1);
+            setHotReloadStatus("检测到 3D 脚本/模型更新，已热重载");
+          }
+        }
       } catch {
         // Ignore transient half-written file reads
       } finally {
@@ -2099,7 +2176,7 @@ export default function App() {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [commitProject, persistReviewDoc, ready]);
+  }, [commitProject, ensureFreshProjectMedia, persistReviewDoc, ready]);
 
   const openEnvModal = useCallback((issueId?: EnvironmentIssueId) => {
     setEnvModalFocusId(issueId ?? null);
@@ -3354,6 +3431,24 @@ export default function App() {
           isFontInstalled,
         }
       : undefined;
+  const selectedScene3DClip =
+    selection.kind === "scene3d"
+      ? project.scenes.find((s) => s.id === selection.sceneId)?.scene3dClips?.find((c) => c.id === selection.clipId)
+      : undefined;
+  const selectedScene3DScene =
+    selection.kind === "scene3d" ? timeline.scenes.find((s) => s.scene.id === selection.sceneId) : undefined;
+  const selectedScene3D =
+    selectedScene3DClip && selectedScene3DScene
+      ? {
+          clip: selectedScene3DClip,
+          range: engineRef.current?.resolveClipRange(selectedScene3DScene, selectedScene3DClip) ?? { from: 0, to: 0 },
+          sceneDurationSec: selectedScene3DScene.durationSec,
+          inspection: scene3dMetaRev >= 0 ? engineRef.current?.getScene3DInspection(selectedScene3DClip) : undefined,
+          projectDir: boundProjectFilePathRef.current
+            ? boundProjectFilePathRef.current.replace(/[\\/][^\\/]+$/, "")
+            : null,
+        }
+      : undefined;
   const openNoteCount = reviewDoc.notes.filter((n) => n.status === "open").length;
   const resolvedNoteCount = reviewDoc.notes.filter((n) => n.status === "resolved").length;
 
@@ -3847,6 +3942,7 @@ export default function App() {
               }}
               onAddKeyframe={handleAddKeyframe}
               onAddText={handleAddText}
+              onAddScene3D={handleAddScene3D}
               canUndo={canUndo(history)}
               canRedo={canRedo(history)}
               onUndo={handleUndo}
@@ -4435,6 +4531,20 @@ export default function App() {
             onDeleteText={() => {
               if (selection.kind !== "text") return;
               commitProject(deleteTextClip(project, selection.sceneId, selection.textId));
+              setSelection({ kind: "none" });
+            }}
+            selectedScene3D={selectedScene3D}
+            onUpdateScene3D={(patch) => {
+              if (selection.kind === "scene3d") updateScene3DClip(selection.sceneId, selection.clipId, patch);
+            }}
+            onReloadScene3D={() => {
+              if (selection.kind !== "scene3d") return;
+              engineRef.current?.reloadScene3DClip(selection.clipId);
+              setScene3dMetaRev((r) => r + 1);
+            }}
+            onDeleteScene3D={() => {
+              if (selection.kind !== "scene3d") return;
+              commitProject(deleteScene3DClip(project, selection.sceneId, selection.clipId));
               setSelection({ kind: "none" });
             }}
             project={project}

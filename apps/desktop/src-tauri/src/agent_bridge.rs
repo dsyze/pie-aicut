@@ -435,6 +435,10 @@ fn media_mime_for_path(path: &Path) -> Option<&'static str> {
         "gif" => Some("image/gif"),
         "svg" => Some("image/svg+xml"),
         "avif" => Some("image/avif"),
+        "glb" => Some("model/gltf-binary"),
+        "gltf" => Some("model/gltf+json"),
+        "bin" | "hdr" => Some("application/octet-stream"),
+        "mjs" | "js" => Some("application/javascript; charset=utf-8"),
         "jsonl" => Some("application/x-ndjson; charset=utf-8"),
         _ => None,
     }
@@ -734,7 +738,7 @@ pub fn mcp_tools_schema() -> Value {
                 "type": "object",
                 "properties": {
                     "ops": { "type": "array", "items": { "type": "object", "properties": {
-                        "op": { "type": "string", "examples": ["upsert_video_clip", "split_video_clip", "speed_ramp_beats"] }
+                        "op": { "type": "string", "examples": ["upsert_video_clip", "split_video_clip", "speed_ramp_beats", "upsert_scene3d_clip", "delete_scene3d_clip"] }
                     }, "required": ["op"] } },
                     "summary": { "type": "string" },
                     "dryRun": { "type": "boolean", "description": "When true, validate and simulate ops without mutating or committing the live project." },
@@ -2943,6 +2947,15 @@ mod tests {
 
         srv.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serves_scene3d_model_and_script_mime_types() {
+        assert_eq!(media_mime_for_path(Path::new("model.glb")), Some("model/gltf-binary"));
+        assert_eq!(media_mime_for_path(Path::new("model.gltf")), Some("model/gltf+json"));
+        assert_eq!(media_mime_for_path(Path::new("scene.mjs")), Some("application/javascript; charset=utf-8"));
+        assert_eq!(media_mime_for_path(Path::new("scene.js")), Some("application/javascript; charset=utf-8"));
+        assert_eq!(media_mime_for_path(Path::new("secret.txt")), None);
     }
 
     #[test]

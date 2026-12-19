@@ -200,7 +200,7 @@ export interface ResolvedSfxCue {
   pitch: number;
   /** Built-in DSP variant index (0..SFX_VARIANT_COUNT-1); repeated presets rotate automatically. */
   variant: number;
-  origin: "event" | "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "text-clip" | "transition";
+  origin: "event" | "motion-card" | "icon-sticker" | "video-clip" | "scene3d-clip" | "image-clip" | "text-clip" | "transition";
 }
 
 /**
@@ -295,6 +295,7 @@ export function collectProjectSfxCues(project: MappieProject): ResolvedSfxCue[] 
       });
     }
     for (const { kind, clip } of [
+      ...(sc.scene3dClips ?? []).map((clip) => ({ kind: "scene3d" as const, clip })),
       ...(sc.imageClips ?? []).map((clip) => ({ kind: "image" as const, clip })),
       ...(sc.textClips ?? []).map((clip) => ({ kind: "text" as const, clip })),
     ]) {

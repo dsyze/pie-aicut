@@ -86,11 +86,41 @@ export function RenderWorkerView() {
       mediaBaseUrl?: string,
       forceReload = false,
     ) => {
-      const sig = `${projectFilePath ?? ""}::${JSON.stringify(project)}`;
+      const fingerprints = new Map<string, string>();
+      const localScene3dPaths: string[] = [];
+      const pushScene3dDisk = (raw?: string) => {
+        if (!raw) return;
+        const t = raw.trim();
+        if (!t || /^(builtin:|https?:|blob:|data:|asset:\/\/)/i.test(t) || /^\/(examples|geodata|asset-store)\//i.test(t)) return;
+        localScene3dPaths.push(resolveProjectLocalPath(t, projectFilePath));
+      };
+      for (const sc of project.scenes) {
+        for (const s3 of sc.scene3dClips ?? []) {
+          pushScene3dDisk(s3.script);
+          pushScene3dDisk(s3.modelFile);
+          for (const a of Object.values(s3.assets ?? {})) pushScene3dDisk(a);
+        }
+      }
+      if (localScene3dPaths.length > 0) {
+        try {
+          const checked = await checkMediaFilesExist(Array.from(new Set(localScene3dPaths)));
+          for (const item of checked) {
+            const normKey = (item.raw || item.resolvedPath || "").replace(/\\/g, "/");
+            if (normKey && item.exists && item.mtimeMs != null) {
+              fingerprints.set(normKey, `${item.mtimeMs}-${item.sizeBytes ?? 0}`);
+            }
+          }
+        } catch {
+          // best effort
+        }
+      }
+      const fpSig = Array.from(fingerprints.entries()).sort().map(([k, v]) => `${k}=${v}`).join(";");
+      const sig = `${projectFilePath ?? ""}::${fpSig}::${JSON.stringify(project)}`;
       const resolver = createProjectMediaResolver({
         projectFilePath,
         mediaBaseUrl: mediaBaseUrl ?? "",
         bridgeUrl,
+        fingerprints,
       });
       await syncInstalledFontFaces(await listInstalledAssets()).catch(() => []);
       if (!forceReload && sig === loadedProjectSig) {

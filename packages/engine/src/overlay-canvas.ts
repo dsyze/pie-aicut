@@ -31,6 +31,7 @@ import {
 import type { WaterGeoPack } from "./elevation.js";
 import { renderSingleIconSticker, type ActiveIconSticker } from "./icon-renderer.js";
 import type { ActiveImageClip, RenderedImageBounds } from "./image-layer.js";
+import type { ActiveScene3DClip, RenderedScene3DBounds } from "./scene3d-layer.js";
 import { drawTextClip, type ActiveTextClip } from "./text-layer.js";
 import { safeAreaZones } from "./safe-area.js";
 import {
@@ -108,9 +109,11 @@ export interface OverlayRenderState {
   activeRoutes: ActiveRouteState[];
   activePips?: ActivePipState[];
   activeVideoClips?: ActiveVideoClip[];
+  activeScene3DClips?: ActiveScene3DClip[];
   activeImageClips?: ActiveImageClip[];
   activeTextClips?: ActiveTextClip[];
   onDrawVideoClip?: (clip: ActiveVideoClip) => RenderedVideoBounds | null;
+  onDrawScene3DClip?: (clip: ActiveScene3DClip) => RenderedScene3DBounds | null;
   onDrawImageClip?: (clip: ActiveImageClip) => RenderedImageBounds | null;
   onDrawVideoClips?: (clips: readonly ActiveVideoClip[]) => RenderedVideoBounds[] | void;
   activeMotionCards?: ActiveMotionCard[];
@@ -268,7 +271,7 @@ export function renderOverlayChrome(
 
 export interface LayoutElementBox {
   id: string;
-  kind: "motion-card" | "icon-sticker" | "video-clip" | "image-clip" | "text-clip" | "pip-image" | "caption" | "place-label" | "map-mark";
+  kind: "motion-card" | "icon-sticker" | "video-clip" | "scene3d-clip" | "image-clip" | "text-clip" | "pip-image" | "caption" | "place-label" | "map-mark";
   label: string;
   template?: string;
   anchor?: string;
@@ -1490,7 +1493,7 @@ export function renderOverlay2D(
     }
   }
 
-  // 3d. Unified zIndex-ordered overlay stack (videoClips=0, imageClips=10, motionCards=15, textClips=20, iconStickers=30)
+  // 3d. Unified zIndex-ordered overlay stack (videoClips=0, scene3dClips=5, imageClips=10, motionCards=15, textClips=20, iconStickers=30)
   const layoutElements: LayoutElementBox[] = [];
   const toNormBox = (x: number, y: number, w: number, h: number): [number, number, number, number] => [
     Number((x / Math.max(1, width)).toFixed(4)),
@@ -1529,6 +1532,7 @@ export function renderOverlay2D(
 
   let nextDrawOrder = 0;
   const activeVideos = state.activeVideoClips ?? [];
+  const activeScene3Ds = state.activeScene3DClips ?? [];
   const activeImages = state.activeImageClips ?? [];
   const activeCards = state.activeMotionCards ?? [];
   const activeTexts = state.activeTextClips ?? [];
@@ -1536,6 +1540,7 @@ export function renderOverlay2D(
 
   if (
     activeVideos.length > 0 ||
+    activeScene3Ds.length > 0 ||
     activeImages.length > 0 ||
     activeCards.length > 0 ||
     activeTexts.length > 0 ||
@@ -1567,10 +1572,11 @@ export function renderOverlay2D(
 
     type OverlayDrawEntry =
       | { kind: "video"; kindRank: 0; z: number; order: number; item: ActiveVideoClip }
-      | { kind: "image"; kindRank: 1; z: number; order: number; item: ActiveImageClip }
-      | { kind: "motion-card"; kindRank: 2; z: number; order: number; item: ActiveMotionCard }
-      | { kind: "text"; kindRank: 3; z: number; order: number; item: ActiveTextClip }
-      | { kind: "icon-sticker"; kindRank: 4; z: number; order: number; item: ActiveIconSticker };
+      | { kind: "scene3d"; kindRank: 1; z: number; order: number; item: ActiveScene3DClip }
+      | { kind: "image"; kindRank: 2; z: number; order: number; item: ActiveImageClip }
+      | { kind: "motion-card"; kindRank: 3; z: number; order: number; item: ActiveMotionCard }
+      | { kind: "text"; kindRank: 4; z: number; order: number; item: ActiveTextClip }
+      | { kind: "icon-sticker"; kindRank: 5; z: number; order: number; item: ActiveIconSticker };
 
     const stack: OverlayDrawEntry[] = [];
     let order = 0;
@@ -1579,19 +1585,24 @@ export function renderOverlay2D(
         stack.push({ kind: "video", kindRank: 0, z: vc.clip.zIndex ?? 0, order: order++, item: vc });
       }
     }
+    if (state.onDrawScene3DClip) {
+      for (const s3 of activeScene3Ds) {
+        stack.push({ kind: "scene3d", kindRank: 1, z: s3.clip.zIndex ?? 5, order: order++, item: s3 });
+      }
+    }
     if (state.onDrawImageClip) {
       for (const ic of activeImages) {
-        stack.push({ kind: "image", kindRank: 1, z: ic.clip.zIndex ?? 10, order: order++, item: ic });
+        stack.push({ kind: "image", kindRank: 2, z: ic.clip.zIndex ?? 10, order: order++, item: ic });
       }
     }
     for (const mc of activeCards) {
-      stack.push({ kind: "motion-card", kindRank: 2, z: mc.card.zIndex ?? 15, order: order++, item: mc });
+      stack.push({ kind: "motion-card", kindRank: 3, z: mc.card.zIndex ?? 15, order: order++, item: mc });
     }
     for (const tc of activeTexts) {
-      stack.push({ kind: "text", kindRank: 3, z: tc.clip.zIndex ?? 20, order: order++, item: tc });
+      stack.push({ kind: "text", kindRank: 4, z: tc.clip.zIndex ?? 20, order: order++, item: tc });
     }
     for (const st of activeStickers) {
-      stack.push({ kind: "icon-sticker", kindRank: 4, z: st.sticker.zIndex ?? 30, order: order++, item: st });
+      stack.push({ kind: "icon-sticker", kindRank: 5, z: st.sticker.zIndex ?? 30, order: order++, item: st });
     }
     stack.sort((a, b) => a.z - b.z || a.kindRank - b.kindRank || a.order - b.order);
 
@@ -1617,6 +1628,25 @@ export function renderOverlay2D(
             opacity: Number(vb.opacity.toFixed(3)),
             zIndex: entry.z,
             drawOrder: nextDrawOrder++,
+          });
+        }
+      } else if (entry.kind === "scene3d" && state.onDrawScene3DClip) {
+        const sb = state.onDrawScene3DClip(entry.item);
+        if (sb) {
+          layoutElements.push({
+            id: sb.id,
+            kind: "scene3d-clip",
+            label: sb.label,
+            anchor: sb.layout,
+            x: Math.round(sb.x),
+            y: Math.round(sb.y),
+            width: Math.round(sb.width),
+            height: Math.round(sb.height),
+            normBox: toNormBox(sb.x, sb.y, sb.width, sb.height),
+            opacity: Number(sb.opacity.toFixed(3)),
+            zIndex: entry.z,
+            drawOrder: nextDrawOrder++,
+            ...(sb.warning ? { warning: sb.warning } : {}),
           });
         }
       } else if (entry.kind === "image" && state.onDrawImageClip) {

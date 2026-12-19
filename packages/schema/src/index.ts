@@ -5,11 +5,18 @@ import { ThemeOverridesSchema } from "./themes.js";
 import { TimeAnchorSchema } from "./time-anchor.js";
 import { safeAreaMetaFields } from "./safe-area.js";
 import { expandTextClip, HEX_COLOR_ALPHA, TextBoxSchema, TextColorSchema, TextSpanSchema, TextStyleUriSchema } from "./text-style.js";
+import {
+  Scene3DParamDefSchema,
+  Scene3DParamValueSchema,
+  Scene3DPostProcessSchema,
+  Scene3DStudioPresetSchema,
+} from "./scene3d.js";
 
 export { TimeAnchorSchema, type TimeAnchor } from "./time-anchor.js";
 export * from "./speed-ramp.js";
 export { SafeAreaSchema, type SafeArea } from "./safe-area.js";
 export * from "./text-style.js";
+export * from "./scene3d.js";
 
 export const ProjectionSchema = z.object({
   type: z.literal("laea").default("laea"),
@@ -383,7 +390,7 @@ export const MotionCardItemSchema = z.object({
   kineticMode: KineticTypeModeSchema.optional(),
   /** `kinetic-type` only: full-frame backdrop behind the type (default `none`; `mask` mode defaults to `canvas`). */
   backdrop: KineticBackdropSchema.optional(),
-  /** Layer stacking order across videoClips (0), imageClips (10), motionCards (15), iconStickers (30). Higher draws on top. */
+  /** Layer stacking order across videoClips (0), scene3dClips (5), imageClips (10), motionCards (15), textClips (20), iconStickers (30). Higher draws on top. */
   zIndex: z.number().min(-100).max(100).optional(),
   /** Custom parameters passed to `asset://local/...` or `asset://community/...` custom motion cards. */
   params: z.record(z.string(), z.unknown()).optional(),
@@ -429,7 +436,7 @@ export const IconStickerSchema = z.object({
   /** Optional short caption rendered beneath the sticker. */
   label: z.string().optional(),
   animation: IconStickerAnimationSchema.default("pop"),
-  /** Layer stacking order across videoClips (0), imageClips (10), motionCards (15), iconStickers (30). Higher draws on top. */
+  /** Layer stacking order across videoClips (0), scene3dClips (5), imageClips (10), motionCards (15), textClips (20), iconStickers (30). Higher draws on top. */
   zIndex: z.number().min(-100).max(100).optional(),
   /** Optional SFX ID from `sfx_search` (e.g. "pop-soft", "ding-bright") triggered when the sticker appears. */
   sfx: z.string().min(1).optional(),
@@ -490,7 +497,7 @@ export const MediaMaskSchema = z.enum(["rect", "rounded", "circle"]);
 export type MediaMask = z.infer<typeof MediaMaskSchema>;
 
 const MEDIA_MOTION_AND_STYLE_FIELDS = {
-  /** Layer stacking order across videoClips (default 0), imageClips (default 10), motionCards (default 15), iconStickers (default 30). Higher draws on top. */
+  /** Layer stacking order across videoClips (default 0), scene3dClips (default 5), imageClips (default 10), motionCards (default 15), textClips (default 20), iconStickers (default 30). Higher draws on top. */
   zIndex: z.number().min(-100).max(100).optional(),
   /** Declarative entrance animation (shorthand string like "pop" / "slide-up" or object with durationSec/ease). */
   enter: MediaTransitionSpecSchema.optional(),
@@ -701,6 +708,55 @@ export const TextClipSchema = z.preprocess(expandTextClip, z.object({
 }));
 export type TextClip = z.infer<typeof TextClipSchema>;
 
+/** Deterministic Three.js 3D scene clip rendered offscreen and composited into the unified zIndex stack (default zIndex 5). */
+export const Scene3DClipSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().optional(),
+    /** ESM script path (relative to project dir or absolute) or `builtin://...` starter URI. */
+    script: z.string().min(1).optional(),
+    /** Optional inline ESM module code (overrides `script` when set). */
+    code: z.string().min(1).optional(),
+    /** Optional local `.glb` / `.gltf` model path passed to the script as `ctx.defaultModel`. */
+    modelFile: z.string().min(1).optional(),
+    /** Named asset file bindings (`.glb`, `.gltf`, textures) resolved relative to project dir. */
+    assets: z.record(z.string(), z.string().min(1)).optional(),
+    /** Built-in studio lighting & IBL preset. */
+    studio: Scene3DStudioPresetSchema.default("studio-softbox"),
+    /** Background hex color (`"#0d1118"`) or `"transparent"` to composite cleanly over video/map layers. */
+    background: z.string().min(1).optional(),
+    /** Tone mapping, exposure, bloom & vignette overrides on top of the studio preset. */
+    post: Scene3DPostProcessSchema.optional(),
+    /** Perspective camera vertical field of view in degrees. */
+    fov: z.number().min(10).max(120).default(40),
+    /** Offscreen WebGL render resolution multiplier relative to target frame box. */
+    renderScale: z.number().min(0.25).max(2).default(1),
+    /** User-tuned parameter overrides mapped to the script's `paramsSchema`. */
+    params: z.record(z.string(), Scene3DParamValueSchema).optional(),
+    /** Optional declared parameter schema (merged with script-exported `meta.params` / `paramsSchema`). */
+    paramsSchema: z.record(z.string(), Scene3DParamDefSchema).optional(),
+    layout: ImageClipLayoutSchema.default("fullscreen"),
+    rect: z
+      .tuple([
+        z.number().min(0).max(1),
+        z.number().min(0).max(1),
+        z.number().positive().max(1),
+        z.number().positive().max(1),
+      ])
+      .optional(),
+    fit: z.enum(["cover", "contain", "fill"]).default("contain"),
+    fadeSec: z.number().min(0).max(2).optional(),
+    opacity: z.number().min(0).max(1).default(1),
+    ...MEDIA_MOTION_AND_STYLE_FIELDS,
+    from: TimeAnchorSchema,
+    to: TimeAnchorSchema,
+  })
+  .refine(
+    (c) => Boolean(c.script?.trim() || c.code?.trim() || c.modelFile?.trim()),
+    { message: "scene3dClip requires at least one of script, code, or modelFile" },
+  );
+export type Scene3DClip = z.infer<typeof Scene3DClipSchema>;
+
 export const TransformSpecSchema = z.object({
   x: z.number().default(0),
   y: z.number().default(0),
@@ -846,6 +902,7 @@ export const SceneSchema = z.object({
   iconStickers: z.array(IconStickerSchema).optional(),
   sfxEvents: z.array(SfxEventSchema).optional(),
   videoClips: z.array(VideoClipOverlaySchema).optional(),
+  scene3dClips: z.array(Scene3DClipSchema).optional(),
   imageClips: z.array(ImageClipOverlaySchema).optional(),
   textClips: z.array(TextClipSchema).optional(),
   transform: TransformSpecSchema.optional(),

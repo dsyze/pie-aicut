@@ -50,6 +50,8 @@ my-xinhai-project/
 
 项目特效可用 `effects[].from: { "abs": 1.75 }` 与 `effects[].to: { "abs": 2.25 }` 指定项目时间。闪白、震屏和遮幅可以跨场景，结束时刻为开区间。
 
+`scene.scene3dClips[]` 用于挂载确定性的 Three.js ESM 3D 场景片段（支持 `script`、`code` 或 `modelFile` 至少其一，默认 `zIndex: 5`、`studio: "studio-softbox"`），详见 [16-scene3d-and-blender-roadmap.md](16-scene3d-and-blender-roadmap.md)。
+
 ```jsonc
 {
   "schemaVersion": 1,

@@ -9,6 +9,7 @@ import {
   type Route,
   type RouteEvent,
   type Scene,
+  type Scene3DClip,
   type TerritoryChange,
   type TextClip,
   type TimeAnchor,
@@ -438,6 +439,31 @@ export function deleteTextClip(project: MappieProject, sceneId: string, clipId: 
     ...project,
     scenes: project.scenes.map((sc) =>
       sc.id === sceneId ? { ...sc, textClips: (sc.textClips ?? []).filter((c) => c.id !== clipId) } : sc,
+    ),
+  };
+}
+
+export function upsertScene3DClip(project: MappieProject, sceneId: string, clip: Scene3DClip): MappieProject {
+  return {
+    ...project,
+    scenes: project.scenes.map((sc) => {
+      if (sc.id !== sceneId) return sc;
+      const existing = sc.scene3dClips ?? [];
+      return {
+        ...sc,
+        scene3dClips: existing.some((c) => c.id === clip.id)
+          ? existing.map((c) => (c.id === clip.id ? clip : c))
+          : [...existing, clip],
+      };
+    }),
+  };
+}
+
+export function deleteScene3DClip(project: MappieProject, sceneId: string, clipId: string): MappieProject {
+  return {
+    ...project,
+    scenes: project.scenes.map((sc) =>
+      sc.id === sceneId ? { ...sc, scene3dClips: (sc.scene3dClips ?? []).filter((c) => c.id !== clipId) } : sc,
     ),
   };
 }

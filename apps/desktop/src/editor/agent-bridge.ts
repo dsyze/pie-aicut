@@ -18,6 +18,7 @@ import {
   parseDeclarativeMotionSpecStrict,
   resolveTimeAnchor,
   resolveSceneAnchorSec,
+  Scene3DClipSchema,
   searchIcons,
   searchSfx,
   solveTimelineDurationForSourceSpan,
@@ -41,6 +42,7 @@ import {
   type Place,
   type Route,
   type Scene,
+  type Scene3DClip,
   type SfxEvent,
   type SpeedRamp,
   type StylePreset,
@@ -60,10 +62,12 @@ import {
   addPlaceToScene,
   applyPlaceLabelOffsets,
   deleteRoute,
+  deleteScene3DClip,
   deleteTextClip,
   updateFaction,
   updatePlace,
   updateScene,
+  upsertScene3DClip,
   upsertTextClip,
 } from "./project-ops";
 import {
@@ -160,6 +164,8 @@ export type ProjectPatchOp =
   | { op: "delete_image_clip"; sceneId: string; clipId: string }
   | { op: "upsert_text_clip"; sceneId: string; clip: TextClip }
   | { op: "delete_text_clip"; sceneId: string; clipId: string }
+  | { op: "upsert_scene3d_clip"; sceneId: string; clip: Scene3DClip }
+  | { op: "delete_scene3d_clip"; sceneId: string; clipId: string }
   | {
       op: "assemble_talking_head_cut";
       sourceFile: string;
@@ -771,6 +777,11 @@ export function applyProjectPatchOps(
       cur = upsertTextClip(cur, op.sceneId, op.clip);
     } else if (op.op === "delete_text_clip") {
       cur = deleteTextClip(cur, op.sceneId, op.clipId);
+    } else if (op.op === "upsert_scene3d_clip") {
+      const parsedClip = Scene3DClipSchema.parse(op.clip);
+      cur = upsertScene3DClip(cur, op.sceneId, parsedClip);
+    } else if (op.op === "delete_scene3d_clip") {
+      cur = deleteScene3DClip(cur, op.sceneId, op.clipId);
     } else if (op.op === "assemble_talking_head_cut") {
       const src = op.sourceFile?.trim();
       if (!src) {
@@ -1142,6 +1153,20 @@ export function executeAgentBridgeCommand(
           durationSec: Number(timed.durationSec.toFixed(2)),
         },
         scene: timed.scene,
+        scene3dClips: (timed.scene.scene3dClips ?? []).map((c) => ({
+          id: c.id,
+          title: c.title,
+          script: c.script,
+          hasInlineCode: Boolean(c.code?.trim()),
+          modelFile: c.modelFile,
+          studio: c.studio,
+          background: c.background,
+          layout: c.layout,
+          zIndex: c.zIndex ?? 5,
+          params: c.params,
+          from: c.from,
+          to: c.to,
+        })),
         visiblePlaces,
         activeRoutes,
         factions: project.factions,

@@ -1,5 +1,6 @@
 import type { Faction, Route } from "@mappie/schema";
 import {
+  Box,
   Check,
   Hand,
   KeyRound,
@@ -21,6 +22,7 @@ interface FloatingToolbarProps {
   onSelectTool: (tool: EditorTool) => void;
   onAddKeyframe: () => void;
   onAddText: () => void;
+  onAddScene3D?: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -96,6 +98,18 @@ export function FloatingToolbar(props: FloatingToolbarProps) {
           <span>{t("加文字", "Text")}</span>
           <kbd className="hidden rounded bg-white/10 px-1 font-mono text-[10px] text-[#94a3b8] 2xl:inline">T</kbd>
         </button>
+
+        {props.onAddScene3D && (
+          <button
+            onClick={props.onAddScene3D}
+            data-testid="toolbar-add-scene3d"
+            title={t("在当前播放头添加一个 Three.js 3D 场景", "Add a Three.js 3D scene at the playhead")}
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium text-violet-200 transition hover:bg-violet-500/20 hover:text-white"
+          >
+            <Box className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+            <span>{t("加 3D", "3D")}</span>
+          </button>
+        )}
 
         <div className="mx-1 h-5 w-px shrink-0 bg-white/15" />
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Box,
   Check,
   CheckCircle2,
   Copy,
@@ -41,6 +42,7 @@ const KIND_META: Record<
 > = {
   video: { zh: "视频素材", en: "Video", Icon: Video },
   image: { zh: "图片素材", en: "Image", Icon: FileImage },
+  scene3d: { zh: "3D 场景/模型", en: "3D Scene / Model", Icon: Box },
   voice: { zh: "场景旁白", en: "Voiceover", Icon: FileAudio },
   bgm: { zh: "背景音乐", en: "BGM", Icon: Music },
   sfx: { zh: "本地音效", en: "SFX", Icon: Sparkles },

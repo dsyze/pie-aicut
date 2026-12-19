@@ -24,7 +24,7 @@ export type TransitionV2 = z.infer<typeof TransitionV2Schema>;
 
 export const ClipV2Schema = z.object({
   id: z.string().min(1),
-  layerKind: z.enum(["map", "video", "image", "text", "motion-card", "audio-voice", "audio-bgm"]),
+  layerKind: z.enum(["map", "video", "scene3d", "image", "text", "motion-card", "audio-voice", "audio-bgm"]),
   start: TimeRefV2Schema,
   end: TimeRefV2Schema.optional(),
   durationSec: z.number().positive().optional(),
@@ -312,6 +312,48 @@ export function upcastV1ToV2(v1: MappieProject): StudioProjectV2 {
         start: { absSec: Number((ts.startSec + f).toFixed(3)) },
         durationSec: Number(Math.max(0.1, t - f).toFixed(3)),
         props,
+      });
+    }
+
+    for (const s3 of s.scene3dClips ?? []) {
+      const f = resolveSceneAnchorSec(v1, ts, s3.from);
+      const t = resolveSceneAnchorSec(v1, ts, s3.to);
+      const dur = Math.max(0.1, t - f);
+      pipClips.push({
+        id: `s3d_${s.id}_${s3.id}`,
+        layerKind: "scene3d",
+        start: { absSec: Number((ts.startSec + f).toFixed(3)) },
+        durationSec: Number(dur.toFixed(3)),
+        props: {
+          title: s3.title,
+          script: s3.script,
+          modelFile: s3.modelFile,
+          studio: s3.studio,
+          background: s3.background,
+          post: s3.post,
+          fov: s3.fov,
+          renderScale: s3.renderScale,
+          params: s3.params,
+          layout: s3.layout,
+          rect: s3.rect,
+          fit: s3.fit,
+          fadeSec: s3.fadeSec,
+          opacity: s3.opacity,
+          zIndex: s3.zIndex,
+          enter: s3.enter,
+          exit: s3.exit,
+          motion: s3.motion,
+          keyframes: s3.keyframes,
+          mask: s3.mask,
+          radius: s3.radius,
+          shadow: s3.shadow,
+          borderColor: s3.borderColor,
+          borderWidth: s3.borderWidth,
+          blurPx: s3.blurPx,
+          brightness: s3.brightness,
+          contrast: s3.contrast,
+          saturate: s3.saturate,
+        },
       });
     }
 

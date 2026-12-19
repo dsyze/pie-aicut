@@ -97,6 +97,11 @@ import {
   territoryHatchColor,
 } from "./territory-layer.js";
 import { ImageLayerManager, type ActiveImageClip } from "./image-layer.js";
+import {
+  Scene3DLayerManager,
+  type ActiveScene3DClip,
+  type Scene3DClipInspection,
+} from "./scene3d-layer.js";
 import { isFontAvailable, type ActiveTextClip } from "./text-layer.js";
 import { normalizeMediaMotion, resolveMediaFades, resolveMediaTransitions } from "./media-motion.js";
 import {
@@ -173,10 +178,11 @@ export function analyzeLayoutElements(
   }
 
   const isFullscreenMediaBg = (e: LayoutElementBox) => {
-    if (e.kind !== "video-clip" && e.kind !== "image-clip") return false;
+    if (e.kind !== "video-clip" && e.kind !== "image-clip" && e.kind !== "scene3d-clip") return false;
     if (e.anchor !== "fullscreen" || e.width < tw * 0.95 || e.height < th * 0.95) return false;
-    const defaultZ = e.kind === "video-clip" ? 0 : 10;
-    return (e.zIndex ?? defaultZ) <= 0;
+    const defaultZ = e.kind === "video-clip" ? 0 : e.kind === "scene3d-clip" ? 5 : 10;
+    const maxBgZ = e.kind === "scene3d-clip" ? 5 : 0;
+    return (e.zIndex ?? defaultZ) <= maxBgZ;
   };
 
   // Map annotations only clash with each other and with place names, never with screen-space cards.
@@ -409,6 +415,13 @@ export class MapPieEngine {
   private videoLayer = new VideoLayerManager();
   private videoUrlResolver: VideoUrlResolver = "";
   private imageLayer = new ImageLayerManager();
+  private scene3dLayer = new Scene3DLayerManager({
+    onAsyncReady: () => {
+      if (this.project && this.timeline) {
+        this.renderCurrent();
+      }
+    },
+  });
   private customMotionRegistry = new CustomMotionRegistry({
     onAsyncReady: () => {
       if (this.project && this.timeline) {
@@ -790,6 +803,7 @@ export class MapPieEngine {
     await Promise.all([
       this.videoLayer.preload(project, urlResolver),
       this.imageLayer.preload(project, urlResolver),
+      this.scene3dLayer.preload(project, urlResolver, this.themeOf(project)),
     ]);
     if (typeof Image === "undefined" || project.media.length === 0) {
       this.renderCurrent();
@@ -1278,6 +1292,7 @@ export class MapPieEngine {
     }
 
     const activeVideoClips = this.computeActiveVideoClips(timed, localSec);
+    const activeScene3DClips: ActiveScene3DClip[] = this.computeActiveClips(timed, localSec, timed.scene.scene3dClips);
     const activeImageClips: ActiveImageClip[] = this.computeActiveClips(timed, localSec, timed.scene.imageClips);
     const activeTextClips: ActiveTextClip[] = this.computeActiveClips(timed, localSec, timed.scene.textClips);
     const activeTheme = this.themeOf(this.project);
@@ -1340,10 +1355,13 @@ export class MapPieEngine {
         activeRoutes,
         activePips,
         activeVideoClips,
+        activeScene3DClips,
         activeImageClips,
         activeTextClips,
         onDrawVideoClip: (clip) =>
           this.videoLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
+        onDrawScene3DClip: (clip) =>
+          this.scene3dLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
         onDrawImageClip: (clip) =>
           this.imageLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
         onDrawVideoClips: (clips) =>
@@ -1695,6 +1713,35 @@ export class MapPieEngine {
     this.customMotionRegistry.setLoader(loader);
   }
 
+  setOnScene3DMetadataChange(cb?: () => void): void {
+    this.scene3dLayer.setOnMetadataChange(cb);
+  }
+
+  getScene3DInspection(clip: import("@mappie/schema").Scene3DClip): Scene3DClipInspection {
+    return this.scene3dLayer.getClipInspection(clip);
+  }
+
+  reloadScene3DClip(clipId: string): void {
+    this.scene3dLayer.invalidateClip(clipId);
+    if (this.project) {
+      void this.scene3dLayer.preload(this.project, this.videoUrlResolver, this.themeOf(this.project));
+    }
+  }
+
+  async prepareScene3DForTime(timeSec: number): Promise<void> {
+    if (!this.project || !this.timeline) return;
+    const clamped = Math.max(0, Math.min(this.timeline.totalDurationSec, timeSec));
+    const timed = findSceneAtTime(this.timeline, clamped);
+    const localSec = Math.max(0, clamped - timed.startSec);
+    const active = this.computeActiveClips(timed, localSec, timed.scene.scene3dClips);
+    if (active.length === 0) return;
+    await this.scene3dLayer.prepareForClips(
+      active.map((a) => a.clip),
+      this.videoUrlResolver,
+      this.themeOf(this.project),
+    );
+  }
+
   invalidateCustomMotionAsset(uri: string): void {
     this.customMotionRegistry.invalidateUri(uri);
   }
@@ -1762,6 +1809,7 @@ export class MapPieEngine {
     const tw = aspect === "9:16" ? Math.round((reqW * 9) / 16) : reqW;
     const th = aspect === "9:16" ? reqW : Math.round((reqW * 9) / 16);
     await this.prepareVideosForTime(timeSec);
+    await this.prepareScene3DForTime(timeSec);
     await this.prepareCustomMotionCardsForTime(timeSec, tw, th);
     return this.captureFrameForAgent(timeSec, opts);
   }
@@ -1918,6 +1966,7 @@ export class MapPieEngine {
       for (let i = 0; i < timestamps.length; i++) {
         const t = timestamps[i]!;
         await this.prepareVideosForTime(t);
+        await this.prepareScene3DForTime(t);
         await this.prepareCustomMotionCardsForTime(t, cellW, cellH);
         this.renderAt(t);
         this.compositeCtx.clearRect(0, 0, cellW, cellH);
@@ -1971,6 +2020,7 @@ export class MapPieEngine {
     const reqW = Math.max(320, Math.min(1920, Math.round(opts?.width ?? 1920)));
     const tw = aspect === "9:16" ? Math.round((reqW * 9) / 16) : reqW;
     const th = aspect === "9:16" ? reqW : Math.round((reqW * 9) / 16);
+    await this.prepareScene3DForTime(timeSec);
     await this.prepareCustomMotionCardsForTime(timeSec, tw, th);
     return this.inspectLayoutAt(timeSec, opts);
   }
@@ -2186,6 +2236,7 @@ export class MapPieEngine {
         const t = s0 + i / fps;
         timestamps.push(Number(t.toFixed(3)));
         await this.prepareVideosForTime(t);
+        await this.prepareScene3DForTime(t);
         await this.prepareCustomMotionCardsForTime(t, tw, th);
         this.renderAt(t);
         this.compositeCtx.clearRect(0, 0, tw, th);
@@ -2238,6 +2289,10 @@ export class MapPieEngine {
 
     if ((timed.scene.videoClips?.length ?? 0) > 0) {
       if (this.computeActiveVideoClips(timed, localSec).length > 0) return null;
+    }
+
+    if ((timed.scene.scene3dClips?.length ?? 0) > 0) {
+      if (this.computeActiveClips(timed, localSec, timed.scene.scene3dClips).length > 0) return null;
     }
 
     for (const pipEv of timed.scene.pip) {
@@ -2524,6 +2579,7 @@ export class MapPieEngine {
           }
           videoSeekMsTotal += performance.now() - r0;
         }
+        await this.prepareScene3DForTime(t);
         await this.prepareCustomMotionCardsForTime(t, tw, th);
         this.renderAt(t);
         renderMsTotal += performance.now() - r0;
@@ -2645,6 +2701,7 @@ export class MapPieEngine {
     this.disposed = true;
     this.videoLayer.dispose();
     this.imageLayer.dispose();
+    this.scene3dLayer.dispose();
     this.customMotionRegistry.dispose();
     this.terrainShader?.dispose();
     if (this.terrainMesh) {

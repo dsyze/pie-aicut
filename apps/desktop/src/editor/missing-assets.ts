@@ -1,7 +1,7 @@
 import { collectProjectSfxCues, type MappieProject } from "@mappie/schema";
 import { checkMediaFilesExist, type MediaFileCheckItemDto } from "../tauri-bridge";
 
-export type ProjectAssetRefKind = "video" | "image" | "voice" | "bgm" | "sfx" | "basemap";
+export type ProjectAssetRefKind = "video" | "image" | "scene3d" | "voice" | "bgm" | "sfx" | "basemap";
 
 export interface ProjectAssetRef {
   key: string;
@@ -167,6 +167,17 @@ export function collectProjectAssetRefs(
     for (const ic of sc.imageClips ?? []) {
       pushRef("image", ic.file, sc.id, ic.caption || ic.id);
     }
+    for (const s3 of sc.scene3dClips ?? []) {
+      if (s3.script && !s3.script.trim().startsWith("builtin://")) {
+        pushRef("scene3d", s3.script, sc.id, s3.title || s3.id);
+      }
+      if (s3.modelFile) {
+        pushRef("scene3d", s3.modelFile, sc.id, s3.title || s3.id);
+      }
+      for (const assetPath of Object.values(s3.assets ?? {})) {
+        if (assetPath) pushRef("scene3d", assetPath, sc.id, s3.title || s3.id);
+      }
+    }
   }
 
   for (const m of project.media ?? []) {
@@ -304,6 +315,29 @@ export function replaceProjectAssetPath(
       imageClips: sc.imageClips?.map((ic) =>
         ic.file.trim() === target ? { ...ic, file: replacement } : ic,
       ),
+      scene3dClips: sc.scene3dClips?.map((s3) => {
+        const scriptMatch = s3.script?.trim() === target;
+        const modelMatch = s3.modelFile?.trim() === target;
+        let assetsChanged = false;
+        const nextAssets = s3.assets
+          ? Object.fromEntries(
+              Object.entries(s3.assets).map(([k, v]) => {
+                if (v.trim() === target) {
+                  assetsChanged = true;
+                  return [k, replacement];
+                }
+                return [k, v];
+              }),
+            )
+          : undefined;
+        if (!scriptMatch && !modelMatch && !assetsChanged) return s3;
+        return {
+          ...s3,
+          ...(scriptMatch ? { script: replacement } : {}),
+          ...(modelMatch ? { modelFile: replacement } : {}),
+          ...(assetsChanged ? { assets: nextAssets } : {}),
+        };
+      }),
       sfxEvents: sc.sfxEvents?.map((ev) =>
         ev.sfx.trim() === target ? { ...ev, sfx: replacement } : ev,
       ),
@@ -324,6 +358,7 @@ export function replaceProjectAssetPath(
 const KIND_ZH: Record<ProjectAssetRefKind, string> = {
   video: "视频素材",
   image: "图片素材",
+  scene3d: "3D 场景/模型",
   voice: "场景旁白",
   bgm: "背景音乐",
   sfx: "本地音效",

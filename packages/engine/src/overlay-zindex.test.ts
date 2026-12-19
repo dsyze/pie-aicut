@@ -277,4 +277,44 @@ describe("unified overlay zIndex stacking & occlusion detection", () => {
     expect(analysis.elementOverlaps[0]!.topId).toBe("fg-full-img");
     expect(analysis.elementOverlaps[0]!.occludedId).toBe("card-1");
   });
+
+  it("treats fullscreen scene3d-clip at default zIndex=5 as background without false occlusion warnings", () => {
+    const analysis = analyzeLayoutElements(
+      [
+        {
+          id: "hero-3d",
+          kind: "scene3d-clip",
+          label: "Hero 3D",
+          anchor: "fullscreen",
+          x: 0,
+          y: 0,
+          width: 1920,
+          height: 1080,
+          normBox: [0, 0, 1, 1],
+          opacity: 1,
+          zIndex: 5,
+          drawOrder: 0,
+        },
+        {
+          id: "title-1",
+          kind: "text-clip",
+          label: "Headline",
+          anchor: "center",
+          x: 600,
+          y: 420,
+          width: 720,
+          height: 120,
+          normBox: [0.3125, 0.3889, 0.375, 0.1111],
+          opacity: 1,
+          zIndex: 20,
+          drawOrder: 1,
+        },
+      ],
+      1920,
+      1080,
+      0,
+    );
+    expect(analysis.elementOverlaps).toHaveLength(0);
+    expect(analysis.warnings).toHaveLength(0);
+  });
 });

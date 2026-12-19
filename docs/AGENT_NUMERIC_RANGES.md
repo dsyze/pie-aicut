@@ -39,6 +39,9 @@
 - `project.scenes[].videoClips[].keyframes[].at`
 - `project.scenes[].videoClips[].from`
 - `project.scenes[].videoClips[].to`
+- `project.scenes[].scene3dClips[].keyframes[].at`
+- `project.scenes[].scene3dClips[].from`
+- `project.scenes[].scene3dClips[].to`
 - `project.scenes[].imageClips[].keyframes[].at`
 - `project.scenes[].imageClips[].from`
 - `project.scenes[].imageClips[].to`
@@ -374,6 +377,44 @@
 | `project.scenes[].camera916[].bearingDeg` | 数值 | [-180, 180] | 0 |
 | `project.scenes[].territoryChanges[].durationSec` | 数值 | ≥ 0 | 0.8 |
 | `project.scenes[].routeEvents[].fadeOutSec` | 数值 | [0, 5] | — |
+| `project.scenes[].scene3dClips[].post.bloomStrength` | 数值 | [0, 3] | — |
+| `project.scenes[].scene3dClips[].post.bloomRadius` | 数值 | [0, 2] | — |
+| `project.scenes[].scene3dClips[].post.bloomThreshold` | 数值 | [0, 2] | — |
+| `project.scenes[].scene3dClips[].post.vignette` | 数值 | [0, 1] | — |
+| `project.scenes[].scene3dClips[].post.exposure` | 数值 | [0.1, 4] | — |
+| `project.scenes[].scene3dClips[].fov` | 数值 | [10, 120] | 40 |
+| `project.scenes[].scene3dClips[].renderScale` | 数值 | [0.25, 2] | 1 |
+| `project.scenes[].scene3dClips[].params[key]` | 数值 | 未声明 | — |
+| `project.scenes[].scene3dClips[].paramsSchema[key].default` | 数值 | 未声明 | — |
+| `project.scenes[].scene3dClips[].paramsSchema[key].min` | 数值 | 未声明 | — |
+| `project.scenes[].scene3dClips[].paramsSchema[key].max` | 数值 | 未声明 | — |
+| `project.scenes[].scene3dClips[].paramsSchema[key].step` | 数值 | 未声明 | — |
+| `project.scenes[].scene3dClips[].rect[0]` | 数值 | [0, 1] | — |
+| `project.scenes[].scene3dClips[].rect[1]` | 数值 | [0, 1] | — |
+| `project.scenes[].scene3dClips[].rect[2]` | 数值 | (0, 1] | — |
+| `project.scenes[].scene3dClips[].rect[3]` | 数值 | (0, 1] | — |
+| `project.scenes[].scene3dClips[].fadeSec` | 数值 | [0, 2] | — |
+| `project.scenes[].scene3dClips[].opacity` | 数值 | [0, 1] | 1 |
+| `project.scenes[].scene3dClips[].zIndex` | 数值 | [-100, 100] | — |
+| `project.scenes[].scene3dClips[].enter.durationSec` | 数值 | [0.05, 3] | — |
+| `project.scenes[].scene3dClips[].enter.distance` | 数值 | [0.02, 1] | — |
+| `project.scenes[].scene3dClips[].exit.durationSec` | 数值 | [0.05, 3] | — |
+| `project.scenes[].scene3dClips[].exit.distance` | 数值 | [0.02, 1] | — |
+| `project.scenes[].scene3dClips[].motion.intensity` | 数值 | [0, 2] | — |
+| `project.scenes[].scene3dClips[].motion.speed` | 数值 | [0.1, 4] | — |
+| `project.scenes[].scene3dClips[].keyframes[].x` | 数值 | [-1, 1] | — |
+| `project.scenes[].scene3dClips[].keyframes[].y` | 数值 | [-1, 1] | — |
+| `project.scenes[].scene3dClips[].keyframes[].scale` | 数值 | [0.05, 6] | — |
+| `project.scenes[].scene3dClips[].keyframes[].rotationDeg` | 数值 | [-360, 360] | — |
+| `project.scenes[].scene3dClips[].keyframes[].opacity` | 数值 | [0, 1] | — |
+| `project.scenes[].scene3dClips[].keyframes[].blurPx` | 数值 | [0, 40] | — |
+| `project.scenes[].scene3dClips[].radius` | 数值 | [0, 200] | — |
+| `project.scenes[].scene3dClips[].borderWidth` | 数值 | [0, 16] | — |
+| `project.scenes[].scene3dClips[].blurPx` | 数值 | [0, 40] | — |
+| `project.scenes[].scene3dClips[].brightness` | 数值 | [0, 2.5] | — |
+| `project.scenes[].scene3dClips[].contrast` | 数值 | [0, 2.5] | — |
+| `project.scenes[].scene3dClips[].saturate` | 数值 | [0, 2.5] | — |
+| `project.scenes[].scene3dClips[].sfxVolume` | 数值 | [0, 2] | — |
 | `project.scenes[].transform.x` | 数值 | 未声明 | 0 |
 | `project.scenes[].transform.y` | 数值 | 未声明 | 0 |
 | `project.scenes[].transform.scale` | 数值 | [0.1, 10] | 1 |

@@ -44,7 +44,10 @@ export function normalizeProjectPathKey(path: string | null | undefined): string
 
 export function hasProjectMediaClips(project: MappieProject): boolean {
   return project.scenes.some(
-    (s) => (s.videoClips?.length ?? 0) > 0 || (s.imageClips?.length ?? 0) > 0,
+    (s) =>
+      (s.videoClips?.length ?? 0) > 0 ||
+      (s.imageClips?.length ?? 0) > 0 ||
+      (s.scene3dClips?.length ?? 0) > 0,
   );
 }
 

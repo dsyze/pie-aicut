@@ -598,7 +598,7 @@ const MCP_TOOLS_SCHEMA = [
       properties: {
         ops: { type: "array", items: {
           type: "object", properties: {
-            op: { type: "string", examples: ["upsert_video_clip", "split_video_clip", "speed_ramp_beats"] },
+            op: { type: "string", examples: ["upsert_video_clip", "split_video_clip", "speed_ramp_beats", "upsert_scene3d_clip", "delete_scene3d_clip"] },
           }, required: ["op"],
         } },
         summary: { type: "string" },
@@ -1058,6 +1058,12 @@ const MEDIA_MIME_BY_EXT: Record<string, string> = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
   ".avif": "image/avif",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".bin": "application/octet-stream",
+  ".hdr": "application/octet-stream",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
   ".jsonl": "application/x-ndjson; charset=utf-8",
 };
 

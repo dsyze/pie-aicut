@@ -62,4 +62,60 @@ describe("incremental agent patches", () => {
     }
     expect(commitProject).not.toHaveBeenCalled();
   });
+
+  it("upserts and deletes scene3d clips and reports them in project_get_context", async () => {
+    const { p, host, commitProject } = harness();
+    const sid = p.scenes[0]!.id;
+    const addRes = await executeAgentBridgeCommandAsync(
+      "project_apply_patch",
+      {
+        ops: [
+          {
+            op: "upsert_scene3d_clip",
+            sceneId: sid,
+            clip: {
+              id: "hero3d",
+              title: "Hero",
+              script: "builtin://hero-showcase",
+              studio: "cyber-dark",
+              from: { sec: 0 },
+              to: { sec: 3 },
+            },
+          },
+        ],
+      },
+      host,
+    );
+    expect(addRes.ok).toBe(true);
+    const updated = commitProject.mock.calls[0]![0];
+    expect(updated.scenes[0]!.scene3dClips).toHaveLength(1);
+    expect(updated.scenes[0]!.scene3dClips![0]!.studio).toBe("cyber-dark");
+
+    const updatedHost = {
+      ...host,
+      getProject: () => updated,
+      getCurrentTimeSec: () => 1,
+      getReviewDoc: () => ({
+        schemaVersion: 1,
+        projectId: updated.meta.id,
+        projectTitle: updated.meta.title,
+        notes: [],
+      }),
+    } as AgentBridgeHost;
+    const ctxRes = await executeAgentBridgeCommandAsync("project_get_context", { sceneId: sid }, updatedHost);
+    expect(ctxRes.ok).toBe(true);
+    if (ctxRes.ok) {
+      expect((ctxRes.data as { scene3dClips: Array<{ id: string }> }).scene3dClips).toEqual([
+        expect.objectContaining({ id: "hero3d", studio: "cyber-dark" }),
+      ]);
+    }
+
+    const delRes = await executeAgentBridgeCommandAsync(
+      "project_apply_patch",
+      { ops: [{ op: "delete_scene3d_clip", sceneId: sid, clipId: "hero3d" }] },
+      updatedHost,
+    );
+    expect(delRes.ok).toBe(true);
+    expect(commitProject.mock.calls[1]![0].scenes[0]!.scene3dClips).toHaveLength(0);
+  });
 });
