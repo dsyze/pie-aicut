@@ -577,6 +577,7 @@ export class VideoLayerManager {
       const ctx = canvas.getContext("2d");
       try {
         if (ctx) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(video, 0, 0);
           entry.previewStill = { canvas, mediaTimeSec: video.currentTime };
         }

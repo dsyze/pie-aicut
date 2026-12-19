@@ -172,8 +172,9 @@ describe("P0 frame-accurate video seeking", () => {
   });
 
   it("holds the decoded preview frame during a seek and keeps real media errors visible", () => {
+    const snapshotClear = vi.fn();
     const snapshotDraw = vi.fn();
-    const snapshot = { width: 0, height: 0, getContext: () => ({ drawImage: snapshotDraw }) };
+    const snapshot = { width: 0, height: 0, getContext: () => ({ clearRect: snapshotClear, drawImage: snapshotDraw }) };
     vi.stubGlobal("document", { createElement: () => snapshot });
     try {
       const manager = new VideoLayerManager();
@@ -221,6 +222,7 @@ describe("P0 frame-accurate video seeking", () => {
       manager.drawSingleClip(ctx, 320, 180, active);
       manager.drawSingleClip(ctx, 320, 180, { ...active, mediaTimeSec: 0.6 });
       expect(video.seeking).toBe(true);
+      expect(snapshotClear).toHaveBeenCalledExactlyOnceWith(0, 0, 320, 180);
       expect(snapshotDraw).toHaveBeenCalledExactlyOnceWith(video, 0, 0);
       expect(drawImage.mock.calls.map(([source]) => source)).toEqual([snapshot, snapshot]);
       expect(fillText).not.toHaveBeenCalled();
