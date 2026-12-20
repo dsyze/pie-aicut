@@ -34,6 +34,29 @@ input[type="range"] {
   accent-color: #a8c7fa;
 }
 
+.preview-volume {
+  appearance: none;
+  color: inherit;
+  border-radius: 4px;
+}
+
+.preview-volume::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1px #131314;
+}
+
+.preview-volume::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 1px solid #131314;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -1,38 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  collectProjectSfxCues,
   findSceneAtTime,
   type MappieProject,
   type ProjectTimeline,
+  type ResolvedSfxCue,
   type TimedScene,
 } from "@mappie/schema";
 import {
-  AudioLines,
   ChevronLeft,
   ChevronRight,
   Flag,
   Focus,
   MessageSquarePlus,
-  Mic,
-  MicOff,
   Minus,
-  Music,
   PanelRightOpen,
   Pause,
   Play,
   Plus,
   Repeat,
-  Sparkles,
+  SlidersHorizontal,
   SquareDashedMousePointer,
   Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import {
-  getSoloedAudioTrack,
-  type AudioTrackMutes,
-  type DecodedWaveform,
-} from "../editor/audio-preview";
+import { AUDIO_TRACKS, type DecodedWaveform } from "../editor/audio-preview";
 import { formatTimecode, type ReviewNote, type ReviewNoteStatus } from "../editor/review-notes";
 import {
   clampTimelineViewport,
@@ -41,8 +33,9 @@ import {
 } from "../editor/review-timeline";
 import { useI18n } from "../i18n";
 import { GlobalBgmWaveformCanvas, GlobalVoiceWaveformCanvas } from "./AudioWaveformCanvas";
+import { PreviewAudioMixer, VolumeSlider, type PreviewAudioMixerProps } from "./PreviewAudioMixer";
 
-interface MinimalReviewTimelineProps {
+interface MinimalReviewTimelineProps extends PreviewAudioMixerProps {
   project: MappieProject;
   timeline: ProjectTimeline;
   activeTimedScene: TimedScene;
@@ -53,7 +46,7 @@ interface MinimalReviewTimelineProps {
   notes: ReviewNote[];
   selectedNoteId: string | null;
   isDrawingBox: boolean;
-  audioMutes: AudioTrackMutes;
+  sfxCues: ResolvedSfxCue[];
   audioLevel: number;
   masterVolume: number;
   masterMuted: boolean;
@@ -61,8 +54,6 @@ interface MinimalReviewTimelineProps {
   reviewPanelCollapsed: boolean;
   openNoteCount: number;
   getWaveform: (file: string | undefined) => DecodedWaveform | null;
-  onToggleAudioMute: (track: keyof AudioTrackMutes) => void;
-  onSoloAudioTrack: (track: keyof AudioTrackMutes) => void;
   onChangeMasterVolume: (vol: number) => void;
   onToggleMasterMute: () => void;
   onTogglePlay: () => void;
@@ -77,6 +68,7 @@ interface MinimalReviewTimelineProps {
 }
 
 const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
+const MIXER_WIDTH = "w-52 xl:w-60";
 const SCENE_TOP_ACCENTS = [
   "bg-[#7baaf7]/70",
   "bg-[#c58af9]/65",
@@ -108,7 +100,6 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
   const [viewStartRaw, setViewStartRaw] = useState(0);
   const [hoverInfo, setHoverInfo] = useState<{ pct: number; timeSec: number; sceneLabel: string } | null>(null);
   const [showAudioLanes, setShowAudioLanes] = useState(true);
-  const [volumeOpen, setVolumeOpen] = useState(false);
   const [openClusterId, setOpenClusterId] = useState<string | null>(null);
 
   const totalDur = Math.max(0.1, props.timeline.totalDurationSec);
@@ -208,26 +199,11 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
     setViewStartRaw(next.viewStartSec);
   }, [isSceneFocused, props.activeTimedScene.durationSec, props.activeTimedScene.startSec, totalDur]);
 
-  const voicedSceneCount = useMemo(
-    () => props.project.scenes.filter((s) => Boolean(s.voice.file)).length,
-    [props.project.scenes],
-  );
-  const hasBgm = Boolean(props.project.audio?.bgm?.file);
-  const sfxCues = useMemo(() => collectProjectSfxCues(props.project), [props.project]);
-  const hasAnyAudio = voicedSceneCount > 0 || hasBgm || sfxCues.length > 0;
+  const { availableTracks, sfxCues } = props;
+  const hasAnyAudio = AUDIO_TRACKS.some((track) => availableTracks[track]);
   const audioLanesExpanded = hasAnyAudio && showAudioLanes;
-
-  const availableTracks = useMemo(
-    () => ({
-      voice: voicedSceneCount > 0,
-      bgm: hasBgm,
-      sfx: sfxCues.length > 0,
-    }),
-    [voicedSceneCount, hasBgm, sfxCues.length],
-  );
-  const soloedTrack = useMemo(
-    () => getSoloedAudioTrack(props.audioMutes, availableTracks),
-    [props.audioMutes, availableTracks],
+  const mixAdjusted = AUDIO_TRACKS.some(
+    (track) => availableTracks[track] && (props.audioMutes[track] || props.trackVolumes[track] !== 1),
   );
 
   const localVoiceSec =
@@ -276,11 +252,11 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
   return (
     <footer
       data-testid="minimal-review-timeline"
-      className="flex shrink-0 flex-col gap-1.5 border-t border-white/[0.08] bg-[#1e1f20] px-5 py-2.5 select-none"
+      className="flex shrink-0 flex-col gap-1.5 border-t border-white/[0.08] bg-[#1e1f20] px-3 py-2.5 select-none xl:px-5"
     >
       {/* Row 1: Playback Controls + Loop + Master Volume + Audio Mixer + Scene Context + Zoom / Collapsed Actions */}
       <div className="flex items-center justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 xl:gap-2">
           <button
             type="button"
             onClick={props.onTogglePlay}
@@ -297,7 +273,8 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
               title={t("上一帧 (←)", "Previous frame (←)")}
               className="flex items-center gap-0.5 rounded-full px-2 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
-              <ChevronLeft className="h-3.5 w-3.5" /> {t("-1帧", "-1f")}
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{t("-1帧", "-1f")}</span>
             </button>
             <button
               type="button"
@@ -305,7 +282,8 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
               title={t("下一帧 (→)", "Next frame (→)")}
               className="flex items-center gap-0.5 rounded-full px-2 py-1 text-[11px] text-[#c4c7c5] transition hover:bg-[#282a2c] hover:text-[#e3e3e3]"
             >
-              {t("+1帧", "+1f")} <ChevronRight className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{t("+1帧", "+1f")}</span>
+              <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -320,7 +298,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
                 key={sp}
                 type="button"
                 onClick={() => props.onChangeSpeed(sp)}
-                className={`rounded-full px-2 py-0.5 font-mono transition ${
+                className={`rounded-full px-1.5 py-0.5 font-mono transition xl:px-2 ${
                   props.playbackSpeed === sp
                     ? "bg-[#004a77] font-semibold text-[#c2e7ff]"
                     : "text-[#9aa0a6] hover:text-[#e3e3e3]"
@@ -345,210 +323,71 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
             <Repeat className="h-3.5 w-3.5" />
           </button>
 
-          {/* Master Volume Control */}
-          <div
-            className="relative flex shrink-0 items-center"
-            onMouseEnter={() => setVolumeOpen(true)}
-            onMouseLeave={() => setVolumeOpen(false)}
-          >
-            <div className="flex items-center gap-1 rounded-full border border-white/[0.06] bg-[#131314] px-2 py-0.5 text-[11px]">
-              <button
-                type="button"
-                data-testid="btn-master-mute"
-                onClick={props.onToggleMasterMute}
-                title={
-                  props.masterMuted || props.masterVolume <= 0.001
-                    ? t("取消静音", "Unmute master volume")
-                    : t(`静音 (${Math.round(props.masterVolume * 100)}%)`, `Mute (${Math.round(props.masterVolume * 100)}%)`)
-                }
-                className={`flex items-center justify-center rounded-full p-0.5 transition ${
-                  props.masterMuted || props.masterVolume <= 0.001
-                    ? "text-[#f28b82]"
-                    : "text-[#c4c7c5] hover:text-white"
-                }`}
-              >
-                <VolumeIcon className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setVolumeOpen((v) => !v)}
-                className="font-mono text-[10px] text-[#9aa0a6] hover:text-[#e3e3e3]"
-                title={t("调节总音量", "Adjust master volume")}
-              >
-                {Math.round(effectiveVolume * 100)}%
-              </button>
-            </div>
-
-            {volumeOpen && (
-              <div
-                data-testid="master-volume-popover"
-                className="absolute bottom-full left-0 z-30 pb-1.5"
-              >
-                <div className="flex items-center gap-2 rounded-full border border-white/[0.12] bg-[#282a2c] px-3 py-1.5 shadow-xl">
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    aria-label={t("总音量", "Master volume")}
-                    value={effectiveVolume}
-                    onChange={(e) => props.onChangeMasterVolume(Number(e.target.value))}
-                    className="h-1.5 w-24 cursor-pointer accent-[#a8c7fa]"
-                  />
-                  <span className="w-8 text-right font-mono text-[10px] text-[#e3e3e3]">
-                    {Math.round(effectiveVolume * 100)}%
-                  </span>
-                </div>
-              </div>
-            )}
+          <div className="flex w-32 shrink-0 items-center gap-1.5 rounded-full border border-white/[0.06] bg-[#131314] px-2 py-0.5 text-[#a8c7fa] xl:w-40">
+            <button
+              type="button"
+              data-testid="btn-master-mute"
+              onClick={props.onToggleMasterMute}
+              aria-pressed={effectiveVolume === 0}
+              title={effectiveVolume === 0 ? t("取消总静音", "Unmute master") : t("总静音", "Mute master")}
+              className={`rounded-full p-0.5 hover:text-white ${effectiveVolume === 0 ? "text-[#f28b82]" : ""}`}
+            >
+              <VolumeIcon className="h-3.5 w-3.5" />
+            </button>
+            <VolumeSlider
+              label={t("总音量", "Master volume")}
+              volume={effectiveVolume}
+              onChange={props.onChangeMasterVolume}
+            />
           </div>
 
-          {/* Live Audio Track Mixer Pill + VU Meter + Solo */}
           {hasAnyAudio && (
-            <div
-              data-testid="review-audio-mixer"
-              className="flex shrink-0 items-center gap-1 rounded-full border border-white/[0.06] bg-[#131314] px-1.5 py-0.5 text-[11px]"
+            <button
+              type="button"
+              data-testid="toggle-preview-mixer"
+              aria-expanded={audioLanesExpanded}
+              onClick={() => setShowAudioLanes((v) => !v)}
+              title={audioLanesExpanded
+                ? t("收起混音与波形", "Hide mixer and waveforms")
+                : t("展开混音与波形", "Show mixer and waveforms")}
+              className={`relative flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition ${
+                audioLanesExpanded
+                  ? "border-[#a8c7fa]/30 bg-[#004a77]/65 text-[#c2e7ff]"
+                  : "border-white/[0.06] bg-[#131314] text-[#c4c7c5] hover:text-white"
+              }`}
             >
-              {/* Tiny 4-bar live audio level indicator */}
-              <div
-                className="flex h-3.5 items-end gap-[2px] px-1"
-                title={t("实时预览音频电平", "Live preview audio level")}
-              >
-                {[0.25, 0.5, 0.75, 0.95].map((thr, idx) => {
-                  const active = props.playing && props.audioLevel >= thr * 0.55;
-                  const hPx = 4 + idx * 3;
-                  return (
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {t("混音", "Mixer")}
+              {(availableTracks.voice || availableTracks.bgm) && (
+                <span className="flex h-3.5 items-end gap-[2px]" title={t("人声与背景音乐预览电平", "Voice and BGM preview level")}>
+                  {[0.25, 0.5, 0.75, 0.95].map((thr, idx) => (
                     <span
                       key={idx}
-                      style={{ height: `${hPx}px` }}
+                      style={{ height: `${4 + idx * 3}px` }}
                       className={`w-[2.5px] rounded-full transition-colors ${
-                        active ? "bg-[#81c995]" : "bg-white/15"
+                        props.playing && props.audioLevel >= thr * 0.55 ? "bg-[#81c995]" : "bg-white/20"
                       }`}
                     />
-                  );
-                })}
-              </div>
-
-              {voicedSceneCount > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    if (e.altKey) props.onSoloAudioTrack("voice");
-                    else props.onToggleAudioMute("voice");
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    props.onSoloAudioTrack("voice");
-                  }}
-                  title={t(
-                    `点击静音/取消静音人声轨（${voicedSceneCount} 段） · Alt+点击或右键独奏 (Solo)`,
-                    `Click to mute/unmute voice (${voicedSceneCount} clips) · Alt+Click or Right-click to Solo`,
-                  )}
-                  className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
-                    props.audioMutes.voice
-                      ? "text-[#6e7275] line-through hover:text-[#9aa0a6]"
-                      : soloedTrack === "voice"
-                        ? "bg-[#81c995]/25 text-[#81c995] ring-1 ring-[#81c995]/50"
-                        : "bg-[#81c995]/15 text-[#81c995] hover:bg-[#81c995]/25"
-                  }`}
-                >
-                  {props.audioMutes.voice ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
-                  <span>{t("人声", "Voice")}</span>
-                  {soloedTrack === "voice" && (
-                    <span className="rounded bg-[#81c995] px-1 text-[9px] font-bold text-[#0c2616]">S</span>
-                  )}
-                </button>
+                  ))}
+                </span>
               )}
-
-              {hasBgm && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    if (e.altKey) props.onSoloAudioTrack("bgm");
-                    else props.onToggleAudioMute("bgm");
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    props.onSoloAudioTrack("bgm");
-                  }}
-                  title={t(
-                    "点击静音/取消静音 BGM 轨 · Alt+点击或右键独奏 (Solo)",
-                    "Click to mute/unmute BGM · Alt+Click or Right-click to Solo",
-                  )}
-                  className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
-                    props.audioMutes.bgm
-                      ? "text-[#6e7275] line-through hover:text-[#9aa0a6]"
-                      : soloedTrack === "bgm"
-                        ? "bg-[#c58af9]/25 text-[#c58af9] ring-1 ring-[#c58af9]/50"
-                        : "bg-[#c58af9]/15 text-[#c58af9] hover:bg-[#c58af9]/25"
-                  }`}
-                >
-                  {props.audioMutes.bgm ? <VolumeX className="h-3 w-3" /> : <Music className="h-3 w-3" />}
-                  <span>BGM</span>
-                  {soloedTrack === "bgm" && (
-                    <span className="rounded bg-[#c58af9] px-1 text-[9px] font-bold text-[#1d0f2b]">S</span>
-                  )}
-                </button>
+              {mixAdjusted && (
+                <span
+                  className="absolute top-0 right-0.5 h-1.5 w-1.5 rounded-full bg-[#fdd663]"
+                  title={t("预览混音已调整", "Preview mix adjusted")}
+                />
               )}
-
-              {sfxCues.length > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    if (e.altKey) props.onSoloAudioTrack("sfx");
-                    else props.onToggleAudioMute("sfx");
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    props.onSoloAudioTrack("sfx");
-                  }}
-                  title={t(
-                    `点击静音/取消静音音效轨（${sfxCues.length} 处） · Alt+点击或右键独奏 (Solo)`,
-                    `Click to mute/unmute SFX (${sfxCues.length} cues) · Alt+Click or Right-click to Solo`,
-                  )}
-                  className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
-                    props.audioMutes.sfx
-                      ? "text-[#6e7275] line-through hover:text-[#9aa0a6]"
-                      : soloedTrack === "sfx"
-                        ? "bg-[#fdd663]/25 text-[#fdd663] ring-1 ring-[#fdd663]/50"
-                        : "bg-[#fdd663]/15 text-[#fdd663] hover:bg-[#fdd663]/25"
-                  }`}
-                >
-                  <Sparkles className="h-3 w-3" />
-                  <span>{t(`音效 ${sfxCues.length}`, `SFX ${sfxCues.length}`)}</span>
-                  {soloedTrack === "sfx" && (
-                    <span className="rounded bg-[#fdd663] px-1 text-[9px] font-bold text-[#1f1a0d]">S</span>
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setShowAudioLanes((v) => !v)}
-                title={
-                  showAudioLanes
-                    ? t("收起音频波形轨", "Hide audio waveform lanes")
-                    : t("展开音频波形轨", "Show audio waveform lanes")
-                }
-                className={`rounded-full p-1 transition ${
-                  showAudioLanes
-                    ? "bg-white/[0.08] text-[#e3e3e3]"
-                    : "text-[#8e918f] hover:text-[#e3e3e3]"
-                }`}
-              >
-                <AudioLines className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            </button>
           )}
 
-          {/* Scene & active caption (visible from md+) */}
-          <div className="hidden min-w-0 items-center gap-2 border-l border-white/[0.08] pl-3 md:flex">
-            <span className="shrink-0 rounded-full bg-[#282a2c] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#a8c7fa]">
+          {/* Scene & active caption */}
+          <div className="hidden min-w-0 items-center gap-2 overflow-hidden border-l border-white/[0.08] pl-3 lg:flex">
+            <span className="truncate rounded-full bg-[#282a2c] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#a8c7fa]">
               {props.activeTimedScene.scene.id}
               {props.activeTimedScene.scene.title ? ` · ${props.activeTimedScene.scene.title}` : ""}
             </span>
             {activeCaption && (
-              <span className="truncate text-xs text-[#9aa0a6]">{activeCaption}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-[#9aa0a6]">{activeCaption}</span>
             )}
           </div>
         </div>
@@ -603,7 +442,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
               }`}
             >
               <Focus className="h-3 w-3" />
-              <span className="hidden lg:inline">{t("聚焦本场", "Focus")}</span>
+              <span className="hidden xl:inline">{t("聚焦本场", "Focus")}</span>
             </button>
           </div>
 
@@ -614,14 +453,16 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
                 data-testid="btn-draw-region"
                 onClick={props.onToggleDrawBox}
                 title={t("在画布上框选具体问题区域 (快捷键 B)", "Draw a red highlight box on the canvas (B)")}
-                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                className={`flex items-center gap-1.5 rounded-full border px-2 py-1.5 text-xs font-medium transition xl:px-3 ${
                   props.isDrawingBox
                     ? "border-[#f28b82]/60 bg-[#311817] text-[#f28b82]"
                     : "border-white/[0.08] bg-[#282a2c] text-[#e3e3e3] hover:bg-[#333537]"
                 }`}
               >
                 <SquareDashedMousePointer className="h-3.5 w-3.5" />
-                {props.isDrawingBox ? t("拖拽画布中…", "Drag on canvas…") : t("框选 (B)", "Box (B)")}
+                <span className="hidden xl:inline">
+                  {props.isDrawingBox ? t("拖拽画布中…", "Drag on canvas…") : t("框选 (B)", "Box (B)")}
+                </span>
               </button>
 
               <button
@@ -629,10 +470,10 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
                 data-testid="btn-add-note"
                 onClick={props.onOpenComposer}
                 title={t("在当前时间写下审片备注 (快捷键 M)", "Add a review note at current time (M)")}
-                className="flex items-center gap-1.5 rounded-full bg-[#a8c7fa] px-3.5 py-1.5 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc]"
+                className="flex items-center gap-1.5 rounded-full bg-[#a8c7fa] px-2 py-1.5 text-xs font-semibold text-[#062e6f] transition hover:bg-[#c2d9fc] xl:px-3.5"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />
-                {t("写备注 (M)", "Add Note (M)")}
+                <span className="hidden xl:inline">{t("写备注 (M)", "Add Note (M)")}</span>
               </button>
 
               <button
@@ -655,41 +496,9 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
 
       {/* Row 2: Synchronized Ruler + Scrubber + Clustered Flags + Audio Lanes */}
       <div className="flex items-stretch gap-2">
-        {/* Left lane labels aligned row-by-row with right track container */}
         {audioLanesExpanded && (
-          <div className="flex w-14 shrink-0 flex-col gap-1 py-0.5 text-[10px] font-medium text-[#8e918f]">
-            <div className="h-3.5" aria-hidden="true" />
-            <div className="flex h-7 items-center">{t("画面轨", "Video")}</div>
-            {voicedSceneCount > 0 && (
-              <div
-                className={`flex h-5 items-center gap-1 ${
-                  props.audioMutes.voice ? "text-[#5f6368] line-through" : "text-[#81c995]"
-                }`}
-              >
-                <Mic className="h-2.5 w-2.5 shrink-0" />
-                <span>{t("人声", "Voice")}</span>
-              </div>
-            )}
-            {hasBgm && (
-              <div
-                className={`flex h-4 items-center gap-1 ${
-                  props.audioMutes.bgm ? "text-[#5f6368] line-through" : "text-[#c58af9]"
-                }`}
-              >
-                <Music className="h-2.5 w-2.5 shrink-0" />
-                <span>BGM</span>
-              </div>
-            )}
-            {sfxCues.length > 0 && (
-              <div
-                className={`flex h-3.5 items-center gap-1 ${
-                  props.audioMutes.sfx ? "text-[#5f6368] line-through" : "text-[#fdd663]"
-                }`}
-              >
-                <Sparkles className="h-2.5 w-2.5 shrink-0" />
-                <span>{t("音效", "SFX")}</span>
-              </div>
-            )}
+          <div className={`${MIXER_WIDTH} shrink-0`}>
+            <PreviewAudioMixer {...props} mixAdjusted={mixAdjusted} />
           </div>
         )}
 
@@ -969,33 +778,33 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
           </div>
 
           {/* Visual Audio Lanes (Voice Waveform + BGM Ducking Waveform + SFX Cue Ticks) */}
-          {audioLanesExpanded && (
+          {audioLanesExpanded && (availableTracks.voice || availableTracks.bgm || availableTracks.sfx) && (
             <div data-testid="review-audio-lanes" className="flex flex-col gap-1">
-              {voicedSceneCount > 0 && (
+              {availableTracks.voice && (
                 <div className="relative h-5 w-full overflow-hidden rounded-md border border-white/[0.06] bg-[#131314]">
                   <GlobalVoiceWaveformCanvas
                     project={props.project}
                     timeline={props.timeline}
                     getWaveform={props.getWaveform}
                     waveformRev={props.waveformRev}
-                    muted={props.audioMutes.voice}
+                    muted={props.audioMutes.voice || props.trackVolumes.voice === 0}
                     viewStartSec={viewStartSec}
                     viewEndSec={viewEndSec}
                   />
                 </div>
               )}
 
-              {hasBgm && (
+              {availableTracks.bgm && (
                 <div
                   title={props.project.audio?.bgm?.file}
-                  className="relative h-4 w-full overflow-hidden rounded-md border border-white/[0.06] bg-[#131314]"
+                  className="relative h-5 w-full overflow-hidden rounded-md border border-white/[0.06] bg-[#131314]"
                 >
                   <GlobalBgmWaveformCanvas
                     project={props.project}
                     timeline={props.timeline}
                     getWaveform={props.getWaveform}
                     waveformRev={props.waveformRev}
-                    muted={props.audioMutes.bgm}
+                    muted={props.audioMutes.bgm || props.trackVolumes.bgm === 0}
                     viewStartSec={viewStartSec}
                     viewEndSec={viewEndSec}
                   />
@@ -1003,7 +812,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
               )}
 
               {sfxCues.length > 0 && (
-                <div className="relative h-3.5 w-full overflow-hidden rounded-md border border-white/[0.05] bg-[#131314]">
+                <div className="relative h-5 w-full overflow-hidden rounded-md border border-white/[0.05] bg-[#131314]">
                   {sfxCues.map((cue) => {
                     if (cue.timeSec < viewStartSec || cue.timeSec > viewEndSec) return null;
                     const leftPct = Math.max(
@@ -1016,7 +825,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
                         style={{ left: `${leftPct}%` }}
                         title={`${formatTimecode(cue.timeSec)} · SFX: ${cue.sfx} (${cue.origin})`}
                         className={`absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1px] ${
-                          props.audioMutes.sfx ? "bg-[#5f6368]" : "bg-[#fdd663]"
+                          props.audioMutes.sfx || props.trackVolumes.sfx === 0 ? "bg-[#5f6368]" : "bg-[#fdd663]"
                         }`}
                       />
                     );
@@ -1053,7 +862,7 @@ export function MinimalReviewTimeline(props: MinimalReviewTimelineProps) {
       {/* Horizontal Pan Scrollbar when timeline is zoomed in */}
       {viewport.zoom > 1.01 && (
         <div className="flex items-center gap-2">
-          {audioLanesExpanded && <div className="w-14 shrink-0" />}
+          {audioLanesExpanded && <div className={`${MIXER_WIDTH} shrink-0`} />}
           <div
             ref={scrollbarRef}
             data-testid="timeline-zoom-scrollbar"

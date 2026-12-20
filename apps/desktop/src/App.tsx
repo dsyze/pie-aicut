@@ -79,7 +79,17 @@ import {
   installAssetFromSource,
   listInstalledAssets,
 } from "./editor/asset-manager";
-import { AudioTrackPreviewPlayer, toggleSoloAudioTrack, type AudioTrackMutes } from "./editor/audio-preview";
+import {
+  AudioTrackPreviewPlayer,
+  availableAudioTracks,
+  DEFAULT_TRACK_VOLUMES,
+  loadTrackVolumes,
+  NO_TRACK_MUTES,
+  previewGains,
+  saveTrackVolumes,
+  toggleSoloAudioTrack,
+  type AudioTrack,
+} from "./editor/audio-preview";
 import { initDownloadManager, onDownloadCompleted } from "./editor/download-manager";
 import {
   loadExternalProjectBundle,
@@ -434,11 +444,14 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
-  const [audioMutes, setAudioMutes] = useState<AudioTrackMutes>({ voice: false, bgm: false, sfx: false });
+  const [audioMutes, setAudioMutes] = useState(NO_TRACK_MUTES);
+  const [trackVolumes, setTrackVolumes] = useState(DEFAULT_TRACK_VOLUMES);
+  useEffect(() => {
+    setTrackVolumes(loadTrackVolumes(project.meta.id));
+    setAudioMutes(NO_TRACK_MUTES);
+  }, [project.meta.id]);
   const [audioLevel, setAudioLevel] = useState(0);
   const [waveformRev, setWaveformRev] = useState(0);
-  const audioMutesRef = useRef<AudioTrackMutes>(audioMutes);
-  audioMutesRef.current = audioMutes;
   const [aspectMode, setAspectMode] = useState<"16:9" | "9:16">("16:9");
   const [qualityPreset, setQualityPreset] = useState<QualityPreset>("z7");
   const [encoderLabel, setEncoderLabel] = useState("探测中...");
@@ -584,9 +597,12 @@ export default function App() {
   composerOpenRef.current = composerOpen;
   const loopPlaybackRef = useRef(loopPlayback);
   loopPlaybackRef.current = loopPlayback;
-  const effectiveMasterVol = masterMuted ? 0 : masterVolume;
-  const effectiveMasterVolRef = useRef(effectiveMasterVol);
-  effectiveMasterVolRef.current = effectiveMasterVol;
+  const gains = useMemo(
+    () => previewGains(masterMuted ? 0 : masterVolume, trackVolumes, audioMutes),
+    [masterMuted, masterVolume, trackVolumes, audioMutes],
+  );
+  const gainsRef = useRef(gains);
+  gainsRef.current = gains;
   const syncPathsRef = useRef<WorkspaceSyncPaths | null>(null);
   const boundProjectFilePathRef = useRef<string | null>(null);
   const lastMtimeRef = useRef<{ proj: number; notes: number }>({ proj: 0, notes: 0 });
@@ -615,6 +631,10 @@ export default function App() {
   const timelineRef = useRef(timeline);
   timelineRef.current = timeline;
   const projectSfxCues = useMemo(() => collectProjectSfxCues(project), [project]);
+  const availableTracks = useMemo(
+    () => availableAudioTracks(project, projectSfxCues.length > 0),
+    [project, projectSfxCues],
+  );
   const projectSfxCuesRef = useRef(projectSfxCues);
   projectSfxCuesRef.current = projectSfxCues;
   const activeTimedScene = useMemo(
@@ -1538,19 +1558,9 @@ export default function App() {
   }, []);
 
   const handleToggleMasterMute = useCallback(() => {
-    setMasterMuted((prev) => {
-      if (prev && masterVolume <= 0.001) {
-        setMasterVolume(0.8);
-        try {
-          localStorage.setItem(MASTER_VOLUME_KEY, "0.8");
-        } catch {
-          // ignore
-        }
-        return false;
-      }
-      return !prev;
-    });
-  }, [masterVolume]);
+    if (masterVolume <= 0.001) handleChangeMasterVolume(0.8);
+    else setMasterMuted((prev) => !prev);
+  }, [masterVolume, handleChangeMasterVolume]);
 
   // Action handlers wrapped cleanly for both UI buttons, keyboard shortcuts & debug hooks
   const handleUndo = useCallback(() => {
@@ -3050,7 +3060,8 @@ export default function App() {
       const target = e.target as HTMLElement | null;
       const inInput =
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT";
-      if (inInput) return;
+      // Arrow keys adjust the focused fader. Space should still play or pause the preview.
+      if (inInput && !(e.key === " " && target?.matches("input.preview-volume"))) return;
 
       if (viewRef.current !== "studio") {
         if (e.key === "Escape") setBridgeModalOpen(false);
@@ -3160,35 +3171,36 @@ export default function App() {
     };
   }, []);
 
-  const handleToggleAudioMute = useCallback((track: keyof AudioTrackMutes) => {
-    setAudioMutes((prev) => {
-      const next = { ...prev, [track]: !prev[track] };
-      audioMutesRef.current = next;
-      return next;
-    });
-  }, []);
+  const handleChangeTrackVolume = (track: AudioTrack, volume: number) => {
+    const next = { ...trackVolumes, [track]: volume };
+    setTrackVolumes(next);
+    saveTrackVolumes(project.meta.id, next);
+    if (volume > 0 && audioMutes[track]) setAudioMutes({ ...audioMutes, [track]: false });
+  };
 
-  const handleSoloAudioTrack = useCallback((track: keyof AudioTrackMutes) => {
-    const cur = historyRef.current.present;
-    const available = {
-      voice: cur.scenes.some((s) => Boolean(s.voice.file)),
-      bgm: Boolean(cur.audio?.bgm?.file),
-      sfx: collectProjectSfxCues(cur).length > 0,
-    };
-    setAudioMutes((prev) => {
-      const next = toggleSoloAudioTrack(prev, track, available);
-      audioMutesRef.current = next;
-      return next;
-    });
-  }, []);
+  const handleToggleAudioMute = (track: AudioTrack) => {
+    if (trackVolumes[track] === 0) handleChangeTrackVolume(track, 1);
+    else setAudioMutes((prev) => ({ ...prev, [track]: !prev[track] }));
+  };
+
+  const handleSoloAudioTrack = (track: AudioTrack) => {
+    setAudioMutes((prev) => toggleSoloAudioTrack(prev, track, availableTracks));
+  };
+
+  const handleResetPreviewMix = () => {
+    setAudioMutes(NO_TRACK_MUTES);
+    setTrackVolumes(DEFAULT_TRACK_VOLUMES);
+    saveTrackVolumes(project.meta.id, DEFAULT_TRACK_VOLUMES);
+  };
 
   const getDecodedWaveform = useCallback(
     (file: string | undefined) => audioPreviewRef.current?.getWaveform(file) ?? null,
     [],
   );
 
-  // Immediately propagate master volume/mute updates while playing
+  // Push fader changes without restarting the animation clock or re-triggering cues.
   useEffect(() => {
+    sharedSfxPlayer.setTimelineVolume(gains.sfx);
     if (!playing || !ready) return;
     audioPreviewRef.current?.sync(
       historyRef.current.present,
@@ -3196,31 +3208,19 @@ export default function App() {
       currentTimeRef.current,
       true,
       playbackSpeedRef.current,
-      audioMutesRef.current,
-      effectiveMasterVol,
+      gains,
     );
-    engineRef.current?.syncVideoPlayback(true, playbackSpeedRef.current, effectiveMasterVol);
-  }, [effectiveMasterVol, playing, ready]);
+    engineRef.current?.syncVideoPlayback(true, playbackSpeedRef.current, gains.video);
+  }, [gains, playing, ready]);
 
   // Playback loop (supports review speed multiplier + live voice/BGM/SFX + VideoLayer sync + optional loop)
   useEffect(() => {
     if (!playing || !ready) {
-      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current, effectiveMasterVolRef.current);
+      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
       audioPreviewRef.current?.pauseAll();
       setAudioLevel(0);
       return;
     }
-    const initProj = historyRef.current.present;
-    const initTl = timelineRef.current;
-    audioPreviewRef.current?.sync(
-      initProj,
-      initTl,
-      currentTimeRef.current,
-      true,
-      playbackSpeedRef.current,
-      audioMutesRef.current,
-      effectiveMasterVolRef.current,
-    );
     let rafId = 0;
     let lastTs = performance.now();
     const tick = (now: number) => {
@@ -3231,18 +3231,16 @@ export default function App() {
       const curTl = timelineRef.current;
       const totalDur = Math.max(0.1, curTl.totalDurationSec);
       const next = prev + dt;
-      const masterVol = effectiveMasterVolRef.current;
+      const liveGains = gainsRef.current;
 
       if (next >= totalDur && !loopPlaybackRef.current) {
-        if (!audioMutesRef.current.sfx && totalDur > prev) {
-          sharedSfxPlayer.triggerWindow(prev, totalDur, projectSfxCuesRef.current, masterVol);
-        }
+        sharedSfxPlayer.triggerWindow(prev, totalDur, projectSfxCuesRef.current);
         currentTimeRef.current = totalDur;
         const engine = engineRef.current;
         if (engine) {
           engine.setManualCamera(null);
           publishEngineStatus(engine.renderAt(totalDur));
-          engine.syncVideoPlayback(false, playbackSpeedRef.current, masterVol);
+          engine.syncVideoPlayback(false, playbackSpeedRef.current);
         }
         audioPreviewRef.current?.pauseAll();
         setAudioLevel(0);
@@ -3254,26 +3252,23 @@ export default function App() {
       const wrapped = next >= totalDur ? 0 : next;
       currentTimeRef.current = wrapped;
 
-      if (wrapped > prev && !audioMutesRef.current.sfx) {
-        sharedSfxPlayer.triggerWindow(prev, wrapped, projectSfxCuesRef.current, masterVol);
-      }
+      sharedSfxPlayer.triggerWindow(prev, wrapped, projectSfxCuesRef.current);
       const snap = audioPreviewRef.current?.sync(
         curProj,
         curTl,
         wrapped,
         true,
         playbackSpeedRef.current,
-        audioMutesRef.current,
-        masterVol,
+        liveGains,
       );
       if (snap) {
-        setAudioLevel((old) => (Math.abs(old - snap.level) > 0.04 ? snap.level : old));
+        setAudioLevel((old) => (snap.level === 0 || Math.abs(old - snap.level) > 0.04 ? snap.level : old));
       }
       const engine = engineRef.current;
       if (engine) {
         engine.setManualCamera(null);
         publishEngineStatus(engine.renderAt(wrapped));
-        engine.syncVideoPlayback(true, playbackSpeedRef.current, masterVol);
+        engine.syncVideoPlayback(true, playbackSpeedRef.current, liveGains.video);
       }
       setCurrentTime(wrapped);
       rafId = requestAnimationFrame(tick);
@@ -3281,7 +3276,7 @@ export default function App() {
     rafId = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafId);
-      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current, effectiveMasterVolRef.current);
+      engineRef.current?.syncVideoPlayback(false, playbackSpeedRef.current);
       audioPreviewRef.current?.pauseAll();
       setAudioLevel(0);
     };
@@ -4625,6 +4620,9 @@ export default function App() {
             selectedNoteId={selectedNoteId}
             isDrawingBox={isDrawingRegionBox}
             audioMutes={audioMutes}
+            availableTracks={availableTracks}
+            sfxCues={projectSfxCues}
+            trackVolumes={trackVolumes}
             audioLevel={audioLevel}
             masterVolume={masterVolume}
             masterMuted={masterMuted}
@@ -4634,6 +4632,8 @@ export default function App() {
             getWaveform={getDecodedWaveform}
             onToggleAudioMute={handleToggleAudioMute}
             onSoloAudioTrack={handleSoloAudioTrack}
+            onChangeTrackVolume={handleChangeTrackVolume}
+            onResetPreviewMix={handleResetPreviewMix}
             onChangeMasterVolume={handleChangeMasterVolume}
             onToggleMasterMute={handleToggleMasterMute}
             onTogglePlay={handleTogglePlay}

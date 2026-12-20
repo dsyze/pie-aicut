@@ -1,9 +1,16 @@
 import { computeProjectTimeline, createBlankStudioProject, VideoClipOverlaySchema } from "@mappie/schema";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AudioTrackPreviewPlayer,
+  DEFAULT_TRACK_VOLUMES,
+  NO_TRACK_MUTES,
+  availableAudioTracks,
   computeBgmGainAtTime,
   extractWaveformPeaksFromPcm,
   getSoloedAudioTrack,
+  loadTrackVolumes,
+  previewGains,
+  saveTrackVolumes,
   toggleSoloAudioTrack,
 } from "./audio-preview";
 
@@ -74,27 +81,101 @@ describe("audio preview & waveform helpers", () => {
     expect(peaks[1]!).toBeGreaterThan(peaks[3]!);
     expect(peaks[2]!).toBeGreaterThan(peaks[1]!);
   });
+});
 
-  it("toggles solo audio track and restores all tracks cleanly", () => {
-    const available = { voice: true, bgm: true, sfx: true };
-    const initial = { voice: false, bgm: false, sfx: false };
-    expect(getSoloedAudioTrack(initial, available)).toBeNull();
+describe("preview mixer", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
-    const soloVoice = toggleSoloAudioTrack(initial, "voice", available);
-    expect(soloVoice).toEqual({ voice: false, bgm: true, sfx: true });
+  it("only exposes video audio for unmuted clips with positive volume", () => {
+    const project = createBlankStudioProject();
+    const clip = VideoClipOverlaySchema.parse({ id: "take", file: "take.mp4", from: { sec: 0 }, to: { sec: 4 } });
+    project.scenes[0]!.videoClips = [{ ...clip, muted: true }, { ...clip, id: "silent", volume: 0 }];
+    expect(availableAudioTracks(project, false).video).toBe(false);
+    project.scenes[0]!.videoClips.push({ ...clip, id: "quiet", volume: 0.2 });
+    expect(availableAudioTracks(project, true)).toEqual({ video: true, voice: false, bgm: false, sfx: true });
+  });
+
+  it("keeps valid mixer settings local to each project and defaults invalid or missing entries to unity", () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    });
+    const mix = { video: 0, voice: 0.8, bgm: 0.1, sfx: 0.6 };
+    saveTrackVolumes("a", mix);
+    expect(loadTrackVolumes("a")).toEqual(mix);
+    expect(loadTrackVolumes("b")).toEqual({ video: 1, voice: 1, bgm: 1, sfx: 1 });
+    const [key] = data.keys();
+    data.set(key!, '{"video":-1,"voice":"0.3","bgm":0.5,"sfx":2}');
+    expect(loadTrackVolumes("a")).toEqual({ ...DEFAULT_TRACK_VOLUMES, bgm: 0.5 });
+    data.set(key!, "{");
+    expect(loadTrackVolumes("a")).toEqual(DEFAULT_TRACK_VOLUMES);
+  });
+
+  it("combines master, track volume and mute without overwriting slider positions", () => {
+    const mix = { video: 0.4, voice: 1, bgm: 0, sfx: 0.6 };
+    expect(previewGains(0.5, mix, { ...NO_TRACK_MUTES, sfx: true })).toEqual({
+      video: 0.2, voice: 0.5, bgm: 0, sfx: 0,
+    });
+    expect(previewGains(0.5, mix, NO_TRACK_MUTES).sfx).toBe(0.3);
+    expect(previewGains(0, mix, NO_TRACK_MUTES)).toEqual({ video: 0, voice: 0, bgm: 0, sfx: 0 });
+  });
+
+  it("updates live voice and ducked music independently, keeping muted audio in sync and out of the meter", () => {
+    const elements = new Map<string, FakeAudio>();
+    class FakeAudio {
+      paused = true;
+      currentTime = 0;
+      set src(file: string) { elements.set(file, this); }
+      async play() { this.paused = false; }
+      pause() { this.paused = true; }
+    }
+    vi.stubGlobal("Audio", FakeAudio);
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("fetch", async () => ({ ok: false })); // use fallback meter levels
+    const project = createBlankStudioProject();
+    project.scenes[0]!.voice = { file: "voice.wav", durationSec: 5, narration: "", captions: [] };
+    project.audio.bgm = { file: "bgm.mp3", loop: true, openGain: 0.8, duckGain: 0.25, fadeSec: 0.5 };
+    const timeline = computeProjectTimeline(project);
+    const player = new AudioTrackPreviewPlayer();
+    player.prepareProject(project, (file) => file);
+    const sync = (voice: number, bgm: number, offset = 1) =>
+      player.sync(project, timeline, timeline.scenes[0]!.voiceStartSec + offset, true, 1, {
+        ...DEFAULT_TRACK_VOLUMES, voice, bgm,
+      });
+    expect(sync(0.5, 0.8).level).toBeCloseTo(0.45 * 0.5);
+    expect(elements.get("voice.wav")).toMatchObject({ muted: false, volume: 0.5 });
+    expect(elements.get("bgm.mp3")).toMatchObject({ muted: false, volume: 0.2 });
+    const musicOnly = sync(0, 0.8, 2);
+    expect(musicOnly.level).toBeCloseTo(0.35 * 0.2);
+    expect(musicOnly.bgmGain).toBeCloseTo(0.2);
+    expect(elements.get("voice.wav")).toMatchObject({ muted: true, volume: 0, paused: false, currentTime: 2 });
+    expect(sync(0, 0, 3).level).toBe(0);
+    expect(elements.get("bgm.mp3")).toMatchObject({ muted: true, volume: 0, paused: false });
+    expect(sync(0.4, 0, 4)).toMatchObject({ voiceActive: true, bgmActive: false });
+    expect(elements.get("voice.wav")).toMatchObject({ muted: false, volume: 0.4 });
+  });
+
+  it("switches solo between available tracks and restores all tracks cleanly", () => {
+    const available = { video: true, voice: true, bgm: true, sfx: true };
+    expect(getSoloedAudioTrack(NO_TRACK_MUTES, available)).toBeNull();
+
+    const soloVoice = toggleSoloAudioTrack(NO_TRACK_MUTES, "voice", available);
+    expect(soloVoice).toEqual({ video: true, voice: false, bgm: true, sfx: true });
     expect(getSoloedAudioTrack(soloVoice, available)).toBe("voice");
 
-    // Switching solo directly to bgm
-    const soloBgm = toggleSoloAudioTrack(soloVoice, "bgm", available);
-    expect(soloBgm).toEqual({ voice: true, bgm: false, sfx: true });
-    expect(getSoloedAudioTrack(soloBgm, available)).toBe("bgm");
+    const soloVideo = toggleSoloAudioTrack(soloVoice, "video", available);
+    expect(soloVideo).toEqual({ video: false, voice: true, bgm: true, sfx: true });
+    expect(getSoloedAudioTrack(soloVideo, available)).toBe("video");
 
-    // Toggling solo on already soloed track unmutes all
-    const restored = toggleSoloAudioTrack(soloBgm, "bgm", available);
-    expect(restored).toEqual({ voice: false, bgm: false, sfx: false });
+    const restored = toggleSoloAudioTrack(soloVideo, "video", available);
+    expect(restored).toEqual(NO_TRACK_MUTES);
     expect(getSoloedAudioTrack(restored, available)).toBeNull();
 
-    // When only one track is present, solo reports null
-    expect(getSoloedAudioTrack({ voice: false, bgm: true, sfx: true }, { voice: true, bgm: false, sfx: false })).toBeNull();
+    const videoOnly = { video: true, voice: false, bgm: false, sfx: false };
+    expect(getSoloedAudioTrack(soloVideo, videoOnly)).toBeNull();
+    expect(toggleSoloAudioTrack(restored, "bgm", videoOnly)).toEqual(NO_TRACK_MUTES);
   });
 });

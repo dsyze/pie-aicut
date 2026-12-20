@@ -5,19 +5,62 @@ import {
   type ProjectTimeline,
 } from "@mappie/schema";
 
-export interface AudioTrackMutes {
-  voice: boolean;
-  bgm: boolean;
-  sfx: boolean;
+export const AUDIO_TRACKS = ["video", "voice", "bgm", "sfx"] as const;
+export type AudioTrack = (typeof AUDIO_TRACKS)[number];
+export type AudioTrackMutes = Record<AudioTrack, boolean>;
+export type AvailableAudioTracks = Record<AudioTrack, boolean>;
+export type AudioTrackVolumes = Record<AudioTrack, number>;
+
+export const DEFAULT_TRACK_VOLUMES: AudioTrackVolumes = { video: 1, voice: 1, bgm: 1, sfx: 1 };
+export const NO_TRACK_MUTES: AudioTrackMutes = { video: false, voice: false, bgm: false, sfx: false };
+
+export function availableAudioTracks(project: MappieProject, hasSfx: boolean): AvailableAudioTracks {
+  return {
+    video: project.scenes.some((scene) =>
+      scene.videoClips?.some((clip) => !clip.muted && (clip.volume ?? 1) > 0.001),
+    ),
+    voice: project.scenes.some((scene) => Boolean(scene.voice.file)),
+    bgm: Boolean(project.audio?.bgm?.file),
+    sfx: hasSfx,
+  };
 }
 
-export interface AvailableAudioTracks {
-  voice: boolean;
-  bgm: boolean;
-  sfx: boolean;
+const TRACK_VOLUME_KEY = "pie-aicut:preview-volumes:v1:";
+
+export function loadTrackVolumes(projectId: string): AudioTrackVolumes {
+  const volumes = { ...DEFAULT_TRACK_VOLUMES };
+  try {
+    const saved = JSON.parse(localStorage.getItem(TRACK_VOLUME_KEY + projectId) ?? "{}");
+    for (const track of AUDIO_TRACKS) {
+      const value = saved?.[track];
+      if (Number.isFinite(value) && value >= 0 && value <= 1) volumes[track] = value;
+    }
+  } catch {
+    // Storage is optional. Corrupt preferences should never silence a new project.
+  }
+  return volumes;
 }
 
-const TRACK_KEYS: ReadonlyArray<keyof AudioTrackMutes> = ["voice", "bgm", "sfx"];
+export function saveTrackVolumes(projectId: string, volumes: AudioTrackVolumes): void {
+  try {
+    localStorage.setItem(TRACK_VOLUME_KEY + projectId, JSON.stringify(volumes));
+  } catch {
+    // Keep the in-memory mix if storage is unavailable.
+  }
+}
+
+/** Local monitor gains only. The project's clip levels and BGM envelope are applied separately. */
+export function previewGains(
+  master: number,
+  volumes: AudioTrackVolumes,
+  mutes: AudioTrackMutes,
+): AudioTrackVolumes {
+  const gains = { ...DEFAULT_TRACK_VOLUMES };
+  for (const track of AUDIO_TRACKS) {
+    gains[track] = mutes[track] ? 0 : Math.max(0, Math.min(1, master * volumes[track]));
+  }
+  return gains;
+}
 
 /**
  * Return which track is currently soloed (only that track unmuted among available tracks),
@@ -27,7 +70,7 @@ export function getSoloedAudioTrack(
   current: AudioTrackMutes,
   available: AvailableAudioTracks,
 ): keyof AudioTrackMutes | null {
-  const present = TRACK_KEYS.filter((k) => available[k]);
+  const present = AUDIO_TRACKS.filter((k) => available[k]);
   if (present.length < 2) return null;
   const active = present.filter((k) => !current[k]);
   return active.length === 1 ? active[0]! : null;
@@ -42,15 +85,11 @@ export function toggleSoloAudioTrack(
   track: keyof AudioTrackMutes,
   available: AvailableAudioTracks,
 ): AudioTrackMutes {
-  const alreadySolo = getSoloedAudioTrack(current, available) === track;
-  if (alreadySolo) {
-    return { voice: false, bgm: false, sfx: false };
-  }
-  return {
-    voice: track !== "voice",
-    bgm: track !== "bgm",
-    sfx: track !== "sfx",
-  };
+  if (!available[track]) return current;
+  if (getSoloedAudioTrack(current, available) === track) return NO_TRACK_MUTES;
+  const next = { ...NO_TRACK_MUTES };
+  for (const key of AUDIO_TRACKS) next[key] = key !== track && available[key];
+  return next;
 }
 
 export interface AudioPlaybackSnapshot {
@@ -344,10 +383,8 @@ export class AudioTrackPreviewPlayer {
     timeSec: number,
     playing: boolean,
     speedMultiplier: number,
-    mutes: AudioTrackMutes,
-    masterVolume = 1,
+    gains: AudioTrackVolumes,
   ): AudioPlaybackSnapshot {
-    const mv = Math.max(0, Math.min(1, Number.isFinite(masterVolume) ? masterVolume : 1));
     const rate = Math.max(0.25, Math.min(4, speedMultiplier || 1));
     const ts = findSceneAtTime(timeline, timeSec);
     const voiceOffset = timeSec - ts.voiceStartSec;
@@ -367,7 +404,7 @@ export class AudioTrackPreviewPlayer {
 
     // Pause all non-active voice elements
     for (const [url, el] of this.voicePool.entries()) {
-      if (!playing || mutes.voice || !inVoiceWindow || url !== voiceUrl) {
+      if (!playing || !inVoiceWindow || url !== voiceUrl) {
         if (!el.paused) {
           try {
             el.pause();
@@ -379,7 +416,7 @@ export class AudioTrackPreviewPlayer {
     }
 
     let voiceActive = false;
-    if (playing && !mutes.voice && inVoiceWindow && voiceUrl) {
+    if (playing && inVoiceWindow && voiceUrl) {
       const el = this.ensureVoiceElement(voiceUrl);
       if (Math.abs(el.playbackRate - rate) > 0.01) {
         try {
@@ -388,8 +425,9 @@ export class AudioTrackPreviewPlayer {
           // ignore
         }
       }
-      el.muted = mv <= 0.001;
-      el.volume = mv;
+      // Keep muted elements on the timeline for seamless live A/B comparisons.
+      el.volume = gains.voice;
+      el.muted = gains.voice === 0;
       const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : voiceDur;
       const target = Math.max(0, Math.min(voiceOffset, Math.max(0, dur - 0.02)));
       if (Math.abs(el.currentTime - target) > 0.22) {
@@ -402,16 +440,17 @@ export class AudioTrackPreviewPlayer {
       if (el.paused && target < dur - 0.03) {
         void el.play().catch(() => {});
       }
-      voiceActive = true;
+      voiceActive = gains.voice > 0;
     }
 
     // BGM track synchronization with automatic ducking
-    const bgmGain = computeBgmGainAtTime(project, timeline, timeSec);
+    const envelope = computeBgmGainAtTime(project, timeline, timeSec);
+    const bgmGain = envelope * gains.bgm;
     let bgmActive = false;
     const bgmCfg = project.audio?.bgm;
     if (this.bgmAudio && bgmCfg?.file) {
       const el = this.bgmAudio;
-      if (!playing || mutes.bgm || bgmGain <= 0.002) {
+      if (!playing || envelope <= 0.002) {
         if (!el.paused) {
           try {
             el.pause();
@@ -428,8 +467,8 @@ export class AudioTrackPreviewPlayer {
             // ignore
           }
         }
-        el.muted = mv <= 0.001;
-        el.volume = Math.max(0, Math.min(1, bgmGain * mv));
+        el.volume = bgmGain;
+        el.muted = bgmGain === 0;
         const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Infinity;
         if (bgmCfg.loop || !Number.isFinite(dur) || timeSec < dur - 0.04) {
           const target = Number.isFinite(dur) && bgmCfg.loop ? timeSec % dur : Math.max(0, timeSec);
@@ -443,7 +482,7 @@ export class AudioTrackPreviewPlayer {
           if (el.paused) {
             void el.play().catch(() => {});
           }
-          bgmActive = true;
+          bgmActive = bgmGain > 0;
         } else if (!el.paused) {
           try {
             el.pause();
@@ -461,9 +500,9 @@ export class AudioTrackPreviewPlayer {
         const wf = this.waveforms.get(voiceUrl);
         if (wf && wf.peaks.length > 0) {
           const frac = Math.max(0, Math.min(0.999, voiceOffset / Math.max(0.1, wf.durationSec || voiceDur)));
-          level = Math.max(level, wf.peaks[Math.floor(frac * wf.peaks.length)] ?? 0);
+          level = (wf.peaks[Math.floor(frac * wf.peaks.length)] ?? 0) * gains.voice;
         } else {
-          level = Math.max(level, 0.45);
+          level = 0.45 * gains.voice;
         }
       }
       if (bgmActive && this.bgmUrl) {
@@ -481,7 +520,7 @@ export class AudioTrackPreviewPlayer {
     return {
       voiceActive,
       bgmActive,
-      level: Math.max(0, Math.min(1, level * mv)),
+      level: Math.max(0, Math.min(1, level)),
       activeVoiceSceneId: voiceActive ? ts.scene.id : null,
       bgmGain,
     };

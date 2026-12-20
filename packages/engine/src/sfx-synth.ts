@@ -1999,6 +1999,8 @@ export function extractAudioBufferWaveformPeaks(buf: AudioBuffer, bars = 34): nu
  */
 export class SfxLivePlayer {
   private ctx: AudioContext | null = null;
+  private timelineVolume = 1;
+  private timelineGain: GainNode | null = null;
   private bufferCache = new Map<string, AudioBuffer>();
   private externalBufferCache = new Map<string, AudioBuffer>();
   private externalPending = new Map<string, Promise<AudioBuffer | null>>();
@@ -2124,38 +2126,60 @@ export class SfxLivePlayer {
     this.ensureContext();
   }
 
+  /** A shared gain keeps active cues in sync with the preview mixer while auditions bypass it. */
+  setTimelineVolume(linear: number): void {
+    const volume = clamp(Number.isFinite(linear) ? linear : 1, 0, 1);
+    if (volume === this.timelineVolume) return;
+    this.timelineVolume = volume;
+    if (this.timelineGain) {
+      this.timelineGain.gain.setTargetAtTime(volume, this.timelineGain.context.currentTime, 0.005);
+    }
+  }
+
   private startDecodedBuffer(
     ctx: AudioContext,
     buf: AudioBuffer,
     volume: number,
     playbackRate = 1.0,
+    timeline = false,
   ): void {
+    let output: AudioNode = ctx.destination;
+    if (timeline) {
+      // An external cue may have finished decoding after the track was muted.
+      if (this.timelineVolume === 0) return;
+      if (!this.timelineGain) {
+        this.timelineGain = ctx.createGain();
+        this.timelineGain.gain.value = this.timelineVolume;
+        this.timelineGain.connect(ctx.destination);
+      }
+      output = this.timelineGain;
+    }
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = clamp(playbackRate, 0.5, 2.0);
     const gain = ctx.createGain();
     gain.gain.value = clamp(volume, 0, 1.5);
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(output);
     src.start();
   }
 
   /** Play an external or imported local SFX URL via Web Audio API (supports pitch/speed & volume). */
-  playUrl(url: string, opts?: { volume?: number; pitch?: number }): boolean {
+  playUrl(url: string, opts?: { volume?: number; pitch?: number; timeline?: boolean }): boolean {
     const ctx = this.ensureContext();
     if (!ctx || !url) return false;
     const volume = opts?.volume ?? 0.65;
     const pitch = opts?.pitch ?? 1.0;
     const cached = this.externalBufferCache.get(url);
     if (cached) {
-      this.startDecodedBuffer(ctx, cached, volume, pitch);
+      this.startDecodedBuffer(ctx, cached, volume, pitch, opts?.timeline);
       return true;
     }
     void this.loadExternalBuffer(url).then((buf) => {
       if (!buf) return;
       const liveCtx = this.ensureContext();
       if (liveCtx) {
-        this.startDecodedBuffer(liveCtx, buf, volume, pitch);
+        this.startDecodedBuffer(liveCtx, buf, volume, pitch, opts?.timeline);
       }
     });
     return true;
@@ -2164,7 +2188,7 @@ export class SfxLivePlayer {
   /** Play a single SFX immediately (used for Assets Hub audition & timeline cue trigger). */
   play(
     sfxId: string,
-    opts?: { volume?: number; pitch?: number; durationSec?: number; variant?: number },
+    opts?: { volume?: number; pitch?: number; durationSec?: number; variant?: number; timeline?: boolean },
   ): boolean {
     const ctx = this.ensureContext();
     if (!ctx) return false;
@@ -2176,7 +2200,7 @@ export class SfxLivePlayer {
     }
     const buf = this.getBuffer(ctx, preset.id, opts);
     if (!buf) return false;
-    this.startDecodedBuffer(ctx, buf, opts?.volume ?? preset.defaultVolume, 1.0);
+    this.startDecodedBuffer(ctx, buf, opts?.volume ?? preset.defaultVolume, 1.0, opts?.timeline);
     return true;
   }
 
@@ -2190,7 +2214,7 @@ export class SfxLivePlayer {
     masterVolume = 1,
   ): void {
     const mv = Math.max(0, Math.min(1, Number.isFinite(masterVolume) ? masterVolume : 1));
-    if (mv <= 0.001 || nextSec <= prevSec || cues.length === 0) return;
+    if (this.timelineVolume === 0 || mv <= 0.001 || nextSec <= prevSec || cues.length === 0) return;
     // Ignore huge jumps (e.g. scrubbing or wraparound)
     if (nextSec - prevSec > 0.35) return;
     for (const cue of cues) {
@@ -2199,20 +2223,13 @@ export class SfxLivePlayer {
           ? cue.timeSec >= 0 && cue.timeSec <= nextSec
           : cue.timeSec > prevSec && cue.timeSec <= nextSec;
       if (!hit) continue;
-      const effectiveVol = cue.volume * mv;
-      if (cue.builtin) {
-        this.play(cue.sfx, {
-          volume: effectiveVol,
-          pitch: cue.pitch,
-          durationSec: cue.durationSec,
-          variant: cue.variant,
-        });
-      } else {
-        const url = this.externalUrlResolver(cue.sfx);
-        if (url) {
-          this.playUrl(url, { volume: effectiveVol, pitch: cue.pitch });
-        }
-      }
+      this.play(cue.sfx, {
+        volume: cue.volume * mv,
+        pitch: cue.pitch,
+        durationSec: cue.durationSec,
+        variant: cue.variant,
+        timeline: true,
+      });
     }
   }
 }
