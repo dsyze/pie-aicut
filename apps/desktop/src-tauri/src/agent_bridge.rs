@@ -738,7 +738,8 @@ pub fn mcp_tools_schema() -> Value {
                 "type": "object",
                 "properties": {
                     "ops": { "type": "array", "items": { "type": "object", "properties": {
-                        "op": { "type": "string", "examples": ["upsert_video_clip", "split_video_clip", "speed_ramp_beats", "upsert_scene3d_clip", "delete_scene3d_clip"] }
+                        "op": { "type": "string", "examples": ["upsert_video_clip", "split_video_clip", "speed_ramp_beats", "upsert_scene3d_clip", "delete_scene3d_clip", "set_portrait_layout"] },
+                        "layout": { "type": ["object", "null"], "description": "For set_portrait_layout, replace portraitLayout. Use {} to embed the shared landscape frame in portrait, null to remove. Optional fields include title, label, sceneLabels, captionSize, captionY, contentY and background." }
                     }, "required": ["op"] } },
                     "summary": { "type": "string" },
                     "dryRun": { "type": "boolean", "description": "When true, validate and simulate ops without mutating or committing the live project." },
@@ -1097,12 +1098,13 @@ pub fn mcp_tools_schema() -> Value {
         },
         {
             "name": "project_export_video",
-            "description": "Enqueue a snapshot of the active project (or any external projectPath without opening it in Studio) into the background batch export queue. Renders in a dedicated background Render Worker WebView so users and Agents can immediately keep editing or enqueue more exports! Returns jobId, status ('queued'|'running'), and queuePosition; poll progress/cancel via export_status or export_list_jobs. Set wait=true to block until this job completes.",
+            "description": "Queue a snapshot of the active or external project without switching Studio. Returns jobId, status and queuePosition for a single export or {jobs, errors} for dualAspect. Check each jobId with export_status or export_list_jobs. Set wait=true to wait for all requested jobs.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "projectPath": { "type": "string", "description": "Optional external .mappie.json disk path to export directly in the background without switching the open Studio project." },
                     "outputPath": { "type": "string", "description": "Optional absolute .mp4 output path. Defaults to <projectDir>/exports/<projectId>-<ts>.mp4 or ~/Videos/PieAICut/." },
+                    "dualAspect": { "type": "boolean", "default": false, "description": "Export both aspects from one snapshot. Ignores aspect. Width and height describe the landscape output and are swapped for portrait. Output filenames use the outputPath stem plus -16x9.mp4 and -9x16.mp4." },
                     "aspect": { "type": "string", "enum": ["16:9", "9:16"] },
                     "width": { "type": "integer", "description": "Output width in pixels (320..3840, defaults to 1920 for 16:9 or 1080 for 9:16)." },
                     "height": { "type": "integer", "description": "Optional output height in pixels (derived from width and aspect if omitted)." },

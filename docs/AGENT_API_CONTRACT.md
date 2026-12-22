@@ -78,7 +78,7 @@
 | `media_synthesize_voice` | `POST /api/media/synthesize` | `text`（与 `segments` 二选一；均支持内联 `{{显示文本\|读音}}`）、`segments`、`outputPath`、`voiceId`、`speed`（0.5–2.0）、`modelId`、`returnBase64`、`returnCaptions`（默认 `true`）、`captionMaxChars`（默认 `26`）、`sentencePauseMs`（默认 `220`）、`pronunciations`（可选 `{ term: spokenOrIpa }` 覆盖，自动与全局及 `project.audio.pronunciations` 合并） | **本地 Kokoro / 自定义 OpenAI 旁白配音合成**：支持中英混读/专词改写及 Kokoro `ipa:`/`lex:` 音素编译；**配音按改写读音发声，返回 `captions[]` 严格保留原始显示文本** |
 | `tts_pronunciations` | `GET/POST /api/tts/pronunciations` | `action`: `"get" \| "set" \| "merge" \| "delete"`、`scope`: `"global" \| "project" \| "merged"`、`entries`、`keys`（POST 省略 `action` 默认 `"merge"`，写操作支持 `global` `~/.pie-aicut/tts-pronunciations.json` 或 `project` `project.audio.pronunciations`） | 读取或维护 TTS 发音词典（支持中文谐音与 `ipa:`/`lex:` 音素序列） |
 | `media_ensure_proxy` | `GET/POST /api/media/proxy?path=` | `path`（长原始相机 MP4/MOV） | **短 GOP 代理转码（720p H.264+AAC, `-g 15`, 带缓存）**：返回 `{ sourcePath, proxyPath, cached }`，填入 `videoClips[].proxyFile` 让预览/跳剪拖动丝滑不卡顿，最终导出与音频混音仍严格使用原片 `file` |
-| `project_export_video` | `POST /api/export/video` | `projectPath`（可选，后台导出外部 `.mappie.json` 不切 UI）、`outputPath`、`aspect`、`width`（320–3840）、`height`、`fps`（10–60）、`startSec`/`endSec`、`withAudio`（默认 `true`）、`alsoExportNoBgm`、`encoder`、`quality`（`"fast" \| "balanced" \| "high"`，默认 `"balanced"`）、`priority`（`"normal" \| "high"`）、`wait`（默认 `false` 异步入队） | **批量导出队列 + 独立后台 Render Worker（支持边导出边剪辑）**：对目标工程拍快照送入后台导出队列（不再因正在导出而报错拒绝），支持多工程连续入队与多路并行渲染；立即返回 `{ jobId, status: "queued" \| "running", queuePosition, outputPath, queueSummary }` |
+| `project_export_video` | `POST /api/export/video` | `projectPath`（可选，后台导出外部 `.mappie.json` 不切 UI）、`outputPath`、`aspect`、`dualAspect`（默认 `false`）、`width`（320–3840）、`height`、`fps`（10–60）、`startSec`/`endSec`、`withAudio`（默认 `true`）、`alsoExportNoBgm`、`encoder`、`quality`（`"fast" \| "balanced" \| "high"`，默认 `"balanced"`）、`priority`（`"normal" \| "high"`）、`wait`（默认 `false` 异步入队） | **批量导出队列 + 独立后台 Render Worker（支持边导出边剪辑）**。单版返回 `{ jobId, status, queuePosition, outputPath, queueSummary }`，双版从同一工程快照提交两项任务，返回 `{ jobs, errors }`。 |
 | `export_status` | `GET/POST /api/export/status?jobId=`<br>`POST /api/export/cancel` | `jobId`（可选，省略查最新任务）、`cancel`（设为 `true` 取消排队或导出中的任务） | **成片导出进度、队列位置与性能遥测**：返回进度、`queuePosition`、`outputPath`、`integratedLufs`、`truePeakDb`、`queueSummary` 及分阶段耗时遥测 `perf`。取错的画面会自动重取；仍取不对时任务变为 `failed`，`error` 写明帧号和素材。成片状态可含 `qc: { checked, blackFrames, warnings }`，其中 `blackFrames` 为 `"first"`、`"last"` 组成的数组。抽检首尾帧，降采样后至少 98% 像素的亮度不超过 25/255 则告警。检查未完成时 `checked=false`，不阻断导出。 任务还可含 `cancelledBy`、`cancelReason` 和 `attempt`。 |
 | `export_list_jobs` | `GET /api/export/jobs` | 无 | **查询批量导出队列**：列出全部运行中、排队中及历史导出任务与并发配置 |
 | `export_retry_job` | `POST /api/export/retry` | `jobId` | **重试失败或已取消的导出任务** |
@@ -159,8 +159,17 @@ type ProjectPatchOp =
   | { op: "set_project_effects"; effects: Array<{ asset: string; enabled?: boolean; params?: Record<string, unknown>; from?: EffectAnchor; to?: EffectAnchor }> }
   | { op: "set_audio_pronunciations"; pronunciations: Record<string, string>; mode?: "merge" | "replace" /* 更新 project.audio.pronunciations */ }
   | { op: "set_project_theme"; theme: string | null; overrides?: Record<string, string | number | null> | null }
+  | { op: "set_portrait_layout"; layout?: PortraitLayout | null }
   | { op: "load_template"; template: string /* 如 "template-data-explainer" */; locale?: "zh" | "en" /* 模板文案语言，省略=跟随 Studio 界面语言 */ }
   | { op: "replace_project"; project: Record<string, unknown> };
+
+type PortraitLayout = {
+  title?: string; titleSize?: number; titleY?: number;
+  label?: string; labelSize?: number; labelY?: number;
+  sceneLabels?: Record<string, string>;
+  captionSize?: number; captionY?: number;
+  contentY?: number; background?: string;
+};
 
 type MotionTemplate =
   // AI 科普包（5 个）
@@ -209,6 +218,27 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 ```
 
 图片、视频和文字从全片 0 秒开始时，省略 `enter` 和 `fadeSec` 默认直接显示。满幅图片或视频 `rect: [0,0,1,1]` 在后续场景也默认直接显示。显式过渡优先，原有出场和画框样式不变。首尾都硬切可用 `enter: "cut", exit: "cut"`。
+
+### 横屏内容嵌入竖屏
+
+`set_portrait_layout` 整体替换工程的 `portraitLayout`，不改变原画幅、剪辑点和声音。传 `layout: {}` 或省略 `layout` 启用默认版式，传 `layout: null` 移除。增量调整前用 `project_get_context` 读取原有 `portraitLayout` 并保留仍需使用的字段。支持 `projectPath` 和 `dryRun`。
+
+```json
+{
+  "ops": [{
+    "op": "set_portrait_layout",
+    "layout": {
+      "title": "卧推，肩膀为什么先酸？",
+      "sceneLabels": { "S02": "对比两组的肩头位置", "S05": "盯住右图的橙色箭头" },
+      "captionSize": 46,
+      "captionY": 0.72,
+      "background": "#000000"
+    }
+  }]
+}
+```
+
+字号按 1920 像素高的竖屏设置，范围 8–256。标题、标签、字幕的默认字号分别为 64、36、46。各 `Y` 值表示从顶部量起的中心高度比例，`titleY`、`labelY`、`captionY` 为 0–1，`contentY` 为 0.16–0.84。背景色用 `#RRGGBB`。场景 ID 未列在 `sceneLabels` 时使用 `label`，空字符串隐藏该场标签。可用 `render_frame_at` 在相同 `timeSec` 分别传 `aspect: "16:9"` 和 `aspect: "9:16"` 复核。
 
 ### 视频变速
 
@@ -665,6 +695,18 @@ type MediaKeyframe = { at: TimeAnchor /* sec/pct 相对素材起播；keyword �
 <!-- section:export -->
 
 ### 导出与音频质检
+
+同时导出横竖两版时，可向 `POST /api/export/video` 发送以下请求体，或作为 `project_export_video` 参数传入。
+
+```json
+{ "outputPath": "out/bench.mp4", "dualAspect": true, "width": 1920, "height": 1080, "fps": 30 }
+```
+
+`dualAspect: true` 优先于 `aspect`。上述示例使用同一快照、时间范围、帧率和音频设置，生成 `out/bench-16x9.mp4`（1920×1080）和 `out/bench-9x16.mp4`（1080×1920）。需要外部工程时传 `projectPath`。
+
+普通 16:9 视频工程可以在预览左上角切换「横屏」「竖屏」「双屏对照」。切换视图不改写工程。桌面端勾选竖屏导出或 API 请求双版导出时，默认将横屏动作画面等比嵌入竖版；地图、含独立 `camera916` 镜头的工程和原生竖屏工程保留原构图。要明确使用嵌入布局，请在「竖屏布局」设置中保存，或用 `set_portrait_layout` 设置。这样单独调用 API 的竖屏抽帧、布局检查和导出也会使用同一版式。未设置时，单画幅 API 保留原有取景逻辑。
+
+检查返回的 `jobs[]` 和 `errors[]`。后者按画幅列出 `{ aspect, error }`，某一路失败时仍可通过另一路的 `jobId` 查询进度。实际并行数受任务中心并发设置限制。短片可以设 `wait: true` 等待两项任务。
 
 通过 `project_export_video` 排队，使用 `export_status(jobId)` 查询。`attempt` 从 0 开始，每次重试递增。取消后查看 `cancelledBy`（`user`、`agent` 或 `system`）与 `cancelReason`。渲染窗口异常退出为 `failed`，详见 `error`。完成时可查 `qc.checked`、`qc.blackFrames` 和 `qc.warnings`，用于复核首尾疑似黑帧。保留淡入时首帧也可能触发。
 

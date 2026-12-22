@@ -152,6 +152,7 @@ describe("TaskCenter & parallel multi-project helpers", () => {
     );
 
     expect(res.ok).toBe(true);
+    expect(res.ok && res.data).toMatchObject({ jobId: "exp-queued-1" });
     expect(exportSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         projectPath: "/work/ep02/project.mappie.json",
@@ -159,5 +160,55 @@ describe("TaskCenter & parallel multi-project helpers", () => {
         quality: "fast",
       }),
     );
+  });
+
+  it("round-trips a portrait layout on an external project and honors dryRun", async () => {
+    const host = makeMinimalHost("/active.mappie.json");
+    const projectPath = "/bench.mappie.json";
+    const other = makeMinimalHost(projectPath);
+    host.withExternalProjectHost = async (_, run) => run(other);
+    const layout = { title: "卧推", contentY: 0.46, background: "#141418" };
+    const params = { projectPath, ops: [{ op: "set_portrait_layout", layout }] };
+    const dry = await executeAgentBridgeCommandAsync("project_apply_patch", { ...params, dryRun: true }, host);
+    expect(dry.ok).toBe(true);
+    expect(other.getProject().portraitLayout).toBeUndefined();
+    const write = await executeAgentBridgeCommandAsync("project_apply_patch", params, host);
+    expect(write.ok).toBe(true);
+    const read = await executeAgentBridgeCommandAsync("project_get_context", { projectPath }, host);
+    expect(read.ok && read.data).toMatchObject({ portraitLayout: layout });
+    expect(host.getProject().portraitLayout).toBeUndefined();
+  });
+
+  it("does not claim success if neither export was queued", async () => {
+    const host = makeMinimalHost("/active.mappie.json");
+    host.exportVideo = async () => ({
+      jobs: [], errors: [{ aspect: "16:9", error: "disk full" }, { aspect: "9:16", error: "busy" }],
+    });
+    const res = await executeAgentBridgeCommandAsync("project_export_video", { dualAspect: true }, host);
+    expect(res.ok).toBe(false);
+    expect(!res.ok && res.error).toMatch(/disk full.*busy/);
+  });
+
+  it("delegates both exports in one call and returns any successful sibling even on partial failure", async () => {
+    const host = makeMinimalHost("/active.mappie.json");
+    const batch = {
+      jobs: [makeDummyTask({ jobId: "landscape", status: "queued" })],
+      errors: [{ aspect: "9:16", error: "disk full" }],
+    };
+    const submit = vi.fn(async (_opts: unknown) => batch);
+    host.exportVideo = submit;
+    const options = {
+      dualAspect: true, projectPath: "/bench.mappie.json", outputPath: "out/bench.mp4",
+      width: 1280, height: 720, fps: 30, startSec: 17, endSec: 19, wait: true, withAudio: false,
+    };
+    const res = await executeAgentBridgeCommandAsync("project_export_video", { ...options, aspect: "9:16" }, host);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(submit.mock.calls[0]![0]).toMatchObject(options);
+    expect(submit.mock.calls[0]![0]).not.toHaveProperty("aspect");
+    expect(res.ok && res.data).toEqual(batch);
+    expect(res.ok && res.summary).toMatch(/landscape.*9:16.*disk full/);
+    const invalid = await executeAgentBridgeCommandAsync("project_export_video", { dualAspect: "true" }, host);
+    expect(invalid.ok).toBe(false);
+    expect(submit).toHaveBeenCalledOnce();
   });
 });

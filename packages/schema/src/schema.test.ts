@@ -4,6 +4,8 @@ import {
   createChinaStarterProject,
   findSceneAtTime,
   MappieProjectSchema,
+  PORTRAIT_LAYOUT_DEFAULTS,
+  PortraitLayoutSchema,
   resolveTimeAnchor,
   VideoClipOverlaySchema,
 } from "./index.js";
@@ -52,6 +54,33 @@ describe("@mappie/schema", () => {
     expect(parsed.places[0]!.labelOffset).toBe("top");
     expect(parsed.scenes[0]!.camera916).toHaveLength(1);
     expect(parsed.scenes[0]!.camera916![0]!.widthKm).toBe(900);
+  });
+
+  it("keeps the portrait layout opt-in and preserves per-scene overrides on disk", () => {
+    const project = createChinaStarterProject();
+    expect(MappieProjectSchema.parse(project)).not.toHaveProperty("portraitLayout");
+    expect(MappieProjectSchema.parse({ ...project, portraitLayout: {} }).portraitLayout).toEqual({});
+    const portraitLayout = {
+      ...PORTRAIT_LAYOUT_DEFAULTS,
+      title: "卧推，肩膀为什么先酸？",
+      label: "看肩头的位置",
+      sceneLabels: { S01: "", S02: "盯住右侧箭头" },
+      background: "#161719",
+      captionY: 0.705,
+    };
+    const parsed = MappieProjectSchema.parse(JSON.parse(JSON.stringify({ ...project, portraitLayout })));
+    expect(parsed.portraitLayout).toEqual(portraitLayout);
+    expect(parsed.meta).toEqual(project.meta);
+    expect(computeProjectTimeline(parsed).totalFrames).toBe(computeProjectTimeline(project).totalFrames);
+  });
+
+  it("rejects invalid frame positions, type sizes, and portrait colors", () => {
+    for (const layout of [
+      { contentY: 0.15 }, { contentY: 0.85 }, { captionY: 1.1 }, { titleY: -0.1 },
+      { labelSize: 0 }, { captionSize: 257 }, { background: "#fff" }, { sceneLabels: { S02: 1 } },
+    ]) {
+      expect(PortraitLayoutSchema.safeParse(layout).success).toBe(false);
+    }
   });
 
   it("validates VideoClipOverlay defaults, real-shot editing fields, and rejects invalid bounds", () => {

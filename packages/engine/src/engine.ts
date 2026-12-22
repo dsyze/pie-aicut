@@ -54,6 +54,7 @@ import { cardEndsWithHardCut, evaluateCardTransitionPose, isIdentityPose } from 
 import { evaluateMapTactics, resolveSemanticMapCameraKeyframes, routeEase, type TacticalWarning } from "./map-kit/index.js";
 import { fitBasemapBitmap, pickTextureLimits } from "./basemap-texture.js";
 import {
+  drawSafeZoneGuides,
   renderOverlay2D,
   renderOverlayChrome,
   type ActivePipState,
@@ -110,6 +111,7 @@ import {
   type ActiveVideoClip,
   type VideoUrlResolver,
 } from "./video-layer.js";
+import { drawPortraitFrame } from "./portrait-layout.js";
 import { resolveCaptionStyle } from "./caption-styles.js";
 import { inspectSafeArea, type SafeAreaDiagnostic } from "./safe-area.js";
 import {
@@ -351,20 +353,36 @@ export class MapPieEngine {
     return this.themeOf(this.project);
   }
 
+  private portraitPreview: HTMLCanvasElement | null = null;
+  private landscapeLayer: CanvasRenderingContext2D | null = null;
+
+  /** The companion is a second output of this render, with no decoder, audio or playhead of its own. */
+  setPortraitPreview(canvas: HTMLCanvasElement | null): void {
+    this.portraitPreview = canvas;
+  }
+
+  private landscapeContext(width: number, height: number): CanvasRenderingContext2D {
+    const ctx = this.landscapeLayer ??= document.createElement("canvas").getContext("2d");
+    if (!ctx) throw new Error("Landscape canvas unavailable");
+    if (ctx.canvas.width !== width) ctx.canvas.width = width;
+    if (ctx.canvas.height !== height) ctx.canvas.height = height;
+    return ctx;
+  }
+
   private focusScratch: HTMLCanvasElement | null = null;
 
-  /** Reusable full-frame composite buffer for frame-level focus effects (magnifier / focus-zoom). */
   /** Copy the full composite (base renderer + overlay) into the focus scratch canvas. */
-  private compositeToScratch(): HTMLCanvasElement | null {
-    const scratch = this.ensureFocusScratch();
+  private compositeToScratch(layer: HTMLCanvasElement): HTMLCanvasElement | null {
+    const { width, height } = layer;
+    const scratch = this.ensureFocusScratch(width, height);
     if (!scratch) return null;
     const sctx = scratch.getContext("2d");
     if (!sctx) return null;
-    sctx.clearRect(0, 0, this.width, this.height);
+    sctx.clearRect(0, 0, width, height);
     if (this.renderer && this.project?.map.enabled !== false) {
-      sctx.drawImage(this.renderer.domElement, 0, 0, this.width, this.height);
+      sctx.drawImage(this.renderer.domElement, 0, 0, width, height);
     }
-    if (this.overlayVisible) sctx.drawImage(this.overlayCanvas, 0, 0, this.width, this.height);
+    if (this.overlayVisible) sctx.drawImage(layer, 0, 0, width, height);
     return scratch;
   }
 
@@ -374,22 +392,24 @@ export class MapPieEngine {
     phase: "in" | "out",
     progress: number,
     theme: ThemeTokens,
+    ctx: CanvasRenderingContext2D,
   ): void {
+    const { width, height } = ctx.canvas;
     if (isMotionTransition(transition.asset)) {
-      const scratch = this.compositeToScratch();
+      const scratch = this.compositeToScratch(ctx.canvas);
       if (scratch) {
-        renderMotionTransition(this.overlayCtx, this.width, this.height, transition, phase, progress, scratch, theme);
+        renderMotionTransition(ctx, width, height, transition, phase, progress, scratch, theme);
       }
       return;
     }
-    renderSceneTransitionOverlay(this.overlayCtx, this.width, this.height, transition, phase, progress, this.currentTimeSec, theme);
+    renderSceneTransitionOverlay(ctx, width, height, transition, phase, progress, this.currentTimeSec, theme);
   }
 
-  private ensureFocusScratch(): HTMLCanvasElement | null {
+  private ensureFocusScratch(width: number, height: number): HTMLCanvasElement | null {
     if (typeof document === "undefined") return null;
     if (!this.focusScratch) this.focusScratch = document.createElement("canvas");
-    if (this.focusScratch.width !== this.width) this.focusScratch.width = this.width;
-    if (this.focusScratch.height !== this.height) this.focusScratch.height = this.height;
+    if (this.focusScratch.width !== width) this.focusScratch.width = width;
+    if (this.focusScratch.height !== height) this.focusScratch.height = height;
     return this.focusScratch;
   }
 
@@ -986,11 +1006,12 @@ export class MapPieEngine {
   }
 
   private getActiveCameraTrack(scene: MappieProject["scenes"][number]) {
-    if (this.activeAspect === "9:16" && scene.camera916 && scene.camera916.length > 0) {
+    const sourceAspect = this.project?.portraitLayout ? "16:9" : this.activeAspect;
+    if (sourceAspect === "9:16" && scene.camera916 && scene.camera916.length > 0) {
       return scene.camera916;
     }
     if (scene.mapKit?.shots && scene.mapKit.shots.length > 0 && this.project && this.timeline) {
-      const cacheKey = `${this.project.meta.id}:${scene.id}:${this.activeAspect}`;
+      const cacheKey = `${this.project.meta.id}:${scene.id}:${sourceAspect}`;
       const cached = this.semanticCameraCache.get(cacheKey);
       if (cached) return cached;
       const idx = this.timeline.scenes.findIndex((s) => s.scene.id === scene.id);
@@ -1007,7 +1028,7 @@ export class MapPieEngine {
         scene,
         timed?.durationSec ?? Math.max(1, scene.leadSec + scene.voice.durationSec + scene.tailSec),
         prevEndCam,
-        this.activeAspect === "9:16" ? 9 / 16 : 16 / 9,
+        sourceAspect === "9:16" ? 9 / 16 : 16 / 9,
       );
       if (resolved && resolved.length > 0) {
         this.semanticCameraCache.set(cacheKey, resolved);
@@ -1076,11 +1097,26 @@ export class MapPieEngine {
       };
     }
 
+    const portraitOnly = this.activeAspect === "9:16" && !!(this.project.portraitLayout || this.editorHints.embedLandscape);
+    const companion = !this.exportSizeLock && this.activeAspect === "16:9" && this.width >= this.height
+      ? this.portraitPreview : null;
+    // Render a landscape source at the strip resolution. Keep the actual destination canvas
+    // and viewport dimensions unchanged for captures, resize observers and FFmpeg readback.
+    const sourceW = portraitOnly ? Math.max(640, this.width) : this.width;
+    const sourceH = portraitOnly ? Math.round(sourceW * 9 / 16) : this.height;
+    const ctx = portraitOnly ? this.landscapeContext(sourceW, sourceH) : this.overlayCtx;
+    let cleanLayer: CanvasRenderingContext2D | undefined;
+    const beforeCaption = companion ? () => {
+      const clean = this.landscapeContext(sourceW, sourceH);
+      clean.clearRect(0, 0, sourceW, sourceH);
+      clean.drawImage(ctx.canvas, 0, 0);
+      cleanLayer = clean;
+    } : undefined;
     const timed = findSceneAtTime(this.timeline, this.currentTimeSec);
     const localSec = Math.max(0, this.currentTimeSec - timed.startSec);
     const { lon0, lat0 } = this.project.map.projection;
     const [camX, camY] = lonLatToLaeaKm(pose.center[0], pose.center[1], lon0, lat0);
-    const aspect = this.width / Math.max(1, this.height);
+    const aspect = sourceW / Math.max(1, sourceH);
     const halfW = pose.widthKm * 0.5;
     const halfH = halfW / aspect;
 
@@ -1158,7 +1194,7 @@ export class MapPieEngine {
     this.territoryLayer.updateColors(regionColors);
     this.territoryLayer.updateBorders(this.project.map.borders, regionColors);
     this.territoryLayer.setBlend(this.project.map.territoryBlend);
-    this.territoryLayer.setHatchScale((Math.max(this.width, this.height * 0.85) / 1920) * this.dpr);
+    this.territoryLayer.setHatchScale((Math.max(sourceW, sourceH * 0.85) / 1920) * this.dpr);
 
     // Render 3D terrain + territories only when map layer is enabled
     if (this.project.map.enabled !== false) {
@@ -1203,8 +1239,8 @@ export class MapPieEngine {
     const projVec = new Vector3();
     const laeaToScreen = (xKm: number, yKm: number, elevKm = 0): [number, number, boolean] => {
       projVec.set(xKm, elevKm, -yKm).project(activeCam);
-      const sx = (projVec.x * 0.5 + 0.5) * this.width;
-      const sy = (-projVec.y * 0.5 + 0.5) * this.height;
+      const sx = (projVec.x * 0.5 + 0.5) * sourceW;
+      const sy = (-projVec.y * 0.5 + 0.5) * sourceH;
       return [sx, sy, projVec.z >= -1 && projVec.z <= 1];
     };
 
@@ -1252,8 +1288,8 @@ export class MapPieEngine {
         span,
         tFrom <= 0.01,
         touchesEnd,
-        this.width,
-        this.height,
+        sourceW,
+        sourceH,
       );
       const itemStartsSec =
         mc.template === "kinetic-type" && mc.items.some((it) => it.at)
@@ -1339,9 +1375,9 @@ export class MapPieEngine {
         : null;
 
     const ovRes = renderOverlay2D(
-      this.overlayCtx,
-      this.width,
-      this.height,
+      ctx,
+      sourceW,
+      sourceH,
       {
         tactics,
         territoryFactionsInView,
@@ -1359,19 +1395,20 @@ export class MapPieEngine {
         activeImageClips,
         activeTextClips,
         onDrawVideoClip: (clip) =>
-          this.videoLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
+          this.videoLayer.drawSingleClip(ctx, sourceW, sourceH, clip, activeTheme),
         onDrawScene3DClip: (clip) =>
-          this.scene3dLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
+          this.scene3dLayer.drawSingleClip(ctx, sourceW, sourceH, clip, activeTheme),
         onDrawImageClip: (clip) =>
-          this.imageLayer.drawSingleClip(this.overlayCtx, this.width, this.height, clip, activeTheme),
+          this.imageLayer.drawSingleClip(ctx, sourceW, sourceH, clip, activeTheme),
         onDrawVideoClips: (clips) =>
-          this.videoLayer.drawClips(this.overlayCtx, this.width, this.height, clips, activeTheme),
+          this.videoLayer.drawClips(ctx, sourceW, sourceH, clips, activeTheme),
         activeMotionCards: contentCards,
         activeIconStickers,
         insetData: this.insetData,
         waterGeo: this.waterGeo,
         insetColors,
-        activeCaption,
+        activeCaption: portraitOnly ? null : activeCaption,
+        beforeCaption,
         activeCaptionCue,
         voiceRelSec,
         showCollisions: this.showCollisions,
@@ -1387,24 +1424,25 @@ export class MapPieEngine {
     );
 
     if (deferChrome) {
-      const scratch = this.compositeToScratch();
+      const scratch = this.compositeToScratch(ctx.canvas);
       if (scratch) {
-        renderFocusEffects(this.overlayCtx, this.width, this.height, activeFocus, scratch, activeTheme);
+        renderFocusEffects(ctx, sourceW, sourceH, activeFocus, scratch, activeTheme);
       }
     }
 
     if (mergedEffects.length > 0) {
-      renderPostEffects(this.overlayCtx, this.width, this.height, mergedEffects, this.currentTimeSec);
+      renderPostEffects(ctx, sourceW, sourceH, mergedEffects, this.currentTimeSec);
+      if (cleanLayer) renderPostEffects(cleanLayer, sourceW, sourceH, mergedEffects, this.currentTimeSec);
     }
 
     if (deferChrome) {
       let nextOrder = ovRes.elements.reduce((m, el) => Math.max(m, (el.drawOrder ?? -1) + 1), 0);
       if (screenSpaceCards.length > 0) {
-        const w = this.width;
-        const h = this.height;
+        const w = sourceW;
+        const h = sourceH;
         const letterboxBarH = mergedEffects.length > 0 ? computeLetterboxBarHeight(w, h, mergedEffects) : 0;
         for (const cb of renderMotionGraphicsLayer(
-          this.overlayCtx,
+          ctx,
           w,
           h,
           screenSpaceCards,
@@ -1436,13 +1474,14 @@ export class MapPieEngine {
         }
       }
       const capEl = renderOverlayChrome(
-        this.overlayCtx,
-        this.width,
-        this.height,
+        ctx,
+        sourceW,
+        sourceH,
         {
           project: this.project,
           scene: timed.scene,
-          activeCaption,
+          activeCaption: portraitOnly ? null : activeCaption,
+          beforeCaption,
           activeCaptionCue,
           voiceRelSec,
           theme: activeTheme,
@@ -1463,7 +1502,8 @@ export class MapPieEngine {
       if (halfIn > 0.01 && localSec <= halfIn) {
         const progress = localSec / halfIn;
         activeTrans = { asset: prevTransition.asset, phase: "in", progress: Number(progress.toFixed(3)) };
-        this.drawSceneTransition(prevTransition, "in", progress, this.themeOf(this.project));
+        this.drawSceneTransition(prevTransition, "in", progress, activeTheme, ctx);
+        if (cleanLayer) this.drawSceneTransition(prevTransition, "in", progress, activeTheme, cleanLayer);
       }
     }
 
@@ -1474,13 +1514,29 @@ export class MapPieEngine {
       if (halfOut > 0.01 && remain <= halfOut) {
         const progress = 1 - remain / halfOut;
         activeTrans = { asset: outTransition.asset, phase: "out", progress: Number(progress.toFixed(3)) };
-        this.drawSceneTransition(outTransition, "out", progress, this.themeOf(this.project));
+        this.drawSceneTransition(outTransition, "out", progress, activeTheme, ctx);
+        if (cleanLayer) this.drawSceneTransition(outTransition, "out", progress, activeTheme, cleanLayer);
       }
     }
     // Beat flashes sit on top of everything (captions and transitions included).
     const activeFlashes = collectActiveFlashes(mergedEffects, localSec, timed.durationSec, effectAnchorSec);
     if (activeFlashes.length > 0) {
-      renderFlashes(this.overlayCtx, this.width, this.height, activeFlashes, activeTheme.accent);
+      renderFlashes(ctx, sourceW, sourceH, activeFlashes, activeTheme.accent);
+      if (cleanLayer) renderFlashes(cleanLayer, sourceW, sourceH, activeFlashes, activeTheme.accent);
+    }
+
+    const portrait = portraitOnly ? this.overlayCtx : companion?.getContext("2d");
+    if (portrait) {
+      const layout = drawPortraitFrame(portrait, {
+        project: this.project, scene: timed.scene, cue: activeCaptionCue, theme: activeTheme,
+        base: this.project.map.enabled ? this.renderer.domElement : null,
+        overlay: (cleanLayer ?? ctx).canvas,
+        elements: portraitOnly ? ovRes.elements : undefined,
+      });
+      if (portraitOnly) ovRes.elements = layout;
+      const guides = portraitOnly ? this.showSafeZone && this.editorHints.showSafeZone !== false
+        : this.editorHints.showSafeZone === true;
+      if (guides) drawSafeZoneGuides(portrait, portrait.canvas.width, portrait.canvas.height, this.project.meta.safeArea);
     }
     this.lastActiveTransition = activeTrans;
     this.lastCollisions = ovRes.collisions;
@@ -1785,10 +1841,13 @@ export class MapPieEngine {
       });
     }
     if (activeMotionCards.length === 0) return;
+    const embedded = this.project.portraitLayout && height > width;
+    const sourceW = embedded ? Math.max(640, width) : width;
+    const sourceH = embedded ? Math.round(sourceW * 9 / 16) : height;
     await this.customMotionRegistry.prepareCardsForFrame(
-      this.overlayCtx,
-      width,
-      height,
+      embedded ? this.landscapeContext(sourceW, sourceH) : this.overlayCtx,
+      sourceW,
+      sourceH,
       activeMotionCards,
       this.themeOf(this.project),
     );
@@ -2699,6 +2758,8 @@ export class MapPieEngine {
 
   dispose(): void {
     this.disposed = true;
+    this.portraitPreview = null;
+    this.landscapeLayer = null;
     this.videoLayer.dispose();
     this.imageLayer.dispose();
     this.scene3dLayer.dispose();

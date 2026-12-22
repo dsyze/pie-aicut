@@ -859,6 +859,34 @@ const CaptionModeSchema = z.enum([
 export const CaptionStyleSchema = z.union([CaptionModeSchema, CaptionTypographySchema]);
 export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
 
+const portraitFontSize = z.number().min(8).max(256);
+const portraitPosition = z.number().min(0).max(1);
+
+/** Optional portrait composition of the shared 16:9 frame. Sizes use a 1920px tall canvas, Y values are normalized centres. */
+export const PortraitLayoutSchema = z.object({
+  title: z.string().optional(),
+  titleSize: portraitFontSize.optional(),
+  titleY: portraitPosition.optional(),
+  label: z.string().optional(),
+  labelSize: portraitFontSize.optional(),
+  labelY: portraitPosition.optional(),
+  /** A missing entry inherits label. An empty string hides it for that scene. */
+  sceneLabels: z.record(z.string(), z.string()).optional(),
+  captionSize: portraitFontSize.optional(),
+  captionY: portraitPosition.optional(),
+  // A full-width 16:9 frame occupies 81/256 of a 9:16 canvas.
+  contentY: z.number().min(0.16).max(0.84).optional(),
+  background: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+});
+export type PortraitLayout = z.infer<typeof PortraitLayoutSchema>;
+
+export const PORTRAIT_LAYOUT_DEFAULTS = {
+  title: "", titleSize: 64, titleY: 0.205,
+  label: "", labelSize: 36, labelY: 0.627,
+  captionSize: 46, captionY: 0.72,
+  contentY: 0.45, background: "#000000",
+} as const satisfies PortraitLayout;
+
 const HexOrThemeColor = z
   .string()
   .regex(/^(#[0-9a-fA-F]{6}|theme-(canvas|accent|accent2|text|surface))$/, "Use #rrggbb or theme-canvas|theme-accent|theme-accent2|theme-text|theme-surface");
@@ -1068,6 +1096,8 @@ export const MappieProjectSchema = z.object({
   effects: z.array(EffectItemSchema).optional(),
   /** Bottom caption style for every scene (default `documentary`). */
   captionStyle: CaptionStyleSchema.optional(),
+  /** Omit to retain native aspect rendering. An empty object enables the default embedded layout. */
+  portraitLayout: PortraitLayoutSchema.optional(),
   scenes: z.array(SceneSchema).min(1),
   audio: AudioConfigSchema.default({ targetLufs: -14.0, truePeakDb: -1.5 }),
 });

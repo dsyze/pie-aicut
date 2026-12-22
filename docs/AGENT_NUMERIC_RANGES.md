@@ -364,6 +364,13 @@
 | `project.routes[].arrowScale` | 数值 | [0, 3] | — |
 | `project.routes[].label.dx` | 数值 | 未声明 | 0 |
 | `project.routes[].label.dy` | 数值 | 未声明 | 0 |
+| `project.portraitLayout.titleSize` | 数值 | [8, 256] | — |
+| `project.portraitLayout.titleY` | 数值 | [0, 1] | — |
+| `project.portraitLayout.labelSize` | 数值 | [8, 256] | — |
+| `project.portraitLayout.labelY` | 数值 | [0, 1] | — |
+| `project.portraitLayout.captionSize` | 数值 | [8, 256] | — |
+| `project.portraitLayout.captionY` | 数值 | [0, 1] | — |
+| `project.portraitLayout.contentY` | 数值 | [0.16, 0.84] | — |
 | `project.scenes[].camera` | 数组项数 | ≥ 1 | — |
 | `project.scenes[].camera[].center[0]` | 数值 | 未声明 | — |
 | `project.scenes[].camera[].center[1]` | 数值 | 未声明 | — |

@@ -36,6 +36,7 @@ import {
   resolveTimeAnchor,
   type Faction,
   type MappieProject,
+  type PortraitLayout,
   type Place,
   type Route,
   type Scene,
@@ -55,6 +56,8 @@ import { AudioPolyphoneQcModal } from "./components/AudioPolyphoneQcModal";
 import { CoverExportModal } from "./components/CoverExportModal";
 import { DownloadManagerPopover } from "./components/DownloadCenter";
 import { TaskCenterPopover } from "./components/TaskCenter";
+import { PortraitLayoutSettings } from "./components/PortraitLayoutSettings";
+import { fitPreviewStage, usesEmbeddedPortrait } from "./editor/preview-stage";
 import { EnvironmentNotice } from "./components/EnvironmentNotice";
 import { FloatingToolbar } from "./components/FloatingToolbar";
 import { HubNoticeBanner } from "./components/HubNoticeBanner";
@@ -100,6 +103,12 @@ import {
   resolveProjectAudioTracksWithSfx,
   resolveProjectLocalPath,
 } from "./editor/export-pipeline";
+import {
+  enqueueExportBatch,
+  planProjectExports,
+  type ExportAspect,
+  type ProjectExportOptions,
+} from "./editor/export-batch";
 import { runProjectAudioQc } from "./editor/audio-qc";
 import { saveBeforeProjectSwitch } from "./editor/project-switch";
 import { runWithExternalProjectHost } from "./editor/external-project-host";
@@ -283,10 +292,8 @@ import {
   signalExportFinish,
   startExportSession,
   tauriCancelTask,
-  tauriEnqueueExport,
   tauriGetTask,
   tauriListTasks,
-  tauriWaitForTask,
   transcribeMedia,
   writeTextFile,
   type AsrCapabilities,
@@ -407,6 +414,7 @@ export default function App() {
   uiLocaleRef.current = locale;
   const stageOuterRef = useRef<HTMLElement | null>(null);
   const stageFrameRef = useRef<HTMLDivElement | null>(null);
+  const portraitPreviewRef = useRef<HTMLCanvasElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MapPieEngine | null>(null);
   const audioPreviewRef = useRef<AudioTrackPreviewPlayer | null>(null);
@@ -470,6 +478,9 @@ export default function App() {
 
   // Milestone 5: Minimal Director Review Studio (default workspace mode)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
+  const [compareRequested, setCompareRequested] = useState(false);
+  const embeddedPortrait = usesEmbeddedPortrait(project);
+  const dualPreview = compareRequested && workspaceMode === "review" && aspectMode === "16:9" && embeddedPortrait;
   const [reviewDoc, setReviewDoc] = useState<ReviewNotesDocument>(() =>
     createEmptyReviewDoc(createBlankStudioProject({ locale })),
   );
@@ -698,9 +709,10 @@ export default function App() {
       showCameraPath: workspaceMode === "edit" && showCameraPath,
       showSafeZone,
       activeAspect: aspectMode,
+      embedLandscape: workspaceMode === "review" && embeddedPortrait,
     });
     publishEngineStatus(engine.getStatus());
-  }, [workspaceMode, selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, showSafeZone, aspectMode]);
+  }, [workspaceMode, selection, draftRoutePoints, draftRouteCursor, activeFactionId, draftRouteKind, hoveredRegionName, showCameraPath, showSafeZone, aspectMode, embeddedPortrait]);
 
   useEffect(() => {
     if (!ready) return;
@@ -1244,15 +1256,48 @@ export default function App() {
   );
 
   const applyAspect = useCallback((aspect: "16:9" | "9:16") => {
+    setCompareRequested(false);
     aspectRef.current = aspect;
     setAspectMode(aspect);
     engineRef.current?.setActiveAspect(aspect);
   }, []);
 
+  const lastLayoutEdit = useRef<{ project?: MappieProject; field?: string; at: number }>({ at: 0 });
+  const updatePortraitLayout = useCallback((layout: PortraitLayout | undefined) => {
+    const current = historyRef.current.present;
+    const next = { ...current };
+    if (layout) next.portraitLayout = layout;
+    else {
+      delete next.portraitLayout;
+      applyAspect("16:9");
+    }
+    const previous = current.portraitLayout;
+    const field = layout && previous && (Object.keys(layout) as (keyof PortraitLayout)[])
+      .find((k) => layout[k] !== previous[k]);
+    const key = field === "sceneLabels" ? field + activeTimedRef.current.scene.id : field;
+    const now = Date.now();
+    const last = lastLayoutEdit.current;
+    const continuous = key && key === last.field && last.project === current && now - last.at < 800;
+    (continuous ? previewProjectDuringDrag : commitProject)(next);
+    lastLayoutEdit.current = { project: next, field: key, at: now };
+    if (layout && aspectRef.current === "16:9") setCompareRequested(true);
+  }, [applyAspect, commitProject, previewProjectDuringDrag]);
+
+  const selectPreview = (mode: "16:9" | "9:16" | "dual") => {
+    const aspect = mode === "dual" ? "16:9" : mode;
+    if (aspectRef.current !== aspect) {
+      setDraftRegionBox(null);
+      setIsDrawingRegionBox(false);
+      applyAspect(aspect);
+    }
+    setCompareRequested(mode === "dual");
+  };
+
   const openSampleTemplate = useCallback(
     async (key: SampleKey) => {
       viewRef.current = "studio";
       setView("studio");
+      applyAspect("16:9");
       if (key === "blank-studio") {
         await applyProjectToEngine(createBlankStudioProject({ locale: uiLocaleRef.current }), null, undefined, "", {
           recordRecent: true,
@@ -1296,7 +1341,7 @@ export default function App() {
         });
       }
     },
-    [applyProjectToEngine],
+    [applyAspect, applyProjectToEngine],
   );
 
   const openExternalProjectFile = useCallback(
@@ -1330,7 +1375,7 @@ export default function App() {
       });
       return parsed;
     },
-    [applyProjectToEngine],
+    [applyAspect, applyProjectToEngine],
   );
 
   /** Reopen what was on screen when the app last closed. Returns whether a project was restored. */
@@ -1379,6 +1424,7 @@ export default function App() {
         if (cached) {
           viewRef.current = "studio";
           setView("studio");
+          applyAspect(cached.meta.aspect === "9:16" ? "9:16" : "16:9");
           await applyProjectToEngine(cached, null, undefined, "", { recordRecent: true });
           return;
         }
@@ -1387,7 +1433,7 @@ export default function App() {
         alert(`打开最近项目失败: ${String(err)}`);
       }
     },
-    [applyProjectToEngine, openExternalProjectFile, openSampleTemplate],
+    [applyAspect, applyProjectToEngine, openExternalProjectFile, openSampleTemplate],
   );
 
   // M5 stable helpers for review notes & scrubbing (must have [] deps so WebGPU init never restarts)
@@ -1471,6 +1517,7 @@ export default function App() {
       if (opts.openInStudio !== false) {
         viewRef.current = "studio";
         setView("studio");
+        applyAspect(draft.project.meta.aspect === "9:16" ? "9:16" : "16:9");
         await applyProjectToEngine(draft.project, null, undefined, "", {
           recordRecent: true,
           filePath: projectFilePath,
@@ -1489,7 +1536,7 @@ export default function App() {
         reviewNotesCreated: draft.reviewDoc.notes.length,
       };
     },
-    [applyProjectToEngine, persistReviewDoc],
+    [applyAspect, applyProjectToEngine, persistReviewDoc],
   );
   const importRecordingBundleRef = useRef(importRecordingBundleFromDisk);
   importRecordingBundleRef.current = importRecordingBundleFromDisk;
@@ -1997,9 +2044,7 @@ export default function App() {
           setTool(t);
         },
         setAspectMode: (mode: "16:9" | "9:16") => {
-          aspectRef.current = mode;
-          setAspectMode(mode);
-          engine.setActiveAspect(mode);
+          applyAspect(mode);
           return engine.getStatus();
         },
         clickCanvasNorm: (nx: number, ny: number, dbl = false) => {
@@ -2082,7 +2127,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [applyProjectToEngine, finishDraftRoute, generateAllCovers, handleAddKeyframe, handleAutoAvoid, handleCanvasClickPoint, handleRedo, handleScrub, handleUndo, openSampleTemplate, persistReviewDoc]);
+  }, [applyAspect, applyProjectToEngine, finishDraftRoute, generateAllCovers, handleAddKeyframe, handleAutoAvoid, handleCanvasClickPoint, handleRedo, handleScrub, handleUndo, openSampleTemplate, persistReviewDoc]);
 
   // Resize viewport when container, aspectMode, view, or workspace layout changes
   useEffect(() => {
@@ -2091,6 +2136,8 @@ export default function App() {
     const outer = stageOuterRef.current;
     const frame = stageFrameRef.current;
     if (!engine || !outer || !frame) return;
+    const companion = dualPreview ? portraitPreviewRef.current : null;
+    engine.setPortraitPreview(companion);
     // updateSize fires from the initial call, rAF, ResizeObserver and window resize (often several
     // times per frame while dragging the window). Only resize the WebGPU canvas + re-render when the
     // computed stage size actually changed.
@@ -2098,21 +2145,20 @@ export default function App() {
     let lastH = -1;
     const updateSize = () => {
       const pw = Math.max(120, outer.clientWidth - 24);
-      const ph = Math.max(120, outer.clientHeight - 24);
-      const targetRatio = aspectMode === "16:9" ? 16 / 9 : 9 / 16;
-      let w = pw;
-      let h = w / targetRatio;
-      if (h > ph) {
-        h = ph;
-        w = h * targetRatio;
-      }
-      const fw = Math.floor(w);
-      const fh = Math.floor(h);
+      const toolbar = workspaceMode === "review" && !immersivePreview ? 44 : 0;
+      const ph = Math.max(120, outer.clientHeight - 24 - toolbar);
+      const { width: fw, height: fh, portraitWidth } = fitPreviewStage(pw, ph, aspectMode, dualPreview);
       if (fw === lastW && fh === lastH) return;
       lastW = fw;
       lastH = fh;
       frame.style.width = `${fw}px`;
       frame.style.height = `${fh}px`;
+      if (companion) {
+        companion.style.width = `${portraitWidth}px`;
+        companion.style.height = `${fh}px`;
+        companion.width = Math.min(1080, portraitWidth * 2);
+        companion.height = Math.round(companion.width * 16 / 9);
+      }
       engine.resize(fw, fh);
       engine.setActiveAspect(aspectMode);
       publishEngineStatus(engine.getStatus());
@@ -2123,11 +2169,12 @@ export default function App() {
     ro.observe(outer);
     window.addEventListener("resize", updateSize);
     return () => {
+      engine.setPortraitPreview(null);
       cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener("resize", updateSize);
     };
-  }, [aspectMode, ready, workspaceMode, view, reviewPanelCollapsed, immersivePreview]);
+  }, [aspectMode, dualPreview, ready, workspaceMode, view, reviewPanelCollapsed, immersivePreview]);
 
   // Hot-reload file watcher (Tauri runtime): reloads project.mappie.json & review.notes.json on external Agent edits
   useEffect(() => {
@@ -2357,23 +2404,8 @@ export default function App() {
     return undefined;
   }, [taskCenterState.tasks]);
 
-  const enqueueExportProject = useCallback(
-    async (opts: {
-      projectPath?: string;
-      outputPath?: string;
-      aspect?: "16:9" | "9:16";
-      width?: number;
-      height?: number;
-      fps?: number;
-      startSec?: number;
-      endSec?: number;
-      withAudio?: boolean;
-      alsoExportNoBgm?: boolean;
-      encoder?: string;
-      quality?: "fast" | "balanced" | "high";
-      priority?: "normal" | "high";
-      wait?: boolean;
-    }): Promise<BackgroundTaskDto> => {
+  const enqueueProjectExports = useCallback(
+    async (opts: ProjectExportOptions, selectedAspects?: readonly ExportAspect[]) => {
       if (!isTauriRuntime()) {
         throw new Error("成片视频导出需要运行在 Pie AICut 桌面端（依赖本地 FFmpeg 流式管道）");
       }
@@ -2401,67 +2433,30 @@ export default function App() {
         targetMediaBaseUrl = mediaBaseUrlRef.current;
       }
 
-      const tl = computeProjectTimeline(targetProj);
-      const targetAspect: "16:9" | "9:16" =
-        opts.aspect ??
-        (targetProj.meta.aspect === "9:16"
-          ? "9:16"
-          : isExternal
-            ? "16:9"
-            : aspectRef.current);
-      const makeEven = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
-      const defaultW = targetAspect === "9:16" ? 1080 : 1920;
-      const tw = makeEven(Math.max(320, Math.min(3840, Math.round(opts.width ?? defaultW))));
-      const defaultH =
-        targetAspect === "9:16" ? Math.round((tw * 16) / 9) : Math.round((tw * 9) / 16);
-      const th = makeEven(Math.max(180, Math.min(3840, Math.round(opts.height ?? defaultH))));
-      const fps = Math.max(10, Math.min(60, Math.round(opts.fps ?? targetProj.meta.fps ?? 30)));
-
-      const s0 = Math.max(0, Math.min(tl.totalDurationSec, opts.startSec ?? 0));
-      const s1 = Math.max(
-        s0 + 1 / fps,
-        Math.min(tl.totalDurationSec, opts.endSec ?? tl.totalDurationSec),
-      );
-      const durationSec = Number((s1 - s0).toFixed(3));
-      const totalFrames = Math.max(1, Math.round(durationSec * fps));
-      const withAudio = opts.withAudio !== false;
-
-      let finalOutPath = opts.outputPath
+      const defaultAspect = targetProj.meta.aspect === "9:16" ? "9:16" : isExternal ? "16:9" : aspectRef.current;
+      const outputPath = opts.outputPath
         ? resolveProjectLocalPath(opts.outputPath, targetFilePath)
         : await getDefaultExportOutputPath(targetProj.meta.id, targetFilePath);
-      if (!/\.mp4$/i.test(finalOutPath)) {
-        finalOutPath = `${finalOutPath}.mp4`;
-      }
-
-      const enqueued = await tauriEnqueueExport({
+      const requests = planProjectExports({
         projectSnapshot: targetProj,
         territoriesGeojson: targetGeo,
-        projectFilePath: targetFilePath ?? null,
-        mediaBaseUrl: targetMediaBaseUrl || null,
-        projectId: targetProj.meta.id,
-        projectTitle: targetProj.meta.title,
-        outputPath: finalOutPath,
-        width: tw,
-        height: th,
-        fps,
-        aspect: targetAspect,
-        startSec: Number(s0.toFixed(3)),
-        endSec: Number(s1.toFixed(3)),
-        durationSec,
-        totalFrames,
-        withAudio,
-        alsoExportNoBgm: Boolean(opts.alsoExportNoBgm),
-        encoder: opts.encoder ?? null,
-        quality: opts.quality ?? null,
-        priority: opts.priority ?? null,
-      });
-
-      if (opts.wait) {
-        return tauriWaitForTask(enqueued.jobId, 900);
-      }
-      return enqueued;
+        projectFilePath: targetFilePath,
+        mediaBaseUrl: targetMediaBaseUrl,
+        outputPath,
+        defaultAspect,
+      }, opts, selectedAspects);
+      return enqueueExportBatch(requests, opts.wait);
     },
     [],
+  );
+
+  const enqueueExportProject = useCallback(
+    async (opts: ProjectExportOptions): Promise<BackgroundTaskDto> => {
+      const { jobs, errors } = await enqueueProjectExports(opts);
+      if (errors.length) throw new Error(errors[0]!.error);
+      return jobs[0]!;
+    },
+    [enqueueProjectExports],
   );
 
   const liveExportBanner = useMemo<BackgroundTaskDto | null>(() => {
@@ -2495,9 +2490,7 @@ export default function App() {
         commitProject: async (next) => {
           const prevAspect = historyRef.current.present.meta.aspect;
           if (next.meta.aspect !== prevAspect && (next.meta.aspect === "9:16" || next.meta.aspect === "16:9")) {
-            aspectRef.current = next.meta.aspect;
-            setAspectMode(next.meta.aspect);
-            engineRef.current?.setActiveAspect(next.meta.aspect);
+            applyAspect(next.meta.aspect);
           }
           const prevMapEnabled = historyRef.current.present.map.enabled !== false;
           const nextMapEnabled = next.map.enabled !== false;
@@ -2854,6 +2847,7 @@ export default function App() {
           return chained;
         },
         exportVideo: async (opts) => {
+          if (opts.dualAspect) return enqueueProjectExports(opts, ["16:9", "9:16"]);
           const snap = await enqueueExportProject(opts);
           const list = await tauriListTasks().catch(() => null);
           return {
@@ -3299,6 +3293,7 @@ export default function App() {
       const parsed = MappieProjectSchema.parse(raw);
       viewRef.current = "studio";
       setView("studio");
+      applyAspect(parsed.meta.aspect === "9:16" ? "9:16" : "16:9");
       await applyProjectToEngine(parsed, geoJsonRef.current, undefined, "", { recordRecent: true });
     } catch (err) {
       alert(`JSON 工程格式校验失败: ${String(err)}`);
@@ -3340,8 +3335,7 @@ export default function App() {
   const handleSelectReviewNote = (note: ReviewNote) => {
     setSelectedNoteId(note.id);
     if (note.aspect !== aspectMode) {
-      setAspectMode(note.aspect);
-      engineRef.current?.setActiveAspect(note.aspect);
+      applyAspect(note.aspect);
     }
     handleScrub(note.timeSec);
   };
@@ -3383,7 +3377,7 @@ export default function App() {
         : selectedNote?.regionBox && Math.abs(currentTime - selectedNote.timeSec) <= 2.5
           ? selectedNote
           : null;
-    if (!target?.regionBox) return null;
+    if (!target?.regionBox || target.aspect !== aspectMode) return null;
     const statusText =
       target.status === "resolved"
         ? t("AI 已改待验", "Resolved")
@@ -3399,7 +3393,7 @@ export default function App() {
           : "rgba(242, 139, 130, 0.15)",
       label: `${target.id} · ${statusText}`,
     };
-  }, [currentTime, hoveredNote, selectedNote, t, workspaceMode]);
+  }, [aspectMode, currentTime, hoveredNote, selectedNote, t, workspaceMode]);
 
   const cursorClass =
     workspaceMode === "review"
@@ -3929,7 +3923,31 @@ export default function App() {
         )}
 
         {/* Center Stage: Interactive WebGPU Canvas */}
-        <main ref={stageOuterRef} className="group/stage relative flex min-w-0 flex-1 items-center justify-center bg-[#131314]">
+        <main ref={stageOuterRef} className={`group/stage relative flex min-w-0 flex-1 items-center justify-center gap-3 bg-[#131314] ${workspaceMode === "review" && !immersivePreview ? "pt-11" : ""}`}>
+          {workspaceMode === "review" && !immersivePreview && ready && (
+            <div role="group" aria-label={t("预览画幅", "Preview format")}
+              className="absolute top-3 left-4 z-30 flex items-center gap-0.5 rounded-full border border-white/10 bg-[#1e1f20] p-0.5 text-xs shadow">
+              {(["16:9", "9:16", "dual"] as const).map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  data-testid={`preview-${mode === "dual" ? "dual" : mode === "16:9" ? "landscape" : "portrait"}`}
+                  disabled={mode === "dual" && !embeddedPortrait}
+                  aria-pressed={dualPreview ? mode === "dual" : mode === aspectMode}
+                  title={mode === "dual"
+                    ? embeddedPortrait
+                      ? t("横竖屏共用时间线和声音", "Preview both formats on the same timeline and audio")
+                      : t("此工程使用独立构图。如需嵌入横屏画面，请在竖屏布局中启用。", "Enable a portrait layout to compare an embedded landscape frame instead of the native framing.")
+                    : mode}
+                  className="h-7 whitespace-nowrap rounded-full px-3 text-[#c4c7c5] hover:bg-white/10 aria-pressed:bg-[#394457] aria-pressed:text-[#c2d9fc] disabled:opacity-40"
+                  onClick={() => selectPreview(mode)}
+                >
+                  {mode === "dual" ? t("双屏对照", "Compare") : mode === "16:9" ? t("横屏", "Landscape") : t("竖屏", "Portrait")}
+                </button>
+              ))}
+              <PortraitLayoutSettings layout={project.portraitLayout} sceneId={activeTimedScene.scene.id} onChange={updatePortraitLayout} />
+            </div>
+          )}
           {workspaceMode === "edit" && (
             <FloatingToolbar
               tool={tool}
@@ -4174,6 +4192,15 @@ export default function App() {
             )}
           </div>
 
+          {dualPreview && (
+            <canvas
+              ref={portraitPreviewRef}
+              className="shrink-0 rounded-2xl border border-white/[0.08] shadow-2xl"
+              data-testid="portrait-preview"
+              aria-label={t("同步竖屏预览", "Synchronized portrait preview")}
+            />
+          )}
+
           {!ready && (
             <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#131314]/80">
               <div className="rounded-full border border-white/[0.1] bg-[#1e1f20] px-5 py-2.5 text-sm text-[#a8c7fa] shadow-xl">
@@ -4309,7 +4336,7 @@ export default function App() {
 
           {/* Top-right Stage Floating Pills (Missing Assets + Reopen Collapsed Review Feed / Exit Immersive) */}
           <div className="absolute top-3.5 right-4 z-30 flex items-center gap-2">
-            {ready && aspectMode === "9:16" && !immersivePreview && (
+            {ready && (aspectMode === "9:16" || dualPreview) && !immersivePreview && (
               <button
                 type="button"
                 data-testid="btn-toggle-safe-zone"
@@ -4932,17 +4959,16 @@ export default function App() {
       <TaskCenterPopover
         canEnqueueCurrentProject={view === "studio"}
         currentProjectTitle={project.meta.title}
-        onEnqueueCurrentProject={async () => {
-          try {
-            const job = await enqueueExportProject({});
-            setAgentToast(
-              `已加入后台导出队列《${job.title}》（${job.status === "queued" ? `排队 #${job.queuePosition ?? 1}` : "正在渲染"}，可继续剪辑）`,
-            );
-            window.setTimeout(() => setAgentToast((cur) => (cur?.includes(job.title) ? null : cur)), 4500);
-          } catch (err) {
-            setAgentToast(`加入导出队列失败：${String(err)}`);
-            window.setTimeout(() => setAgentToast(null), 5000);
+        exportMode={dualPreview ? "dual" : aspectMode}
+        onEnqueueCurrentProject={async (aspects) => {
+          const result = await enqueueProjectExports({}, aspects);
+          if (!result.errors.length) {
+            const formats = aspects.join(" + ");
+            const msg = t(`已加入后台导出队列 · ${formats}`, `Queued for export · ${formats}`);
+            setAgentToast(msg);
+            window.setTimeout(() => setAgentToast((cur) => cur === msg ? null : cur), 4500);
           }
+          return result;
         }}
       />
 

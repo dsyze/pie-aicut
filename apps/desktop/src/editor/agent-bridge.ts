@@ -16,6 +16,7 @@ import {
   MappieProjectSchema,
   OFFICIAL_TEMPLATE_FACTORIES,
   parseDeclarativeMotionSpecStrict,
+  PortraitLayoutSchema,
   resolveTimeAnchor,
   resolveSceneAnchorSec,
   Scene3DClipSchema,
@@ -40,6 +41,7 @@ import {
   type MapRiversConfig,
   type MotionCardItem,
   type Place,
+  type PortraitLayout,
   type Route,
   type Scene,
   type Scene3DClip,
@@ -115,6 +117,7 @@ export type ProjectPatchOp =
     } }
   | { op: "set_audio_bgm"; patch: Partial<NonNullable<MappieProject["audio"]["bgm"]>> | null }
   | { op: "update_project_meta"; patch: Partial<Omit<MappieProject["meta"], "id">> }
+  | { op: "set_portrait_layout"; layout?: PortraitLayout | null }
   | {
       op: "update_camera_keyframe";
       sceneId: string;
@@ -381,6 +384,7 @@ export interface AgentBridgeHost {
     projectPath?: string;
     outputPath?: string;
     aspect?: "16:9" | "9:16";
+    dualAspect?: boolean;
     width?: number;
     height?: number;
     fps?: number;
@@ -422,6 +426,7 @@ export interface AgentBridgeHost {
 
 const bgmPatchSchema = AudioConfigSchema.shape.bgm.unwrap().partial().strict();
 const metaPatchSchema = MappieProjectSchema.shape.meta.omit({ id: true }).partial().strict();
+const portraitPatchSchema = PortraitLayoutSchema.strict();
 
 export function applyProjectPatchOps(
   project: MappieProject,
@@ -960,6 +965,15 @@ export function applyProjectPatchOps(
       const next = applyKineticSequence(cur, op);
       if (typeof next === "string") return { ok: false, error: next };
       cur = next;
+    } else if (op.op === "set_portrait_layout") {
+      if (op.layout === null) {
+        cur = { ...cur };
+        delete cur.portraitLayout;
+      } else {
+        const layout = portraitPatchSchema.safeParse(op.layout ?? {});
+        if (!layout.success) return { ok: false, error: `${label} layout 无效: ${layout.error.message}` };
+        cur = { ...cur, portraitLayout: layout.data };
+      }
     } else if (op.op === "set_project_effects") {
       cur = {
         ...cur,
@@ -1145,6 +1159,7 @@ export function executeAgentBridgeCommand(
         stylePreset: project.map.stylePreset,
         theme: project.theme ?? null,
         themeOverrides: project.themeOverrides ?? null,
+        portraitLayout: project.portraitLayout ?? null,
         effects: project.effects ?? [],
         totalDurationSec: Number(tl.totalDurationSec.toFixed(2)),
         window: {
@@ -2198,6 +2213,10 @@ export async function executeAgentBridgeCommandAsync(
     if (!host.exportVideo) {
       return { ok: false, error: "当前宿主未启用成片视频导出能力（需运行在 Pie AICut 桌面端）" };
     }
+    if (params.dualAspect !== undefined && typeof params.dualAspect !== "boolean") {
+      return { ok: false, error: "dualAspect 必须是布尔值" };
+    }
+    const dualAspect = params.dualAspect === true;
     const projectPath = typeof params.projectPath === "string" && params.projectPath.trim() ? params.projectPath.trim() : undefined;
     const outputPath = typeof params.outputPath === "string" && params.outputPath.trim() ? params.outputPath.trim() : undefined;
     const aspect = params.aspect === "9:16" ? "9:16" : params.aspect === "16:9" ? "16:9" : undefined;
@@ -2219,7 +2238,7 @@ export async function executeAgentBridgeCommandAsync(
       const data = await host.exportVideo({
         projectPath,
         outputPath,
-        aspect,
+        ...(dualAspect ? { dualAspect } : { aspect }),
         width,
         height,
         fps,
@@ -2232,6 +2251,22 @@ export async function executeAgentBridgeCommandAsync(
         priority,
         wait,
       });
+      if (dualAspect) {
+        const batch = data as import("./export-batch").ExportBatchResult;
+        if (!Array.isArray(batch?.jobs) || !Array.isArray(batch.errors)) {
+          return { ok: false, error: "宿主未返回横竖双版导出任务" };
+        }
+        const ids = batch.jobs.map(job => job.jobId).join("、");
+        const errors = [
+          ...batch.errors.map(item => `${item.aspect} ${item.error}`),
+          ...batch.jobs.filter(job => job.status === "failed" || job.status === "cancelled")
+            .map(job => `${job.jobId} ${job.error || job.status}`),
+        ].join("、");
+        if (!batch.jobs.length || batch.jobs.every(job => job.status === "failed" || job.status === "cancelled")) {
+          return { ok: false, error: `横竖双版导出失败 · ${errors || "未收到导出任务"}` };
+        }
+        return { ok: true, data, summary: `横竖双版导出任务 ${ids}${errors ? `，异常：${errors}` : ""}` };
+      }
       const rec = data as { jobId?: string; status?: string; width?: number; height?: number; fps?: number; queuePosition?: number | null };
       const qNote = rec.status === "queued" && rec.queuePosition ? ` · 队列 #${rec.queuePosition}` : "";
       return {

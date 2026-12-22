@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { formatBytes, formatEta } from "../editor/download-manager";
+import type { ExportAspect, ExportBatchResult } from "../editor/export-batch";
 import {
   cancelBackgroundTask,
   clearFinishedBackgroundTasks,
@@ -200,8 +201,11 @@ export function TaskCenterTitleBarTrigger() {
 interface TaskCenterPopoverProps {
   canEnqueueCurrentProject?: boolean;
   currentProjectTitle?: string;
-  onEnqueueCurrentProject?: () => Promise<void> | void;
+  exportMode: ExportAspect | "dual";
+  onEnqueueCurrentProject?: (aspects: ExportAspect[]) => Promise<ExportBatchResult>;
 }
+
+const exportAspects: ExportAspect[] = ["16:9", "9:16"];
 
 export function TaskCenterPopover(props: TaskCenterPopoverProps) {
   const { locale, t } = useI18n();
@@ -209,6 +213,14 @@ export function TaskCenterPopover(props: TaskCenterPopoverProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState<"all" | "export" | "ai">("all");
   const [enqueuing, setEnqueuing] = useState(false);
+  const [selection, setSelection] = useState<ExportAspect[] | null>(null);
+  const [enqueueError, setEnqueueError] = useState<string | null>(null);
+  const selected = selection ?? (props.exportMode === "dual" ? exportAspects : [props.exportMode]);
+
+  useEffect(() => {
+    setSelection(null);
+    setEnqueueError(null);
+  }, [props.exportMode, props.currentProjectTitle, state.popoverOpen]);
 
   useEffect(() => {
     if (!state.popoverOpen) return;
@@ -243,10 +255,23 @@ export function TaskCenterPopover(props: TaskCenterPopoverProps) {
   const maxExports = summary.config.maxConcurrentExports;
 
   const handleEnqueueClick = async () => {
-    if (!props.onEnqueueCurrentProject || enqueuing) return;
+    if (!props.onEnqueueCurrentProject || enqueuing || !selected.length) return;
     setEnqueuing(true);
+    setEnqueueError(null);
     try {
-      await props.onEnqueueCurrentProject();
+      const { jobs, errors } = await props.onEnqueueCurrentProject(selected);
+      if (jobs.length) setTab("export");
+      if (errors.length) {
+        const accepted = jobs.map((job) => job.aspect).join(" + ");
+        const prefix = accepted ? t(`${accepted} 已入队。`, `${accepted} queued. `) : "";
+        setEnqueueError(prefix + errors.map(({ aspect, error }) =>
+          t(`${aspect} 入队失败 · ${error}`, `${aspect} failed to queue · ${error}`),
+        ).join(" / "));
+        // A retry should only submit the missing output.
+        setSelection(errors.map(({ aspect }) => aspect));
+      }
+    } catch (err) {
+      setEnqueueError(t(`加入导出队列失败 · ${String(err)}`, `Export failed to queue · ${String(err)}`));
     } finally {
       setEnqueuing(false);
     }
@@ -287,22 +312,64 @@ export function TaskCenterPopover(props: TaskCenterPopoverProps) {
       {/* Quick Action Bar: Enqueue Current Project + Export Concurrency */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#131518]/80 px-4 py-2">
         {props.canEnqueueCurrentProject && props.onEnqueueCurrentProject ? (
-          <button
-            type="button"
-            data-testid="btn-enqueue-current-export"
-            disabled={enqueuing || !isTauriRuntime()}
-            onClick={() => void handleEnqueueClick()}
-            className="flex items-center gap-1.5 rounded-lg bg-[#a8c7fa] px-2.5 py-1 text-[11px] font-semibold text-[#0b1218] transition hover:bg-[#bdd6ff] disabled:opacity-50"
-          >
-            {enqueuing ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Plus className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {t("当前工程加入导出队列", "Add Current Project to Queue")}
-            </span>
-          </button>
+          <>
+            <fieldset className="w-full min-w-0" disabled={enqueuing}>
+              <legend className="mb-1.5 max-w-full truncate text-[11px] font-medium text-[#c4c7c5]">
+                {t("导出画幅", "Export formats")} · {props.currentProjectTitle}
+              </legend>
+              <div className="grid grid-cols-2 gap-2">
+                {exportAspects.map((aspect) => {
+                  const active = selected.includes(aspect);
+                  const portrait = aspect === "9:16";
+                  return (
+                    <label
+                      key={aspect}
+                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                        active
+                          ? "border-[#a8c7fa]/50 bg-[#a8c7fa]/10 text-[#dbe9ff]"
+                          : "border-white/10 text-[#c4c7c5] hover:bg-white/5"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        data-testid={portrait ? "export-portrait" : "export-landscape"}
+                        checked={active}
+                        onChange={() => {
+                          setSelection(exportAspects.filter((a) => a === aspect ? !active : selected.includes(a)));
+                          setEnqueueError(null);
+                        }}
+                        className="h-3.5 w-3.5 shrink-0 accent-[#a8c7fa]"
+                      />
+                      <span>
+                        {portrait ? t("竖屏", "Portrait") : t("横屏", "Landscape")} {aspect}
+                        <span className="block font-mono text-[10px] text-[#9aa0a6]">
+                          {portrait ? "1080 × 1920" : "1920 × 1080"}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+            {enqueueError && <div role="alert" className="w-full break-words text-[11px] text-[#f28b82]">{enqueueError}</div>}
+            <button
+              type="button"
+              data-testid="btn-enqueue-current-export"
+              disabled={enqueuing || selected.length === 0 || !isTauriRuntime()}
+              title={isTauriRuntime() ? undefined : t("请在桌面端导出视频", "Use the desktop app to export videos")}
+              onClick={() => void handleEnqueueClick()}
+              className="flex items-center gap-1.5 rounded-lg bg-[#a8c7fa] px-2.5 py-1 text-[11px] font-semibold text-[#0b1218] transition hover:bg-[#bdd6ff] disabled:opacity-50"
+            >
+              {enqueuing ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Plus className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {selected.length === 2 ? t("横竖双版加入队列", "Queue both formats") : t("加入导出队列", "Queue export")}
+              </span>
+            </button>
+          </>
         ) : (
           <span className="text-[11px] text-[#9aa0a6]">
             {t("在 Studio 打开工程或由 AI 直接提交导出", "Open a project or enqueue via AI")}
@@ -428,6 +495,9 @@ function TaskItemCard(props: { task: BackgroundTaskDto; locale: Locale }) {
               {task.title}
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-[#9aa0a6]">
+              {task.kind === "export" && task.aspect && (
+                <span className="rounded bg-[#a8c7fa]/10 px-1 text-[#a8c7fa]">{task.aspect}</span>
+              )}
               <span className={statusColor}>
                 {taskStatusLabel(task.status, task.stage, locale)}
                 {task.status === "queued" && task.queuePosition

@@ -96,6 +96,8 @@ export interface EditorOverlayHints {
   showCameraPath?: boolean;
   showSafeZone?: boolean;
   activeAspect?: "16:9" | "9:16";
+  /** Use the default portrait template in Studio without writing to the source project. */
+  embedLandscape?: boolean;
 }
 
 export interface OverlayRenderState {
@@ -142,6 +144,8 @@ export interface OverlayRenderState {
    * (used when frame-level focus effects must not magnify subtitles).
    */
   deferChrome?: boolean;
+  /** In dual preview, preserve the shared pixels before baking in landscape subtitles. */
+  beforeCaption?: () => void;
 }
 
 export interface RouteHandleScreenPos {
@@ -162,7 +166,7 @@ export function renderOverlayChrome(
   height: number,
   state: Pick<
     OverlayRenderState,
-    "project" | "scene" | "activeCaption" | "activeCaptionCue" | "voiceRelSec" | "theme" | "timeSec" | "localSec"
+    "project" | "scene" | "activeCaption" | "activeCaptionCue" | "voiceRelSec" | "theme" | "timeSec" | "localSec" | "beforeCaption"
   >,
   mergedEffectsIn?: readonly EffectItem[],
 ): LayoutElementBox | null {
@@ -177,6 +181,7 @@ export function renderOverlayChrome(
 
   const style = resolveCaptionStyle(state.scene.captionStyle, state.project.captionStyle);
   if (style === "none") return null;
+  state.beforeCaption?.();
   const clip = captionTextClip(style, state.activeCaptionCue ?? { text: state.activeCaption, start: 0, end: 1 });
   if (clip) {
     const bounds = drawTextClip(ctx, width, height, {
@@ -1763,29 +1768,7 @@ export function renderOverlay2D(
 
   // 5. Optional 9:16 TikTok/Douyin mobile safe zone guides
   if (state.showSafeZone && state.editorHints?.showSafeZone !== false && height > width) {
-    ctx.save();
-    const zones = safeAreaZones(project.meta.safeArea ?? "douyin", width, height);
-    const [top, right, bottom] = zones;
-    const left = Math.round(width / 60);
-    // Outer safe content rectangle
-    ctx.strokeStyle = "rgba(232, 200, 122, 0.65)";
-    ctx.setLineDash([8, 6]);
-    ctx.lineWidth = 2;
-    ctx.strokeRect(left, top.height, right.x - left, bottom.y - top.height);
-
-    // Translucent danger zones: top status, right interaction buttons, bottom caption box
-    ctx.setLineDash([]);
-    ctx.fillStyle = "rgba(217, 107, 56, 0.14)";
-    for (const zone of zones) ctx.fillRect(zone.x, zone.y, zone.width, zone.height);
-
-    ctx.font = `600 ${Math.max(10, Math.round(12 * scale))}px ${SANS_FONT}`;
-    ctx.fillStyle = "rgba(232, 200, 122, 0.88)";
-    ctx.textAlign = "left";
-    ctx.fillText(`9:16 ${top.label}`, left, top.height - height * 0.03);
-    ctx.fillText(bottom.label, left, bottom.y + height * 0.04);
-    ctx.textAlign = "right";
-    ctx.fillText(right.label, width - 10, right.y + height * 0.04);
-    ctx.restore();
+    drawSafeZoneGuides(ctx, width, height, project.meta.safeArea);
   }
 
   // 6. Real-time AABB collision check & red highlight boxes
@@ -1823,4 +1806,33 @@ export function renderOverlay2D(
     elements: layoutElements,
     mapWarnings,
   };
+}
+
+export function drawSafeZoneGuides(
+  ctx: CanvasRenderingContext2D, width: number, height: number, profile: MappieProject["meta"]["safeArea"],
+): void {
+  const scale = Math.max(width, height * 0.85) / 1920;
+  ctx.save();
+  const zones = safeAreaZones(profile ?? "douyin", width, height);
+  const [top, right, bottom] = zones;
+  const left = Math.round(width / 60);
+  // Outer safe content rectangle
+  ctx.strokeStyle = "rgba(232, 200, 122, 0.65)";
+  ctx.setLineDash([8, 6]);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(left, top.height, right.x - left, bottom.y - top.height);
+
+  // Translucent danger zones: top status, right interaction buttons, bottom caption box
+  ctx.setLineDash([]);
+  ctx.fillStyle = "rgba(217, 107, 56, 0.14)";
+  for (const zone of zones) ctx.fillRect(zone.x, zone.y, zone.width, zone.height);
+
+  ctx.font = `600 ${Math.max(10, Math.round(12 * scale))}px ${SANS_FONT}`;
+  ctx.fillStyle = "rgba(232, 200, 122, 0.88)";
+  ctx.textAlign = "left";
+  ctx.fillText(`9:16 ${top.label}`, left, top.height - height * 0.03);
+  ctx.fillText(bottom.label, left, bottom.y + height * 0.04);
+  ctx.textAlign = "right";
+  ctx.fillText(right.label, width - 10, right.y + height * 0.04);
+  ctx.restore();
 }

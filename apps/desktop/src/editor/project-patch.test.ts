@@ -13,6 +13,30 @@ function harness() {
 }
 
 describe("incremental agent patches", () => {
+  it("replaces and removes the portrait layout without editing the shared timeline", () => {
+    const { p } = harness();
+    const layout = { title: "肩部特写", sceneLabels: { [p.scenes[0]!.id]: "对比两组的肩头位置" }, captionY: 0.72 };
+    const set = applyProjectPatchOps(p, [{ op: "set_portrait_layout", layout }]);
+    if (!set.ok) throw new Error(set.error);
+    expect(set.project).toEqual({ ...p, portraitLayout: layout });
+    const reset = applyProjectPatchOps(set.project, [{ op: "set_portrait_layout", layout: {} }]);
+    expect(reset.ok && reset.project.portraitLayout).toEqual({});
+    const removed = applyProjectPatchOps(set.project, [{ op: "set_portrait_layout", layout: null }]);
+    expect(removed.ok && removed.project).toEqual(p);
+    expect(set.project.portraitLayout).toEqual(layout);
+  });
+
+  it("rejects invalid layout overrides atomically, including typos", async () => {
+    const { host, commitProject } = harness();
+    for (const layout of [{ contentY: 0.95 }, { captionY: -0.1 }, { titleSize: 0 }, { labelYy: 0.5 }]) {
+      const result = await executeAgentBridgeCommandAsync("project_apply_patch", { ops: [
+        { op: "set_audio_bgm", patch: null }, { op: "set_portrait_layout", layout },
+      ] }, host);
+      expect(!result.ok && result.error).toMatch(/ops\[1\].*set_portrait_layout/);
+    }
+    expect(commitProject).not.toHaveBeenCalled();
+  });
+
   it("updates gains, effects and meta in a single commit without replacing unrelated fields", async () => {
     const { p, host, commitProject } = harness();
     const result = await executeAgentBridgeCommandAsync("project_apply_patch", { ops: [
