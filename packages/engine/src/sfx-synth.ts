@@ -1,4 +1,5 @@
 import { getSfxById, SFX_VARIANT_COUNT, type ResolvedSfxCue } from "@mappie/schema";
+import { ensurePreviewAudioContext, MAX_PREVIEW_GAIN } from "./preview-audio.js";
 
 export interface SynthesizedSfxPcm {
   sampleRate: number;
@@ -1998,7 +1999,6 @@ export function extractAudioBufferWaveformPeaks(buf: AudioBuffer, bars = 34): nu
  * in Assets Hub and firing timeline SFX cues during live Studio playback.
  */
 export class SfxLivePlayer {
-  private ctx: AudioContext | null = null;
   private timelineVolume = 1;
   private timelineGain: GainNode | null = null;
   private bufferCache = new Map<string, AudioBuffer>();
@@ -2010,19 +2010,6 @@ export class SfxLivePlayer {
   /** Register a resolver that turns `asset://local/...` or relative project paths into playable URLs. */
   setExternalUrlResolver(resolver: ExternalSfxUrlResolver): void {
     this.externalUrlResolver = resolver;
-  }
-
-  private ensureContext(): AudioContext | null {
-    if (typeof window === "undefined") return null;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!this.ctx) {
-      this.ctx = new AudioCtx();
-    }
-    if (this.ctx.state === "suspended") {
-      void this.ctx.resume();
-    }
-    return this.ctx;
   }
 
   private getBuffer(
@@ -2063,7 +2050,7 @@ export class SfxLivePlayer {
 
     const task = (async (): Promise<AudioBuffer | null> => {
       try {
-        const ctx = this.ensureContext();
+        const ctx = ensurePreviewAudioContext();
         if (!ctx) return null;
         const resp = await fetch(url);
         if (!resp.ok) return null;
@@ -2123,12 +2110,12 @@ export class SfxLivePlayer {
    * so subsequent `requestAnimationFrame` timeline SFX triggers are never blocked by autoplay policy.
    */
   unlock(): void {
-    this.ensureContext();
+    ensurePreviewAudioContext();
   }
 
-  /** A shared gain keeps active cues in sync with the preview mixer while auditions bypass it. */
+  /** Master × SFX (up to 200% each) for active timeline cues. Auditions bypass this gain. */
   setTimelineVolume(linear: number): void {
-    const volume = clamp(Number.isFinite(linear) ? linear : 1, 0, 1);
+    const volume = clamp(Number.isFinite(linear) ? linear : 1, 0, MAX_PREVIEW_GAIN);
     if (volume === this.timelineVolume) return;
     this.timelineVolume = volume;
     if (this.timelineGain) {
@@ -2166,7 +2153,7 @@ export class SfxLivePlayer {
 
   /** Play an external or imported local SFX URL via Web Audio API (supports pitch/speed & volume). */
   playUrl(url: string, opts?: { volume?: number; pitch?: number; timeline?: boolean }): boolean {
-    const ctx = this.ensureContext();
+    const ctx = ensurePreviewAudioContext();
     if (!ctx || !url) return false;
     const volume = opts?.volume ?? 0.65;
     const pitch = opts?.pitch ?? 1.0;
@@ -2177,7 +2164,7 @@ export class SfxLivePlayer {
     }
     void this.loadExternalBuffer(url).then((buf) => {
       if (!buf) return;
-      const liveCtx = this.ensureContext();
+      const liveCtx = ensurePreviewAudioContext();
       if (liveCtx) {
         this.startDecodedBuffer(liveCtx, buf, volume, pitch, opts?.timeline);
       }
@@ -2190,7 +2177,7 @@ export class SfxLivePlayer {
     sfxId: string,
     opts?: { volume?: number; pitch?: number; durationSec?: number; variant?: number; timeline?: boolean },
   ): boolean {
-    const ctx = this.ensureContext();
+    const ctx = ensurePreviewAudioContext();
     if (!ctx) return false;
     const preset = getSfxById(sfxId);
     if (!preset) {

@@ -50,17 +50,22 @@ describe("SFX preview mixer", () => {
       { id: "b", sfx: "local.wav", volume: 0.5, at: { sec: 0.1 } },
     ];
     const cues = collectProjectSfxCues(project);
-    player.setTimelineVolume(0.6);
+    player.setTimelineVolume(1.5);
     player.triggerWindow(0, 0.2, cues);
     const bus: Gain = sources[0]!.connect.mock.calls[0]![0];
     expect(bus.connect).toHaveBeenCalledWith(destination);
-    expect(bus.gain.value).toBe(0.6);
+    expect(bus.gain.value).toBe(1.5);
     expect(sources[0]!.gain.value).toBe(0.8);
     player.setTimelineVolume(0.3);
     await Promise.resolve();
     expect(bus.gain.setTargetAtTime).toHaveBeenCalledWith(0.3, 2, expect.any(Number));
     expect(sources[1]!.connect).toHaveBeenCalledWith(bus);
     expect(sources[1]!.gain.value).toBe(0.5);
+
+    for (const [input, expected] of [[2.25, 2.25], [5, 4], [-1, 0], [NaN, 1]] as const) {
+      player.setTimelineVolume(input);
+      expect(bus.gain.setTargetAtTime).toHaveBeenLastCalledWith(expected, 2, expect.any(Number));
+    }
 
     player.triggerWindow(0.05, 0.2, cues);
     player.setTimelineVolume(0);

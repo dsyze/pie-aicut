@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   MapPieEngine,
+  MAX_PREVIEW_VOLUME,
   sharedSfxPlayer,
   type EngineStatus,
   type GeoJsonFeatureCollection,
@@ -82,6 +83,7 @@ import {
 import {
   AudioTrackPreviewPlayer,
   availableAudioTracks,
+  clampPreviewVolume,
   DEFAULT_TRACK_VOLUMES,
   loadTrackVolumes,
   NO_TRACK_MUTES,
@@ -317,7 +319,7 @@ function loadMasterVolume(): number {
     const str = localStorage.getItem(MASTER_VOLUME_KEY);
     if (str === null || str.trim() === "") return 1;
     const raw = Number(str);
-    if (Number.isFinite(raw) && raw >= 0 && raw <= 1) return raw;
+    if (Number.isFinite(raw) && raw >= 0 && raw <= MAX_PREVIEW_VOLUME) return raw;
   } catch {
     // ignore
   }
@@ -1547,7 +1549,7 @@ export default function App() {
   }, []);
 
   const handleChangeMasterVolume = useCallback((nextVol: number) => {
-    const clamped = Math.max(0, Math.min(1, Number(nextVol.toFixed(2))));
+    const clamped = clampPreviewVolume(Number(nextVol.toFixed(2)));
     setMasterVolume(clamped);
     setMasterMuted(clamped <= 0.001);
     try {
@@ -1558,7 +1560,7 @@ export default function App() {
   }, []);
 
   const handleToggleMasterMute = useCallback(() => {
-    if (masterVolume <= 0.001) handleChangeMasterVolume(0.8);
+    if (masterVolume <= 0.001) handleChangeMasterVolume(1);
     else setMasterMuted((prev) => !prev);
   }, [masterVolume, handleChangeMasterVolume]);
 
@@ -3172,7 +3174,7 @@ export default function App() {
   }, []);
 
   const handleChangeTrackVolume = (track: AudioTrack, volume: number) => {
-    const next = { ...trackVolumes, [track]: volume };
+    const next = { ...trackVolumes, [track]: clampPreviewVolume(volume) };
     setTrackVolumes(next);
     saveTrackVolumes(project.meta.id, next);
     if (volume > 0 && audioMutes[track]) setAudioMutes({ ...audioMutes, [track]: false });

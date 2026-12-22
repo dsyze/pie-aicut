@@ -1,3 +1,4 @@
+import { MAX_PREVIEW_VOLUME, releasePreviewMediaGain, setPreviewMediaGain } from "@mappie/engine";
 import {
   findSceneAtTime,
   resolveSceneAnchorSec,
@@ -33,7 +34,7 @@ export function loadTrackVolumes(projectId: string): AudioTrackVolumes {
     const saved = JSON.parse(localStorage.getItem(TRACK_VOLUME_KEY + projectId) ?? "{}");
     for (const track of AUDIO_TRACKS) {
       const value = saved?.[track];
-      if (Number.isFinite(value) && value >= 0 && value <= 1) volumes[track] = value;
+      if (Number.isFinite(value) && value >= 0 && value <= MAX_PREVIEW_VOLUME) volumes[track] = value;
     }
   } catch {
     // Storage is optional. Corrupt preferences should never silence a new project.
@@ -49,6 +50,10 @@ export function saveTrackVolumes(projectId: string, volumes: AudioTrackVolumes):
   }
 }
 
+export function clampPreviewVolume(volume: number): number {
+  return Number.isFinite(volume) ? Math.max(0, Math.min(MAX_PREVIEW_VOLUME, volume)) : 1;
+}
+
 /** Local monitor gains only. The project's clip levels and BGM envelope are applied separately. */
 export function previewGains(
   master: number,
@@ -56,8 +61,9 @@ export function previewGains(
   mutes: AudioTrackMutes,
 ): AudioTrackVolumes {
   const gains = { ...DEFAULT_TRACK_VOLUMES };
+  const masterGain = clampPreviewVolume(master);
   for (const track of AUDIO_TRACKS) {
-    gains[track] = mutes[track] ? 0 : Math.max(0, Math.min(1, master * volumes[track]));
+    gains[track] = mutes[track] ? 0 : masterGain * clampPreviewVolume(volumes[track]);
   }
   return gains;
 }
@@ -308,6 +314,7 @@ export class AudioTrackPreviewPlayer {
   }
 
   private teardownAudio(el: HTMLAudioElement): void {
+    releasePreviewMediaGain(el);
     try {
       el.pause();
     } catch {
@@ -426,8 +433,7 @@ export class AudioTrackPreviewPlayer {
         }
       }
       // Keep muted elements on the timeline for seamless live A/B comparisons.
-      el.volume = gains.voice;
-      el.muted = gains.voice === 0;
+      setPreviewMediaGain(el, gains.voice);
       const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : voiceDur;
       const target = Math.max(0, Math.min(voiceOffset, Math.max(0, dur - 0.02)));
       if (Math.abs(el.currentTime - target) > 0.22) {
@@ -467,8 +473,7 @@ export class AudioTrackPreviewPlayer {
             // ignore
           }
         }
-        el.volume = bgmGain;
-        el.muted = bgmGain === 0;
+        setPreviewMediaGain(el, bgmGain);
         const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : Infinity;
         if (bgmCfg.loop || !Number.isFinite(dur) || timeSec < dur - 0.04) {
           const target = Number.isFinite(dur) && bgmCfg.loop ? timeSec % dur : Math.max(0, timeSec);

@@ -15,6 +15,7 @@ import {
   type ParsedCursorTrack,
 } from "./cursor-track.js";
 import { drawFramedMediaSource, evaluateMediaMotion, orientedSourceSize, resolveMediaRect } from "./media-motion.js";
+import { MAX_PREVIEW_GAIN, releasePreviewMediaGain, setPreviewMediaGain } from "./preview-audio.js";
 import { VideoBackdropRenderer } from "./video-backdrop.js";
 
 export type VideoUrlResolver = string | ((file: string) => string);
@@ -205,6 +206,7 @@ function activeClipKey(active: ActiveVideoClip): string {
 }
 
 function teardownVideoElement(video: HTMLVideoElement): void {
+  releasePreviewMediaGain(video);
   try {
     video.pause();
   } catch {
@@ -706,7 +708,7 @@ export class VideoLayerManager {
     speedMultiplier = 1,
     masterVolume = 1,
   ): void {
-    const mv = Math.max(0, Math.min(1, Number.isFinite(masterVolume) ? masterVolume : 1));
+    const mv = Math.max(0, Math.min(MAX_PREVIEW_GAIN, Number.isFinite(masterVolume) ? masterVolume : 1));
     if (!playing) {
       for (const entry of this.mediaPool.values()) {
         if (!entry.video.paused) {
@@ -760,12 +762,8 @@ export class VideoLayerManager {
         }
       }
 
-      const wantMuted =
-        Boolean(active.clip.muted) || (active.clip.volume ?? 1) <= 0.001 || mv <= 0.001;
-      video.muted = wantMuted;
-      if (!wantMuted) {
-        video.volume = Math.max(0, Math.min(1, (active.clip.volume ?? 1) * mv));
-      }
+      const clipVolume = active.clip.volume ?? 1;
+      setPreviewMediaGain(video, active.clip.muted || clipVolume <= 0.001 ? 0 : clipVolume * mv);
 
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
       const targetSec = clampVideoTargetSec(video, active.mediaTimeSec);

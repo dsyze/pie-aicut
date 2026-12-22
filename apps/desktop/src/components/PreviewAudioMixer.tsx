@@ -1,3 +1,4 @@
+import { MAX_PREVIEW_VOLUME } from "@mappie/engine";
 import { Film, Mic, Music, RotateCcw, Sparkles, VolumeX } from "lucide-react";
 import {
   AUDIO_TRACKS,
@@ -33,7 +34,10 @@ interface VolumeSliderProps {
 }
 
 export function VolumeSlider({ label, volume, onChange }: VolumeSliderProps) {
+  const { t } = useI18n();
   const percent = Math.round(volume * 100);
+  const fill = percent / MAX_PREVIEW_VOLUME;
+  const resetLabel = t(`将${label}还原到 100%`, `Reset ${label} to 100%`);
   return (
     <>
       <input
@@ -41,16 +45,28 @@ export function VolumeSlider({ label, volume, onChange }: VolumeSliderProps) {
         className="preview-volume h-5 min-w-0 flex-1 cursor-pointer"
         aria-label={label}
         aria-valuetext={`${percent}%`}
+        title={t("100% 为原始音量，过度放大可能失真", "100% is the original level. Boosting may distort loud audio.")}
         min={0}
-        max={100}
+        max={MAX_PREVIEW_VOLUME * 100}
         step={1}
         value={percent}
         onChange={(e) => onChange(e.currentTarget.valueAsNumber / 100)}
         style={{
-          background: `linear-gradient(to right, currentColor ${percent}%, #494c50 ${percent}%) center / 100% 4px no-repeat`,
+          background: `linear-gradient(#9aa0a6, #9aa0a6) center / 1px 10px no-repeat,
+            linear-gradient(to right, currentColor ${fill}%, #494c50 ${fill}%) center / 100% 4px no-repeat`,
         }}
       />
-      <span className="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums">{percent}%</span>
+      <button
+        type="button"
+        title={resetLabel}
+        aria-label={resetLabel}
+        onClick={() => onChange(1)}
+        className={`w-8 shrink-0 text-right font-mono text-[11px] tabular-nums hover:underline ${
+          percent > 100 ? "font-semibold text-[#fdd663]" : ""
+        }`}
+      >
+        {percent}%
+      </button>
     </>
   );
 }

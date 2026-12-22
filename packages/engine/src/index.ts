@@ -3,6 +3,7 @@ export * from "./effects-pipeline.js";
 export * from "./focus-effects.js";
 export * from "./map-kit/index.js";
 export * from "./icon-renderer.js";
+export * from "./preview-audio.js";
 export * from "./sfx-synth.js";
 export * from "./motion-graphics-layer.js";
 export * from "./media-motion.js";

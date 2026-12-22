@@ -103,12 +103,12 @@ describe("preview mixer", () => {
       getItem: (key: string) => data.get(key) ?? null,
       setItem: (key: string, value: string) => data.set(key, value),
     });
-    const mix = { video: 0, voice: 0.8, bgm: 0.1, sfx: 0.6 };
+    const mix = { video: 0, voice: 1.8, bgm: 0.1, sfx: 2 };
     saveTrackVolumes("a", mix);
     expect(loadTrackVolumes("a")).toEqual(mix);
     expect(loadTrackVolumes("b")).toEqual({ video: 1, voice: 1, bgm: 1, sfx: 1 });
     const [key] = data.keys();
-    data.set(key!, '{"video":-1,"voice":"0.3","bgm":0.5,"sfx":2}');
+    data.set(key!, '{"video":-1,"voice":"0.3","bgm":0.5,"sfx":2.01}');
     expect(loadTrackVolumes("a")).toEqual({ ...DEFAULT_TRACK_VOLUMES, bgm: 0.5 });
     data.set(key!, "{");
     expect(loadTrackVolumes("a")).toEqual(DEFAULT_TRACK_VOLUMES);
@@ -121,6 +121,16 @@ describe("preview mixer", () => {
     });
     expect(previewGains(0.5, mix, NO_TRACK_MUTES).sfx).toBe(0.3);
     expect(previewGains(0, mix, NO_TRACK_MUTES)).toEqual({ video: 0, voice: 0, bgm: 0, sfx: 0 });
+  });
+
+  it("retains unity at 100% and applies both boost stages without capping the mix at unity", () => {
+    expect(previewGains(1, DEFAULT_TRACK_VOLUMES, NO_TRACK_MUTES)).toEqual(DEFAULT_TRACK_VOLUMES);
+    const mix = { video: 2, voice: 1.5, bgm: 0.25, sfx: 2 };
+    expect(previewGains(2, mix, { ...NO_TRACK_MUTES, sfx: true })).toEqual({
+      video: 4, voice: 3, bgm: 0.5, sfx: 0,
+    });
+    expect(previewGains(1.5, mix, NO_TRACK_MUTES).sfx).toBe(3);
+    expect(previewGains(2, { ...mix, video: 3 }, NO_TRACK_MUTES).video).toBe(4);
   });
 
   it("updates live voice and ducked music independently, keeping muted audio in sync and out of the meter", () => {
